@@ -53,6 +53,24 @@ enum class ADL_EmbeddedBank
 	APOGEE_IMF90 = 74,
 };
 
+#if DXX_USE_ADLMIDI_STATIC
+/* adlmidi=static: libADLMIDI is linked into the executable (for example, the
+ * WebAssembly build, which has no dlopen).  Declare the C entry points
+ * directly; the layouts above match adlmidi.h.
+ */
+extern "C" {
+ADL_MIDIPlayer *adl_init(long sample_rate);
+void adl_close(ADL_MIDIPlayer *device);
+int adl_switchEmulator(ADL_MIDIPlayer *device, int emulator);
+int adl_setNumChips(ADL_MIDIPlayer *device, int numChips);
+int adl_setBank(ADL_MIDIPlayer *device, int bank);
+void adl_setSoftPanEnabled(ADL_MIDIPlayer *device, int softPanEn);
+void adl_setLoopEnabled(ADL_MIDIPlayer *device, int loopEn);
+int adl_openData(ADL_MIDIPlayer *device, const void *mem, unsigned long size);
+int adl_openFile(ADL_MIDIPlayer *device, const char *filePath);
+int adl_playFormat(ADL_MIDIPlayer *device, int sampleCount, uint8_t *left, uint8_t *right, const ADLMIDI_AudioFormat *format);
+}
+#else
 extern ADL_MIDIPlayer *(*adl_init)(long sample_rate);
 extern void (*adl_close)(ADL_MIDIPlayer *device);
 extern int (*adl_switchEmulator)(ADL_MIDIPlayer *device, int emulator);
@@ -63,6 +81,7 @@ extern void (*adl_setLoopEnabled)(ADL_MIDIPlayer *device, int loopEn);
 extern int (*adl_openData)(ADL_MIDIPlayer *device, const void *mem, unsigned long size);
 extern int (*adl_openFile)(ADL_MIDIPlayer *device, const char *filePath);
 extern int (*adl_playFormat)(ADL_MIDIPlayer *device, int sampleCount, uint8_t *left, uint8_t *right, const ADLMIDI_AudioFormat *format);
+#endif
 
 struct ADLMIDI_delete
 {

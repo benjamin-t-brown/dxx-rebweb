@@ -13,6 +13,9 @@
 
 #include <ranges>
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include "event.h"
@@ -147,6 +150,13 @@ void event_poll_state::process_event_batch(const std::ranges::subrange<const SDL
 					continue;
 				result = mouse_motion_handler(&event.motion);
 				break;
+#if SDL_MAJOR_VERSION == 2
+			case SDL_MOUSEWHEEL:
+				if (CGameArg.CtlNoMouse)
+					continue;
+				result = mouse_wheel_handler(&event.wheel);
+				break;
+#endif
 #if DXX_MAX_JOYSTICKS
 #if SDL_MAJOR_VERSION == 2
 #if DXX_MAX_BUTTONS_PER_JOYSTICK
@@ -308,9 +318,30 @@ window_event_result event_process(void)
 
 namespace {
 
+#ifdef __EMSCRIPTEN__
+/* True while the game wants the browser to hold pointer lock on the canvas.
+ * Shared with pre.js through Module.dxxPointerLockWanted, which decides
+ * whether a canvas click requests the lock.
+ */
+bool web_pointer_lock_wanted;
+
+static void web_set_pointer_lock_wanted(const bool wanted)
+{
+	web_pointer_lock_wanted = wanted;
+	EM_ASM({
+		Module.dxxPointerLockWanted = !!$0;
+		if (Module.dxxOnFocusChange)
+			Module.dxxOnFocusChange(!!$0);
+	}, wanted);
+}
+#endif
+
 template <bool activate_focus>
 static void event_change_focus()
 {
+#ifdef __EMSCRIPTEN__
+	web_set_pointer_lock_wanted(activate_focus && CGameCfg.Grabinput);
+#endif
 	const auto enable_grab = activate_focus && CGameCfg.Grabinput && likely(!CGameArg.DbgForbidConsoleGrab);
 #if SDL_MAJOR_VERSION == 1
 	SDL_WM_GrabInput(enable_grab ? SDL_GRAB_ON : SDL_GRAB_OFF);
@@ -351,3 +382,31 @@ fix event_get_idle_seconds()
 #endif
 
 }
+
+#ifdef __EMSCRIPTEN__
+/* Called by pre.js when the browser changes pointer lock state.
+ *
+ * Any lock change can swallow button releases and key releases, so drop the
+ * accumulated mouse state.  If the lock was lost while the game still wanted
+ * it (the user pressed Esc, which the browser consumes to leave pointer lock,
+ * or the tab lost focus), open Descent's pause/game menu by delivering Esc,
+ * so the player is not left in a running game without mouse control.  The menu
+ * calls event_disable_focus, which clears the wanted flag, so the next canvas
+ * click is what re-engages the lock.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_changed(const int locked)
+{
+	dcx::mouse_flush();
+	if (locked || !dcx::web_pointer_lock_wanted)
+		return;
+	for (const Uint32 type : {SDL_KEYDOWN, SDL_KEYUP})
+	{
+		SDL_Event e{};
+		e.type = type;
+		e.key.state = type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
+		e.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+		e.key.keysym.sym = SDLK_ESCAPE;
+		SDL_PushEvent(&e);
+	}
+}
+#endif

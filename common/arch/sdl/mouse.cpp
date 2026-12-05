@@ -169,6 +169,35 @@ window_event_result mouse_motion_handler(const SDL_MouseMotionEvent *const mme)
 	return event_send(event);
 }
 
+#if SDL_MAJOR_VERSION == 2
+/* SDL2 reports the wheel as SDL_MOUSEWHEEL instead of buttons 4 and 5, so
+ * synthesize the press and release that the SDL1 path delivers.  Bindings
+ * and menus then see the same events on every SDL version.  A wheel notch is
+ * instantaneous, so the release follows the press immediately.
+ */
+window_event_result mouse_wheel_handler(const SDL_MouseWheelEvent *const mwe)
+{
+	if (unlikely(CGameArg.CtlNoMouse))
+		return window_event_result::ignored;
+	int y = mwe->y;
+	if (mwe->direction == SDL_MOUSEWHEEL_FLIPPED)
+		y = -y;
+	if (!y)
+		return window_event_result::ignored;
+	const auto button = y > 0 ? mbtn::z_up : mbtn::z_down;
+	const unsigned count = y > 0 ? y : -y;
+	window_event_result highest_result{window_event_result::ignored};
+	Mouse.cursor_time = timer_query();
+	for (unsigned i = 0; i < count; ++i)
+	{
+		highest_result = std::max(maybe_send_z_move(button), highest_result);
+		highest_result = std::max(send_singleclick(true, button), highest_result);
+		highest_result = std::max(send_singleclick(false, button), highest_result);
+	}
+	return highest_result;
+}
+#endif
+
 void mouse_flush()	// clears all mice events...
 {
 //	event_poll();

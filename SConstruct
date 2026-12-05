@@ -1614,11 +1614,21 @@ struct d_screenshot
 			adlmidi_load_type = 'disabled'
 		elif adlmidi == 'runtime':
 			adlmidi_load_type = 'load dynamically'
+		elif adlmidi == 'static':
+			adlmidi_load_type = 'link statically'
 		else:
 			return
 		context.Result(f'{self.msgprefix}: checking how to handle ADL MIDI...{adlmidi_load_type}')
 		Define = context.sconf.Define
 		Define('DXX_USE_ADLMIDI', int(user_settings._enable_adlmidi()))
+		Define('DXX_USE_ADLMIDI_STATIC', int(user_settings._static_adlmidi()))
+		if user_settings._static_adlmidi():
+			# libADLMIDI is called through the declarations in
+			# adlmidi_dynamic.h, so the test needs no header.
+			if not self.Link(context, text='''extern "C" void *adl_init(long);
+extern "C" void adl_close(void *);
+''', main='adl_close(adl_init(44100));', msg='for usable static library ADLMIDI', successflags={'LIBS': ['ADLMIDI']}):
+				raise SCons.Errors.StopError('adlmidi=static requires libADLMIDI (libADLMIDI.a); for Emscripten, install it under build-wasm/adlmidi-install.')
 
 	@_custom_test
 	def _check_user_settings_screenshot(self,context):
@@ -3891,6 +3901,8 @@ class DXXCommon(LazyObjectConstructor):
 			return self.adlmidi == 'runtime'
 		def _enable_adlmidi(self):
 			return self.adlmidi != 'none'
+		def _static_adlmidi(self):
+			return self.adlmidi == 'static'
 
 		def __default_DATA_DIR(self):
 			# This method is called before `self._enumerated_host_platform` is
@@ -4196,7 +4208,7 @@ class DXXCommon(LazyObjectConstructor):
 				'variable': EnumVariable,
 				'arguments': (
 					('host_endian', self.default_host_endian, 'endianness of host platform (default: assume same as build platform)', {'allowed_values' : ('little', 'big')}),
-					('adlmidi', 'none', 'include ADL MIDI support (none: disabled; runtime: dynamically load at runtime)', {'allowed_values' : ('none', 'runtime')}),
+					('adlmidi', 'none', 'include ADL MIDI support (none: disabled; runtime: dynamically load at runtime; static: link libADLMIDI at build time)', {'allowed_values' : ('none', 'runtime', 'static')}),
 					('screenshot', 'png', 'screenshot file format', {'allowed_values' : ('none', 'legacy', 'png')}),
 				),
 			},
@@ -4516,6 +4528,14 @@ class DXXCommon(LazyObjectConstructor):
 			])
 			# Use the libphysfs.a produced by contrib/emscripten/build_physfs.py
 			# if it is present.
+			# adlmidi=static additionally looks for a libADLMIDI.a in
+			# build-wasm/adlmidi-install (OPL3 synthesis without soundfonts).
+			adlmidi_prefix = os.path.abspath(os.path.join('build-wasm', 'adlmidi-install'))
+			if user_settings._static_adlmidi() and os.path.isdir(adlmidi_prefix):
+				env.Append(
+					CPPPATH=[os.path.join(adlmidi_prefix, 'include')],
+					LIBPATH=[os.path.join(adlmidi_prefix, 'lib')],
+				)
 			physfs_prefix = os.path.abspath(os.path.join('build-wasm', 'physfs-install'))
 			if os.path.isdir(physfs_prefix):
 				env.Append(
@@ -5295,7 +5315,7 @@ class DXXArchive(DXXCommon):
 			extend(__get_objects_arch_headless(self))
 			return value
 		extend(__get_objects_arch_sdl_core(self))
-		if user_settings._enable_adlmidi():
+		if user_settings._enable_adlmidi() and not user_settings._static_adlmidi():
 			extend(__get_objects_use_adlmidi(self))
 		if user_settings.max_joysticks:
 			extend(__get_objects_use_joystick(self))

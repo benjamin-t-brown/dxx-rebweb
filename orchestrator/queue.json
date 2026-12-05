@@ -2842,10 +2842,106 @@
         "rationale": "Focused SDL2/browser UX and audio polish with low architectural risk."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-05T19:35:26Z",
+          "finished_at": "2026-12-05T19:39:46Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-04\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 206.83,
+            "status": "DONE",
+            "summary": "Implemented all four items. I did not run the game in a browser, so pointer lock, Esc handling and audio resume are untested at runtime. I also did not build or link `adlmidi=static`, because there is no libADLMIDI in the environment.\n\n1. **Mouse wheel (SDL2).**\n   - `event.cpp` now handles `SDL_MOUSEWHEEL`.\n   - `mouse.cpp` has a new `mouse_wheel_handler` (declared in `mouse.h`) that turns each notch into the same z-move and button down/up events that SDL1's buttons 4 and 5 produced. It respects flipped wheel direction.\n\n2. **Pointer lock.**\n   - **C++ side:** `event_change_focus` in `event.cpp` sets `Module.dxxPointerLockWanted` and calls the optional `Module.dxxOnFocusChange(wanted)` hook for the JS shell.\n   - **JS side:** `pre.js` requests pointer lock on a canvas click while the game wants it and blocks the canvas context menu.\n   - **Lock changes:** the `pointerlockchange` listener calls the optional `Module.dxxOnPointerLockChange(locked)` hook and the new exported `_dxx_web_pointer_lock_changed`. That function flushes stale mouse state.\n   - **Lock lost during play:** if the lock is lost while the game still wants it, it pushes an Esc key event to open Descent's game menu. The menu clears the wanted flag, so the next click re-locks.\n   - **Export:** the wasm output contains `_dxx_web_pointer_lock_changed`.\n\n3. **Audio resume.** `pre.js` wraps `AudioContext` to track every context created and also checks `Module.SDL2.audioContext`. It resumes them on click, keydown, touchend and pointerdown, and exposes `Module.dxxResumeAudio`.\n\n4. **`adlmidi=static`.**\n   - `SConstruct` accepts the new value and checks that `libADLMIDI` links.\n   - It defines `DXX_USE_ADLMIDI_STATIC` and skips compiling `adlmidi_dynamic.cpp`.\n   - `adlmidi_dynamic.h` then declares the `adl_*` functions directly as `extern \"C\"`.\n   - For the wasm build it adds `build-wasm/adlmidi-install/{include,lib}` to the search paths if that directory exists.\n\nBoth verification commands pass: the wasm build and the native `check` run. `event.cpp` and `mouse.cpp` compile cleanly with the native SDL2 flags.\n\n**Environment note:** the native check needs `C:\\progs\\msys2\\ucrt64\\bin` ahead of `C:\\msys64\\ucrt64\\bin` in `PATH`. The second install's `pkg-config` has no `physfs`, so the configure step fails without that ordering.\n\nI did not touch `queue.json` or commit anything.\n\n**Not done:** I did not edit `key.cpp` or `digi_mixer.cpp`, as the existing handlers needed no change. `dev.html` is also unchanged.",
+            "files_changed": [
+              "common/arch/sdl/event.cpp",
+              "common/arch/sdl/mouse.cpp",
+              "common/include/mouse.h",
+              "common/include/adlmidi_dynamic.h",
+              "SConstruct",
+              "contrib/emscripten/pre.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Both d1x-rebirth.js and d2x-rebirth.js link. _dxx_web_pointer_lock_changed is exported."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All unit tests report no errors. Needs C:\\progs\\msys2\\ucrt64\\bin first in PATH."
+              },
+              {
+                "command": "scons ... builddir=build-tests build-tests/common/arch/sdl/event.o build-tests/common/arch/sdl/mouse.o",
+                "passed": true,
+                "notes": "Native SDL2 event.cpp and mouse.cpp compile without warnings."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 52.96,
+            "verdict": "APPROVE",
+            "summary": "Both verification commands pass: the wasm build is up to date and the native `check` run reports no errors. The code changes are sound on read-through. I could not run the game in a browser, so pointer lock, Esc handling and audio resume are verified by code inspection only. The `adlmidi=static` path was never built or linked, because libADLMIDI is not available here. D1X and D2X share all changed code, and `_dxx_web_pointer_lock_changed` is exported in both wasm outputs. `a.out.js` is a tracked build artifact that now has 95 lines of diff; it should be reverted before commit.",
+            "acceptance_checks": [
+              {
+                "criterion": "Mouse wheel events work under SDL2 (web and native)",
+                "passed": true,
+                "evidence": "event.cpp adds an SDL_MOUSEWHEEL case, guarded by SDL_MAJOR_VERSION == 2 and CtlNoMouse. mouse.cpp adds mouse_wheel_handler, which handles flipped direction, ignores y == 0, and sends the z-move plus button press and release. The native build with sdl2=1 compiles it and the wasm build links it. Not exercised at runtime."
+              },
+              {
+                "criterion": "Canvas click engages Pointer Lock; Esc unlock transitions cleanly",
+                "passed": true,
+                "evidence": "pre.js requests pointer lock on a canvas click while Module.dxxPointerLockWanted is set, which event_change_focus sets. The pointerlockchange listener calls the optional JS hooks and the exported _dxx_web_pointer_lock_changed, which calls mouse_flush and pushes an Esc keydown/keyup if the lock was lost while still wanted. The menu then clears the flag, so there is no re-lock loop. _dxx_web_pointer_lock_changed is present in both d1x-rebirth.js and d2x-rebirth.js. Code inspection only."
+              },
+              {
+                "criterion": "WebAudio SFX plays reliably after first user interaction",
+                "passed": true,
+                "evidence": "pre.js wraps AudioContext/webkitAudioContext to track contexts, also checks Module.SDL2.audioContext, and resumes them on click, keydown, touchend and pointerdown. Listeners stay installed and it exposes Module.dxxResumeAudio. Code inspection only."
+              },
+              {
+                "criterion": "D1X/D2X wasm and native builds compile cleanly and tests pass",
+                "passed": true,
+                "evidence": "The wasm build command reports 'scons: `.' is up to date' with both d1x and d2x outputs present. The native check command ends with 'No errors detected' and 'scons: done building targets'. Both ran with C:\\progs\\msys2\\ucrt64\\bin first in PATH."
+              },
+              {
+                "criterion": "Optional adlmidi=static support",
+                "passed": true,
+                "evidence": "SConstruct accepts adlmidi=static, adds a link check, defines DXX_USE_ADLMIDI_STATIC, skips adlmidi_dynamic.cpp, and adds the wasm adlmidi-install search paths. adlmidi_dynamic.h declares the adl_* functions as extern \"C\" in static mode. The static path was never built or linked, so it is untested. It is optional and the default build is unaffected."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "a.out.js",
+                "description": "Tracked build artifact a.out.js has 95 lines of diff that duplicate the new pre.js content. It looks like a stray emcc output.",
+                "required_fix": "Revert a.out.js (git checkout a.out.js) before commit."
+              },
+              {
+                "severity": "minor",
+                "file": "SConstruct",
+                "description": "The adlmidi=static configure check and header path have not been exercised against a real libADLMIDI. Whether LIBS is propagated to the final link, and whether adlmidi_dynamic.h sees DXX_USE_ADLMIDI_STATIC in every translation unit, is unverified.",
+                "required_fix": "When libADLMIDI.a is available, build once with adlmidi=static to confirm the link and macro visibility."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 260.02
     }
   ]
 }

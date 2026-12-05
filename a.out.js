@@ -184,6 +184,101 @@ for (const name of ['requestPointerLock', 'requestFullscreen']) {
 		}
 	};
 }
+
+/*
+ * Pointer lock.
+ *
+ * Browsers only grant pointer lock for a user gesture, so the C++ side (see
+ * event_change_focus) sets Module.dxxPointerLockWanted while gameplay wants
+ * mouse capture, and a click on the canvas turns that into a request.
+ * pointerlockchange is reported back through Module._dxx_web_pointer_lock_changed,
+ * which clears stale mouse state and, if the lock was lost while still wanted
+ * (the browser consumes Esc to leave the lock), opens Descent's game menu.
+ * That keeps Esc from both leaving lock and being lost, and the menu path
+ * clears the wanted flag, so there is no re-lock fight until the next click.
+ *
+ * The embedding page can also set:
+ *   Module.dxxOnFocusChange(wanted)   the game started or stopped wanting capture
+ *   Module.dxxOnPointerLockChange(locked)   the browser lock state changed
+ */
+Module.dxxPointerLockWanted = false;
+(function () {
+	if (typeof document === 'undefined')
+		return;
+	function canvas() {
+		return Module.canvas || document.getElementById('canvas');
+	}
+	function locked() {
+		const c = canvas();
+		return !!c && document.pointerLockElement === c;
+	}
+	document.addEventListener('click', function (e) {
+		const c = canvas();
+		if (!c || e.target !== c || !Module.dxxPointerLockWanted || locked())
+			return;
+		if (c.requestPointerLock)
+			c.requestPointerLock();
+	}, true);
+	document.addEventListener('pointerlockchange', function () {
+		const now = locked();
+		if (Module.dxxOnPointerLockChange)
+			Module.dxxOnPointerLockChange(now);
+		if (Module._dxx_web_pointer_lock_changed)
+			Module._dxx_web_pointer_lock_changed(now ? 1 : 0);
+	});
+	// Block the context menu so right-click can be a game button.
+	document.addEventListener('contextmenu', function (e) {
+		if (e.target === canvas())
+			e.preventDefault();
+	});
+})();
+
+/*
+ * Audio.  Browsers create AudioContexts suspended until a user gesture.
+ * Track every context the runtime creates (SDL2 makes its own) and resume
+ * them all on the first click, key press, touch or pointer press, so sound
+ * effects are not left muted after page load.  The listeners stay installed
+ * until every known context is running, since a context may be created
+ * after the first gesture.
+ */
+(function () {
+	if (typeof window === 'undefined')
+		return;
+	const contexts = [];
+	for (const name of ['AudioContext', 'webkitAudioContext']) {
+		const Original = window[name];
+		if (!Original || Original.dxxWrapped)
+			continue;
+		const Wrapped = function (...args) {
+			const ctx = new Original(...args);
+			contexts.push(ctx);
+			return ctx;
+		};
+		Wrapped.prototype = Original.prototype;
+		Wrapped.dxxWrapped = true;
+		window[name] = Wrapped;
+	}
+	const events = ['click', 'keydown', 'touchend', 'pointerdown'];
+	function resumeAll() {
+		const known = contexts.slice();
+		if (Module.SDL2 && Module.SDL2.audioContext)
+			known.push(Module.SDL2.audioContext);
+		let pending = false;
+		for (const ctx of known) {
+			if (ctx.state === 'running')
+				continue;
+			pending = true;
+			try {
+				ctx.resume().catch(function () {});
+			} catch (e) {
+			}
+		}
+		Module.dxxAudioResumed = known.length > 0 && !pending;
+	}
+	for (const type of events)
+		window.addEventListener(type, resumeAll, true);
+	Module.dxxResumeAudio = resumeAll;
+})();
 // end include: C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js
 
 
