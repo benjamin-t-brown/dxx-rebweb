@@ -333,7 +333,7 @@
             "exit_code": 0,
             "duration_sec": 466.56,
             "verdict": "REQUEST_CHANGES",
-            "summary": "Strong netcode hardening overall across D1X and D2X—including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases—with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
+            "summary": "Strong netcode hardening overall across D1X and D2X\u2014including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases\u2014with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
             "acceptance_checks": [
               {
                 "criterion": "All audited OOB/under-read/overflow defects in net_udp.cpp, multi.cpp, and multibot.cpp are fixed using bounds-checked spans and .check_untrusted() guards.",
@@ -1557,7 +1557,7 @@
       "id": "P2-02",
       "phase": "Phase 2: Headless Linux Dedicated Server",
       "title": "Event-Driven Headless Server Loop, Virtual Slot-0 Hosting & Match Lifecycle",
-      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1–5 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger — NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
+      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1\u20135 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger \u2014 NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
       "depends_on": [
         "P2-01"
       ],
@@ -1792,7 +1792,7 @@
             ],
             "issues": [
               {
-                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant—including player_connection_status::end_menu—as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
+                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant\u2014including player_connection_status::end_menu\u2014as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
                 "file": "similar/main/net_udp.cpp",
                 "required_fix": "Use the same active-participant predicate as dedicated_udp_match_player_count() (connected != player_connection_status::waiting && player_connection_is_participant(connected)) in both net_udp_process_vote_cast() and dedicated_udp_tally_votes(), and verify intermission voting from end_menu players on both D1X and D2X.",
                 "severity": "major"
@@ -2978,7 +2978,67 @@
       "status": "pending",
       "attempts": 0,
       "blocked_reason": null,
-      "history": [],
+      "history": [
+        {
+          "attempt": 0,
+          "started_at": "2026-12-05T22:09:59Z",
+          "finished_at": "2026-12-05T22:09:59Z",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "status": "DONE",
+            "summary": "Initial P3-05 implementation is already in the working tree; apply the 3 reviewer fixes below and re-verify."
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both games build, all 23 Boost.Test suites pass, and Alt+F3 and Alt+F2 work in Chrome. The linked browser builds still cancel F12, can open the Game Menu during an Automap transition, and prompt before a deliberate reset.",
+            "acceptance_checks": [
+              {
+                "criterion": "Browser shortcuts are captured during gameplay, F12 and HTML text entry are exempt, fullscreen keyboard lock releases on exit, and the unload guard clears for deliberate reset.",
+                "passed": false,
+                "evidence": "The pre.js harness passed shortcut filtering, and both Chrome builds entered and exited keyboard lock with F12 excluded from the lock list. In the linked builds, F12 still had defaultPrevented=true after SDL handled it, as did Tab and Ctrl+W on a focused HTML input. Navigating to ?reset=1 from active gameplay opened a real beforeunload dialog in both games."
+              },
+              {
+                "criterion": "Tab opens and closes Automap without losing canvas focus or synthesizing Escape.",
+                "passed": false,
+                "evidence": "Ordinary Tab open and close passed with and without pointer lock in both games. After testing Tab and Ctrl+W in a focused HTML input and returning focus to the canvas, both games showed the Game Menu without an Escape input. The browser trace recorded a programmatic unlock (0,0) followed by another unlocked notification classified as user-initiated (0,1). Canvas focus was retained."
+              },
+              {
+                "criterion": "Both WASM games support C++ exceptions under Asyncify, Alt+F3 handles zero saves, and Alt+F2 saves successfully.",
+                "passed": true,
+                "evidence": "An independent Emscripten 5.0.3 probe caught a C++ exception after Asyncify resumed and verified that its stack destructor ran. Both browser builds displayed 'No saved games were found!', returned to gameplay after OK, and wrote a save through Alt+F2."
+              },
+              {
+                "criterion": "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds pass.",
+                "passed": true,
+                "evidence": "All four SCons commands exited 0. The WASM and SDL2 targets were up to date, both dedicated executables linked, and both loaded their shareware data with -hogdir and -norun. All 23 Boost.Test suites passed on rerun with normal Windows filesystem access."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "contrib/emscripten/pre.js:302",
+                "description": "The exemptions apply only to the capture listener. SDL2's Emscripten keyboard handler runs afterward and cancels F12. Its window-level listener also forwards and cancels keys from focused HTML inputs.",
+                "required_fix": "Keep F12 and HTML text-field events out of SDL's keyboard handler while preserving normal canvas input. Verify F12 and focused-input behavior against both linked browser builds."
+              },
+              {
+                "severity": "major",
+                "file": "contrib/emscripten/pre.js:208",
+                "description": "The first unlocked notification clears the programmatic-release flag. A subsequent notification that still observes an unlocked canvas can reach common/arch/sdl/event.cpp:458 as a user exit and inject Escape while capture is wanted.",
+                "required_fix": "Track actual canvas lock transitions and associate each programmatic release with its transition. Ignore repeated unlocked observations and verify that a genuine Escape-driven lock loss still opens the menu."
+              },
+              {
+                "severity": "minor",
+                "file": "contrib/emscripten/dev.html:135",
+                "description": "The reset branch sets dxxAllowUnload after navigation reaches the reset page. The active game page has already prompted by then.",
+                "required_fix": "Set the unload bypass on the running page when the user invokes the explicit reset, before starting navigation. Verify that reset proceeds directly and ordinary navigation during gameplay still prompts."
+              }
+            ]
+          }
+        }
+      ],
       "total_duration_sec": 0.0
     },
     {

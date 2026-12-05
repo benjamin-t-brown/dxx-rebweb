@@ -26,6 +26,6 @@ When asked to facilitate this repository, triage bugs or smoke-test feedback, ma
 
 - **Never hijack, display on, or play audio to the user's live desktop** (no Computer Use mouse/keyboard injection, no visible interactive browser or game windows, and no audible SFX/music on the user's speakers) unless the user explicitly opts in (e.g., `--allow-computer-use`).
 - When verifying web, WebGL, audio, or native game behavior, use **silent, headless / sandboxed tools only**:
-  - Web/WASM checks: headless browser with `--mute-audio` (e.g., Playwright/Chromium headless), mocked-DOM Node harnesses, or CLI inspection.
+  - Web/WASM checks: headless browser with `--mute-audio` (e.g., Playwright/Chromium headless), mocked-DOM Node harnesses, or CLI inspection. **CRITICAL on Windows**: Chromium `--headless=new` still invokes real Win32 `SetCursorPos`/`ClipCursor` on the user's physical mouse if a page calls real `requestPointerLock()` or `requestFullscreen()`. Always pass `-no-grab` and/or stub `Element.prototype.requestPointerLock`, `Document.prototype.exitPointerLock`, and `Element.prototype.requestFullscreen` via `Page.addScriptToEvaluateOnNewDocument` (or test pointer-lock/fullscreen state machines in a mocked-DOM Node harness) so OS-level pointer lock/fullscreen is never triggered.
   - Native checks: Boost.Test / CLI tests or `d{1,2}x-dedicated` headless binaries; if launching any SDL binary for smoke testing, require `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy` so nothing appears on screen or plays sound.
 
