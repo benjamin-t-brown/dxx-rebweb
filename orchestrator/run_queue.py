@@ -578,7 +578,6 @@ def build_implementor_prompt(
     files_md = "\n".join(f"- `{f}`" for f in task["target_files"])
     decisions_md = "\n".join(f"- **{k}**: {v}" for k, v in queue_data.get("locked_decisions", {}).items())
     prev_md = format_previous_attempts(task)
-    schema_text = IMPLEMENTOR_SCHEMA_PATH.read_text(encoding="utf-8")
 
     return f"""You are the **Implementor Agent** for repository `{queue_data.get('project', 'dxx-rebirth-dedicated')}`.
 
@@ -611,11 +610,26 @@ def build_implementor_prompt(
 3. Do NOT modify `orchestrator/queue.json` or commit to git (the orchestrator handles queue state and optional commits).
 4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "SILENT HEADLESS ONLY — NEVER TOUCH THE USER'S DESKTOP OR SPEAKERS: Do NOT use Computer Use, mouse/keyboard injection, visible browser/game windows, or play audio on the host. The user must never see or hear automated tests. Verify strictly via silent headless tools (headless browser with `--mute-audio`, mocked-DOM Node harness, unit tests, `d{1,2}x-dedicated`, or SDL with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`). CRITICAL on Windows: Chromium `--headless=new` still calls Win32 `SetCursorPos`/`ClipCursor` on the user's real mouse if a page executes real `requestPointerLock()` or `requestFullscreen()` — ALWAYS pass `-no-grab` and/or stub `requestPointerLock`, `exitPointerLock`, and `requestFullscreen` via `Page.addScriptToEvaluateOnNewDocument` (or test pointer-lock/fullscreen in a mocked-DOM Node harness) so OS-level pointer lock/fullscreen is NEVER invoked.")}
 5. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
-6. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
+6. Your FINAL response MUST be a single valid JSON **instance** object (NOT a JSON Schema — do NOT include `$schema`, `title`, `type`, or `properties`). Output ONLY the JSON object with actual values, matching this exact structure:
 
 ```json
-{schema_text.strip()}
+{{
+  "status": "DONE",
+  "summary": "Concise technical summary of changes made and verification results.",
+  "files_changed": ["relative/path/to/file1.cpp"],
+  "checks_run": [
+    {{
+      "command": "exact verification command run",
+      "passed": true,
+      "notes": "brief result summary"
+    }}
+  ],
+  "blocked_reason": null
+}}
 ```
+- `status`: one of `"DONE"`, `"FAILED"`, or `"BLOCKED"`.
+- `blocked_reason`: `null` unless `status == "BLOCKED"`, in which case a non-empty string explaining the external blocker.
+- No extra fields and no prose outside the JSON object.
 """
 
 
@@ -633,7 +647,6 @@ def build_reviewer_prompt(
     criteria_md = "\n".join(f"- {c}" for c in task["acceptance_criteria"])
     cmds_md = "\n".join(f"- `{c}`" for c in task["verification_commands"])
     decisions_md = "\n".join(f"- **{k}**: {v}" for k, v in queue_data.get("locked_decisions", {}).items())
-    schema_text = REVIEWER_SCHEMA_PATH.read_text(encoding="utf-8")
 
     return f"""You are the **Independent Reviewer Agent** for repository `{queue_data.get('project', 'dxx-rebirth-dedicated')}`.
 
@@ -677,11 +690,34 @@ def build_reviewer_prompt(
 5. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
 6. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
 7. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
-8. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
+8. Your FINAL response MUST be a single valid JSON **instance** object (NOT a JSON Schema — do NOT include `$schema`, `title`, `type`, or `properties`). Output ONLY the JSON object with actual values, matching this exact structure:
 
 ```json
-{schema_text.strip()}
+{{
+  "verdict": "APPROVE",
+  "summary": "Concise independent review summary.",
+  "acceptance_checks": [
+    {{
+      "criterion": "acceptance criterion text",
+      "passed": true,
+      "evidence": "concrete verification evidence"
+    }}
+  ],
+  "issues": [
+    {{
+      "severity": "major",
+      "file": "relative/path/to/file.cpp",
+      "description": "what is wrong",
+      "required_fix": "concrete fix required"
+    }}
+  ],
+  "blocked_reason": null
+}}
 ```
+- `verdict`: one of `"APPROVE"`, `"REQUEST_CHANGES"`, or `"BLOCKED"`.
+- `issues`: empty array `[]` when approving; list concrete issues when requesting changes (`severity` is `"critical"`, `"major"`, or `"minor"`).
+- `blocked_reason`: `null` unless `verdict == "BLOCKED"`.
+- No extra fields and no prose outside the JSON object.
 """
 
 

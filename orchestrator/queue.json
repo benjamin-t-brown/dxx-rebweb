@@ -3103,9 +3103,75 @@
           "timestamp": "2026-12-05T22:50:40Z",
           "note": "Switching implementor to openai/gpt-6-luna#high after opencode/big-pickle 429 rate limit",
           "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-05T22:50:51Z",
+          "finished_at": "2026-12-05T22:56:02Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "openai/gpt-6-luna#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 310.17,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1\\implementor_stdout.log)."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-05T22:56:02Z",
+          "finished_at": "2026-12-05T22:57:41Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "openai/gpt-6-luna#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 99.41,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2\\implementor_stdout.log)."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-05T22:57:41Z",
+          "finished_at": "2026-12-05T22:59:50Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "openai/gpt-6-luna#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 129.22,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3\\implementor_stdout.log)."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-05T23:00:57Z",
+          "note": "Fixed prompt JSON instance template so Luna does not echo raw JSON schema",
+          "reset_attempts": true
         }
       ],
-      "total_duration_sec": 195.58
+      "total_duration_sec": 734.41
     },
     {
       "id": "P3-06",
