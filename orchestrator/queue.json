@@ -2365,6 +2365,159 @@
         }
       ],
       "total_duration_sec": 1094.22
+    },
+    {
+      "id": "P3-01",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Cross-Compile PhysicsFS 3.2.0 & Add emscripten Build Target to SConstruct",
+      "description": "Set up the Emscripten build pipeline using the installed emsdk (Emscripten 5.0.3; pre-activated by the orchestrator, or source `emsdk_env.sh`/`emsdk_env.ps1` with `MSYSTEM` unset on Windows):\n1. Create `contrib/emscripten/build_physfs.py` (cross-platform Windows/Linux) to fetch/build static `libphysfs.a` (v3.2.0) via `emcmake cmake` with `PHYSFS_BUILD_SHARED=OFF`, `PHYSFS_ARCHIVE_HOG=ON`, `PHYSFS_ARCHIVE_MVL=ON`, `PHYSFS_ARCHIVE_ZIP=ON`.\n2. Add `emscripten` to `host_platform` in `SConstruct` with `EmscriptenPlatformSettings`:\n   - No `-pthread`, `PROGSUFFIX='.js'`, `host_endian='little'`, `words_need_alignment=0`, `opengles=1`, `sdl2=1`.\n   - Emscripten port flags: `-sUSE_SDL=2`, `-sUSE_SDL_MIXER=2`, `-sUSE_LIBPNG=1`, `-sUSE_ZLIB=1` (and either `-sUSE_SDL_IMAGE=2` or default `sdlimage=0` on Emscripten so `similar/2d/pcx.cpp`'s built-in native PCX decoder handles PCX menus/briefings reliably without external image-format plugin issues).\n   - Clean SConf handling for `em++` under `-Werror` and `SDL_VIDEO_OPENGL_ES2`.\n3. Fix wasm32 compile blockers:\n   - Guard `<EGL/egl.h>`, `<X11/Xlib.h>`, `<X11/Xutil.h>`, `<SDL_syswm.h>` in `similar/arch/ogl/gr.cpp:57-61` under `#if DXX_USE_OGLES && SDL_MAJOR_VERSION == 1`.\n   - Guard `glReadBuffer`/`GL_DRAW_BUFFER` in `similar/main/state.cpp:1370-1372` and `similar/main/game.cpp:1036` under `#if !DXX_USE_OGLES`.\n   - Guard inline `asm(\"\" :: \"rm\" (...))` in `common/include/compiler-poison.h:81,96` and `SConstruct:2047` for `__EMSCRIPTEN__`.\n   - Guard `nanosleep` in `d2x-rebirth/libmve/mveplay.cpp:192` for `__EMSCRIPTEN__`.",
+      "depends_on": [
+        "P1-05"
+      ],
+      "target_files": [
+        "contrib/emscripten/build_physfs.py",
+        "SConstruct",
+        "similar/arch/ogl/gr.cpp",
+        "similar/main/state.cpp",
+        "similar/main/game.cpp",
+        "similar/2d/pcx.cpp",
+        "common/include/compiler-poison.h",
+        "d2x-rebirth/libmve/mveplay.cpp"
+      ],
+      "acceptance_criteria": [
+        "contrib/emscripten/build_physfs.py produces a static wasm32 libphysfs.a with HOG, MVL, and ZIP archive support.",
+        "SConstruct configures and compiles all C++23 object files for both D1X and D2X under em++ without compile errors.",
+        "Native MSYS2 Windows D1X/D2X builds and Boost.Test suites remain completely unbroken."
+      ],
+      "verification_commands": [
+        "python contrib/emscripten/build_physfs.py",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Well-enumerated build-system wiring and surgical #ifdef compile fixes."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-02",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Asyncify Main Loop, rAF Frame Pacing, IDBFS Storage & Stage-1 Browser Boot",
+      "description": "Make both D1X and D2X link, boot, render, and play cleanly in a browser:\n1. Link with `-sASYNCIFY` (plus initial `ASYNCIFY_STACK_SIZE` tuning) and yield once per frame to `requestAnimationFrame` at the end of `event_process()` / `gr_flip()`.\n2. Adapt `calc_frame_time()` (`similar/main/game.cpp:649-675`) and `timer_delay_bound()` (`common/arch/sdl/timer.cpp:54-77`) under `#ifdef __EMSCRIPTEN__` so they never busy-spin, clamp `FrameTime` safely across tab switches, and yield cleanly via Asyncify.\n3. Mount `IDBFS` at `/data` (passed via `-hogdir /data`) and `/home/web` (for `.d{1,2}x-rebirth/` pilots, configs, and downloaded `missions/`), syncing `IDBFS` before `PHYSFSX_init` and on config/pilot/map saves.\n4. Enable `-sLEGACY_GL_EMULATION=1` temporarily as Stage-1 bring-up, create a minimal dev HTML test page (`contrib/emscripten/dev.html`) to verify D1X and D2X boot to main menu and play a shareware level end-to-end.",
+      "depends_on": [
+        "P3-01"
+      ],
+      "target_files": [
+        "SConstruct",
+        "common/arch/sdl/event.cpp",
+        "common/arch/sdl/timer.cpp",
+        "similar/main/game.cpp",
+        "similar/main/inferno.cpp",
+        "similar/misc/physfsx.cpp",
+        "contrib/emscripten/dev.html"
+      ],
+      "acceptance_criteria": [
+        "Both d1x-rebirth.js/.wasm and d2x-rebirth.js/.wasm link cleanly with Emscripten and Asyncify.",
+        "No busy-wait loops hang the browser main thread in menus, titles, briefings, or gameplay.",
+        "IDBFS mounts and persists /data and /home/web/.d{1,2}x-rebirth across reloads.",
+        "D1X and D2X boot cleanly in a headless/local browser check without fatal JS/WASM exceptions."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "competent",
+        "rationale": "Asyncify unwind/rewind across ~98 modal loops and IDBFS startup ordering require careful engineering."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-03",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Production GLES 2.0 / WebGL 1.0 Shader Renderer",
+      "description": "Replace the legacy GLES 1.1 fixed-function pipeline (`-sLEGACY_GL_EMULATION=1`) with a clean, fast native GLES 2.0 / WebGL 1.0 shader backend (`DXX_USE_OGLES2`):\n1. Create a minimal shader/matrix/VBO module (`common/arch/ogl/gles2_state.h` + `common/arch/ogl/gles2_state.cpp`):\n   - Two GLSL ES 1.00 shader programs: textured (`a_pos`, `a_color`, `a_uv`, `u_mvp`, `u_tex`, `u_alpha_threshold` with `if (c.a < u_alpha_threshold) discard;`) and untextured color.\n   - Lightweight 4x4 matrix stack (`ortho`, `frustum`/`perspective`, `translate`, `scale`, `load_matrix`, `push`, `pop`).\n   - Dynamic streaming VBO (`GL_ARRAY_BUFFER`, `GL_STREAM_DRAW`) replacing client-side vertex arrays.\n2. Update the ~10 draw functions in `similar/arch/ogl/gr.cpp` and `similar/arch/ogl/ogl.cpp` to target GLES 2.0 when `DXX_USE_OGLES2` is active:\n   - Request `SDL_GL_CONTEXT_PROFILE_ES` major=2 minor=0.\n   - Replace `GL_GENERATE_MIPMAP` with `glGenerateMipmap(GL_TEXTURE_2D)` after `glTexImage2D`.\n   - Wrap `glAlphaFunc` in `similar/main/render.cpp:1722,1724` into `ogl_set_alpha_test(float)`.\n3. Remove `-sLEGACY_GL_EMULATION=1` from the Emscripten link flags and verify clean WebGL rendering of 3D mines, grates/doors (alpha cutoff), HUD/fonts, automap, and menus in both D1X and D2X.",
+      "depends_on": [
+        "P3-02"
+      ],
+      "target_files": [
+        "common/arch/ogl/gles2_state.h",
+        "common/arch/ogl/gles2_state.cpp",
+        "common/include/d_gl.h",
+        "similar/arch/ogl/gr.cpp",
+        "similar/arch/ogl/ogl.cpp",
+        "similar/main/render.cpp",
+        "SConstruct"
+      ],
+      "acceptance_criteria": [
+        "Emscripten builds link and run with native WebGL/GLES2 (`-sLEGACY_GL_EMULATION=1` removed).",
+        "All 2D/3D primitives, textured geometry, alpha-tested grates/doors, HUD, fonts, and mipmaps render via GLSL ES 1.00 shaders and streaming VBOs with zero WebGL validation errors.",
+        "Desktop OpenGL builds for D1X and D2X remain completely unaffected and pass all tests."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Shader/matrix math, alpha-test grates, texture formats, and WebGL state correctness benefit from smart implementation and review."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-04",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Browser Input (Pointer Lock, Mouse Wheel) & WebAudio / Static ADLMIDI Polish",
+      "description": "Make browser controls and audio feel native:\n1. Add proper `SDL_MOUSEWHEEL` handling in `common/arch/sdl/event.cpp` and `common/arch/sdl/mouse.cpp` so mouse wheel bindings work in browsers and modern SDL2.\n2. Handle browser Pointer Lock cleanly: request pointer lock on canvas click during gameplay, listen to `pointerlockchange`, and avoid fighting browser `Esc` unlock vs Descent's pause menu (expose clean focus/pause hook to JS shell).\n3. Resume WebAudio `AudioContext` on first user click/keydown so SFX never stay muted after page load.\n4. Add optional `adlmidi=static` support in `SConstruct` / `common/music/` (or clean OGG/SFX fallback) so `.hmp` Descent music can play via OPL3 synthesis in WebAssembly without system MIDI soundfonts.",
+      "depends_on": [
+        "P3-03"
+      ],
+      "target_files": [
+        "common/arch/sdl/event.cpp",
+        "common/arch/sdl/mouse.cpp",
+        "common/arch/sdl/key.cpp",
+        "similar/arch/sdl/digi_mixer.cpp",
+        "common/music/",
+        "SConstruct",
+        "contrib/emscripten/"
+      ],
+      "acceptance_criteria": [
+        "Mouse wheel events work properly under SDL2 (both web and native).",
+        "Canvas click engages Pointer Lock smoothly and Esc unlock transitions cleanly without stuck inputs.",
+        "WebAudio SFX plays reliably after first user interaction.",
+        "D1X/D2X wasm and native builds compile cleanly and tests pass."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused SDL2/browser UX and audio polish with low architectural risk."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

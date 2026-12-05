@@ -384,6 +384,30 @@ class TestQueueOrchestrator(unittest.TestCase):
         self.assertEqual(rq.format_duration(125), "2m 05s")
         self.assertEqual(rq.format_duration(3725), "1h 02m 05s")
 
+    def test_prepare_child_env_activates_emsdk_and_fixes_stale_python(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            emsdk = Path(tmp) / "emsdk"
+            (emsdk / "upstream" / "emscripten").mkdir(parents=True)
+            cfg = emsdk / ".emscripten"
+            cfg.write_text("# test config\n", encoding="utf-8")
+            py_exe = emsdk / "python" / "3.13.3_64bit" / ("python.exe" if rq.os.name == "nt" else "bin/python3")
+            py_exe.parent.mkdir(parents=True)
+            py_exe.write_text("", encoding="utf-8")
+            node_exe = emsdk / "node" / "22.16.0_64bit" / "bin" / ("node.exe" if rq.os.name == "nt" else "node")
+            node_exe.parent.mkdir(parents=True)
+            node_exe.write_text("", encoding="utf-8")
+
+            # Simulate broken EMSDK_PYTHON (e.g. pointing to a non-existent path or dir)
+            fake_base = {"PATH": "", "EMSDK_PYTHON": str(Path(tmp) / "missing_node")}
+            out = rq.prepare_child_env(fake_base, emsdk_candidates=(emsdk,))
+
+            self.assertEqual(Path(out["EMSDK"]).resolve(), emsdk.resolve())
+            self.assertEqual(Path(out["EM_CONFIG"]).resolve(), cfg.resolve())
+            self.assertEqual(Path(out["EMSDK_PYTHON"]).resolve(), py_exe.resolve())
+            self.assertEqual(Path(out["EMSDK_NODE"]).resolve(), node_exe.resolve())
+            self.assertIn(str(emsdk / "upstream" / "emscripten"), out["PATH"])
+            self.assertIn(str(node_exe.parent), out["PATH"])
+
 
 if __name__ == "__main__":
     unittest.main()

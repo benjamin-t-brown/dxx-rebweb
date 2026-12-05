@@ -596,7 +596,7 @@ def build_implementor_prompt(queue_data: dict[str, Any], task: dict[str, Any], a
 
 ## Implementor Rules
 1. Implement the feature cleanly in the repository, staying focused on this task's scope and preserving both D1X and D2X builds unless explicitly scoped otherwise.
-2. Run the verification commands (adjusting PATH for MSYS2 UCRT64 / emsdk / Go as needed on this machine) and fix any compiler warnings, test failures, or regressions before finishing.
+2. Run the verification commands (MSYS2 UCRT64 and Emscripten `emsdk` — `EMSDK`, `EM_CONFIG`, `EMSDK_PYTHON`, `EMSDK_NODE`, `PATH` — are pre-activated in your environment; if running emsdk in a separate shell, source `emsdk_env.sh` or `emsdk_env.ps1` with `MSYSTEM` unset on Windows) and fix any compiler warnings, test failures, or regressions before finishing.
 3. Do NOT modify `orchestrator/queue.json` or commit to git (the orchestrator handles queue state and optional commits).
 4. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
 5. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
@@ -658,7 +658,7 @@ def build_reviewer_prompt(
 ## Reviewer Rules
 1. **DO NOT edit, fix, or modify any tracked source files.** Your role is strictly independent review and verification.
 2. Inspect the actual changed files and `git diff` directly; verify security, bounds checks, memory safety, D1X & D2X parity, and adherence to every acceptance criterion.
-3. Run the verification commands (or confirm test/build output directly) so you have objective pass/fail evidence.
+3. Run the verification commands (or confirm test/build output directly; MSYS2 UCRT64 and Emscripten `emsdk` are pre-activated in your environment) so you have objective pass/fail evidence.
 4. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
 5. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
 6. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
@@ -705,6 +705,93 @@ def resolve_executable_path(executable: str) -> str | None:
         except OSError:
             pass
     return found
+
+
+def _prepend_path_dir(env: dict[str, str], directory: Path) -> None:
+    if not directory.is_dir():
+        return
+    sep = ";" if os.name == "nt" else ":"
+    dir_str = str(directory)
+    current = env.get("PATH", "")
+    parts = [p for p in current.split(sep) if p]
+    if os.name == "nt":
+        norm_target = dir_str.rstrip("\\/").lower()
+        already = any(p.rstrip("\\/").lower() == norm_target for p in parts)
+    else:
+        norm_target = dir_str.rstrip("/")
+        already = any(p.rstrip("/") == norm_target for p in parts)
+    if not already:
+        env["PATH"] = f"{dir_str}{sep}{current}" if current else dir_str
+
+
+def _find_bundled_emsdk_tool(emsdk_root: Path, subdir: str, rel_patterns: tuple[str, ...]) -> Path | None:
+    base = emsdk_root / subdir
+    if not base.is_dir():
+        return None
+    for version_dir in sorted(base.iterdir(), reverse=True):
+        if not version_dir.is_dir():
+            continue
+        for rel in rel_patterns:
+            candidate = version_dir / rel
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def prepare_child_env(
+    base_env: dict[str, str] | None = None,
+    *,
+    emsdk_candidates: tuple[Path, ...] | None = None,
+) -> dict[str, str]:
+    """Build subprocess environment with MSYS2 UCRT64 and activated Emscripten SDK."""
+    child_env = dict(os.environ if base_env is None else base_env)
+
+    if os.name == "nt":
+        for ucrt_bin in (Path(r"C:\progs\msys2\ucrt64\bin"), Path(r"C:\msys64\ucrt64\bin")):
+            _prepend_path_dir(child_env, ucrt_bin)
+
+    candidates: list[Path] = []
+    if child_env.get("EMSDK"):
+        candidates.append(Path(child_env["EMSDK"]))
+    if emsdk_candidates is not None:
+        candidates.extend(emsdk_candidates)
+    elif os.name == "nt":
+        candidates.extend((Path(r"C:\progs\emsdk"), Path(r"C:\emsdk"), Path.home() / "emsdk"))
+    else:
+        candidates.extend((Path.home() / "emsdk", Path("/opt/emsdk")))
+
+    emsdk_root: Path | None = None
+    for cand in candidates:
+        if (cand / "upstream" / "emscripten").is_dir():
+            emsdk_root = cand
+            break
+
+    if emsdk_root is not None:
+        child_env["EMSDK"] = str(emsdk_root).replace("\\", "/") if os.name == "nt" else str(emsdk_root)
+
+        em_config = emsdk_root / ".emscripten"
+        existing_cfg = child_env.get("EM_CONFIG", "")
+        if em_config.is_file() and (not existing_cfg or not Path(existing_cfg).is_file()):
+            child_env["EM_CONFIG"] = str(em_config)
+
+        py_patterns = ("python.exe", "bin/python3", "bin/python") if os.name == "nt" else ("bin/python3", "bin/python")
+        bundled_py = _find_bundled_emsdk_tool(emsdk_root, "python", py_patterns)
+        existing_py = child_env.get("EMSDK_PYTHON", "")
+        if bundled_py is not None and (not existing_py or not Path(existing_py).is_file()):
+            child_env["EMSDK_PYTHON"] = str(bundled_py)
+
+        node_patterns = ("bin/node.exe", "node.exe", "bin/node") if os.name == "nt" else ("bin/node", "node")
+        bundled_node = _find_bundled_emsdk_tool(emsdk_root, "node", node_patterns)
+        existing_node = child_env.get("EMSDK_NODE", "")
+        if bundled_node is not None and (not existing_node or not Path(existing_node).is_file()):
+            child_env["EMSDK_NODE"] = str(bundled_node)
+
+        if bundled_node is not None:
+            _prepend_path_dir(child_env, bundled_node.parent)
+        _prepend_path_dir(child_env, emsdk_root / "upstream" / "emscripten")
+        _prepend_path_dir(child_env, emsdk_root)
+
+    return child_env
 
 
 def default_agent_executor(
@@ -755,11 +842,7 @@ def default_agent_executor(
         )
     cmd[0] = resolved_exe
 
-    child_env = os.environ.copy()
-    if os.name == "nt":
-        for ucrt_bin in (Path(r"C:\progs\msys2\ucrt64\bin"), Path(r"C:\msys64\ucrt64\bin")):
-            if ucrt_bin.is_dir() and str(ucrt_bin).lower() not in child_env.get("PATH", "").lower():
-                child_env["PATH"] = f"{ucrt_bin};{child_env.get('PATH', '')}"
+    child_env = prepare_child_env()
 
     stdin_payload = None if resolved.runner == "agy" else prompt
     started = dt.datetime.now(dt.timezone.utc)
