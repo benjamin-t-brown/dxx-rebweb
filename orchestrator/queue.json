@@ -333,7 +333,7 @@
             "exit_code": 0,
             "duration_sec": 466.56,
             "verdict": "REQUEST_CHANGES",
-            "summary": "Strong netcode hardening overall across D1X and D2X\u2014including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases\u2014with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
+            "summary": "Strong netcode hardening overall across D1X and D2X—including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases—with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
             "acceptance_checks": [
               {
                 "criterion": "All audited OOB/under-read/overflow defects in net_udp.cpp, multi.cpp, and multibot.cpp are fixed using bounds-checked spans and .check_untrusted() guards.",
@@ -1557,7 +1557,7 @@
       "id": "P2-02",
       "phase": "Phase 2: Headless Linux Dedicated Server",
       "title": "Event-Driven Headless Server Loop, Virtual Slot-0 Hosting & Match Lifecycle",
-      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1\u20135 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger \u2014 NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
+      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1–5 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger — NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
       "depends_on": [
         "P2-01"
       ],
@@ -1792,7 +1792,7 @@
             ],
             "issues": [
               {
-                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant\u2014including player_connection_status::end_menu\u2014as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
+                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant—including player_connection_status::end_menu—as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
                 "file": "similar/main/net_udp.cpp",
                 "required_fix": "Use the same active-participant predicate as dedicated_udp_match_player_count() (connected != player_connection_status::waiting && player_connection_is_participant(connected)) in both net_udp_process_vote_cast() and dedicated_udp_tally_votes(), and verify intermission voting from end_menu players on both D1X and D2X.",
                 "severity": "major"
@@ -3037,9 +3037,75 @@
               }
             ]
           }
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-05T22:43:42Z",
+          "finished_at": "2026-12-05T22:46:53Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 191.33,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-05T22:46:53Z",
+          "finished_at": "2026-12-05T22:46:56Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.1,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-05T22:46:56Z",
+          "finished_at": "2026-12-05T22:46:58Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.12,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-05T22:50:40Z",
+          "note": "Switching implementor to openai/gpt-6-luna#high after opencode/big-pickle 429 rate limit",
+          "reset_attempts": true
         }
       ],
-      "total_duration_sec": 0.0
+      "total_duration_sec": 195.58
     },
     {
       "id": "P3-06",

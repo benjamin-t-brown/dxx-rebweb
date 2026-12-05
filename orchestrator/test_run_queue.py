@@ -436,6 +436,23 @@ class TestQueueOrchestrator(unittest.TestCase):
         env_opt_in = rq.prepare_child_env({"PATH": ""}, allow_computer_use=True)
         self.assertNotIn("SDL_AUDIODRIVER", env_opt_in)
 
+        parser = rq.build_arg_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "--implementor-runner",
+                "opencode",
+                "--implementor-model",
+                "openai/gpt-6-luna#high",
+                "--reviewer-runner",
+                "codex",
+                "--reviewer-model",
+                "gpt-6.2-sol",
+            ]
+        )
+        self.assertEqual(args.implementor_model, "openai/gpt-6-luna#high")
+        self.assertEqual(args.reviewer_model, "gpt-6.2-sol")
+
 
 if __name__ == "__main__":
     unittest.main()

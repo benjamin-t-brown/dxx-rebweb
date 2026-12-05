@@ -1098,6 +1098,8 @@ def run_single_task(
     runs_dir: Path = RUNS_DIR,
     smart_override: str | None = None,
     competent_override: str | None = None,
+    impl_model_override: str | None = None,
+    rev_model_override: str | None = None,
     timeout_sec: int = 1800,
     yolo: bool = False,
     dry_run: bool = False,
@@ -1115,8 +1117,20 @@ def run_single_task(
 
     impl_tier = task["model_recommendations"]["implementor"]
     rev_tier = task["model_recommendations"]["reviewer"]
-    impl_model = resolve_model(models_cfg, impl_runner, impl_tier, smart_override, competent_override)
-    rev_model = resolve_model(models_cfg, rev_runner, rev_tier, smart_override, competent_override)
+    impl_model = resolve_model(
+        models_cfg,
+        impl_runner,
+        impl_tier,
+        impl_model_override or smart_override,
+        impl_model_override or competent_override,
+    )
+    rev_model = resolve_model(
+        models_cfg,
+        rev_runner,
+        rev_tier,
+        rev_model_override or smart_override,
+        rev_model_override or competent_override,
+    )
 
     max_attempts = int(task.get("max_attempts", queue_data.get("defaults", {}).get("max_attempts", 3)))
 
@@ -1444,10 +1458,18 @@ def cmd_next(args: argparse.Namespace) -> int:
     impl_runner = args.implementor_runner or args.runner
     rev_runner = args.reviewer_runner or args.runner
     impl_model = resolve_model(
-        models_cfg, impl_runner, task["model_recommendations"]["implementor"], args.smart_model, args.competent_model
+        models_cfg,
+        impl_runner,
+        task["model_recommendations"]["implementor"],
+        args.implementor_model or args.smart_model,
+        args.implementor_model or args.competent_model,
     )
     rev_model = resolve_model(
-        models_cfg, rev_runner, task["model_recommendations"]["reviewer"], args.smart_model, args.competent_model
+        models_cfg,
+        rev_runner,
+        task["model_recommendations"]["reviewer"],
+        args.reviewer_model or args.smart_model,
+        args.reviewer_model or args.competent_model,
     )
     impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
     rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
@@ -1506,6 +1528,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             runs_dir=RUNS_DIR,
             smart_override=args.smart_model,
             competent_override=args.competent_model,
+            impl_model_override=args.implementor_model,
+            rev_model_override=args.reviewer_model,
             timeout_sec=args.timeout,
             yolo=args.yolo,
             dry_run=args.dry_run,
@@ -1713,6 +1737,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--smart-model", default=None, help="Override exact model name for 'smart' tier")
         p.add_argument("--competent-model", default=None, help="Override exact model name for 'competent' tier")
+        p.add_argument("--implementor-model", default=None, help="Override exact model name for implementor role (any tier)")
+        p.add_argument("--reviewer-model", default=None, help="Override exact model name for reviewer role (any tier)")
         p.add_argument("--task", default=None, help="Specific task ID to run/inspect (e.g. P1-01)")
         p.add_argument(
             "--yolo",
