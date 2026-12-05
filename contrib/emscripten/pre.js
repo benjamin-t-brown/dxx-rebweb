@@ -247,3 +247,92 @@ Module.dxxPointerLockWanted = false;
 		window.addEventListener(type, resumeAll, true);
 	Module.dxxResumeAudio = resumeAll;
 })();
+
+/*
+ * Viewport auto-resolution & fullscreen bridge.
+ *
+ * By default the canvas fills the available viewport (or container element
+ * supplied via Module.dxxViewportElement) and notifies C++ whenever the
+ * window resizes or enters/exits fullscreen.  When the user chooses a fixed
+ * smaller resolution from the in-game Screen Resolution menu, autoFill is
+ * false and the canvas displays at that exact pixel size (capped to the
+ * viewport if the window is smaller).
+ */
+(function () {
+	if (typeof window === 'undefined' || typeof document === 'undefined')
+		return;
+	function getViewportEl() {
+		return Module.dxxViewportElement || null;
+	}
+	function getCanvas() {
+		return Module.canvas || document.getElementById('canvas');
+	}
+	function getViewportWidth() {
+		const el = getViewportEl();
+		const w = (el && el.clientWidth) ? el.clientWidth : window.innerWidth;
+		return Math.max(320, Math.floor(w || 1024));
+	}
+	function getViewportHeight() {
+		const el = getViewportEl();
+		const h = (el && el.clientHeight) ? el.clientHeight : window.innerHeight;
+		return Math.max(200, Math.floor(h || 768));
+	}
+	Module.dxxGetViewportWidth = getViewportWidth;
+	Module.dxxGetViewportHeight = getViewportHeight;
+
+	Module.dxxApplyCanvasSize = function (w, h, autoFill) {
+		const c = getCanvas();
+		if (!c)
+			return;
+		if (c.width !== w)
+			c.width = w;
+		if (c.height !== h)
+			c.height = h;
+		if (autoFill) {
+			c.style.width = '100%';
+			c.style.height = '100%';
+		} else {
+			c.style.width = w + 'px';
+			c.style.height = h + 'px';
+		}
+		if (Module.dxxOnResolutionChange)
+			Module.dxxOnResolutionChange(w, h, !!autoFill);
+	};
+
+	Module.dxxSetFullscreen = function (enable) {
+		try {
+			if (enable) {
+				const target = Module.dxxFullscreenTarget || getViewportEl() || getCanvas();
+				if (target && target.requestFullscreen && !document.fullscreenElement) {
+					const p = target.requestFullscreen();
+					if (p && p.catch)
+						p.catch(function () {});
+				}
+			} else if (document.fullscreenElement && document.exitFullscreen) {
+				const p = document.exitFullscreen();
+				if (p && p.catch)
+					p.catch(function () {});
+			}
+		} catch (e) {
+		}
+	};
+
+	let resizeTimer = 0;
+	function notifyViewportResize() {
+		resizeTimer = 0;
+		if (Module._dxx_web_viewport_resized)
+			Module._dxx_web_viewport_resized(getViewportWidth(), getViewportHeight());
+	}
+	function scheduleViewportResize() {
+		if (resizeTimer)
+			clearTimeout(resizeTimer);
+		resizeTimer = setTimeout(notifyViewportResize, 50);
+	}
+	window.addEventListener('resize', scheduleViewportResize);
+	document.addEventListener('fullscreenchange', function () {
+		// Notify promptly after fullscreen layout settles.
+		scheduleViewportResize();
+		if (Module.dxxOnFullscreenChange)
+			Module.dxxOnFullscreenChange(!!document.fullscreenElement);
+	});
+})();

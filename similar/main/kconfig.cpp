@@ -884,6 +884,15 @@ static void kconfig_draw(kc_menu &menu)
 	grs_canvas &save_canvas = *grd_curcanv;
 	const auto &&fspacx = FSPACX();
 	const auto &&fspacy = FSPACY();
+	const uint16_t target_w = std::min<uint16_t>(SWIDTH, fspacx(320));
+	const uint16_t target_h = std::min<uint16_t>(SHEIGHT, fspacy(220));
+	const uint16_t target_x = (SWIDTH - target_w) / 2;
+	const uint16_t target_y = (SHEIGHT - target_h) / 2;
+	if (menu.w_canv.cv_bitmap.bm_w != target_w || menu.w_canv.cv_bitmap.bm_h != target_h ||
+		menu.w_canv.cv_bitmap.bm_x != target_x || menu.w_canv.cv_bitmap.bm_y != target_y)
+	{
+		gr_init_sub_canvas(menu.w_canv, grd_curscreen->sc_canvas, target_x, target_y, target_w, target_h);
+	}
 	int w = menu.w_canv.cv_bitmap.bm_w, h = menu.w_canv.cv_bitmap.bm_h;
 
 	gr_set_default_canvas();

@@ -139,6 +139,13 @@ window_event_result mouse_button_handler(const SDL_MouseButtonEvent *const mbe)
 	const auto now = timer_query();
 	const auto button = button_remap[button_idx];
 	const auto mbe_state = mbe->state;
+#if SDL_MAJOR_VERSION == 2
+	if (!SDL_GetRelativeMouseMode())
+	{
+		Mouse.x = mbe->x;
+		Mouse.y = mbe->y;
+	}
+#endif
 	Mouse.cursor_time = now;
 
 	const auto pressed = mbe_state != SDL_RELEASED;
@@ -158,8 +165,21 @@ window_event_result mouse_button_handler(const SDL_MouseButtonEvent *const mbe)
 window_event_result mouse_motion_handler(const SDL_MouseMotionEvent *const mme)
 {
 	Mouse.cursor_time = timer_query();
+#if SDL_MAJOR_VERSION == 2
+	if (SDL_GetRelativeMouseMode())
+	{
+		Mouse.x += mme->xrel;
+		Mouse.y += mme->yrel;
+	}
+	else
+	{
+		Mouse.x = mme->x;
+		Mouse.y = mme->y;
+	}
+#else
 	Mouse.x += mme->xrel;
 	Mouse.y += mme->yrel;
+#endif
 	
 	// z handled in mouse_button_handler
 	const d_event_mouse_moved event{event_type::mouse_moved, mme->xrel, mme->yrel, 0};

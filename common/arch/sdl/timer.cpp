@@ -49,6 +49,34 @@ fix64 timer_query(void)
 }
 
 #ifdef __EMSCRIPTEN__
+static unsigned web_window_draw_depth;
+static unsigned web_deferred_delay_ms;
+
+void timer_begin_window_draw()
+{
+	++web_window_draw_depth;
+}
+
+void timer_end_window_draw()
+{
+	if (web_window_draw_depth)
+		--web_window_draw_depth;
+}
+
+void timer_flush_deferred_delay()
+{
+	if (web_window_draw_depth)
+		return;
+	const unsigned pending = web_deferred_delay_ms;
+	web_deferred_delay_ms = 0;
+	/* gr_flip() already yielded one requestAnimationFrame (~16 ms).  Only
+	 * sleep extra time for intentionally slow cadences (e.g. credits/movies)
+	 * so normal 50-60 fps menus remain silky smooth at monitor refresh.
+	 */
+	if (pending > 20)
+		emscripten_sleep(pending - 16);
+}
+
 /* Resolve on the next animation frame.  Browsers stop firing animation frame
  * callbacks for hidden tabs, so also resolve from a timer; otherwise the game
  * (and any network session it hosts or joined) would freeze solid while the
@@ -82,6 +110,12 @@ void timer_yield_frame()
 
 void timer_delay_ms(unsigned milliseconds)
 {
+	if (web_window_draw_depth)
+	{
+		if (milliseconds > web_deferred_delay_ms)
+			web_deferred_delay_ms = milliseconds;
+		return;
+	}
 	/* SDL_Delay would block the browser main thread.  emscripten_sleep
 	 * unwinds the Asyncify stack and resumes from a setTimeout callback.
 	 */
@@ -105,14 +139,22 @@ void timer_delay_bound(const unsigned caller_bound)
 	const auto bound = vsync ? 1000u / MAXIMUM_FPS : caller_bound;
 #ifdef __EMSCRIPTEN__
 	/* Never spin.  Run the network pump once, then sleep (yielding to the
-	 * browser through Asyncify) for the remainder of the interval.  The
-	 * browser clamps timers, so the actual delay can be longer; that only
-	 * lowers the frame rate and cannot hang the page.
+	 * browser through Asyncify) for the remainder of the interval.  Never
+	 * yield mid-frame inside window_draw (doing so lets WebGL present and
+	 * clear a half-drawn framebuffer, causing severe flicker in stacked
+	 * windows like Customize Mouse/Keyboard).
 	 */
 	{
 		if (multiplayer)
 			multi_do_frame();
 		uint32_t tv_now = SDL_GetTicks();
+		if (web_window_draw_depth)
+		{
+			if (bound > web_deferred_delay_ms)
+				web_deferred_delay_ms = bound;
+			FrameStart = tv_now;
+			return;
+		}
 		if (unlikely(start > tv_now))
 			start = tv_now;
 		const uint32_t elapsed = tv_now - start;

@@ -1190,12 +1190,9 @@ struct screen_resolution_menu_items
 	enum class ni_index : unsigned;
 	enum class fixed_field_index : unsigned
 	{
-#if SDL_MAJOR_VERSION == 1
-		/* SDL1 has a variable number of records before this line, so
-		 * this line exists to separate them from the next lines.
-		 *
-		 * SDL2 has no records before the custom values line, so no
-		 * separator is needed.
+#if SDL_MAJOR_VERSION == 1 || defined(__EMSCRIPTEN__)
+		/* SDL1 and Emscripten have preset resolution records before this line,
+		 * so this line exists to separate them from the custom values lines.
 		 */
 		opt_blank_custom_values,
 #endif
@@ -1219,6 +1216,23 @@ struct screen_resolution_menu_items
 	ni_index convert_fixed_field_to_ni(fixed_field_index i) const
 	{
 		return static_cast<ni_index>(static_cast<unsigned>(i) + num_presets);
+	}
+#elif defined(__EMSCRIPTEN__)
+	static constexpr std::array<screen_mode, 7> web_presets{{
+		screen_mode(640, 480),
+		screen_mode(800, 600),
+		screen_mode(1024, 768),
+		screen_mode(1280, 720),
+		screen_mode(1280, 800),
+		screen_mode(1600, 900),
+		screen_mode(1920, 1080),
+	}};
+	static constexpr std::size_t web_auto_index = 0;
+	static constexpr std::size_t maximum_preset_modes = 1 + web_presets.size();
+	std::array<std::array<char, 12>, web_presets.size()> restext;
+	static constexpr ni_index convert_fixed_field_to_ni(fixed_field_index i)
+	{
+		return static_cast<ni_index>(static_cast<unsigned>(i) + maximum_preset_modes);
 	}
 #elif SDL_MAJOR_VERSION == 2
 	static constexpr std::size_t maximum_preset_modes = 0;
@@ -1254,6 +1268,23 @@ screen_resolution_menu_items::screen_resolution_menu_items()
 	}
 	/* Leave a blank line for visual separation */
 	nm_set_item_text(m[convert_fixed_field_to_ni(fixed_field_index::opt_blank_custom_values)], "");
+#elif defined(__EMSCRIPTEN__)
+	const bool auto_checked = CGameCfg.AutoResolution;
+	if (auto_checked)
+		citem = 0;
+	nm_set_item_radio(m[static_cast<ni_index>(web_auto_index)], "Auto (Fill Window)", auto_checked, grp_resolution);
+	for (std::size_t idx = 0; idx != web_presets.size(); ++idx)
+	{
+		const auto mode = web_presets[idx];
+		const auto sm_w = SM_W(mode);
+		const auto sm_h = SM_H(mode);
+		snprintf(restext[idx].data(), restext[idx].size(), "%ix%i", sm_w, sm_h);
+		const bool checked = (citem == -1 && Game_screen_mode == mode);
+		if (checked)
+			citem = static_cast<int>(1 + idx);
+		nm_set_item_radio(m[static_cast<ni_index>(1 + idx)], restext[idx].data(), checked, grp_resolution);
+	}
+	nm_set_item_text(m[convert_fixed_field_to_ni(fixed_field_index::opt_blank_custom_values)], "");
 #endif
 	nm_set_item_radio(m[convert_fixed_field_to_ni(fixed_field_index::opt_radio_custom_values)], "Use custom values", (citem == -1), grp_resolution);
 	nm_set_item_text(m[convert_fixed_field_to_ni(fixed_field_index::opt_label_resolution)], "resolution:");
@@ -1274,7 +1305,7 @@ struct screen_resolution_menu : screen_resolution_menu_items, passive_newmenu
 	}
 	virtual window_event_result event_handler(const d_event &event) override;
 	void handle_close_event() const;
-#if SDL_MAJOR_VERSION == 1
+#if SDL_MAJOR_VERSION == 1 || defined(__EMSCRIPTEN__)
 	void check_apply_preset_resolution() const;
 #endif
 	void apply_custom_resolution() const;
@@ -1285,12 +1316,26 @@ window_event_result screen_resolution_menu::event_handler(const d_event &event)
 {
 	switch (event.type)
 	{
+#ifdef __EMSCRIPTEN__
+		case event_type::newmenu_changed:
+		{
+			const auto citem = static_cast<const d_change_event &>(event).citem;
+			const auto fs_idx = static_cast<unsigned>(convert_fixed_field_to_ni(fixed_field_index::opt_checkbox_fullscreen));
+			if (static_cast<unsigned>(citem) == fs_idx)
+			{
+				if (m[static_cast<ni_index>(fs_idx)].value != gr_check_fullscreen())
+					gr_toggle_fullscreen();
+			}
+			break;
+		}
+#endif
 		case event_type::window_close:
 			handle_close_event();
 			return window_event_result::ignored;
 		default:
 			return newmenu::event_handler(event);
 	}
+	return newmenu::event_handler(event);
 }
 
 void screen_resolution_menu::handle_close_event() const
@@ -1298,18 +1343,20 @@ void screen_resolution_menu::handle_close_event() const
 	// check which resolution field was selected
 	if (m[convert_fixed_field_to_ni(fixed_field_index::opt_checkbox_fullscreen)].value != gr_check_fullscreen())
 		gr_toggle_fullscreen();
-#if SDL_MAJOR_VERSION == 1
+#if SDL_MAJOR_VERSION == 1 || defined(__EMSCRIPTEN__)
 	if (!m[convert_fixed_field_to_ni(fixed_field_index::opt_radio_custom_values)].value)
 	{
 		/* If the radio item for "Use custom resolution" is not set,
-		 * then one of the items for a preset resolution must be set.
-		 * Find the chosen item and apply it.
+		 * then either Auto (Emscripten) or a preset resolution is set.
 		 */
 		check_apply_preset_resolution();
 	}
 	else
 #endif
 	{
+#ifdef __EMSCRIPTEN__
+		CGameCfg.AutoResolution = false;
+#endif
 		apply_custom_resolution();
 	}
 }
@@ -1335,6 +1382,29 @@ void screen_resolution_menu::check_apply_preset_resolution() const
 	CGameCfg.AspectY = SM_W(requested_mode) / g;
 	CGameCfg.AspectX = SM_H(requested_mode) / g;
 	apply_resolution(requested_mode);
+}
+#elif defined(__EMSCRIPTEN__)
+void screen_resolution_menu::check_apply_preset_resolution() const
+{
+	if (m[static_cast<ni_index>(web_auto_index)].value)
+	{
+		CGameCfg.AutoResolution = true;
+		const auto vmode = gr_get_web_viewport_mode();
+		gr_set_square_aspect(SM_W(vmode), SM_H(vmode));
+		apply_resolution(vmode);
+		return;
+	}
+	for (std::size_t idx = 0; idx != web_presets.size(); ++idx)
+	{
+		if (m[static_cast<ni_index>(1 + idx)].value)
+		{
+			CGameCfg.AutoResolution = false;
+			const auto requested_mode = web_presets[idx];
+			gr_set_square_aspect(SM_W(requested_mode), SM_H(requested_mode));
+			apply_resolution(requested_mode);
+			return;
+		}
+	}
 }
 #endif
 
@@ -1407,6 +1477,20 @@ void screen_resolution_menu::apply_resolution(const screen_mode new_mode) const
 	// clean up and apply everything
 	newmenu_free_background();
 	set_screen_mode(SCREEN_MENU);
+#ifdef __EMSCRIPTEN__
+	gr_set_mode(new_mode);
+	Game_screen_mode = new_mode;
+	if (const auto g = Game_wind)
+	{
+		auto sm = Screen_mode;
+		Screen_mode = SCREEN_GAME;
+		init_cockpit();
+		Screen_mode = sm;
+		g->send_event(d_event{event_type::window_activated});
+		g->send_event(d_event{event_type::window_deactivated});
+	}
+	WriteConfigFile(CGameCfg, GameCfg);
+#else
 	if (new_mode != Game_screen_mode)
 	{
 		gr_set_mode(new_mode);
@@ -1417,6 +1501,7 @@ void screen_resolution_menu::apply_resolution(const screen_mode new_mode) const
 			g->send_event(d_event{event_type::window_deactivated});
 		}
 	}
+#endif
 	game_init_render_sub_buffers(*grd_curcanv, 0, 0, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
 }
 
@@ -2085,12 +2170,20 @@ void hud_config()
 
 #define DXX_GRAPHICS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, MENU, "Screen resolution...", opt_gr_screenres)	\
+	DXX_WEB_GRAPHICS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, MENU, "HUD Options...", opt_gr_hudmenu)	\
 	DXX_MENUITEM(VERB, SLIDER, TXT_BRIGHTNESS, opt_gr_brightness, gr_palette_get_gamma(), 0, 16)	\
 	DXX_MENUITEM(VERB, TEXT, "", blank1)	\
 	DXX_OGL0_GRAPHICS_MENU(VERB)	\
 	DXX_OGL1_GRAPHICS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, CHECK, "FPS Counter", opt_gr_fpsindi, CGameCfg.FPSIndicator)	\
+
+#ifdef __EMSCRIPTEN__
+#define DXX_WEB_GRAPHICS_MENU(VERB)	\
+	DXX_MENUITEM(VERB, CHECK, "Fullscreen", opt_gr_fullscreen, gr_check_fullscreen())
+#else
+#define DXX_WEB_GRAPHICS_MENU(VERB)
+#endif
 
 struct graphics_config_menu_items
 {
@@ -2160,6 +2253,13 @@ window_event_result graphics_config_menu::event_handler(const d_event &event)
 				CGameCfg.GammaLevel = GammaLevel;
 				gr_palette_set_gamma(GammaLevel);
 			}
+#ifdef __EMSCRIPTEN__
+			else if (citem == opt_gr_fullscreen)
+			{
+				if (m[opt_gr_fullscreen].value != gr_check_fullscreen())
+					gr_toggle_fullscreen();
+			}
+#endif
 #if DXX_USE_OGL
 			else if (citem == opt_filter_anisotropy && ogl_maxanisotropy <= 1.0 && m[opt_filter_anisotropy].value)
 			{
@@ -2169,6 +2269,11 @@ window_event_result graphics_config_menu::event_handler(const d_event &event)
 #endif
 			break;
 		}
+#ifdef __EMSCRIPTEN__
+		case event_type::window_activated:
+			m[opt_gr_fullscreen].value = gr_check_fullscreen();
+			break;
+#endif
 		case event_type::newmenu_selected:
 		{
 			auto &citem = static_cast<const d_select_event &>(event).citem;

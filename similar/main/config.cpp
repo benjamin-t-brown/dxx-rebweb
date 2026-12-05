@@ -91,6 +91,7 @@ Cfg GameCfg;
 #define AspectXStr "AspectX"
 #define AspectYStr "AspectY"
 #define WindowModeStr "WindowMode"
+#define AutoResolutionStr "AutoResolution"
 #define TexFiltStr "TexFilt"
 #define TexAnisStr "TexAnisotropy"
 #if DXX_BUILD_DESCENT == 2
@@ -149,6 +150,7 @@ namespace {
 	VERB_d(AspectXStr, CGameCfg.AspectX)	\
 	VERB_d(AspectYStr, CGameCfg.AspectY)	\
 	VERB_d(WindowModeStr, CGameCfg.WindowMode)	\
+	VERB_d(AutoResolutionStr, CGameCfg.AutoResolution)	\
 	VERB_d(TexFiltStr, underlying_value(CGameCfg.TexFilt))	\
 	VERB_d(TexAnisStr, CGameCfg.TexAnisotropy)	\
 	D2X_DESCENT_CFG_TEXT(VERB_d)	\
@@ -284,7 +286,13 @@ void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 	CGameCfg.ResolutionY = 768;
 	CGameCfg.AspectX = 3;
 	CGameCfg.AspectY = 4;
+#ifdef __EMSCRIPTEN__
+	CGameCfg.WindowMode = true;
+	CGameCfg.AutoResolution = true;
+#else
 	CGameCfg.WindowMode = false;
+	CGameCfg.AutoResolution = false;
+#endif
 #if DXX_USE_OGL
 	CGameCfg.TexFilt = opengl_texture_filter::classic;
 #endif
@@ -389,6 +397,8 @@ void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 			convert_integer(CGameCfg.AspectY, value);
 		else if (compare_nonterminated_name(name, WindowModeStr))
 			convert_integer(CGameCfg.WindowMode, value);
+		else if (compare_nonterminated_name(name, AutoResolutionStr))
+			convert_integer(CGameCfg.AutoResolution, value);
 		else if (compare_nonterminated_name(name, TexFiltStr))
 		{
 			if (auto r = convert_integer<uint8_t>(value))

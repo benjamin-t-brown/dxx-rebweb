@@ -31,6 +31,14 @@ void timer_delay_ms(unsigned milliseconds);
  * the browser so that the frame can be presented and input events delivered.
  */
 void timer_yield_frame();
+/* Guard around the window_draw pass in event_process() so individual window
+ * draw handlers (such as kconfig, console, automap, titles) cannot call
+ * emscripten_sleep() mid-frame and let the browser composite/clear a partial
+ * WebGL framebuffer before the frontmost window finishes drawing.
+ */
+void timer_begin_window_draw();
+void timer_end_window_draw();
+void timer_flush_deferred_delay();
 #endif
 static inline void timer_delay(fix seconds)
 {

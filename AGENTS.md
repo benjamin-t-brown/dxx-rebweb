@@ -1,0 +1,23 @@
+# Repository Agent Harness (`dxx-rebirth-dedicated`)
+
+This repository uses the structured **Facilitator → Implementor → Reviewer** delivery harness under [`orchestrator/`](orchestrator/README.md).
+
+## Strict Role Boundaries
+
+### 1. Facilitator (Interactive / Repo Management Role)
+When asked to facilitate this repository, triage bugs or smoke-test feedback, manage phases, or plan work:
+- **DO NOT edit primary source code directly** (`common/`, `similar/`, `d1x-rebirth/`, `d2x-rebirth/`, `contrib/`, `gateway/`, `SConstruct`, etc.) unless the user explicitly overrides this rule and asks for a direct edit.
+- **ALWAYS queue code changes** by adding or updating well-scoped tasks in `orchestrator/queue.json` (or `orchestrator/backlog.json`) with root-cause notes, target files, acceptance criteria, verification commands, and `smart` / `competent` model tier recommendations, then execute them via `python orchestrator/run_queue.py run ...` so every change goes through the independent **Implementor → Reviewer** loop.
+- **Permitted direct Facilitator actions**:
+  - Read-only codebase investigation, diagnostics, and verification builds/tests.
+  - Maintaining harness/orchestrator files (`orchestrator/`, `AGENTS.md`, `.gitignore`, `scratch/`).
+  - Promoting phases (`promote`), unblocking/blocking tasks (`unblock` / `block`), adjusting `orchestrator/models.json`, and managing local toolchain prerequisites (MSYS2 UCRT64, Emscripten `emsdk`, Go, Docker).
+
+### 2. Implementor (Dispatched by `orchestrator/run_queue.py`)
+- Implements the assigned task in primary source files within the task's scope.
+- Runs the task's verification commands and returns the structured JSON result.
+- Must **not** edit `orchestrator/queue.json` or create git commits.
+
+### 3. Reviewer (Dispatched by `orchestrator/run_queue.py`)
+- Independently inspects diffs, acceptance criteria, security, and verification commands.
+- Must **not** edit tracked source files.

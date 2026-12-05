@@ -3,7 +3,7 @@
 Runs the structured **Implementor → Reviewer** delivery loop for `dxx-rebirth-dedicated` over [`queue.json`](queue.json).
 
 ## Roles & Rules
-- **Facilitator**: Maintains `queue.json` (feature definitions, dependencies, acceptance criteria, verification commands, and `smart` / `competent` model recommendations).
+- **Facilitator**: Maintains `queue.json` / `backlog.json` (feature/bugfix definitions, dependencies, acceptance criteria, verification commands, and `smart` / `competent` model recommendations), runs diagnostics/verification, and dispatches work via `run_queue.py`. **The Facilitator MUST NOT edit primary source code (`common/`, `similar/`, `d1x-rebirth/`, `d2x-rebirth/`, `contrib/`, `gateway/`, `SConstruct`, etc.) directly — all source changes must be queued into `queue.json` and executed through the Implementor → Reviewer loop** (see [`../AGENTS.md`](../AGENTS.md)).
 - **Implementor Agent**: Implements the task, runs verification commands, and returns a structured JSON status (`DONE`, `FAILED`, or `BLOCKED`).
 - **Reviewer Agent**: Independently inspects the diff, verifies acceptance criteria and tests without editing source files, and returns `APPROVE`, `REQUEST_CHANGES`, or `BLOCKED`.
 - **Retries & Blocking**:

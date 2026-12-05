@@ -34,8 +34,12 @@
 #endif
 
 #include <algorithm>
+#include <numeric>
 #include <errno.h>
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "game.h"
 #include "gr.h"
 #include "gamefont.h"
@@ -115,6 +119,50 @@ void gr_set_stereo_mode_sync()
 
 namespace dsx {
 
+#ifdef __EMSCRIPTEN__
+void gr_set_square_aspect(const unsigned w, const unsigned h)
+{
+	if (!w || !h)
+		return;
+	const unsigned g = std::gcd(w, h);
+	unsigned ay = w / g;
+	unsigned ax = h / g;
+	if (ay > 255 || ax > 255)
+	{
+		const unsigned m = std::max(ay, ax);
+		ay = std::clamp((ay * 255u + m / 2u) / m, 1u, 255u);
+		ax = std::clamp((ax * 255u + m / 2u) / m, 1u, 255u);
+	}
+	CGameCfg.AspectY = static_cast<uint8_t>(ay);
+	CGameCfg.AspectX = static_cast<uint8_t>(ax);
+}
+
+screen_mode gr_get_web_viewport_mode()
+{
+	const int vw = EM_ASM_INT({
+		return (typeof Module !== 'undefined' && Module.dxxGetViewportWidth)
+			? Module.dxxGetViewportWidth()
+			: ((typeof window !== 'undefined' && window.innerWidth) ? Math.floor(window.innerWidth) : 1024);
+	});
+	const int vh = EM_ASM_INT({
+		return (typeof Module !== 'undefined' && Module.dxxGetViewportHeight)
+			? Module.dxxGetViewportHeight()
+			: ((typeof window !== 'undefined' && window.innerHeight) ? Math.floor(window.innerHeight) : 768);
+	});
+	const uint16_t w = static_cast<uint16_t>(std::clamp(vw, 320, 4096));
+	const uint16_t h = static_cast<uint16_t>(std::clamp(vh, 200, 4096));
+	return screen_mode{uint16_t{w}, uint16_t{h}};
+}
+
+static void gr_sync_web_canvas(const int w, const int h, const bool auto_fill)
+{
+	EM_ASM({
+		if (typeof Module !== 'undefined' && Module.dxxApplyCanvasSize)
+			Module.dxxApplyCanvasSize($0, $1, !!$2);
+	}, w, h, auto_fill ? 1 : 0);
+}
+#endif
+
 #if SDL_MAJOR_VERSION == 1
 void gr_set_mode_from_window_size()
 {
@@ -124,9 +172,21 @@ void gr_set_mode_from_window_size()
 static void gr_set_mode_from_window_size(SDL_Window *const SDLWindow)
 {
 	assert(SDLWindow);
+#ifdef __EMSCRIPTEN__
+	if (CGameCfg.AutoResolution)
+	{
+		const auto mode = gr_get_web_viewport_mode();
+		gr_set_square_aspect(SM_W(mode), SM_H(mode));
+		Game_screen_mode = mode;
+		gr_set_mode(mode);
+		return;
+	}
+	gr_set_mode(Game_screen_mode);
+#else
 	int w, h;
 	SDL_GL_GetDrawableSize(SDLWindow, &w, &h);
 	gr_set_mode(screen_mode(w, h));
+#endif
 }
 
 void gr_set_mode_from_window_size()
@@ -391,8 +451,13 @@ static int ogl_init_window(int w, int h)
 	}
 #elif SDL_MAJOR_VERSION == 2
 	const auto SDLWindow{g_pRebirthSDLMainWindow};
+#ifdef __EMSCRIPTEN__
+	SDL_SetWindowSize(SDLWindow, w, h);
+	dsx::gr_sync_web_canvas(w, h, CGameCfg.AutoResolution);
+#else
 	if (!(SDL_GetWindowFlags(SDLWindow) & SDL_WINDOW_FULLSCREEN))
 		SDL_SetWindowSize(SDLWindow, w, h);
+#endif
 #endif
 
 #if DXX_USE_OGLES && SDL_MAJOR_VERSION == 1
@@ -509,7 +574,11 @@ namespace dcx {
 
 int gr_check_fullscreen(void)
 {
-#if SDL_MAJOR_VERSION == 1
+#ifdef __EMSCRIPTEN__
+	return EM_ASM_INT({
+		return (typeof document !== 'undefined' && document.fullscreenElement) ? 1 : 0;
+	});
+#elif SDL_MAJOR_VERSION == 1
 	return !!(sdl_video_flags & SDL_FULLSCREEN);
 #elif SDL_MAJOR_VERSION == 2
 	return !!(SDL_GetWindowFlags(g_pRebirthSDLMainWindow) & SDL_WINDOW_FULLSCREEN);
@@ -518,7 +587,14 @@ int gr_check_fullscreen(void)
 
 void gr_toggle_fullscreen()
 {
-#if SDL_MAJOR_VERSION == 1
+#ifdef __EMSCRIPTEN__
+	const bool is_fs = gr_check_fullscreen() != 0;
+	CGameCfg.WindowMode = is_fs;
+	EM_ASM({
+		if (typeof Module !== 'undefined' && Module.dxxSetFullscreen)
+			Module.dxxSetFullscreen(!!$0);
+	}, is_fs ? 0 : 1);
+#elif SDL_MAJOR_VERSION == 1
 	const auto local_sdl_video_flags = (sdl_video_flags ^= SDL_FULLSCREEN);
 	if (gl_initialized)
 	{
@@ -864,10 +940,20 @@ int gr_init()
 	unsigned sdl_window_flags = SDL_WINDOW_OPENGL;
 	if (CGameArg.SysNoBorders)
 		sdl_window_flags |= SDL_WINDOW_BORDERLESS;
+#ifndef __EMSCRIPTEN__
 	if (!CGameCfg.WindowMode && !CGameArg.SysWindow)
 		sdl_window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+#endif
 #if defined(__APPLE__) && defined(__MACH__)
 	sdl_window_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
+#ifdef __EMSCRIPTEN__
+	if (CGameCfg.AutoResolution)
+	{
+		const auto vmode = gr_get_web_viewport_mode();
+		gr_set_square_aspect(SM_W(vmode), SM_H(vmode));
+		Game_screen_mode = vmode;
+	}
 #endif
 	const auto mode{Game_screen_mode};
 	const auto SDLWindow = SDL_CreateWindow(DESCENT_VERSION, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, SM_W(mode), SM_H(mode), sdl_window_flags);

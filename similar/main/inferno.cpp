@@ -313,6 +313,33 @@ window_event_result standard_handler(const d_event &event)
 
 	switch (event.type)
 	{
+#ifdef __EMSCRIPTEN__
+		case event_type::window_resize:
+		{
+			if (!CGameCfg.AutoResolution || !grd_curscreen)
+				return window_event_result::handled;
+			const auto &we = static_cast<const d_window_size_event &>(event);
+			const auto w = static_cast<uint16_t>(std::clamp<int>(we.width, 320, 4096));
+			const auto h = static_cast<uint16_t>(std::clamp<int>(we.height, 200, 4096));
+			const screen_mode new_mode{uint16_t{w}, uint16_t{h}};
+			if (new_mode != Game_screen_mode || SWIDTH != w || SHEIGHT != h)
+			{
+				gr_set_square_aspect(w, h);
+				newmenu_free_background();
+				gr_set_mode(new_mode);
+				Game_screen_mode = new_mode;
+				if (Game_wind)
+				{
+					auto sm = Screen_mode;
+					Screen_mode = SCREEN_GAME;
+					init_cockpit();
+					Screen_mode = sm;
+				}
+				game_init_render_sub_buffers(*grd_curcanv, 0, 0, w, h);
+			}
+			return window_event_result::handled;
+		}
+#endif
 		case event_type::mouse_button_down:
 		case event_type::mouse_button_up:
 			// No window selecting

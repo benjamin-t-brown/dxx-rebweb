@@ -263,12 +263,35 @@ window_event_result event_send(const d_event &event)
 // Process the first event in queue, sending to the appropriate handler
 // This is the new object-oriented system
 // Uses the old system for now, but this may change
+#ifdef __EMSCRIPTEN__
+static bool web_pending_resize;
+static int web_pending_resize_w;
+static int web_pending_resize_h;
+
+static void dispatch_pending_web_resize()
+{
+	if (!web_pending_resize)
+		return;
+	const int w = web_pending_resize_w;
+	const int h = web_pending_resize_h;
+	web_pending_resize = false;
+	if (w >= 320 && h >= 200)
+	{
+		const d_window_size_event e{w, h};
+		call_default_handler(e);
+	}
+}
+#endif
+
 window_event_result event_process(void)
 {
 	window *wind = window_get_front();
 	window_event_result highest_result;
 
 	timer_update();
+#ifdef __EMSCRIPTEN__
+	dispatch_pending_web_resize();
+#endif
 
 	highest_result = event_poll();	// send input events first
 
@@ -291,6 +314,9 @@ window_event_result event_process(void)
 	}
 
 	const d_event event{event_type::window_draw};	// then draw all visible windows
+#ifdef __EMSCRIPTEN__
+	timer_begin_window_draw();
+#endif
 	for (wind = window_get_first(); wind != nullptr;)
 	{
 		if (wind->is_visible())
@@ -310,8 +336,14 @@ window_event_result event_process(void)
 		}
 		wind = window_get_next(*wind);
 	}
+#ifdef __EMSCRIPTEN__
+	timer_end_window_draw();
+#endif
 
 	gr_flip();
+#ifdef __EMSCRIPTEN__
+	timer_flush_deferred_delay();
+#endif
 
 	return highest_result;
 }
@@ -394,6 +426,13 @@ fix event_get_idle_seconds()
  * calls event_disable_focus, which clears the wanted flag, so the next canvas
  * click is what re-engages the lock.
  */
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_viewport_resized(const int w, const int h)
+{
+	dcx::web_pending_resize_w = w;
+	dcx::web_pending_resize_h = h;
+	dcx::web_pending_resize = true;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_changed(const int locked)
 {
 	dcx::mouse_flush();

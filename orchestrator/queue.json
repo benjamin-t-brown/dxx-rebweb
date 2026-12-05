@@ -333,7 +333,7 @@
             "exit_code": 0,
             "duration_sec": 466.56,
             "verdict": "REQUEST_CHANGES",
-            "summary": "Strong netcode hardening overall across D1X and D2X—including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases—with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
+            "summary": "Strong netcode hardening overall across D1X and D2X\u2014including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases\u2014with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
             "acceptance_checks": [
               {
                 "criterion": "All audited OOB/under-read/overflow defects in net_udp.cpp, multi.cpp, and multibot.cpp are fixed using bounds-checked spans and .check_untrusted() guards.",
@@ -1557,7 +1557,7 @@
       "id": "P2-02",
       "phase": "Phase 2: Headless Linux Dedicated Server",
       "title": "Event-Driven Headless Server Loop, Virtual Slot-0 Hosting & Match Lifecycle",
-      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1–5 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger — NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
+      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1\u20135 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger \u2014 NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
       "depends_on": [
         "P2-01"
       ],
@@ -1792,7 +1792,7 @@
             ],
             "issues": [
               {
-                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant—including player_connection_status::end_menu—as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
+                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant\u2014including player_connection_status::end_menu\u2014as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
                 "file": "similar/main/net_udp.cpp",
                 "required_fix": "Use the same active-participant predicate as dedicated_udp_match_player_count() (connected != player_connection_status::waiting && player_connection_is_participant(connected)) in both net_udp_process_vote_cast() and dedicated_udp_tally_votes(), and verify intermission voting from end_menu players on both D1X and D2X.",
                 "severity": "major"
@@ -2942,6 +2942,115 @@
         }
       ],
       "total_duration_sec": 260.02
+    },
+    {
+      "id": "P3-05",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Fix Browser Shortcuts (Ctrl+W/Keyboard Lock), Tab Automap Esc Leak & Alt+F3 Exception Freeze",
+      "description": "Fix three smoke-test defects in the Emscripten browser port (applies to both D1X and D2X):\n1. Browser shortcuts & accidental tab close (Ctrl+W):\n   - Default controls bind LCTRL (Fire) + W (Accelerate), so firing while flying forward triggers Ctrl+W in the browser and kills the tab.\n   - In contrib/emscripten/pre.js:\n     - Install capture-phase keydown/keyup listeners that call event.preventDefault() when the game canvas is active (and focus is not on an HTML text input/textarea) for browser-hijacked keys and combos: Tab, Space, Arrow keys, F1-F11 (explicitly EXEMPT F12 so browser DevTools still open and close normally!), Backspace, Alt+*, and Ctrl+* (Ctrl+W/R/S/F/D/A/P/T/N/Tab/etc.), while still letting SDL2 receive the key event cleanly.\n     - Use the Chromium Keyboard Lock API (navigator.keyboard.lock() with an explicit key list that EXCLUDES F12 so DevTools still toggle with F12 while Ctrl+W, Ctrl+T, Ctrl+N, Alt+Tab, Tab, F1-F11, etc. are captured in fullscreen); call navigator.keyboard.unlock() on fullscreen exit.\n     - Add a beforeunload confirmation guard while a game session / gameplay is active (cleared cleanly on explicit game quit / reset) so accidental Ctrl+W in windowed mode cannot silently close the tab.\n2. Tab (Automap) wrongly toggles the game menu like Esc:\n   - Root cause: Pressing Tab opens automap (similar/main/automap.cpp). Game_wind receives window_deactivated -> event_toggle_focus(0) -> SDL_SetRelativeMouseMode(SDL_FALSE) (programmatically releasing browser pointer lock), then automap immediately receives window_activated -> event_toggle_focus(1) (re-setting web_pointer_lock_wanted = true). When the asynchronous browser pointerlockchange (locked=false) arrives, dxx_web_pointer_lock_changed(0) in common/arch/sdl/event.cpp sees web_pointer_lock_wanted == true and synthesizes a fake SDLK_ESCAPE! Also un-prevented Tab shifts DOM focus off <canvas> (e.g., to #dev-toggle).\n   - Fix common/arch/sdl/event.cpp and contrib/emscripten/pre.js so:\n     - Tab is preventDefault()'d and never blurs <canvas>.\n     - Programmatic pointer-lock releases initiated by C++ (event_change_focus<false>() / SDL_SetRelativeMouseMode(SDL_FALSE), such as Game_wind <-> automap transitions) are distinguished from user-initiated Esc pointer-lock exits and NEVER synthesize a fake SDLK_ESCAPE.\n     - Opening and closing Automap with Tab works cleanly in both pointer-locked gameplay and windowed mode without ever triggering the pause/game menu.\n3. Alt+F3 freezes the game (C++ exceptions disabled in Emscripten):\n   - Root cause: Alt+F3 calls state_restore_all() -> savegame_chooser_newmenu::create() which throws error_no_saves_found() at similar/main/state.cpp:1051 when no save games exist. Emscripten builds currently compile/link without exception catching (DISABLE_EXCEPTION_CATCHING=1 by default), so ANY C++ throw (state.cpp, menu.cpp, net_udp.cpp, game.cpp, hmp.cpp, args.cpp) aborts/freezes the WASM runtime instead of entering its catch block.\n   - Fix SConstruct Emscripten flags to enable C++ exception catching compatible with -sASYNCIFY in Emscripten 5.0.3 (e.g., -fwasm-exceptions or -fexceptions + matching link flags; verify both D1X and D2X link cleanly and try/catch actually catches thrown exceptions under Asyncify!).\n   - Also harden similar/main/state.cpp:1050-1140 so Alt+F3 with zero saved games cleanly displays 'No saved games were found!' and returns to gameplay without freezing or aborting, and Alt+F2 (Save Game) works cleanly too.",
+      "depends_on": [
+        "P3-04"
+      ],
+      "target_files": [
+        "contrib/emscripten/pre.js",
+        "common/arch/sdl/event.cpp",
+        "similar/main/automap.cpp",
+        "similar/main/state.cpp",
+        "SConstruct"
+      ],
+      "acceptance_criteria": [
+        "pre.js calls preventDefault() on Tab, F1-F11, Space, arrows, Alt+*, and Ctrl+* when game canvas is active while explicitly exempting F12 so browser DevTools still open/close normally, locks keyboard via navigator.keyboard.lock() in fullscreen (excluding F12 and unlocking on exit), and registers a beforeunload guard during active gameplay.",
+        "Pressing Tab in gameplay opens/closes Automap cleanly without losing canvas focus or synthesizing a spurious Esc / game menu toggle.",
+        "Emscripten D1X and D2X builds support C++ try/catch under Asyncify and pressing Alt+F3 with no saved games cleanly shows the No saved games dialog and resumes gameplay without freezing or aborting.",
+        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all compile and pass."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Asyncify + Emscripten C++ exception ABI interaction, async pointer-lock state machine, and browser Keyboard Lock/beforeunload edge cases."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-06",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Cross-Compile Static libADLMIDI & Enable OPL3 MIDI Music in Emscripten (D1X & D2X)",
+      "description": "Fix silent in-game music in the Emscripten web builds (both D1X and D2X):\n- Root cause: D1 and D2 shareware HOG archives contain .hmp MIDI music tracks converted via hmp2mid() in common/arch/sdl/digi_mixer_music.cpp. Emscripten's -sUSE_SDL_MIXER=2 port has no built-in MIDI synth, and SConstruct currently builds Emscripten with adlmidi=none because build-wasm/adlmidi-install/lib/libADLMIDI.a is not built yet (and CGameCfg.ADLMIDI_enabled defaults to false).\n1. Create contrib/emscripten/build_adlmidi.py (cross-platform Windows/Linux, following the same clean pattern as contrib/emscripten/build_physfs.py) to fetch a pinned release of Wohlstand/libADLMIDI and cross-compile static libADLMIDI.a via emcmake cmake (libADLMIDI_STATIC=ON, libADLMIDI_SHARED=OFF, WITH_MIDI_SEQUENCER=ON, USE_DOSBOX_EMULATOR=ON, WITH_HQ_RESAMPLER=OFF, disabling unnecessary tools/examples) installed into build-wasm/adlmidi-install.\n2. Update SConstruct so host_platform=emscripten automatically defaults adlmidi='static' when build-wasm/adlmidi-install exists (while still allowing adlmidi=none override), passes the proper include/lib paths and -lADLMIDI, and links both D1X and D2X cleanly.\n3. Default CGameCfg.ADLMIDI_enabled = true on #ifdef __EMSCRIPTEN__ in similar/main/config.cpp (keeping desktop defaults unchanged) and verify common/arch/sdl/digi_mixer_music.cpp + similar/main/songs.cpp cleanly initialize ADLMIDI at the active SDL_mixer sample rate, play D1 and D2 .hmp title/briefing/level music via Mix_HookMusic(&mix_adlmidi, ...), respect MusicVolume changes, and cleanly stop/switch tracks on level transitions without audio glitches or crashes.\n4. Confirm ADLMIDI symbols are linked into build-wasm/d1x-rebirth/d1x-rebirth.wasm and build-wasm/d2x-rebirth/d2x-rebirth.wasm and verify music playback initialization path (e.g. via node/headless check or log verification).",
+      "depends_on": [
+        "P3-05"
+      ],
+      "target_files": [
+        "contrib/emscripten/build_adlmidi.py",
+        "SConstruct",
+        "similar/main/config.cpp",
+        "common/arch/sdl/digi_mixer_music.cpp",
+        "similar/main/songs.cpp"
+      ],
+      "acceptance_criteria": [
+        "python contrib/emscripten/build_adlmidi.py cross-compiles and installs static wasm32 libADLMIDI.a and adlmidi.h into build-wasm/adlmidi-install.",
+        "SConstruct builds both D1X and D2X for host_platform=emscripten with DXX_USE_ADLMIDI=1 and DXX_USE_ADLMIDI_STATIC=1 linked cleanly against libADLMIDI.a.",
+        "CGameCfg.ADLMIDI_enabled defaults to true on __EMSCRIPTEN__ and D1/D2 .hmp songs route through ADLMIDI OPL3 synthesis with working volume control and clean track switching.",
+        "Native Windows SDL2, dedicated=1, and Boost.Test check builds remain completely unbroken."
+      ],
+      "verification_commands": [
+        "python contrib/emscripten/build_adlmidi.py",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Cross-compile script mirrors build_physfs.py; smart reviewer checks audio thread/callback safety, volume scaling, and track-switch cleanup in digi_mixer_music.cpp."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-07",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Update Default New-Pilot Controls to Match PLAYER Profile (D1X & D2X)",
+      "description": "Update default controls for newly created pilots (and Ctrl+R reset-to-defaults) in both D1X and D2X to match the verified PLAYER profile (player.plr + player.plx):\n1. In similar/main/kconfig.cpp (DefaultKeySettings.Keyboard):\n   - Slide on: 0xff, 0xff (was KEY_LALT, 0xff)\n   - Slide up: KEY_LCTRL, KEY_PADMINUS (was KEY_C, KEY_PADMINUS)\n   - Slide down: KEY_LALT, KEY_PADPLUS (was KEY_X, KEY_PADPLUS)\n   - Fire primary: 0xff, KEY_RCTRL (was KEY_LCTRL, KEY_RCTRL; left mouse button remains primary fire)\n   - Keep all other Keyboard, Mouse (LMB=Fire Primary, RMB=Fire Secondary, Y=Pitch, X=Turn), and Rebirth weapon-key defaults unchanged (they already match PLAYER byte-for-byte).\n2. In similar/main/playsave.cpp (new_player_config()):\n   - Enable mouse control by default for new pilots: include CONTROL_USING_MOUSE in PlayerCfg.ControlType (i.e. game_controller_found ? (CONTROL_USING_JOYSTICK | CONTROL_USING_MOUSE) : CONTROL_USING_MOUSE), matching PLAYER's ControlType=2 with keyboard+mouse ready immediately on first launch.\n3. Verify both D1X and D2X (Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check) compile cleanly and have no regressions.",
+      "depends_on": [
+        "P3-06"
+      ],
+      "target_files": [
+        "similar/main/kconfig.cpp",
+        "similar/main/playsave.cpp"
+      ],
+      "acceptance_criteria": [
+        "DefaultKeySettings.Keyboard sets Slide on = {0xff, 0xff}, Slide up = {KEY_LCTRL, KEY_PADMINUS}, Slide down = {KEY_LALT, KEY_PADPLUS}, and Fire primary = {0xff, KEY_RCTRL} for both D1X and D2X.",
+        "new_player_config() enables CONTROL_USING_MOUSE by default in PlayerCfg.ControlType for newly created pilots in both D1X and D2X.",
+        "Ctrl+R reset-to-defaults in Customize Keyboard applies the updated DefaultKeySettings.Keyboard.",
+        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all succeed cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Surgical update to DefaultKeySettings.Keyboard and new_player_config() default ControlType."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

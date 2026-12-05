@@ -26,17 +26,73 @@
 <meta charset="utf-8">
 <title>DXX-Rebirth (dev)</title>
 <style>
-	body { background: #111; color: #ccc; font: 13px monospace; margin: 8px; }
-	#status { height: 1.5em; }
-	canvas { display: block; background: #000; border: 1px solid #444; outline: none; }
-	#log { height: 14em; overflow: auto; white-space: pre-wrap; border: 1px solid #333; margin-top: 8px; padding: 4px; }
+	html, body {
+		margin: 0;
+		padding: 0;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		background: #000;
+		color: #ccc;
+		font: 13px monospace;
+	}
+	#viewport {
+		position: fixed;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: #000;
+		overflow: hidden;
+	}
+	canvas {
+		display: block;
+		background: #000;
+		outline: none;
+		max-width: 100%;
+		max-height: 100%;
+	}
+	#dev-toggle {
+		position: fixed;
+		left: 8px;
+		bottom: 8px;
+		z-index: 20;
+		background: rgba(17, 17, 17, 0.75);
+		color: #aaa;
+		border: 1px solid #444;
+		font: 12px monospace;
+		padding: 3px 8px;
+		cursor: pointer;
+	}
+	#dev-toggle:hover { color: #fff; border-color: #888; }
+	#dev-panel {
+		position: fixed;
+		left: 8px;
+		right: 8px;
+		bottom: 36px;
+		z-index: 20;
+		background: rgba(10, 10, 10, 0.9);
+		border: 1px solid #444;
+		padding: 6px;
+		display: none;
+	}
+	#dev-panel.open { display: block; }
+	#status { height: 1.5em; margin-bottom: 4px; color: #9cf; }
+	#log { height: 14em; overflow: auto; white-space: pre-wrap; border-top: 1px solid #333; padding-top: 4px; }
 	.err { color: #f88; }
+	body.pointer-locked #dev-toggle,
+	body.pointer-locked #dev-panel { display: none; }
 </style>
 </head>
 <body>
-<div id="status">Initializing...</div>
-<canvas id="canvas" width="640" height="480" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
-<div id="log"></div>
+<div id="viewport">
+	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+</div>
+<button id="dev-toggle" type="button">Log</button>
+<div id="dev-panel">
+	<div id="status">Initializing...</div>
+	<div id="log"></div>
+</div>
 <script>
 (function () {
 	const query = new URLSearchParams(location.search);
@@ -47,9 +103,18 @@
 		d1: ['descent.hog', 'descent.pig'],
 		d2: ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'],
 	};
+	const viewport = document.getElementById('viewport');
 	const status = document.getElementById('status');
 	const log = document.getElementById('log');
 	const canvas = document.getElementById('canvas');
+	const devToggle = document.getElementById('dev-toggle');
+	const devPanel = document.getElementById('dev-panel');
+
+	devToggle.addEventListener('click', function (e) {
+		e.stopPropagation();
+		devPanel.classList.toggle('open');
+	});
+
 	function append(text, cls) {
 		const line = document.createElement('div');
 		if (cls)
@@ -63,6 +128,7 @@
 	}
 	function fatal(text) {
 		status.textContent = 'FAILED: ' + text;
+		devPanel.classList.add('open');
 		append(text, 'err');
 		window.dxxFatal = text;
 	}
@@ -97,12 +163,17 @@
 
 	window.Module = {
 		canvas: canvas,
+		dxxViewportElement: viewport,
+		dxxFullscreenTarget: viewport,
 		arguments: args,
 		print: function (text) { append(text); },
 		printErr: function (text) { append(text, 'err'); },
 		setStatus: function (text) { status.textContent = text; },
 		onAbort: function (what) { fatal('abort: ' + what); },
 		onExit: function (code) { append('exited with status ' + code); },
+		dxxOnPointerLockChange: function (locked) {
+			document.body.classList.toggle('pointer-locked', !!locked);
+		},
 		dxxDataFiles: shareware_files[game].map(function (name) {
 			return {url: data + '/' + game + '/' + name, path: '/data/' + name};
 		}),
