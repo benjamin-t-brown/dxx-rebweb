@@ -581,6 +581,12 @@ void gr_toggle_fullscreen()
 
 static void ogl_init_state(void)
 {
+#if DXX_USE_OGLES2
+	/* The shaders and the matrix stack must exist before the viewing
+	 * values below are set.
+	 */
+	gles2::init();
+#endif
 	/* select clearing (background) color   */
 	glClearColor(0.0, 0.0, 0.0, 0.0);
 
@@ -802,16 +808,17 @@ void gr_set_attributes(void)
 #else
 #if SDL_MAJOR_VERSION == 2
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-#ifdef __EMSCRIPTEN__
-	/* WebGL is based on OpenGL ES 2.0.  There is no ES 1.x context to ask
-	 * for.  The GLES 1.x calls made by the renderer are serviced by
-	 * -sLEGACY_GL_EMULATION on top of this context.
+#if DXX_USE_OGLES2
+	/* WebGL 1.0 is OpenGL ES 2.0.  The renderer draws with GLSL ES 1.00
+	 * shaders and has no dependence on the fixed-function pipeline.
 	 */
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
 #else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
-#endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
 #endif
 #endif
 	ogl_smash_texture_list_internal();
@@ -915,6 +922,9 @@ void gr_close()
 	{
 		ogl_smash_texture_list_internal();
 		sync_helper.deinit();
+#if DXX_USE_OGLES2
+		gles2::shutdown();
+#endif
 	}
 
 	if (grd_curscreen)
@@ -1086,9 +1096,6 @@ void ogl_do_palfx(void)
 {
 	OGL_DISABLE(TEXTURE_2D);
 
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glEnableClientState(GL_COLOR_ARRAY);
-
 	GLfloat alast_r = last_r;
 	GLfloat alast_g = last_g;
 	GLfloat alast_b = last_b;
@@ -1112,6 +1119,13 @@ void ogl_do_palfx(void)
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_ONE,GL_ONE);
 	}
+
+	/* Enable the arrays only once there is something to draw.  Leaving the
+	 * color array enabled would make later draws that rely on glColor4f read
+	 * from the stale pointer.
+	 */
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_COLOR_ARRAY);
 
 	GLfloat color_array[] = { 
 		alast_r, alast_g, alast_b, 1.0,
@@ -1190,7 +1204,7 @@ void write_bmp(PHYSFS_File *const TGAFile, const unsigned w, const unsigned h)
 	const unsigned buffer_size_TGA = w * h * 3;
 	const auto buf = std::make_unique<uint8_t[]>(buffer_size_TGA);
 
-	glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, buf.get());
+	ogl_read_pixels_rgb(0, 0, w, h, buf.get());
 	for (const auto pixel : xrange(w * h))
 		std::swap(buf[pixel * 3], buf[pixel * 3 + 2]);
 

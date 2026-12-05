@@ -13,7 +13,11 @@
 
 #include <cstdint>
 
-#if defined(__APPLE__) && defined(__MACH__)
+#include "dxxsconf.h"
+
+#if DXX_USE_OGLES2
+#include <GLES2/gl2.h>
+#elif defined(__APPLE__) && defined(__MACH__)
 #include <OpenGL/gl.h>
 #else
 #include <GL/gl.h>

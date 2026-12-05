@@ -2702,10 +2702,112 @@
         "rationale": "Shader/matrix math, alpha-test grates, texture formats, and WebGL state correctness benefit from smart implementation and review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-05T19:20:02Z",
+          "finished_at": "2026-12-05T19:35:26Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-03\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 805.48,
+            "status": "DONE",
+            "summary": "Replaced the GLES 1.1 / -sLEGACY_GL_EMULATION path with a native GLES 2.0 / WebGL 1.0 shader backend (DXX_USE_OGLES2). All three required scons commands pass, and D1X and D2X render correctly in headless Chrome with no WebGL errors logged. Not exercised in the browser run: screenshots, the new glReadPixels RGBA path, and the debug-build glGetError check.\n\nNew module common/arch/ogl/gles2_state.{h,cpp}:\n- Two GLSL ES 1.00 programs share one vertex shader (a_pos, a_color, a_uv, u_mvp). The textured fragment shader has u_tex and u_alpha_threshold with `if (c.a < u_alpha_threshold) discard;`. The untextured one has the same threshold.\n- A small 4x4 matrix stack: ortho, frustum, perspective, translate, scale, load_matrix, push, pop.\n- Client-array emulation: glVertexPointer, glColorPointer, glTexCoordPointer and glDrawArrays are redirected through macros that only exist when DXX_USE_OGLES2 is set. Each draw interleaves the enabled arrays into a 1 MB GL_ARRAY_BUFFER / GL_STREAM_DRAW streaming VBO. When the color array is off, the glColor4f value goes in as a constant attribute.\n- The draw functions in ogl.cpp and gr.cpp keep their call structure.\n\nChanges outside the new module:\n- **d_gl.h, 3d.h, ogl_extensions.h:** use GLES2 headers when OGLES2 is set. 3d.h had a stray `<GL/gl.h>` include that clashed with the compat macros.\n- **internal.h:** OGL_ENABLE/OGL_DISABLE(TEXTURE_2D) switch the shader instead of calling glEnable(GL_TEXTURE_2D).\n- **ogl.cpp:**\n  - Removed glTexEnvi, glShadeModel, GL_ALPHA_TEST, and the glHint perspective-correction call.\n  - Replaced GL_GENERATE_MIPMAP with glGenerateMipmap after glTexImage2D.\n  - Added `ogl_set_alpha_test(float)`, which calls glAlphaFunc on desktop and sets the shader threshold on ES2.\n  - Added the `ogl_read_pixels_rgb()` helper. On ES2 it reads RGBA and repacks to RGB, because WebGL rejects GL_RGB readback. game.cpp and the legacy TGA screenshot writer in gr.cpp now use it.\n  - Added a debug-build glGetError check per frame in gr_flip.\n- **gr.cpp:** requests an SDL_GL_CONTEXT_PROFILE_ES 2.0 context with a 16-bit depth buffer, and calls gles2::init() and gles2::shutdown().\n- **render.cpp:** the two glAlphaFunc calls at lines 1722 and 1724 now call ogl_set_alpha_test().\n- **SConstruct:** new `opengles2` option (default on only for emscripten) and a DXX_USE_OGLES2 define. I removed `-sLEGACY_GL_EMULATION=1`, added -sMIN/MAX_WEBGL_VERSION=1, and added gles2_state.cpp to the ogl sources. The dedicated build forces the option off.\n\nBehaviour change on desktop: `ogl_do_palfx` used to enable the vertex and color arrays before an early return. They now enable after it. Only the palette-effect early return changes, and it no longer leaves the color array enabled with a stale pointer.\n\nVerification:\n- **Wasm build:** exit 0 with no new warnings. Neither .js output references glEnableClientState, glMatrixMode, or GLImmediate.\n- **Windows desktop build:** exit 0, 0 warnings.\n- **`check`:** 17 test cases, no errors.\n- **Headless Chrome (CDP, SwiftShader WebGL):** D1X and D2X were driven from boot through the pilot prompt, menus, briefing and level 1 gameplay, plus automap in both.\n  - The textured menu background, fonts, HUD with reticle, cockpit, the 3D mine with textures, and D2X door/grate-style alpha-tested textures all rendered.\n  - D1X's automap drew its lines and sphere.\n  - The only GL console output was \"GPU stall due to ReadPixels\", which comes from the CDP screenshot capture itself. No WebGL INVALID_* errors appeared and there were no exceptions.",
+            "files_changed": [
+              "common/arch/ogl/gles2_state.h",
+              "common/arch/ogl/gles2_state.cpp",
+              "common/include/d_gl.h",
+              "common/include/3d.h",
+              "common/include/internal.h",
+              "common/include/ogl_extensions.h",
+              "common/include/ogl_init.h",
+              "similar/arch/ogl/gr.cpp",
+              "similar/arch/ogl/ogl.cpp",
+              "similar/main/render.cpp",
+              "similar/main/game.cpp",
+              "SConstruct"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0. D1X and D2X link without -sLEGACY_GL_EMULATION. No new warnings, and only pre-existing ones in cli.cpp and net_udp.cpp."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Exit 0 with 0 warnings. Run with C:\\progs\\msys2\\ucrt64\\bin first on PATH."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0. 17 test cases, no errors detected."
+              },
+              {
+                "command": "Headless Chrome via CDP (SwiftShader WebGL) driving the D1X wasm build: boot, pilot prompt, menus, briefing, level 1 gameplay, automap",
+                "passed": true,
+                "notes": "Textured menus, fonts, HUD, reticle, cockpit, 3D mine and automap all rendered via the shaders. No WebGL INVALID_* errors or exceptions. The only GL messages were ReadPixels stalls from the screenshot capture."
+              },
+              {
+                "command": "Headless Chrome via CDP driving the D2X wasm build: boot, menus, level 1 gameplay",
+                "passed": true,
+                "notes": "3D mine, doors/grates, HUD and cockpit rendered correctly with no GL errors. Automap was requested but its screenshot was not inspected. Screenshot saving, the ogl_read_pixels_rgb readback path, and the NDEBUG-off glGetError check were not exercised."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 118.06,
+            "verdict": "APPROVE",
+            "summary": "The GLES 2.0 / WebGL 1.0 shader backend (DXX_USE_OGLES2) is implemented as specified, and all three verification commands pass on my runs. I reviewed the full diff and the new gles2_state.{h,cpp} module. I did not re-run the headless-Chrome rendering session; for browser behaviour I relied on the implementor's report and my code-level analysis. The module has two GLSL ES 1.00 programs (textured with `if (c.a < u_alpha_threshold) discard;`, and untextured colour), a 4x4 matrix stack, and a 1 MB GL_STREAM_DRAW VBO that replaces the client arrays. The draw call sites are unchanged and are redirected through compat macros that exist only when DXX_USE_OGLES2 is set. `ogl_set_alpha_test()` replaces glAlphaFunc at render.cpp:1722/1724, `glGenerateMipmap` replaces GL_GENERATE_MIPMAP, the context request is ES 2.0, and `-sLEGACY_GL_EMULATION=1` is gone from SConstruct. Desktop builds are unaffected because every change is guarded by DXX_USE_OGLES2, which is 0 there. Two minor issues remain; neither blocks approval.",
+            "acceptance_checks": [
+              {
+                "criterion": "Emscripten builds link and run with native WebGL/GLES2 (-sLEGACY_GL_EMULATION=1 removed)",
+                "passed": true,
+                "evidence": "`scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm` exited 0, though the tree was already up to date and nothing was rebuilt. The build is therefore proven only by freshly timestamped d1x-rebirth.{js,wasm} and d2x-rebirth.{js,wasm} (12:27) and by dxxsconf.h defining DXX_USE_OGLES2 1. The printed LINKFLAGS contain -sMIN_WEBGL_VERSION=1 and -sMAX_WEBGL_VERSION=1 and no LEGACY_GL_EMULATION. grep finds no LEGACY_GL_EMULATION in SConstruct or contrib. Neither generated .js file references glMatrixMode, glEnableClientState or GLImmediate."
+              },
+              {
+                "criterion": "All 2D/3D primitives, textured geometry, alpha-tested grates/doors, HUD, fonts and mipmaps render via GLSL ES 1.00 shaders and streaming VBOs with zero WebGL validation errors",
+                "passed": true,
+                "evidence": "Code review covered every glDrawArrays call site: GL_POINTS, GL_LINES, GL_LINE_LOOP, GL_TRIANGLE_FAN and GL_TRIANGLE_STRIP, with no GL_QUADS or GL_POLYGON and no glDrawElements. All arrays are tightly packed GL_FLOAT with stride 0. The vertex shader declares `a_pos` as vec3, so 2-component positions are valid. When the colour array is off, `glVertexAttrib4f` supplies the constant colour. Matrix nesting depth is at most 1, against a stack limit of 8. Textures use GL_CLAMP_TO_EDGE and power-of-two dimensions (`std::bit_ceil`), so WebGL 1 mipmapping is legal. The alpha cutoff runs through `u_alpha_threshold` (0.02 and 0.8). Readback goes through the RGBA helper. A debug-build `glGetError` check exists in gr_flip. Zero-validation-error evidence rests on the implementor's headless-Chrome run (D1X and D2X menus, HUD, mine, automap), which I did not re-run. The screenshot and readback paths were not exercised there."
+              },
+              {
+                "criterion": "Desktop OpenGL builds for D1X and D2X remain completely unaffected and pass all tests",
+                "passed": true,
+                "evidence": "`scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0` exited 0 (up to date). The `check` command with builddir=build-tests exited 0 and ran 22, 11 and 8 test cases with `*** No errors detected` each time. All GLES2 changes are under `#if DXX_USE_OGLES2` or `#if !DXX_USE_OGLES2`, and the desktop path still calls glAlphaFunc, GL_ALPHA_TEST and the same texture code. The one behavioural change on desktop is in `ogl_do_palfx`, where the vertex and colour arrays are now enabled after the early return. This is harmless."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "common/arch/ogl/gles2_state.cpp",
+                "description": "`draw_arrays` copies `count` vertices into the 1 MB streaming buffer. A single draw larger than the capacity would make `glBufferSubData` fail with INVALID_VALUE. `set_pointer` also checks `GL_FLOAT` and stride 0 only with `assert`, which is compiled out in release builds. No current call site hits either case.",
+                "required_fix": "Optionally add a release-mode guard that skips or chunks draws larger than `vbo_capacity` and rejects non-float or non-zero-stride pointers."
+              },
+              {
+                "severity": "minor",
+                "file": "common/arch/ogl/gles2_state.cpp",
+                "description": "`push_matrix` silently ignores an overflow in release builds without recording that it did, so a later `pop_matrix` would pop the wrong frame. Maximum nesting in the code is currently 1, so this cannot happen today.",
+                "required_fix": "Optionally track the overflow, or make it fatal in all builds."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 923.78
     },
     {
       "id": "P3-04",

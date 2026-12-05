@@ -1502,7 +1502,9 @@ int main(int argc,char**argv)
 		_define_macro = self._define_macro
 		_define_macro(context, 'DXX_USE_OGL', int(user_settings.opengl))
 		_define_macro(context, 'DXX_USE_OGLES', int(user_settings.opengles))
+		_define_macro(context, 'DXX_USE_OGLES2', int(user_settings.opengles and user_settings.opengles2))
 		Result(f'''{self.msgprefix}: building with {
+			"OpenGL ES 2.0" if user_settings.opengles and user_settings.opengles2 else
 			"OpenGL ES" if user_settings.opengles else
 			"OpenGL" if user_settings.opengl else
 			"software renderer"
@@ -3816,6 +3818,7 @@ class DXXCommon(LazyObjectConstructor):
 					('dedicated', 'ded'),
 					('opengl', 'ogl', 'sdl' if not self.dedicated else ''),
 					('opengles', 'es'),
+					('opengles2', '2'),
 					('raspberrypi', 'rpi'),
 				)))
 				default_builddir = (builddir_prefix or '') + '-'.join([f for f in fields if f])
@@ -3831,6 +3834,10 @@ class DXXCommon(LazyObjectConstructor):
 			if self.raspberrypi in ('yes',) or self.host_platform == host_platform.emscripten.name:
 				return True
 			return False
+		def default_opengles2(self):
+			# WebGL 1.0 is OpenGL ES 2.0, which has no fixed-function
+			# pipeline.  The shader renderer is the only choice there.
+			return self.host_platform == host_platform.emscripten.name
 		def default_sdl2(self):
 			if self.raspberrypi in ('mesa',) or self.host_platform in (host_platform.darwin.name, host_platform.emscripten.name):
 				return True
@@ -4033,6 +4040,7 @@ class DXXCommon(LazyObjectConstructor):
 					('dedicated', False, 'build headless dedicated server (no OpenGL, SDL, audio, or display)'),
 					('opengl', True, 'build with OpenGL support'),
 					('opengles', self.default_opengles, 'build with OpenGL ES support'),
+					('opengles2', self.default_opengles2, 'with opengles, render with OpenGL ES 2.0 / WebGL 1.0 shaders instead of OpenGL ES 1.x fixed-function calls'),
 					('editor', False, 'include editor into build (!EXPERIMENTAL!)'),
 					('sdl2', self.default_sdl2, 'use libSDL2+SDL2_mixer (!EXPERIMENTAL!)'),
 					# Build with SDL_Image support for PCX file support
@@ -4305,6 +4313,7 @@ class DXXCommon(LazyObjectConstructor):
 			overrides = {
 				'opengl': False,
 				'opengles': False,
+				'opengles2': False,
 				'sdl2': False,
 				'sdlimage': False,
 				'sdlmixer': False,
@@ -4484,10 +4493,11 @@ class DXXCommon(LazyObjectConstructor):
 				# binaryen optimization; under -Werror (SConf link tests)
 				# that warning would be fatal.
 				'-Wno-limited-postlink-optimizations',
-				# The OpenGL ES renderer uses GLES 1.x fixed-function calls
-				# (glOrthof, glAlphaFunc, client arrays), which WebGL lacks.
-				# Stage-1 bring-up only; a native WebGL renderer replaces it.
-				'-sLEGACY_GL_EMULATION=1',
+				# The OpenGL ES renderer (DXX_USE_OGLES2) draws with GLSL ES
+				# 1.00 shaders and streaming vertex buffers, so it runs on
+				# the browser's WebGL 1.0 context directly.
+				'-sMIN_WEBGL_VERSION=1',
+				'-sMAX_WEBGL_VERSION=1',
 				'-sALLOW_MEMORY_GROWTH=1',
 				# The main loop is a blocking, nested-call design.  Asyncify
 				# lets it yield to the browser once per frame (see
@@ -5328,6 +5338,7 @@ class DXXArchive(DXXCommon):
 ))
 	# for ogl
 	get_objects_arch_ogl = DXXCommon.create_lazy_object_getter((
+'common/arch/ogl/gles2_state.cpp',
 'common/arch/ogl/ogl_extensions.cpp',
 'common/arch/ogl/ogl_sync.cpp',
 ))

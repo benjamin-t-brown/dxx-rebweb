@@ -19,7 +19,11 @@
 #		include <OpenGL/glu.h>
 #	else
 #		define GL_GLEXT_PROTOTYPES
-#		if DXX_USE_OGLES
+#		if DXX_USE_OGLES2
+#			include <GLES2/gl2.h>
+#			include <GLES2/gl2ext.h>
+#			include "common/arch/ogl/gles2_state.h"
+#		elif DXX_USE_OGLES
 #			include <GLES/gl.h>
 #		else
 #			include <GL/gl.h>

@@ -71,6 +71,10 @@ enum class opengl_texture_filter : uint8_t
 void ogl_loadbmtexture_f(grs_bitmap &bm, opengl_texture_filter texfilt, bool texanis, bool edgepad);
 void ogl_freebmtexture(grs_bitmap &bm);
 
+/* Discard fragments with alpha below `threshold`.  Wraps glAlphaFunc, which
+ * does not exist in OpenGL ES 2.0.
+ */
+void ogl_set_alpha_test(float threshold);
 void ogl_start_frame(grs_canvas &);
 #if DXX_USE_STEREOSCOPIC_RENDER
 void ogl_stereo_frame(bool left_eye, int xoff);
@@ -110,6 +114,10 @@ bool ogl_ubitblt_cs(grs_canvas &, int dw, int dh, int dx, int dy, int sx, int sy
 bool ogl_ubitblt_i(unsigned dw, unsigned dh, unsigned dx, unsigned dy, unsigned sw, unsigned sh, unsigned sx, unsigned sy, const grs_bitmap &src, grs_bitmap &dest, opengl_texture_filter texfilt);
 bool ogl_ubitblt(unsigned w, unsigned h, unsigned dx, unsigned dy, unsigned sx, unsigned sy, const grs_bitmap &src, grs_bitmap &dest);
 void ogl_upixelc(const grs_bitmap &, unsigned x, unsigned y, color_palette_index c);
+/* Read a block of the framebuffer as tightly packed 8-bit RGB.  WebGL and
+ * OpenGL ES 2.0 only guarantee RGBA for glReadPixels.
+ */
+void ogl_read_pixels_rgb(int x, int y, unsigned w, unsigned h, uint8_t *dest);
 color_palette_index ogl_ugpixel(const grs_bitmap &bitmap, unsigned x, unsigned y);
 void ogl_ulinec(grs_canvas &, int left, int top, int right, int bot, int c);
 void _g3_draw_tmap_2(grs_canvas &, std::span<g3_draw_tmap_point *const> pointlist, std::span<const g3s_uvl, 4> uvl_list, std::span<const g3s_lrgb, 4> light_rgb, grs_bitmap &bmbot, grs_bitmap &bm, texture2_rotation_low orient, tmap_drawer_type tmap_drawer_ptr);
