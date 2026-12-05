@@ -748,7 +748,9 @@ def prepare_child_env(
 
     if os.name == "nt":
         for ucrt_bin in (Path(r"C:\progs\msys2\ucrt64\bin"), Path(r"C:\msys64\ucrt64\bin")):
-            _prepend_path_dir(child_env, ucrt_bin)
+            if ucrt_bin.is_dir():
+                _prepend_path_dir(child_env, ucrt_bin)
+                break
 
     candidates: list[Path] = []
     if child_env.get("EMSDK"):

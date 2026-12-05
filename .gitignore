@@ -10,6 +10,8 @@
 /build-tests
 /build-tests-memdebug
 /shareware-data/
+/a.out.js
+/a.out.wasm
 
 # Packages #
 ############
