@@ -59,7 +59,8 @@ static void DXX_CHECK_VAR_IS_DEFINED(const T &b)
 	const auto sb{std::as_bytes(std::span<const T, 1>(std::addressof(b), 1))};
 	DXX_CHECK_MEM_IS_DEFINED(sb);
 	constexpr bool sanitize_read_range{
-#ifdef __SANITIZE_ADDRESS__
+#if defined(__SANITIZE_ADDRESS__) && !defined(__EMSCRIPTEN__)
+		/* wasm32 has no `asm` register constraints usable here */
 		true
 #else
 		false

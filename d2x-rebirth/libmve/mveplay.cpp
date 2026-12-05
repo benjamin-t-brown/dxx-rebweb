@@ -188,6 +188,8 @@ static void do_timer_wait(void)
 	Sleep(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 #elif defined(macintosh)
 	Delay(ts.tv_sec * 1000 + ts.tv_nsec / 1000000, NULL);
+#elif defined(__EMSCRIPTEN__)
+	SDL_Delay(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 #else
 	if (nanosleep(&ts, NULL) == -1  &&  errno == EINTR)
 		exit(1);

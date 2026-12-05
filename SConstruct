@@ -13,6 +13,7 @@ import errno
 import enum
 import itertools
 import shlex
+import shutil
 import subprocess
 import sys
 import typing
@@ -42,6 +43,7 @@ def get_Werror_sequence(active_cxxflags: list[str], warning_flags: collections.a
 
 host_platform = enum.Enum('host_platform', (
 	'darwin',
+	'emscripten',
 	'freebsd',
 	'haiku1',
 	'linux',
@@ -1840,7 +1842,12 @@ static void terminate_handler()
 		error_text_opengl_mismatch = f'Rebirth configured with OpenGL enabled, but SDL{sdl2} configured with OpenGL disabled.  Disable Rebirth OpenGL or install an SDL{sdl2} with OpenGL enabled.'
 		test_opengl = (f'''
 #if !((SDL_MAJOR_VERSION == 1) && (SDL_MINOR_VERSION == 2) && (SDL_PATCHLEVEL >= 50))
-#ifndef SDL_VIDEO_OPENGL
+#if defined(__EMSCRIPTEN__)
+/* Emscripten's SDL2 provides GL through its ES2/WebGL backend and does not define SDL_VIDEO_OPENGL */
+#ifndef SDL_VIDEO_OPENGL_ES2
+#error "{error_text_opengl_mismatch}"
+#endif
+#elif !defined(SDL_VIDEO_OPENGL)
 #error "{error_text_opengl_mismatch}"
 #endif
 #endif
@@ -3817,13 +3824,26 @@ class DXXCommon(LazyObjectConstructor):
 			return self.debug
 		# automatic setup for raspberrypi
 		def default_opengles(self):
-			if self.raspberrypi in ('yes',):
+			if self.raspberrypi in ('yes',) or self.host_platform == host_platform.emscripten.name:
 				return True
 			return False
 		def default_sdl2(self):
-			if self.raspberrypi in ('mesa',) or self.host_platform == host_platform.darwin.name:
+			if self.raspberrypi in ('mesa',) or self.host_platform in (host_platform.darwin.name, host_platform.emscripten.name):
 				return True
 			return False
+		def default_sdlimage(self):
+			# Emscripten uses the built-in PCX decoder in similar/2d/pcx.cpp,
+			# which avoids needing an external image-format plugin.
+			return self.host_platform != host_platform.emscripten.name
+		def default_PKG_CONFIG(self,getenv=os.environ.get):
+			# Host pkg-config would report host libraries, which are not
+			# usable for wasm32.  Emscripten ports supply the flags instead.
+			if self.host_platform == host_platform.emscripten.name:
+				return ''
+			return getenv('PKG_CONFIG')
+		def default_host_endian(self):
+			# WebAssembly is always little endian.
+			return 'little' if self.host_platform == host_platform.emscripten.name else None
 		@classmethod
 		def default_verbosebuild(cls):
 			# Enable verbosebuild when the output is not directed to a
@@ -4013,7 +4033,7 @@ class DXXCommon(LazyObjectConstructor):
 					# Currently undocumented because the user experience
 					# without PCX support is ugly, so this should always
 					# be left enabled.
-					('sdlimage', True, None),
+					('sdlimage', self.default_sdlimage, None),
 					('sdlmixer', True, 'build with SDL_Mixer support for sound and music (includes external music support)'),
 					('ipv6', True, 'enable UDP/IPv6 for multiplayer'),
 					('use_udp', True, 'enable UDP support'),
@@ -4087,7 +4107,7 @@ class DXXCommon(LazyObjectConstructor):
 				'arguments': (
 					('CHOST', getenv('CHOST'), 'CHOST of output'),
 					('CXX', getenv('CXX'), 'C++ compiler command'),
-					('PKG_CONFIG', getenv('PKG_CONFIG'), 'PKG_CONFIG to run (Linux only)'),
+					('PKG_CONFIG', self.default_PKG_CONFIG, 'PKG_CONFIG to run (Linux only)'),
 					('RC', getenv('RC'), 'Windows resource compiler command'),
 					('extra_version', None, 'text to append to version, such as VCS identity'),
 					('ccache', None, 'path to ccache'),
@@ -4161,7 +4181,7 @@ class DXXCommon(LazyObjectConstructor):
 			{
 				'variable': EnumVariable,
 				'arguments': (
-					('host_endian', None, 'endianness of host platform (default: assume same as build platform)', {'allowed_values' : ('little', 'big')}),
+					('host_endian', self.default_host_endian, 'endianness of host platform (default: assume same as build platform)', {'allowed_values' : ('little', 'big')}),
 					('adlmidi', 'none', 'include ADL MIDI support (none: disabled; runtime: dynamically load at runtime)', {'allowed_values' : ('none', 'runtime')}),
 					('screenshot', 'png', 'screenshot file format', {'allowed_values' : ('none', 'legacy', 'png')}),
 				),
@@ -4423,6 +4443,53 @@ class DXXCommon(LazyObjectConstructor):
 			env.Append(
 				CXXFLAGS = ['-pthread'],
 			)
+
+	# Settings to apply to Emscripten (wasm32) builds.  The compiler is
+	# `em++`; there is no -pthread.  Ports are requested through -s flags
+	# on both the compile and link lines, so that configure tests and
+	# final links see the same SDL2/zlib/libpng set.
+	class EmscriptenPlatformSettings(_PlatformSettings):
+		tools = ('g++', 'gnulink', 'ar')
+		ogllibs = []
+		port_flags = (
+			'-sUSE_SDL=2',
+			'-sUSE_SDL_MIXER=2',
+			'-sUSE_LIBPNG=1',
+			'-sUSE_ZLIB=1',
+		)
+		def adjust_environment(self,program,env):
+			user_settings = self.user_settings
+			# Honour an explicit CXX, but otherwise force the Emscripten
+			# compiler driver and archiver instead of the host g++.
+			if user_settings.CXX is None:
+				# On Windows, the emsdk provides only .bat launchers, which
+				# Python's subprocess cannot find by their bare name.
+				em = (shutil.which('em++.bat') or 'em++').replace(chr(92), '/') if sys.platform == 'win32' else 'em++'
+				env.Replace(CXX=em, LINK=em, SHLINK=em)
+			env.Replace(AR='emar', RANLIB='emranlib', PROGSUFFIX='.js')
+			port_flags = list(self.port_flags)
+			if user_settings.sdlimage:
+				port_flags.append('-sUSE_SDL_IMAGE=2')
+			env.Append(CXXFLAGS=port_flags + [
+				'-include', os.path.abspath('contrib/emscripten/dxx-libcxx-compat.h').replace(chr(92), '/'),
+			], LINKFLAGS=port_flags + [
+				# The default -g in CXXFLAGS makes em++ warn that it limits
+				# binaryen optimization; under -Werror (SConf link tests)
+				# that warning would be fatal.
+				'-Wno-limited-postlink-optimizations',
+				# The OpenGL ES renderer uses GLES 1.x fixed-function calls
+				# (glOrthof, glAlphaFunc, client arrays), which WebGL lacks.
+				'-sLEGACY_GL_EMULATION=1',
+				'-sALLOW_MEMORY_GROWTH=1',
+			])
+			# Use the libphysfs.a produced by contrib/emscripten/build_physfs.py
+			# if it is present.
+			physfs_prefix = os.path.abspath(os.path.join('build-wasm', 'physfs-install'))
+			if os.path.isdir(physfs_prefix):
+				env.Append(
+					CPPPATH=[os.path.join(physfs_prefix, 'include')],
+					LIBPATH=[os.path.join(physfs_prefix, 'lib')],
+				)
 
 	class HaikuPlatformSettings(LinuxPlatformSettings):
 		def adjust_environment(self,program,env):
@@ -4901,6 +4968,8 @@ class DXXCommon(LazyObjectConstructor):
 		match platform_name:
 			case host_platform.darwin:
 				return cls.DarwinPlatformSettings
+			case host_platform.emscripten:
+				return cls.EmscriptenPlatformSettings
 			case host_platform.haiku1:
 				return cls.HaikuPlatformSettings
 			case host_platform.linux | host_platform.freebsd | host_platform.openbsd:
@@ -5264,6 +5333,16 @@ class DXXArchive(DXXCommon):
 		))
 
 	class LinuxPlatformSettings(DXXCommon.LinuxPlatformSettings):
+		__get_sdl2_objects = LazyObjectConstructor.create_lazy_object_getter((
+'common/arch/sdl/messagebox.cpp',
+))
+		def get_platform_objects(self):
+			result = ()
+			if self.user_settings.sdl2:
+				result += self.__get_sdl2_objects()
+			return result
+
+	class EmscriptenPlatformSettings(DXXCommon.EmscriptenPlatformSettings):
 		__get_sdl2_objects = LazyObjectConstructor.create_lazy_object_getter((
 'common/arch/sdl/messagebox.cpp',
 ))
