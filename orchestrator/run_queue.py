@@ -750,6 +750,10 @@ def prepare_child_env(
         for ucrt_bin in (Path(r"C:\progs\msys2\ucrt64\bin"), Path(r"C:\msys64\ucrt64\bin")):
             if ucrt_bin.is_dir():
                 _prepend_path_dir(child_env, ucrt_bin)
+                msys_goroot = ucrt_bin.parent / "lib" / "go"
+                existing_goroot = child_env.get("GOROOT", "")
+                if msys_goroot.is_dir() and (not existing_goroot or not Path(existing_goroot).is_dir()):
+                    child_env["GOROOT"] = str(msys_goroot)
                 break
 
     candidates: list[Path] = []
