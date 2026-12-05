@@ -431,6 +431,11 @@ class TestQueueOrchestrator(unittest.TestCase):
         self.assertNotIn('plugins."unified-computer-use@openai-bundled".enabled=false', cmd_opt_in)
         self.assertNotIn("mcp_servers.node_repl.enabled=false", cmd_opt_in)
 
+        env_default = rq.prepare_child_env({"PATH": ""})
+        self.assertEqual(env_default.get("SDL_AUDIODRIVER"), "dummy")
+        env_opt_in = rq.prepare_child_env({"PATH": ""}, allow_computer_use=True)
+        self.assertNotIn("SDL_AUDIODRIVER", env_opt_in)
+
 
 if __name__ == "__main__":
     unittest.main()

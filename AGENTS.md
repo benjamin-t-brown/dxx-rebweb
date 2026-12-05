@@ -24,6 +24,8 @@ When asked to facilitate this repository, triage bugs or smoke-test feedback, ma
 
 ## Desktop & Headless Verification Policy (All Harnesses)
 
-- **Never hijack the user's live desktop** (no Computer Use mouse/keyboard injection or driving visible interactive browser/desktop windows) unless the user explicitly opts in (e.g., `--allow-computer-use`).
-- When verifying web, WebGL, or UI behavior, use **headless / sandboxed tools only** (headless browser/Playwright/Puppeteer, mocked-DOM Node harnesses, unit tests, and CLI/build verification).
+- **Never hijack, display on, or play audio to the user's live desktop** (no Computer Use mouse/keyboard injection, no visible interactive browser or game windows, and no audible SFX/music on the user's speakers) unless the user explicitly opts in (e.g., `--allow-computer-use`).
+- When verifying web, WebGL, audio, or native game behavior, use **silent, headless / sandboxed tools only**:
+  - Web/WASM checks: headless browser with `--mute-audio` (e.g., Playwright/Chromium headless), mocked-DOM Node harnesses, or CLI inspection.
+  - Native checks: Boost.Test / CLI tests or `d{1,2}x-dedicated` headless binaries; if launching any SDL binary for smoke testing, require `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy` so nothing appears on screen or plays sound.
 

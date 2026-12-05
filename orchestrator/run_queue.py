@@ -609,7 +609,7 @@ def build_implementor_prompt(
 1. Implement the feature cleanly in the repository, staying focused on this task's scope and preserving both D1X and D2X builds unless explicitly scoped otherwise.
 2. Run the verification commands (MSYS2 UCRT64 and Emscripten `emsdk` — `EMSDK`, `EM_CONFIG`, `EMSDK_PYTHON`, `EMSDK_NODE`, `PATH` — are pre-activated in your environment; if running emsdk in a separate shell, source `emsdk_env.sh` or `emsdk_env.ps1` with `MSYSTEM` unset on Windows) and fix any compiler warnings, test failures, or regressions before finishing.
 3. Do NOT modify `orchestrator/queue.json` or commit to git (the orchestrator handles queue state and optional commits).
-4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "NO LIVE DESKTOP / MOUSE HIJACKING: Do NOT use Computer Use, desktop GUI automation, or control the user's live mouse, keyboard, or visible interactive browser windows. Verify web/UI behavior strictly via headless tools (headless browser/Playwright, mocked-DOM Node harness, unit tests, CLI/build checks).")}
+4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "SILENT HEADLESS ONLY — NEVER TOUCH THE USER'S DESKTOP OR SPEAKERS: Do NOT use Computer Use, mouse/keyboard injection, visible browser/game windows, or play audio on the host. The user must never see or hear automated tests. Verify strictly via silent headless tools (headless browser with `--mute-audio`, mocked-DOM Node harness, unit tests, `d{1,2}x-dedicated`, or SDL with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`).")}
 5. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
 6. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
 
@@ -673,7 +673,7 @@ def build_reviewer_prompt(
 1. **DO NOT edit, fix, or modify any tracked source files.** Your role is strictly independent review and verification.
 2. Inspect the actual changed files and `git diff` directly; verify security, bounds checks, memory safety, D1X & D2X parity, and adherence to every acceptance criterion.
 3. Run the verification commands (or confirm test/build output directly; MSYS2 UCRT64 and Emscripten `emsdk` are pre-activated in your environment) so you have objective pass/fail evidence.
-4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "NO LIVE DESKTOP / MOUSE HIJACKING: Do NOT use Computer Use, desktop GUI automation, or control the user's live mouse, keyboard, or visible interactive browser windows. Verify web/UI behavior strictly via headless tools (headless browser/Playwright, mocked-DOM Node harness, unit tests, CLI/build checks).")}
+4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "SILENT HEADLESS ONLY — NEVER TOUCH THE USER'S DESKTOP OR SPEAKERS: Do NOT use Computer Use, mouse/keyboard injection, visible browser/game windows, or play audio on the host. The user must never see or hear automated tests. Verify strictly via silent headless tools (headless browser with `--mute-audio`, mocked-DOM Node harness, unit tests, `d{1,2}x-dedicated`, or SDL with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`).")}
 5. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
 6. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
 7. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
@@ -757,9 +757,12 @@ def prepare_child_env(
     base_env: dict[str, str] | None = None,
     *,
     emsdk_candidates: tuple[Path, ...] | None = None,
+    allow_computer_use: bool = False,
 ) -> dict[str, str]:
     """Build subprocess environment with MSYS2 UCRT64 and activated Emscripten SDK."""
     child_env = dict(os.environ if base_env is None else base_env)
+    if not allow_computer_use:
+        child_env.setdefault("SDL_AUDIODRIVER", "dummy")
 
     if os.name == "nt":
         for ucrt_bin in (Path(r"C:\progs\msys2\ucrt64\bin"), Path(r"C:\msys64\ucrt64\bin")):
@@ -866,7 +869,7 @@ def default_agent_executor(
         )
     cmd[0] = resolved_exe
 
-    child_env = prepare_child_env()
+    child_env = prepare_child_env(allow_computer_use=allow_computer_use)
 
     stdin_payload = None if resolved.runner == "agy" else prompt
     started = dt.datetime.now(dt.timezone.utc)
