@@ -21,3 +21,9 @@ When asked to facilitate this repository, triage bugs or smoke-test feedback, ma
 ### 3. Reviewer (Dispatched by `orchestrator/run_queue.py`)
 - Independently inspects diffs, acceptance criteria, security, and verification commands.
 - Must **not** edit tracked source files.
+
+## Desktop & Headless Verification Policy (All Harnesses)
+
+- **Never hijack the user's live desktop** (no Computer Use mouse/keyboard injection or driving visible interactive browser/desktop windows) unless the user explicitly opts in (e.g., `--allow-computer-use`).
+- When verifying web, WebGL, or UI behavior, use **headless / sandboxed tools only** (headless browser/Playwright/Puppeteer, mocked-DOM Node harnesses, unit tests, and CLI/build verification).
+

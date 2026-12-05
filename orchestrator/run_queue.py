@@ -277,6 +277,7 @@ def build_cli_command(
     codex_last_msg_path: Path | None = None,
     prompt_text: str | None = None,
     prompt_path: Path | None = None,
+    allow_computer_use: bool = False,
 ) -> list[str]:
     """Build exact non-interactive CLI invocation for agy, claude, or codex."""
     if role not in ("implementor", "reviewer"):
@@ -369,6 +370,9 @@ def build_cli_command(
             cmd.extend(["--sandbox", sandbox])
         for override in resolved.config_overrides:
             cmd.extend(["-c", override])
+        if not allow_computer_use:
+            for override in runner_cfg.get("no_computer_use_config_overrides") or []:
+                cmd.extend(["-c", str(override)])
         cmd.extend(extra_args)
         cmd.append("-")  # read prompt from stdin
         return cmd
@@ -561,7 +565,14 @@ def format_previous_attempts(task: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_implementor_prompt(queue_data: dict[str, Any], task: dict[str, Any], attempt: int, max_attempts: int) -> str:
+def build_implementor_prompt(
+    queue_data: dict[str, Any],
+    task: dict[str, Any],
+    attempt: int,
+    max_attempts: int,
+    *,
+    allow_computer_use: bool = False,
+) -> str:
     criteria_md = "\n".join(f"- {c}" for c in task["acceptance_criteria"])
     cmds_md = "\n".join(f"- `{c}`" for c in task["verification_commands"])
     files_md = "\n".join(f"- `{f}`" for f in task["target_files"])
@@ -598,8 +609,9 @@ def build_implementor_prompt(queue_data: dict[str, Any], task: dict[str, Any], a
 1. Implement the feature cleanly in the repository, staying focused on this task's scope and preserving both D1X and D2X builds unless explicitly scoped otherwise.
 2. Run the verification commands (MSYS2 UCRT64 and Emscripten `emsdk` — `EMSDK`, `EM_CONFIG`, `EMSDK_PYTHON`, `EMSDK_NODE`, `PATH` — are pre-activated in your environment; if running emsdk in a separate shell, source `emsdk_env.sh` or `emsdk_env.ps1` with `MSYSTEM` unset on Windows) and fix any compiler warnings, test failures, or regressions before finishing.
 3. Do NOT modify `orchestrator/queue.json` or commit to git (the orchestrator handles queue state and optional commits).
-4. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
-5. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
+4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "NO LIVE DESKTOP / MOUSE HIJACKING: Do NOT use Computer Use, desktop GUI automation, or control the user's live mouse, keyboard, or visible interactive browser windows. Verify web/UI behavior strictly via headless tools (headless browser/Playwright, mocked-DOM Node harness, unit tests, CLI/build checks).")}
+5. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
+6. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
 
 ```json
 {schema_text.strip()}
@@ -615,6 +627,8 @@ def build_reviewer_prompt(
     impl_result: dict[str, Any],
     git_status_text: str,
     git_diff_stat: str,
+    *,
+    allow_computer_use: bool = False,
 ) -> str:
     criteria_md = "\n".join(f"- {c}" for c in task["acceptance_criteria"])
     cmds_md = "\n".join(f"- `{c}`" for c in task["verification_commands"])
@@ -659,10 +673,11 @@ def build_reviewer_prompt(
 1. **DO NOT edit, fix, or modify any tracked source files.** Your role is strictly independent review and verification.
 2. Inspect the actual changed files and `git diff` directly; verify security, bounds checks, memory safety, D1X & D2X parity, and adherence to every acceptance criterion.
 3. Run the verification commands (or confirm test/build output directly; MSYS2 UCRT64 and Emscripten `emsdk` are pre-activated in your environment) so you have objective pass/fail evidence.
-4. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
-5. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
-6. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
-7. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
+4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "NO LIVE DESKTOP / MOUSE HIJACKING: Do NOT use Computer Use, desktop GUI automation, or control the user's live mouse, keyboard, or visible interactive browser windows. Verify web/UI behavior strictly via headless tools (headless browser/Playwright, mocked-DOM Node harness, unit tests, CLI/build checks).")}
+5. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
+6. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
+7. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
+8. Your FINAL response MUST be a single valid JSON object matching this exact schema (no extra commentary outside JSON):
 
 ```json
 {schema_text.strip()}
@@ -810,6 +825,8 @@ def default_agent_executor(
     attempt_dir: Path,
     timeout_sec: int,
     yolo: bool,
+    *,
+    allow_computer_use: bool = False,
 ) -> AgentInvocationResult:
     attempt_dir.mkdir(parents=True, exist_ok=True)
     prompt_path = attempt_dir / f"{role}_prompt.md"
@@ -830,6 +847,7 @@ def default_agent_executor(
         codex_last_msg_path=codex_last_msg_path,
         prompt_text=prompt,
         prompt_path=prompt_path,
+        allow_computer_use=allow_computer_use,
     )
 
     resolved_exe = resolve_executable_path(resolved.executable)
@@ -1081,6 +1099,7 @@ def run_single_task(
     yolo: bool = False,
     dry_run: bool = False,
     auto_commit: bool = False,
+    allow_computer_use: bool = False,
     executor: AgentExecutor = default_agent_executor,
 ) -> str:
     """Execute a task through Implementor -> Reviewer retries (up to max_attempts).
@@ -1105,8 +1124,8 @@ def run_single_task(
     print(f"  Attempts:    {task.get('attempts', 0)}/{max_attempts}")
 
     if dry_run:
-        impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, repo_root, yolo)
-        rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, repo_root, yolo)
+        impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, repo_root, yolo, allow_computer_use=allow_computer_use)
+        rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, repo_root, yolo, allow_computer_use=allow_computer_use)
         print(f"  [DRY-RUN] Implementor cmd: {' '.join(impl_cmd)}")
         print(f"  [DRY-RUN] Reviewer cmd:    {' '.join(rev_cmd)}")
         return "dry_run"
@@ -1142,7 +1161,8 @@ def run_single_task(
             f"{task['id']} -> Implementor ({impl_model.runner}/{impl_model.model})"
         )
         print_queue_snapshot(queue_data)
-        impl_prompt = build_implementor_prompt(queue_data, task, attempt_num, max_attempts)
+        impl_prompt = build_implementor_prompt(queue_data, task, attempt_num, max_attempts, allow_computer_use=allow_computer_use)
+        impl_exec_kwargs: dict[str, Any] = {"allow_computer_use": allow_computer_use} if executor is default_agent_executor else {}
         impl_res = executor(
             impl_model,
             models_cfg,
@@ -1153,6 +1173,7 @@ def run_single_task(
             attempt_dir,
             timeout_sec,
             yolo,
+            **impl_exec_kwargs,
         )
 
         impl_parsed = impl_res.parsed or {}
@@ -1234,8 +1255,16 @@ def run_single_task(
         )
         print_queue_snapshot(queue_data)
         rev_prompt = build_reviewer_prompt(
-            queue_data, task, attempt_num, max_attempts, impl_parsed, git_status_before, git_diff_stat
+            queue_data,
+            task,
+            attempt_num,
+            max_attempts,
+            impl_parsed,
+            git_status_before,
+            git_diff_stat,
+            allow_computer_use=allow_computer_use,
         )
+        rev_exec_kwargs: dict[str, Any] = {"allow_computer_use": allow_computer_use} if executor is default_agent_executor else {}
         rev_res = executor(
             rev_model,
             models_cfg,
@@ -1246,6 +1275,7 @@ def run_single_task(
             attempt_dir,
             timeout_sec,
             yolo,
+            **rev_exec_kwargs,
         )
 
         rev_parsed = rev_res.parsed or {}
@@ -1416,8 +1446,8 @@ def cmd_next(args: argparse.Namespace) -> int:
     rev_model = resolve_model(
         models_cfg, rev_runner, task["model_recommendations"]["reviewer"], args.smart_model, args.competent_model
     )
-    impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, REPO_ROOT, args.yolo)
-    rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, REPO_ROOT, args.yolo)
+    impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
+    rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
 
     print(f"Next runnable task: {task['id']} — {task['title']}")
     print(f"  Phase:       {task['phase']}")
@@ -1477,6 +1507,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             yolo=args.yolo,
             dry_run=args.dry_run,
             auto_commit=args.auto_commit,
+            allow_computer_use=args.allow_computer_use,
         )
         executed += 1
 
@@ -1684,6 +1715,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "--yolo",
             action="store_true",
             help="Pass unattended permission-bypass flags to the underlying CLI",
+        )
+        p.add_argument(
+            "--allow-computer-use",
+            action="store_true",
+            help="Opt-in to live desktop/browser Computer Use tools (disabled by default to avoid hijacking the user's desktop)",
         )
 
     p_next = sub.add_parser("next", help="Preview the next runnable task and CLI commands")

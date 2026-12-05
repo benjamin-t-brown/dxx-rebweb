@@ -408,6 +408,29 @@ class TestQueueOrchestrator(unittest.TestCase):
             self.assertIn(str(emsdk / "upstream" / "emscripten"), out["PATH"])
             self.assertIn(str(node_exe.parent), out["PATH"])
 
+    def test_codex_disables_computer_use_by_default_and_allows_opt_in(self) -> None:
+        codex_smart = rq.resolve_model(self.models_cfg, "codex", "smart")
+        cmd_default = rq.build_cli_command(
+            codex_smart,
+            self.models_cfg,
+            "reviewer",
+            rq.REVIEWER_SCHEMA_PATH,
+            rq.REPO_ROOT,
+        )
+        self.assertIn('plugins."unified-computer-use@openai-bundled".enabled=false', cmd_default)
+        self.assertIn("mcp_servers.node_repl.enabled=false", cmd_default)
+
+        cmd_opt_in = rq.build_cli_command(
+            codex_smart,
+            self.models_cfg,
+            "reviewer",
+            rq.REVIEWER_SCHEMA_PATH,
+            rq.REPO_ROOT,
+            allow_computer_use=True,
+        )
+        self.assertNotIn('plugins."unified-computer-use@openai-bundled".enabled=false', cmd_opt_in)
+        self.assertNotIn("mcp_servers.node_repl.enabled=false", cmd_opt_in)
+
 
 if __name__ == "__main__":
     unittest.main()

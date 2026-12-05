@@ -11,6 +11,7 @@ Runs the structured **Implementor → Reviewer** delivery loop for `dxx-rebirth-
   - Exhausting 3 attempts transitions the task to `blocked`, and `--loop` stops immediately by default (pass `--continue-on-blocked` to keep running unrelated ready tasks).
   - Returning `BLOCKED` from either agent immediately transitions the task to `blocked` (e.g., missing external tool/credential/environment blocker) without wasting retries.
   - Dependent tasks wait automatically while upstream dependencies are incomplete or `blocked`.
+- **Headless Verification / No Desktop Hijacking**: By default, orchestrator runs disable live desktop Computer Use tools (e.g., Codex's `unified-computer-use`, `browser`, and `node_repl` MCP server) and instruct all runners to use headless verification only. Pass `--allow-computer-use` only when intentionally running unattended desktop automation.
 
 ## Model Tiers (`models.json`)
 - **`smart`**: High-reasoning models (`Claude Opus 5.5`, `Google Gemini 4 Neon`) — used for netcode security, protocol v17, 6DOF predictive smoothing, WebGL shaders, WebRTC, and security reviews.

@@ -75,6 +75,12 @@
       },
       "implementor_sandbox": "workspace-write",
       "reviewer_sandbox": "workspace-write",
+      "no_computer_use_config_overrides": [
+        "plugins.\"unified-computer-use@openai-bundled\".enabled=false",
+        "plugins.\"browser@openai-bundled\".enabled=false",
+        "plugins.\"computer-use@openai-bundled\".enabled=false",
+        "mcp_servers.node_repl.enabled=false"
+      ],
       "extra_args": []
     },
     "opencode": {
