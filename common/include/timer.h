@@ -24,6 +24,14 @@ fix64 timer_update();
 fix64 timer_query();
 
 void timer_delay_ms(unsigned milliseconds);
+#ifdef __EMSCRIPTEN__
+/* Suspend the Asyncify-instrumented main loop until the browser's next
+ * requestAnimationFrame callback (or a short timeout, if the tab is hidden
+ * and animation frames are paused).  This is what hands the thread back to
+ * the browser so that the frame can be presented and input events delivered.
+ */
+void timer_yield_frame();
+#endif
 static inline void timer_delay(fix seconds)
 {
 	timer_delay_ms(f2i(seconds * 1000));

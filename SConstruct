@@ -1928,7 +1928,11 @@ static void terminate_handler()
 			return
 		user_settings = self.user_settings
 		guess_flags = {
-			'LIBS' : [library_name] if sys.platform != 'darwin' else [],
+			# On Darwin, the library comes from a framework.  On Emscripten,
+			# the -sUSE_* port flags select the library variant (for example,
+			# libSDL2_image-pcx.a); a plain -lSDL2_image would link the
+			# variant built with no image formats.
+			'LIBS' : [library_name] if sys.platform != 'darwin' and user_settings._enumerated_host_platform != host_platform.emscripten else [],
 		}
 		successflags = self.pkgconfig.merge(context, self.msgprefix, user_settings, library_name, library_name, guess_flags)
 		if user_settings._enumerated_host_platform == host_platform.darwin and user_settings.macos_add_frameworks:
@@ -3832,9 +3836,11 @@ class DXXCommon(LazyObjectConstructor):
 				return True
 			return False
 		def default_sdlimage(self):
-			# Emscripten uses the built-in PCX decoder in similar/2d/pcx.cpp,
-			# which avoids needing an external image-format plugin.
-			return self.host_platform != host_platform.emscripten.name
+			# PCX is decoded through SDL_image on every platform, including
+			# Emscripten, where the SDL2_image port provides it.  PCX is one
+			# of SDL_image's built-in formats, so no extra format plugin is
+			# needed.
+			return True
 		def default_PKG_CONFIG(self,getenv=os.environ.get):
 			# Host pkg-config would report host libraries, which are not
 			# usable for wasm32.  Emscripten ports supply the flags instead.
@@ -4469,7 +4475,8 @@ class DXXCommon(LazyObjectConstructor):
 			env.Replace(AR='emar', RANLIB='emranlib', PROGSUFFIX='.js')
 			port_flags = list(self.port_flags)
 			if user_settings.sdlimage:
-				port_flags.append('-sUSE_SDL_IMAGE=2')
+				# The port builds only the formats named here (default: none).
+				port_flags += ('-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx')
 			env.Append(CXXFLAGS=port_flags + [
 				'-include', os.path.abspath('contrib/emscripten/dxx-libcxx-compat.h').replace(chr(92), '/'),
 			], LINKFLAGS=port_flags + [
@@ -4479,8 +4486,23 @@ class DXXCommon(LazyObjectConstructor):
 				'-Wno-limited-postlink-optimizations',
 				# The OpenGL ES renderer uses GLES 1.x fixed-function calls
 				# (glOrthof, glAlphaFunc, client arrays), which WebGL lacks.
+				# Stage-1 bring-up only; a native WebGL renderer replaces it.
 				'-sLEGACY_GL_EMULATION=1',
 				'-sALLOW_MEMORY_GROWTH=1',
+				# The main loop is a blocking, nested-call design.  Asyncify
+				# lets it yield to the browser once per frame (see
+				# timer_yield_frame) without being restructured.  The saved
+				# call stack of the deepest yield point (menus and the game
+				# loop reach it through several window handler layers) must
+				# fit in ASYNCIFY_STACK_SIZE.
+				'-sASYNCIFY',
+				'-sASYNCIFY_STACK_SIZE=%u' % (256 * 1024),
+				'-sSTACK_SIZE=%u' % (1024 * 1024),
+				# IDBFS persists /data and /home/web; see pre.js.
+				'-lidbfs.js',
+				'-sFORCE_FILESYSTEM=1',
+				'-sEXPORTED_RUNTIME_METHODS=FS',
+				'--pre-js', os.path.abspath('contrib/emscripten/pre.js').replace(chr(92), '/'),
 			])
 			# Use the libphysfs.a produced by contrib/emscripten/build_physfs.py
 			# if it is present.
@@ -5972,7 +5994,12 @@ class DXXProgram(DXXCommon):
 			Depends(versid_obj, objects)
 		objects.append(versid_obj)
 		# finally building program...
-		return env.Program(target=exe_target, source = objects)
+		program = env.Program(target=exe_target, source = objects)
+		if user_settings.host_platform == host_platform.emscripten.name:
+			# pre.js is passed to the linker as an option, so SCons does not
+			# know that the output depends on it.
+			Depends(program, env.File('contrib/emscripten/pre.js'))
+		return program
 
 	def _show_build_failure_summary():
 		build_failures = SCons.Script.GetBuildFailures()

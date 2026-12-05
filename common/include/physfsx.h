@@ -554,6 +554,20 @@ std::pair<RAIINamedPHYSFS_File, PHYSFS_ErrorCode> PHYSFSX_openReadBuffered_updat
 std::pair<RAIIPHYSFS_File, PHYSFS_ErrorCode> PHYSFSX_openWriteBuffered(const char *filename);
 extern void PHYSFSX_addArchiveContent();
 extern void PHYSFSX_removeArchiveContent();
+
+/* Request that files written through PhysicsFS be flushed to persistent
+ * storage.  In the browser, /data and /home/web are IDBFS mounts whose
+ * contents live in memory until FS.syncfs copies them to IndexedDB; this
+ * asks the page to do so soon (requests are coalesced).  It is safe to call
+ * before the file has been closed.  On all other platforms, it does nothing.
+ */
+#ifdef __EMSCRIPTEN__
+void PHYSFSX_request_persist();
+#else
+static inline void PHYSFSX_request_persist()
+{
+}
+#endif
 }
 
 #ifdef DXX_BUILD_DESCENT

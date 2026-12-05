@@ -269,7 +269,16 @@ window_event_result event_process(void)
 	// Also checking for window_event_result::deleted in case a window was created
 	// with the same pointer value as the deleted one
 	if ((highest_result == window_event_result::deleted) || (window_get_front() != wind))
+	{
+#ifdef __EMSCRIPTEN__
+		/* No frame is drawn on this path, so gr_flip will not yield.  Callers
+		 * that loop on event_process must still hand control back to the
+		 * browser, or the page would hang.
+		 */
+		timer_yield_frame();
+#endif
 		return highest_result;
+	}
 
 	const d_event event{event_type::window_draw};	// then draw all visible windows
 	for (wind = window_get_first(); wind != nullptr;)

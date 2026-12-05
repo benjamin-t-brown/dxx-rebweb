@@ -122,7 +122,16 @@ static void setup_hogdir_path()
 		con_printf(CON_DEBUG, "PHYSFS: append argument hog directory \"%s\" to search path", p);
 		PHYSFS_mount(p, nullptr, 1);
 	}
-#if DXX_USE_SHAREPATH
+#ifdef __EMSCRIPTEN__
+	else
+	{
+		/* The page mounts an IDBFS at /data (contrib/emscripten/pre.js).
+		 * The default is the same as the page's -hogdir /data argument.
+		 */
+		con_puts(CON_DEBUG, "PHYSFS: append web data directory \"/data\" to search path");
+		PHYSFS_mount("/data", nullptr, 1);
+	}
+#elif DXX_USE_SHAREPATH
 	else if (!CGameArg.SysNoHogDir)
 	{
 		con_puts(CON_DEBUG, "PHYSFS: append built-in sharepath directory \"" DXX_SHAREPATH "\" to search path");
@@ -178,6 +187,15 @@ static void setup_osx_resource_path()
 // The user directory is searched first.
 bool PHYSFSX_init(int argc, char *argv[])
 {
+#ifdef __EMSCRIPTEN__
+	/* pre.js mounted IDBFS at /home/web and /data, and loaded their saved
+	 * contents from IndexedDB (FS.syncfs(true)), before main() was called.
+	 * PhysicsFS computes the user directory in PHYSFS_init, so HOME must be
+	 * set first.  Point it at the persistent mount, so that
+	 * ~/.d{1,2}x-rebirth/ holds the pilots, configuration, and missions/.
+	 */
+	setenv("HOME", "/home/web", 1);
+#endif
 	if (!PHYSFS_init(argv[0]))
 		Error("Failed to init PhysFS: %s", PHYSFS_getErrorByCode(PHYSFS_getLastErrorCode()));
 	PHYSFS_permitSymbolicLinks(DXX_DEDICATED ? 0 : 1);

@@ -16,7 +16,27 @@
 #include "physfsx.h"
 #include "strutil.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace dcx {
+
+#ifdef __EMSCRIPTEN__
+/* The page defines Module.dxxPersistFS (contrib/emscripten/pre.js), which
+ * debounces FS.syncfs(false) calls.  If the page did not define it, there is
+ * nothing to persist to, so the request is ignored.
+ */
+EM_JS(void, dxx_web_request_persist, (), {
+	if (Module.dxxPersistFS)
+		Module.dxxPersistFS();
+});
+
+void PHYSFSX_request_persist()
+{
+	dxx_web_request_persist();
+}
+#endif
 
 namespace {
 

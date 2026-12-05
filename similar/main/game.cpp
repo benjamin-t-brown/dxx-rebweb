@@ -654,6 +654,36 @@ void calc_frame_time()
 	const auto bound = f1_0 / (likely(vsync) ? MAXIMUM_FPS : CGameArg.SysMaxFPS);
 	const auto may_sleep = !CGameArg.SysNoNiceFPS && !vsync;
 	const auto multiplayer{+(Game_mode & GM_MULTI)};
+#ifdef __EMSCRIPTEN__
+	/* The browser main thread must never be held in a polling loop.  Take at
+	 * most one sleep (which yields through Asyncify) to reach the frame
+	 * bound, then use whatever time has elapsed.  When the tab was hidden
+	 * or the page was stalled, requestAnimationFrame stops firing and a
+	 * single frame can see an elapsed time of many seconds; clamp it so the
+	 * simulation does not leap forward by that amount.
+	 */
+	(void)may_sleep;
+	constexpr fix max_web_frametime = f1_0 / 10;
+	auto timer_value = timer_update();
+	if (timer_value - sync_timer_value < bound)
+	{
+		if (multiplayer)
+			multi_do_frame();
+		const fix64 remaining = bound - (timer_value - sync_timer_value);
+		// Round up to a whole millisecond, so that the bound is reached.
+		timer_delay_ms(static_cast<unsigned>(remaining * 1000 / f1_0) + 1);
+		timer_value = timer_update();
+	}
+	FrameTime = timer_value - last_timer_value;
+	if (FrameTime <= 0)
+		FrameTime = 1;
+	else if (FrameTime > max_web_frametime)
+		FrameTime = max_web_frametime;
+	last_timer_value = timer_value;
+	sync_timer_value += bound;
+	if (sync_timer_value + bound < timer_value)
+		sync_timer_value = timer_value;
+#else
 	for (;;)
 	{
 		const auto timer_value = timer_update();
@@ -673,6 +703,7 @@ void calc_frame_time()
 		if (may_sleep)
 			timer_delay_ms(1);
 	}
+#endif
 
 	if ( cheats.turbo )
 		FrameTime *= 2;

@@ -802,7 +802,15 @@ void gr_set_attributes(void)
 #else
 #if SDL_MAJOR_VERSION == 2
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#ifdef __EMSCRIPTEN__
+	/* WebGL is based on OpenGL ES 2.0.  There is no ES 1.x context to ask
+	 * for.  The GLES 1.x calls made by the renderer are serviced by
+	 * -sLEGACY_GL_EMULATION on top of this context.
+	 */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
+#endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 #endif
 #endif

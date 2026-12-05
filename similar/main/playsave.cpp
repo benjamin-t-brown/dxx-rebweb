@@ -1496,6 +1496,10 @@ void write_player_file()
 	if ( Newdemo_state == ND_STATE_PLAYBACK )
 		return;
 
+	/* Persistence is deferred until control returns to the browser, so it is
+	 * safe to request it before the pilot files below are written and closed.
+	 */
+	PHYSFSX_request_persist();
 	errno_ret = WriteConfigFile(CGameCfg, GameCfg);
 
 	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.8s.plx"), static_cast<const char *>(InterfaceUniqueState.PilotName));

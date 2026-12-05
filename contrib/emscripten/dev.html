@@ -1,0 +1,124 @@
+<!doctype html>
+<!--
+	This file is part of the DXX-Rebirth project <https://github.com/dxx-rebirth/dxx-rebirth/>.
+	It is copyright by its individual contributors, as recorded in the
+	project's Git history.  See COPYING.txt at the top level for license
+	terms and a link to the Git history.
+
+	Minimal development page for the Emscripten builds.  Not the production
+	front end.  Serve the repository root over HTTP and open, for example:
+
+		python -m http.server 8000
+		http://localhost:8000/contrib/emscripten/dev.html?game=d1
+		http://localhost:8000/contrib/emscripten/dev.html?game=d2
+
+	Query parameters:
+		game=d1|d2       which game to start (default d1)
+		build=<path>     directory holding the build trees (default /build-wasm)
+		data=<path>      directory that holds the shareware data files; each
+		                 game reads <data>/d1/ or <data>/d2/
+		                 (default /shareware-data)
+		args=<a,b,c>     extra command line arguments, comma separated
+		reset=1          erase the persisted /data and /home/web, then reload
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DXX-Rebirth (dev)</title>
+<style>
+	body { background: #111; color: #ccc; font: 13px monospace; margin: 8px; }
+	#status { height: 1.5em; }
+	canvas { display: block; background: #000; border: 1px solid #444; outline: none; }
+	#log { height: 14em; overflow: auto; white-space: pre-wrap; border: 1px solid #333; margin-top: 8px; padding: 4px; }
+	.err { color: #f88; }
+</style>
+</head>
+<body>
+<div id="status">Initializing...</div>
+<canvas id="canvas" width="640" height="480" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="log"></div>
+<script>
+(function () {
+	const query = new URLSearchParams(location.search);
+	const game = query.get('game') === 'd2' ? 'd2' : 'd1';
+	const build = (query.get('build') || '/build-wasm').replace(/\/$/, '');
+	const data = (query.get('data') || '/shareware-data').replace(/\/$/, '');
+	const shareware_files = {
+		d1: ['descent.hog', 'descent.pig'],
+		d2: ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'],
+	};
+	const status = document.getElementById('status');
+	const log = document.getElementById('log');
+	const canvas = document.getElementById('canvas');
+	function append(text, cls) {
+		const line = document.createElement('div');
+		if (cls)
+			line.className = cls;
+		line.textContent = text;
+		log.appendChild(line);
+		log.scrollTop = log.scrollHeight;
+		// Let a test driver read progress without scraping the DOM.
+		(window.dxxLog = window.dxxLog || []).push(text);
+		console.log(text);
+	}
+	function fatal(text) {
+		status.textContent = 'FAILED: ' + text;
+		append(text, 'err');
+		window.dxxFatal = text;
+	}
+	if (query.get('reset')) {
+		let pending = 2;
+		for (const name of ['/data', '/home/web']) {
+			const request = indexedDB.deleteDatabase(name);
+			request.onsuccess = request.onerror = request.onblocked = function () {
+				if (!--pending) {
+					query.delete('reset');
+					location.search = query.toString();
+				}
+			};
+		}
+		return;
+	}
+	// Frame counter, for test drivers: confirms that the game yields to the
+	// browser once per frame rather than blocking the main thread.
+	window.dxxFrames = 0;
+	const native_raf = window.requestAnimationFrame.bind(window);
+	window.requestAnimationFrame = function (callback) {
+		return native_raf(function (t) { window.dxxFrames++; callback(t); });
+	};
+	window.addEventListener('error', function (e) { fatal(e.message); });
+	// A rejected promise (for example, a denied pointer lock request) does not
+	// stop the game, so it is reported but is not fatal.
+	window.addEventListener('unhandledrejection', function (e) { append('unhandled rejection: ' + String(e.reason) + ' ' + (e.reason && e.reason.stack || ''), 'err'); });
+
+	const args = ['-hogdir', '/data'];
+	if (query.get('args'))
+		args.push(...query.get('args').split(','));
+
+	window.Module = {
+		canvas: canvas,
+		arguments: args,
+		print: function (text) { append(text); },
+		printErr: function (text) { append(text, 'err'); },
+		setStatus: function (text) { status.textContent = text; },
+		onAbort: function (what) { fatal('abort: ' + what); },
+		onExit: function (code) { append('exited with status ' + code); },
+		dxxDataFiles: shareware_files[game].map(function (name) {
+			return {url: data + '/' + game + '/' + name, path: '/data/' + name};
+		}),
+		postRun: [function () {
+			status.textContent = 'Running ' + game + 'x-rebirth';
+			window.dxxRunning = true;
+			canvas.focus();
+		}],
+	};
+	canvas.addEventListener('click', function () { canvas.focus(); });
+
+	const script = document.createElement('script');
+	script.src = build + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js';
+	script.onerror = function () { fatal('cannot load ' + script.src); };
+	document.body.appendChild(script);
+}());
+</script>
+</body>
+</html>

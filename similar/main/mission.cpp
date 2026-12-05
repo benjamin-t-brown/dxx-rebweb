@@ -1515,6 +1515,7 @@ static int write_mission(void)
 	std::array<char, PATH_MAX> mission_filename;
 	snprintf(mission_filename.data(), mission_filename.size(), "%s%s", Current_mission->path.c_str(), msn_extension);
 	
+	PHYSFSX_request_persist();
 	auto &&mfile = PHYSFSX_openWriteBuffered(mission_filename.data()).first;
 	if (!mfile)
 	{

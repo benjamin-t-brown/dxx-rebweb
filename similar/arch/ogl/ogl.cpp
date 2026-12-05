@@ -61,6 +61,7 @@
 #include "gauges.h"
 #include "object.h"
 #include "args.h"
+#include "timer.h"
 
 #include "compiler-range_for.h"
 #include "d_levelstate.h"
@@ -1437,7 +1438,22 @@ void gr_flip(void)
 
 	ogl_do_palfx();
 	ogl_swap_buffers_internal();
+#ifdef __EMSCRIPTEN__
+	/* SDL_GL_SwapWindow does nothing in the browser.  The canvas is
+	 * presented when control returns to the browser's event loop, so yield
+	 * here, once per frame.
+	 *
+	 * Do not glClear afterward.  WebGL already clears the drawing buffer
+	 * when it presents, so the clear is redundant.  It is also harmful:
+	 * other code (menu idle handlers, calc_frame_time) can yield again
+	 * before the next frame is drawn, and the browser would then present
+	 * the cleared buffer as a black frame.  If nothing has been drawn
+	 * since the last present, the browser keeps showing the previous frame.
+	 */
+	timer_yield_frame();
+#else
 	glClear(GL_COLOR_BUFFER_BIT);
+#endif
 }
 
 // Allocate the pixel buffers 'pixels' and 'texbuf' based on current screen resolution

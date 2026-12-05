@@ -458,6 +458,7 @@ int WriteConfigFile(const CCfg &CGameCfg, const Cfg &GameCfg)
 		return 1;
 	}
 	PHYSFSX_writeBytes(outfile, current_cfg_text.buf.data(), current_cfg_text.written);
+	PHYSFSX_request_persist();
 	return 0;
 }
 
