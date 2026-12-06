@@ -867,6 +867,13 @@ static int main(int argc, char *argv[])
 	Current_mission.reset();
 	PHYSFSX_removeArchiveContent();
 
+#ifdef __EMSCRIPTEN__
+	/* The runtime is kept alive after main() returns (noExitRuntime), so
+	 * Module.onExit would never fire; force it so the page can reload back to
+	 * the server browser.
+	 */
+	emscripten_force_exit(0);
+#endif
 	return(0);		//presumably successful exit
 #endif
 }

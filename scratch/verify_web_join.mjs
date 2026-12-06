@@ -315,7 +315,7 @@ async function main() {
 				else
 					await ev(`localStorage.removeItem('dxx.callsign'); true`);
 
-				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[1].textContent === '${g.toUpperCase()}')?.querySelector('button.join')`;
+				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[0].textContent === '${g.toUpperCase()} E2E')?.querySelector('button.join')`;
 				await waitUntil(() => ev(`(() => { const b = ${joinBtn}; return !!b && !b.disabled; })()`), 20_000, 200, 'Join button');
 				check('join_fullscreen_default_on', await ev(`document.getElementById('join-fullscreen').checked`), 'Join Fullscreen checkbox is on by default');
 				// Change two settings through the Settings modal controls; the engine must apply them on boot.
@@ -455,6 +455,46 @@ async function main() {
 				check('no_server_kick', !/pkttimeout/i.test(logs[g]), logs[g].slice(-500));
 				check('no_pilot_menu_blocking', await ev('!!Module.dxxGameplayActive'), 'gameplay not active at end');
 				check('dedicated_alive_at_end', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
+
+				// Redundant Game filter/column are gone; the active top-bar tab is the filter.
+				check('no_game_filter_or_column', await ev(`!document.getElementById('f-game') && ![...document.querySelectorAll('#server-table th')].some(th => th.textContent === 'Game')`), 'f-game or Game column still present');
+
+				// Quit through the in-game menu: backtick -> Abort Game.  The engine must
+				// exit cleanly (main menu closes) and the page must reload back to the
+				// server browser with no beforeunload prompt.
+				await ev(`window.__preReload = true; window.__dxxExitCode = null; const o = Module.onExit; Module.onExit = function (c) { window.__dxxExitCode = c; return o.apply(this, arguments); }; true`);
+				const tap = async (key, code, vk, type = 'rawKeyDown') => {
+					await cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+					await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+					await wait(300);
+				};
+				await tap('`', 'Backquote', 192);
+				await wait(500);
+				await tap('ArrowDown', 'ArrowDown', 40);
+				await tap('Enter', 'Enter', 13);
+				let reloaded = false;
+				try {
+					await waitUntil(async () => {
+						try { return await ev(`!window.__preReload && !!window.DxxShell && !window.Module`); } catch { return false; }
+					}, 30_000, 300, 'page reload back to the server browser');
+					reloaded = true;
+				} catch (e) {
+					const dump = await ev(`JSON.stringify({ exit: window.__dxxExitCode, active: !!(window.Module && Module.dxxGameplayActive), log: (window.dxxLog || []).slice(-15) })`).catch(() => '?');
+					try {
+						const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+						fs.writeFileSync(path.join(ROOT, 'scratch', `quit_fail_${g}.png`), Buffer.from(shot.data, 'base64'));
+					} catch {}
+					throw new Error(`[${g}] quit did not return to the server browser: ${dump}`);
+				}
+				check('quit_reloads_to_server_browser', reloaded);
+				check('browser_shown_after_quit', await ev(`!document.body.classList.contains('in-game') && !!document.getElementById('server-body')`), 'server browser not shown');
+				const afterQuit = await waitUntil(async () => {
+					const { servers } = await httpJson(`${origin}/api/servers`);
+					const s = servers.find(x => x.id === id);
+					return s && s.players === 0 ? s : null;
+				}, 15_000, 250, `${id} to report players == 0 after quit`);
+				check('server_players_0_after_quit', afterQuit.players === 0, JSON.stringify(afterQuit));
+				check('dedicated_alive_after_quit', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
 				console.log(`PASS [${g}]:`, [...checks].join(', '));
 				results.push({ game: g, checks: [...checks] });
 			} finally {

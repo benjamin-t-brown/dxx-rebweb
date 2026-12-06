@@ -28,8 +28,11 @@ assert.ok(topbar.includes('data-game="d1"') && topbar.includes('data-game="d2"')
 assert.ok(!topbar.includes('launch-fullscreen') && !topbar.includes('launch-windowed'), 'no giant launch buttons in the top bar');
 const main = html.slice(at('id="servers"'), at('id="footer-note"'));
 assert.ok(!main.includes('launch-fullscreen') && !main.includes('launch-windowed'), 'no singleplayer launchers above the server browser');
-for (const id of ['f-text', 'f-game', 'f-mode', 'f-players', 'server-body', 'join-fullscreen'])
+for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscreen'])
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
+assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
+assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
+assert.strictEqual((main.match(/<th>/g) || []).length, 6, 'server table has 6 columns');
 const footer = html.slice(at('id="footer-note"'), at('id="singleplayer-modal"'));
 assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
 const sp = html.slice(at('id="singleplayer-modal"'), at('id="settings-modal"'));
@@ -66,7 +69,7 @@ class El {
 	appendChild(c) { this.children.push(c); return c; }
 	append(...cs) { cs.forEach((c) => this.children.push(c)); }
 	add(o) { this.options.push(o); }
-	remove() {}
+	remove(i) { if (typeof i === 'number') this.options.splice(i, 1); }
 	focus() {}
 	querySelector() { return el('lbl'); }
 	querySelectorAll() { return []; }
@@ -91,10 +94,13 @@ const doc = {
 };
 const sandbox = {
 	document: doc, console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
-	URLSearchParams, location: {search: '?game=d2', protocol: 'https:', host: 'play.test'},
+	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
+		reload: () => calls.push('reload'), assign: (u) => calls.push('assign:' + u)},
 	localStorage: {getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => storeMap.set(k, String(v))},
 	crypto: require('crypto').webcrypto, indexedDB: undefined,
-	fetch: async (u) => ({ok: true, json: async () => (u === '/api/web-config' ? SW : {servers: [{id: 's', name: 'X', game: 'd2x', online: true, ws_url: '/ws/game/s', players: 1, max_players: 8, player_list: []}]})}),
+	fetch: async (u) => ({ok: true, json: async () => (u === '/api/web-config' ? SW : {servers: [
+		{id: 's', name: 'X', game: 'd2x', mode: 'Anarchy', online: true, ws_url: '/ws/game/s', players: 1, max_players: 8, player_list: []},
+		{id: 't', name: 'Y', game: 'd1x', mode: 'Team', online: true, ws_url: '/ws/game/t', players: 2, max_players: 8, player_list: []}]})}),
 	Option: function (a, b) { return {text: a, value: b}; },
 };
 sandbox.window = sandbox;
@@ -262,6 +268,40 @@ setImmediate(async () => {
 	assert.strictEqual(typeof M.dxxDownloadMission, 'function');
 	assert.strictEqual(typeof M.dxxPollMission, 'function');
 	assert.strictEqual(typeof M.dxxOnVoteState, 'function');
+	// Engine exit reloads back to the server browser; abort must not.
+	M.dxxGameplayActive = true;
+	let flushes = 0;
+	M.dxxFlushFS = (cb) => { flushes++; calls.push('flush'); cb(); };
+	calls.length = 0;
+	M.onAbort('boom');
+	assert.ok(!calls.includes('reload') && !calls.some((c) => c.startsWith('assign:')), 'onAbort does not reload');
+	assert.strictEqual(flushes, 0);
+	M.onExit(0);
+	assert.strictEqual(M.dxxAllowUnload, true, 'onExit allows unload');
+	assert.strictEqual(M.dxxGameplayActive, false);
+	assert.strictEqual(flushes, 1, 'onExit flushes IDBFS');
+	assert.ok(calls.indexOf('flush') < calls.indexOf('reload'), 'reload happens after the flush');
+	sandbox.location.search = '?game=d2&autostart=1';
+	calls.length = 0;
+	M.onExit(0);
+	assert.ok(calls.includes('assign:/play/?game=d2'), 'autostart is stripped on reload: ' + calls);
+	assert.ok(!calls.includes('reload'));
+	sandbox.location.search = '?autostart';
+	calls.length = 0;
+	sandbox.window.dxxReload();
+	assert.ok(calls.includes('assign:/play/'), 'dxxReload strips a lone autostart');
+	sandbox.location.search = '?game=d2';
+
+	// Top-bar tab filters the server table; no Game column.
+	sandbox.DxxShell.setGame('d1');
+	assert.strictEqual(el('server-body').children.length, 1, 'D1 tab shows only D1 servers');
+	assert.strictEqual(el('server-body').children[0].children.length, 6, 'server row has 6 cells');
+	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
+	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
+	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);
+	sandbox.DxxShell.setGame('d2');
+	assert.strictEqual(el('server-body').children[0].children[0].text, 'X', 'D2 tab shows only D2 servers');
+	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Anarchy']);
 	// Callsigns are normalized the way the engine names the .plr file.
 	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'Ace Pilot!' : null);
 	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilo');

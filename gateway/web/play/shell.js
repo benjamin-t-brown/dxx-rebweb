@@ -59,7 +59,6 @@
 		$('game-badge').textContent = g === 'd2' ? 'D2X shareware' : 'D1X shareware';
 		for (const tab of document.querySelectorAll('.game-tab'))
 			tab.setAttribute('aria-selected', tab.dataset.game === g ? 'true' : 'false');
-		$('f-game').value = g;
 		renderKeyTable();
 		refreshData();
 		renderServers();
@@ -168,7 +167,11 @@
 	function rttClass(ms) { return ms < 60 ? 'rtt-good' : ms < 150 ? 'rtt-ok' : 'rtt-bad'; }
 
 	function filters() {
-		return {text: $('f-text').value, game: $('f-game').value, mode: $('f-mode').value, players: $('f-players').value};
+		return {text: $('f-text').value, game: game, mode: $('f-mode').value, players: $('f-players').value};
+	}
+
+	function serversForGame() {
+		return servers.filter(function (s) { return DxxBrowser.gameKey(s.game) === game; });
 	}
 
 	const expanded = new Set();
@@ -177,7 +180,8 @@
 		const body = $('server-body');
 		body.textContent = '';
 		const modeSelect = $('f-mode');
-		const wanted = DxxBrowser.modes(servers);
+		const gameServers = serversForGame();
+		const wanted = DxxBrowser.modes(gameServers);
 		if (Array.from(modeSelect.options).slice(1).map(function (o) { return o.value; }).join('|') !== wanted.join('|')) {
 			const keep = modeSelect.value;
 			while (modeSelect.options.length > 1)
@@ -190,7 +194,7 @@
 		for (const s of list) {
 			const tr = document.createElement('tr');
 			tr.className = 'server';
-			const cells = [s.name, DxxBrowser.gameKey(s.game).toUpperCase(), s.mode || '-',
+			const cells = [s.name, s.mode || '-',
 				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
 			for (const c of cells) {
 				const td = document.createElement('td');
@@ -227,7 +231,7 @@
 				const rr = document.createElement('tr');
 				rr.className = 'roster';
 				const td = document.createElement('td');
-				td.colSpan = 7;
+				td.colSpan = 6;
 				const roster = (s.player_list || []).map(function (p) {
 					return p.name + (p.team ? ' [' + p.team + ']' : '') + ' ' + p.kills + '/' + p.deaths;
 				});
@@ -236,7 +240,7 @@
 				body.appendChild(rr);
 			}
 		}
-		$('server-status').textContent = list.length + ' of ' + servers.length + ' servers shown'
+		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown'
 			+ (rtt !== null ? ' - gateway RTT ' + rtt + ' ms' : '');
 	}
 
@@ -251,6 +255,43 @@
 		}
 		if (!booted)
 			renderServers();
+	}
+
+	/* ---- engine exit: back to the server browser ---- */
+
+	// Called when the engine exits cleanly (match over, quit, or singleplayer
+	// Quit).  Fatal boot errors go through onAbort and never reach this.
+	function reloadToBrowser() {
+		const M = window.Module;
+		if (M) {
+			M.dxxGameplayActive = false;
+			M.dxxAllowUnload = true;
+		}
+		window.dxxAllowUnload = true;
+		try {
+			if (document.pointerLockElement && document.exitPointerLock)
+				document.exitPointerLock();
+		} catch (e) { /* ignore */ }
+		try {
+			if (document.fullscreenElement && document.exitFullscreen) {
+				const p = document.exitFullscreen();
+				if (p && p.catch)
+					p.catch(function () {});
+			}
+		} catch (e) { /* ignore */ }
+		const go = function () {
+			const q = new URLSearchParams(location.search);
+			if (q.has('autostart')) {
+				q.delete('autostart');
+				const s = q.toString();
+				location.assign(location.pathname + (s ? '?' + s : '') + (location.hash || ''));
+			} else
+				location.reload();
+		};
+		if (M && M.dxxFlushFS)
+			M.dxxFlushFS(go);
+		else
+			go();
 	}
 
 	/* ---- engine boot ---- */
@@ -318,7 +359,7 @@
 			print: append,
 			printErr: append,
 			onAbort: function (what) { window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
-			onExit: function (code) { append('exited with status ' + code); },
+			onExit: function (code) { append('exited with status ' + code); reloadToBrowser(); },
 			dxxDataFiles: dataFiles() || [],
 			dxxOnDataProgress: function (p) { append('data ' + p.path + ' ' + p.received + '/' + p.total); },
 			dxxOnDataError: function (e) { window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
@@ -577,7 +618,7 @@
 		if (e.key === 'Escape')
 			closeModals();
 	}, true);
-	for (const id of ['f-text', 'f-game', 'f-mode', 'f-players'])
+	for (const id of ['f-text', 'f-mode', 'f-players'])
 		$(id).addEventListener('input', renderServers);
 	// Joining is fullscreen unless the user has explicitly chosen windowed.
 	$('join-fullscreen').checked = launchFullscreen();
@@ -589,7 +630,9 @@
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData,
-		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey};
+		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey,
+		reloadToBrowser: reloadToBrowser};
+	window.dxxReload = reloadToBrowser;
 
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
 		webConfig = cfg;

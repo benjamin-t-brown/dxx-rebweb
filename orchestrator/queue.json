@@ -6628,10 +6628,116 @@
         "rationale": "Clean lifecycle wiring across main_menu, net_udp_poll_web_connect, pre.js IDBFS flush, and shell.js onExit reload."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T20:41:53Z",
+          "finished_at": "2026-12-06T20:57:23Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-08\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 799.98,
+            "status": "DONE",
+            "summary": "Web-joined sessions now exit cleanly back to the server browser, and the redundant Game filter/column is gone. All required verification commands passed for D1X and D2X, including the live headless verify_web_join.mjs quit check. The late background notification was from an earlier Node test run that hung on a no-op stub remove(); I fixed the stub and the final foreground runs passed.\n\nEngine: net_udp.cpp/net_udp.h track web-started sessions under __EMSCRIPTEN__; menu.cpp main_menu returns close on idle when a web session has started, there is no Game_wind, and it is the front window. inferno.cpp calls emscripten_force_exit(0) after cleanup, which the task did not list, because noExitRuntime kept the WASM runtime alive after main() returned so Module.onExit never fired.\n\nWeb shell: pre.js adds Module.dxxFlushFS (cancels debounce, syncs immediately, 600ms fallback). shell.js onExit calls reloadToBrowser() (also DxxShell.reloadToBrowser and window.dxxReload): sets dxxGameplayActive=false and dxxAllowUnload=true, releases pointer lock and fullscreen, flushes, then reloads (stripping ?autostart); onAbort does not reload. #f-game and the Game column are removed, colSpan is 6, and filters, mode dropdown and status count use serversForGame().\n\nTests: play_shell_test.js covers onExit/onAbort/autostart stripping and tab filtering with 6 columns; verify_web_join.mjs adds a live backtick -> Abort Game -> reload-to-browser check with the server back to 0 players.",
+            "files_changed": [
+              "similar/main/net_udp.cpp",
+              "common/main/net_udp.h",
+              "similar/main/menu.cpp",
+              "similar/main/inferno.cpp",
+              "contrib/emscripten/pre.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WASM built; only pre-existing -Wcast-qual warnings in net_udp.cpp"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "native SDL2 build ok"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "dedicated build ok"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Boost.Test check target completed"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok"
+              },
+              {
+                "command": "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all ok in the foreground; an earlier background run hung on the no-op stub remove() and was killed, since fixed"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "D1 and D2: join/gameplay/firing checks plus quit -> engine exit -> page reload -> server browser, server back to 0 players"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 129.78,
+            "verdict": "APPROVE",
+            "summary": "Every acceptance criterion is met. All verification commands passed on re-run, including the live headless verify_web_join.mjs quit-to-browser check for D1X and D2X. Engine side: net_udp.cpp records a web-started session, and main_menu::event_handler returns window_event_result::close when that session has ended and the main menu is the front window with no Game_wind. This is gated by __EMSCRIPTEN__, and singleplayer behaviour is unchanged. The added emscripten_force_exit(0) in inferno.cpp is outside the listed files but justified, because noExitRuntime would otherwise keep the runtime alive and Module.onExit would never fire. Web side: pre.js adds Module.dxxFlushFS (cancels the debounce, syncs immediately, 600ms fallback). shell.js onExit calls reloadToBrowser, also exposed as DxxShell.reloadToBrowser and window.dxxReload. It sets dxxGameplayActive=false and dxxAllowUnload=true, releases pointer lock and fullscreen, flushes, then reloads, stripping ?autostart. onAbort does not reload. The #f-game dropdown and Game column are removed, colSpan is 6, and filters(), the mode options and the status count use serversForGame(). The live test script stubs pointer lock and fullscreen and runs Chrome with --mute-audio, so the desktop is not touched. Residual (not blocking): the Bash PATH here lacked the MSYS2 UCRT64 toolchain until it was added by hand, and the native/WASM scons builds were already up to date, so those were confirmed rather than rebuilt from scratch.",
+            "acceptance_checks": [
+              {
+                "criterion": "When a web-joined multiplayer match ends, disconnects, or is aborted/quit, the engine exits cleanly (after saving config) instead of dropping to the Descent singleplayer main menu.",
+                "passed": true,
+                "evidence": "menu.cpp main_menu idle returns window_event_result::close when net_udp_web_session_started() && !Game_wind && window_get_front()==this. main() then reaches WriteConfigFile and cleanup, followed by emscripten_force_exit(0). verify_web_join.mjs drives backtick -> Abort Game for D1 and D2; the page reloads to the server browser and the server reports players == 0 (quit_reloads_to_server_browser, server_players_0_after_quit, dedicated_alive_after_quit all PASS)."
+              },
+              {
+                "criterion": "On engine exit, pre.js flushes IDBFS, sets dxxAllowUnload=true, exits fullscreen/pointer lock, and reloads back to the Server Browser.",
+                "passed": true,
+                "evidence": "shell.js reloadToBrowser sets Module.dxxGameplayActive=false and Module.dxxAllowUnload=true, calls exitPointerLock and exitFullscreen, then Module.dxxFlushFS(go). go() calls location.reload(), or location.assign without autostart when it is present. pre.js dxxFlushFS cancels the timer, runs FS.syncfs(false) and falls back after 600ms. The play_shell_test.js asserts allowUnload, flush-before-reload ordering and autostart stripping; node tests pass."
+              },
+              {
+                "criterion": "Fatal boot errors (onAbort) do not cause an infinite reload loop.",
+                "passed": true,
+                "evidence": "onAbort only sets dxxFatal and logs; it never calls reloadToBrowser. play_shell_test.js calls M.onAbort('boom') and asserts no reload/assign and zero flushes."
+              },
+              {
+                "criterion": "Redundant Game dropdown (#f-game) and Game table column are removed; server list, mode dropdown and status count inherit the active D1/D2 tab.",
+                "passed": true,
+                "evidence": "index.html no longer has #f-game or <th>Game</th>, leaving 6 <th>. shell.js filters() uses {game: game}, serversForGame() feeds the mode options and the status count, colSpan is 6, and the #f-game listener and setGame assignment are removed. Node test asserts the D1 tab shows 1 server with 6 cells and mode options ['Team'], the D2 tab shows X with ['Anarchy'], and the status reads '1 of 1 servers shown'. The live check no_game_filter_or_column passes."
+              },
+              {
+                "criterion": "Emscripten WASM, dedicated=1, native Windows SDL2, Boost.Test check, Go race tests, Node shell tests and verify_web_join.mjs all pass for D1X and D2X.",
+                "passed": true,
+                "evidence": "Using the MSYS2 ucrt64 toolchain: the wasm scons build completed ('scons: done building targets', up to date); the native SDL2 build linked d1x-rebirth.exe and d2x-rebirth.exe; the dedicated build linked d1x-dedicated.exe and d2x-dedicated.exe; the check target printed '*** No errors detected'; `go test -race -count=1 ./...` returned ok for all packages; play_test.js, play_shell_test.js and render_test.js passed; verify_web_join.mjs printed 'ALL WEB JOIN CHECKS PASSED' for d1 and d2."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 929.92
     }
   ]
 }

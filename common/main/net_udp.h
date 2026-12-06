@@ -92,6 +92,13 @@ void net_udp_send_server_notice(const udp_packet::server_notice_packet &);
 void net_udp_manual_join_game();
 /* Start a join queued by dxx_web_connect_server, if any.  Called from the main menu. */
 void net_udp_poll_web_connect();
+#ifdef __EMSCRIPTEN__
+/* True once a session has been started by dxx_web_connect_server.  The main
+ * menu uses this to exit the engine (and let the page reload back to the
+ * server browser) once that session is over.
+ */
+bool net_udp_web_session_started();
+#endif
 void net_udp_list_join_game(grs_canvas &canvas);
 window_event_result net_udp_level_sync();
 

@@ -189,6 +189,42 @@ Module.preRun.push(function () {
 			timer = setTimeout(run, 250);
 	}
 	Module.dxxPersistFS = schedule;
+	/*
+	 * Cancel the debounce timer and sync right now, then call back.  A
+	 * fallback timeout makes sure an unavailable or stalled IndexedDB never
+	 * blocks the caller (which typically reloads the page).
+	 */
+	Module.dxxFlushFS = function (callback) {
+		let done = false;
+		let fallback = 0;
+		const finish = function () {
+			if (done)
+				return;
+			done = true;
+			clearTimeout(fallback);
+			if (callback)
+				callback();
+		};
+		fallback = setTimeout(finish, 600);
+		if (timer) {
+			clearTimeout(timer);
+			timer = 0;
+		}
+		if (!Module.dxxIDBFSEnabled || !Module.dxxIDBFSLoaded || typeof FS === 'undefined') {
+			finish();
+			return;
+		}
+		try {
+			FS.syncfs(false, function (err) {
+				if (err)
+					console.error('IDBFS save failed:', err);
+				finish();
+			});
+		} catch (e) {
+			console.error('IDBFS save failed:', e);
+			finish();
+		}
+	};
 	// Flush when the tab is hidden or closed; syncfs is asynchronous, but
 	// IndexedDB transactions already started normally complete.
 	if (typeof document !== 'undefined') {

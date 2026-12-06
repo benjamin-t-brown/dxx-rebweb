@@ -1530,11 +1530,25 @@ void net_udp_manual_join_game()
 	(void)menu;
 }
 
+#ifdef __EMSCRIPTEN__
+namespace {
+static bool s_web_session_started;
+}
+
+bool net_udp_web_session_started()
+{
+	return s_web_session_started;
+}
+#endif
+
 void net_udp_poll_web_connect()
 {
 	auto request = net_transport::take_web_connect_request();
 	if (!request)
 		return;
+#ifdef __EMSCRIPTEN__
+	s_web_session_started = true;
+#endif
 	if (!request->callsign.empty())
 		/* Normalize exactly as -pilot does, so that PilotName matches the
 		 * .plr filename and the callsign that the host echoes back in

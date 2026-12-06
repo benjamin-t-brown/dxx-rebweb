@@ -42,7 +42,6 @@
 		<h2>Server Browser</h2>
 		<div id="server-filters">
 			<input id="f-text" type="search" placeholder="Search servers, maps, players" aria-label="Search">
-			<select id="f-game" aria-label="Game"><option value="">All games</option><option value="d1">Descent 1</option><option value="d2">Descent 2</option></select>
 			<select id="f-mode" aria-label="Mode"><option value="">Any mode</option></select>
 			<select id="f-players" aria-label="Players">
 				<option value="">Any players</option><option value="nonempty">Has players</option>
@@ -51,7 +50,7 @@
 			<label class="fs-join"><input id="join-fullscreen" type="checkbox" checked> Join fullscreen</label>
 		</div>
 		<table id="server-table">
-			<thead><tr><th>Server</th><th>Game</th><th>Mode</th><th>Map</th><th>Players</th><th>RTT</th><th></th></tr></thead>
+			<thead><tr><th>Server</th><th>Mode</th><th>Map</th><th>Players</th><th>RTT</th><th></th></tr></thead>
 			<tbody id="server-body"></tbody>
 		</table>
 		<div id="server-status"></div>

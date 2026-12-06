@@ -842,6 +842,14 @@ window_event_result main_menu::event_handler(const d_event &event)
 			 * Server Browser; start it here, from inside the window loop.
 			 */
 			net_udp_poll_web_connect();
+#ifdef __EMSCRIPTEN__
+			/* A session joined from the web Server Browser has finished
+			 * (match ended, quit, kicked, or the join failed) and nothing
+			 * else is pending: exit so the page reloads to the browser.
+			 */
+			if (net_udp_web_session_started() && !Game_wind && window_get_front() == this)
+				return window_event_result::close;
+#endif
 #endif
 #if DXX_BUILD_DESCENT == 1
 #define DXX_DEMO_KEY_DELAY	45
