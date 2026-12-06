@@ -250,6 +250,9 @@ void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 	// set defaults
 	CGameCfg.DigiVolume = 8;
 	CGameCfg.MusicVolume = 8;
+#if DXX_USE_ADLMIDI && defined(__EMSCRIPTEN__)
+	CGameCfg.ADLMIDI_enabled = true;
+#endif
 	CGameCfg.ReverseStereo = false;
 	CGameCfg.OrigTrackOrder = false;
 #if DXX_USE_SDL_REDBOOK_AUDIO && defined(__APPLE__) && defined(__MACH__)

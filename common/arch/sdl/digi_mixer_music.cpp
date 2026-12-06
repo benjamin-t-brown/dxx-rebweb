@@ -12,6 +12,7 @@
  *  -- MD2211 (2006-04-24)
  */
 
+#include <atomic>
 #include <span>
 #include <SDL.h>
 #include <SDL_mixer.h>
@@ -177,23 +178,31 @@ static void mix_set_music_type_sdlmixer(int loop, void (*const hook_finished_tra
 
 #if DXX_USE_ADLMIDI
 static ADL_MIDIPlayer_t current_adlmidi;
+static int adlmidi_sample_rate;
+static std::atomic<int> adlmidi_volume{MIX_MAX_VOLUME};
+static std::atomic<bool> adlmidi_paused{false};
+
 static ADL_MIDIPlayer *get_adlmidi()
 {
 	if (!CGameCfg.ADLMIDI_enabled)
 		return nullptr;
+	int sample_rate, channels;
+	Uint16 format;
+	if (!Mix_QuerySpec(&sample_rate, &format, &channels) || format != AUDIO_S16SYS || channels != 2)
+		return nullptr;
 	ADL_MIDIPlayer *adlmidi = current_adlmidi.get();
-	if (!adlmidi)
+	if (!adlmidi || sample_rate != adlmidi_sample_rate)
 	{
-		int sample_rate;
-		Mix_QuerySpec(&sample_rate, nullptr, nullptr);
-		adlmidi = adl_init(sample_rate);
+		current_adlmidi.reset(adl_init(sample_rate));
+		adlmidi = current_adlmidi.get();
 		if (adlmidi)
 		{
 			adl_switchEmulator(adlmidi, ADLMIDI_EMU_DOSBOX);
 			adl_setNumChips(adlmidi, CGameCfg.ADLMIDI_num_chips);
 			adl_setBank(adlmidi, CGameCfg.ADLMIDI_bank);
 			adl_setSoftPanEnabled(adlmidi, 1);
-			current_adlmidi.reset(adlmidi);
+			adlmidi_sample_rate = sample_rate;
+			con_printf(CON_VERBOSE, "ADLMIDI initialized at %d Hz", sample_rate);
 		}
 	}
 	return adlmidi;
@@ -201,12 +210,12 @@ static ADL_MIDIPlayer *get_adlmidi()
 
 static void mix_adlmidi(void *udata, Uint8 *stream, int len);
 
-static void mix_set_music_type_adl(int loop, void (*const hook_finished_track)())
+static void mix_set_music_type_adl(ADL_MIDIPlayer *adlmidi, const char *filename, int loop)
 {
-	ADL_MIDIPlayer *adlmidi = get_adlmidi();
 	adl_setLoopEnabled(adlmidi, loop);
-	Mix_HookMusic(&mix_adlmidi, nullptr);
-	Mix_HookMusicFinished(hook_finished_track);
+	adlmidi_paused.store(false, std::memory_order_relaxed);
+	Mix_HookMusic(&mix_adlmidi, adlmidi);
+	con_printf(CON_VERBOSE, "ADLMIDI playing %s", filename);
 }
 #endif
 
@@ -328,16 +337,7 @@ int mix_play_file(const char *filename, int loop, void (*const entry_hook_finish
 // What to do when stopping song playback
 void mix_free_music()
 {
-	Mix_HaltMusic();
-#if DXX_USE_ADLMIDI
-	/* Only ADLMIDI can set a hook, so if ADLMIDI is compiled out, there is no
-	 * need to clear the hook.
-	 *
-	 * When ADLMIDI is supported, clear unconditionally, instead of checking
-	 * whether the music type requires it.
-	 */
-	Mix_HookMusic(nullptr, nullptr);
-#endif
+	mix_stop_music();
 	current_music.reset();
 #if DXX_HAVE_POISON_VALGRIND || !defined(NDEBUG)
 	/* In a debug build, destroy the storage buffer, so that any underlying
@@ -357,26 +357,59 @@ void mix_free_music()
 void mix_set_music_volume(int vol)
 {
 	vol *= MIX_MAX_VOLUME/8;
+#if DXX_USE_ADLMIDI
+	adlmidi_volume.store(std::clamp(vol, 0, MIX_MAX_VOLUME), std::memory_order_relaxed);
+#endif
 	Mix_VolumeMusic(vol);
 }
 
 void mix_stop_music()
 {
+#if DXX_USE_ADLMIDI
+	if (current_music_type == CurrentMusicType::ADLMIDI)
+	{
+		// SDL_mixer synchronizes unhooking with the audio callback.
+		Mix_HookMusic(nullptr, nullptr);
+		current_music_type = CurrentMusicType::None;
+		return;
+	}
+#endif
 	Mix_HaltMusic();
 }
 
 void mix_pause_music()
 {
+#if DXX_USE_ADLMIDI
+	if (current_music_type == CurrentMusicType::ADLMIDI)
+	{
+		adlmidi_paused.store(true, std::memory_order_relaxed);
+		return;
+	}
+#endif
 	Mix_PauseMusic();
 }
 
 void mix_resume_music()
 {
+#if DXX_USE_ADLMIDI
+	if (current_music_type == CurrentMusicType::ADLMIDI)
+	{
+		adlmidi_paused.store(false, std::memory_order_relaxed);
+		return;
+	}
+#endif
 	Mix_ResumeMusic();
 }
 
 void mix_pause_resume_music()
 {
+#if DXX_USE_ADLMIDI
+	if (current_music_type == CurrentMusicType::ADLMIDI)
+	{
+		adlmidi_paused.store(!adlmidi_paused.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		return;
+	}
+#endif
 	if (Mix_PausedMusic())
 		Mix_ResumeMusic();
 	else if (Mix_PlayingMusic())
@@ -391,7 +424,7 @@ static CurrentMusicType load_mus_data(const char *const filename, const std::spa
 	const auto adlmidi = get_adlmidi();
 	if (adlmidi && adl_openData(adlmidi, data.data(), data.size()) == 0)
 	{
-		mix_set_music_type_adl(loop, hook_finished_track);
+		mix_set_music_type_adl(adlmidi, filename, loop);
 		return CurrentMusicType::ADLMIDI;
 	}
 	else
@@ -414,7 +447,7 @@ static CurrentMusicType load_mus_file(const char *filename, int loop, void (*con
 	const auto adlmidi = get_adlmidi();
 	if (adlmidi && adl_openFile(adlmidi, filename) == 0)
 	{
-		mix_set_music_type_adl(loop, hook_finished_track);
+		mix_set_music_type_adl(adlmidi, filename, loop);
 		return CurrentMusicType::ADLMIDI;
 	}
 	else
@@ -446,20 +479,22 @@ static int16_t sat16(int32_t x)
 	return x;
 }
 
-static void mix_adlmidi(void *, Uint8 *stream, int len)
+static void mix_adlmidi(void *userdata, Uint8 *stream, int len)
 {
-	ADLMIDI_AudioFormat format;
-	format.containerSize = sizeof(int16_t);
-	format.sampleOffset = 2 * format.containerSize;
-	format.type = ADLMIDI_SampleType_S16;
-
-	ADL_MIDIPlayer *adlmidi = get_adlmidi();
-	int sampleCount = len / format.containerSize;
-	adl_playFormat(adlmidi, sampleCount, stream, stream + format.containerSize, &format);
+	// The SDL_mixer buffer starts silent. Keep it silent while paused and after
+	// the sequencer runs out of samples on a non-looping track.
+	constexpr ADLMIDI_AudioFormat format{ADLMIDI_SampleType_S16, sizeof(int16_t), 2 * sizeof(int16_t)};
+	if (len < static_cast<int>(format.sampleOffset) || adlmidi_paused.load(std::memory_order_relaxed))
+		return;
+	const auto sample_count = len / format.sampleOffset * 2;
+	const auto generated = adl_playFormat(static_cast<ADL_MIDIPlayer *>(userdata), sample_count, stream, stream + format.containerSize, &format);
+	if (generated <= 0)
+		return;
 
 	const auto samples = reinterpret_cast<int16_t *>(stream);
-	const auto amplify = [](int16_t i) { return sat16(2 * i); };
-	std::transform(samples, samples + sampleCount, samples, amplify);
+	const auto volume = adlmidi_volume.load(std::memory_order_relaxed);
+	const auto scale = [volume](int16_t sample) { return sat16(2 * sample * volume / MIX_MAX_VOLUME); };
+	std::transform(samples, samples + generated, samples, scale);
 }
 #endif
 

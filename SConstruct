@@ -52,6 +52,8 @@ host_platform = enum.Enum('host_platform', (
 	'win64',
 	))
 
+emscripten_adlmidi_prefix = os.path.abspath(os.path.join('build-wasm', 'adlmidi-install'))
+
 class StaticSubprocess:
 	# This class contains utility functions for calling subprocesses
 	# that are expected to return the same output for every call.  The
@@ -1622,13 +1624,17 @@ struct d_screenshot
 		Define = context.sconf.Define
 		Define('DXX_USE_ADLMIDI', int(user_settings._enable_adlmidi()))
 		Define('DXX_USE_ADLMIDI_STATIC', int(user_settings._static_adlmidi()))
-		if user_settings._static_adlmidi():
-			# libADLMIDI is called through the declarations in
-			# adlmidi_dynamic.h, so the test needs no header.
-			if not self.Link(context, text='''extern "C" void *adl_init(long);
+
+	@_custom_test
+	def check_libADLMIDI(self,context):
+		if not self.user_settings._static_adlmidi():
+			return
+		# libADLMIDI is called through the declarations in
+		# adlmidi_dynamic.h, so the test needs no header.
+		if not self.Link(context, text='''extern "C" void *adl_init(long);
 extern "C" void adl_close(void *);
 ''', main='adl_close(adl_init(44100));', msg='for usable static library ADLMIDI', successflags={'LIBS': ['ADLMIDI']}):
-				raise SCons.Errors.StopError('adlmidi=static requires libADLMIDI (libADLMIDI.a); for Emscripten, install it under build-wasm/adlmidi-install.')
+			raise SCons.Errors.StopError('adlmidi=static requires libADLMIDI (libADLMIDI.a); for Emscripten, install it under build-wasm/adlmidi-install.')
 
 	@_custom_test
 	def _check_user_settings_screenshot(self,context):
@@ -4208,7 +4214,7 @@ class DXXCommon(LazyObjectConstructor):
 				'variable': EnumVariable,
 				'arguments': (
 					('host_endian', self.default_host_endian, 'endianness of host platform (default: assume same as build platform)', {'allowed_values' : ('little', 'big')}),
-					('adlmidi', 'none', 'include ADL MIDI support (none: disabled; runtime: dynamically load at runtime; static: link libADLMIDI at build time)', {'allowed_values' : ('none', 'runtime', 'static')}),
+					('adlmidi', None, 'include ADL MIDI support (none: disabled; runtime: dynamically load at runtime; static: link libADLMIDI at build time, default for Emscripten if installed)', {'allowed_values' : ('none', 'runtime', 'static')}),
 					('screenshot', 'png', 'screenshot file format', {'allowed_values' : ('none', 'legacy', 'png')}),
 				),
 			},
@@ -4314,6 +4320,10 @@ class DXXCommon(LazyObjectConstructor):
 			# comparisons when checking for particular platforms.
 			self._enumerated_build_platform = host_platform[self.build_platform]
 			self._enumerated_host_platform = host_platform[self.host_platform]
+			if self.adlmidi is None:
+				self.adlmidi = 'none'
+				if self._enumerated_host_platform == host_platform.emscripten and os.path.isfile(os.path.join(emscripten_adlmidi_prefix, 'lib', 'libADLMIDI.a')):
+					self.adlmidi = 'static'
 			if self.dedicated:
 				self._apply_dedicated_overrides(program)
 		def _apply_dedicated_overrides(self, program):
@@ -4534,15 +4544,11 @@ class DXXCommon(LazyObjectConstructor):
 				'-sEXPORTED_RUNTIME_METHODS=FS',
 				'--pre-js', os.path.abspath('contrib/emscripten/pre.js').replace(chr(92), '/'),
 			])
-			# Use the libphysfs.a produced by contrib/emscripten/build_physfs.py
-			# if it is present.
-			# adlmidi=static additionally looks for a libADLMIDI.a in
-			# build-wasm/adlmidi-install (OPL3 synthesis without soundfonts).
-			adlmidi_prefix = os.path.abspath(os.path.join('build-wasm', 'adlmidi-install'))
-			if user_settings._static_adlmidi() and os.path.isdir(adlmidi_prefix):
+			# Static dependencies installed by the contrib/emscripten build scripts.
+			if user_settings._static_adlmidi():
 				env.Append(
-					CPPPATH=[os.path.join(adlmidi_prefix, 'include')],
-					LIBPATH=[os.path.join(adlmidi_prefix, 'lib')],
+					CPPPATH=[os.path.join(emscripten_adlmidi_prefix, 'include')],
+					LIBPATH=[os.path.join(emscripten_adlmidi_prefix, 'lib')],
 				)
 			physfs_prefix = os.path.abspath(os.path.join('build-wasm', 'physfs-install'))
 			if os.path.isdir(physfs_prefix):
