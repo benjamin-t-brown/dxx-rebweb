@@ -256,12 +256,16 @@ const dxxRecordEscapeKeydown = (function () {
 	const initialCanvas = canvas();
 	if (initialCanvas && initialCanvas.style && initialCanvas.style.setProperty)
 		initialCanvas.style.setProperty('cursor', locked() ? 'none' : 'default', 'important');
-	// SDL queues these events on the canvas. Check lock at dispatch time so
-	// an unlocked move cannot become steering if capture beats the next poll.
-	document.addEventListener('mousemove', function (e) {
-		if (e.target === canvas() && Module.dxxPointerLockWanted && !locked())
-			e.stopPropagation();
-	}, true);
+	// SDL queues pointer events on the canvas (and mouseup on document). Block
+	// uncaptured motion, clicks, and wheel events while gameplay wants pointer
+	// lock so clicking the canvas to recapture mouse control does not steer or
+	// fire weapons; the browser's click event still runs to request the lock.
+	for (const type of ['mousemove', 'mousedown', 'mouseup', 'wheel']) {
+		document.addEventListener(type, function (e) {
+			if (e.target === canvas() && Module.dxxPointerLockWanted && !locked())
+				e.stopPropagation();
+		}, true);
+	}
 	document.addEventListener('click', function (e) {
 		const c = canvas();
 		if (!c || e.target !== c || !Module.dxxPointerLockWanted || locked())

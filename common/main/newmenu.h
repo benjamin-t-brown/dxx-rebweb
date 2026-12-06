@@ -531,9 +531,9 @@ int newmenu_get_citem(newmenu *menu);
 // Returns 0 through nchoices-1.
 //int nm_messagebox(const char *title, int nchoices, ...);
 #ifdef __EMSCRIPTEN__
-using nm_messagebox_tie = cstring_tie<5>;
+using nm_messagebox_tie = cstring_tie<6>;
 #else
-using nm_messagebox_tie = cstring_tie<4>;
+using nm_messagebox_tie = cstring_tie<5>;
 #endif
 
 int nm_messagebox(menu_title title, const nm_messagebox_tie &tie, const char *format, ...) dxx_compiler_attribute_format_printf(3, 4);

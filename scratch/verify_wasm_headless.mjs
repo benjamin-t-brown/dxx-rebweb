@@ -501,24 +501,40 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 			// Acquire the virtual lock, then prove game-driven focus changes
 			// (Automap) explicitly release it rather than relying on SDL's
 			// relative-mouse-mode side effects.
-			const motion = await ev(`(() => {
+			const pointer = await ev(`(() => {
 				const canvas = Module.canvas;
-				const delivered = [];
-				const observe = event => delivered.push(event.movementX);
+				const delivered = { moves: [], buttons: [], wheel: 0 };
+				const observeMove = event => delivered.moves.push(event.movementX);
+				const observeDown = event => delivered.buttons.push('down:' + event.button);
+				const observeUp = event => delivered.buttons.push('up:' + event.button);
+				const observeWheel = () => { delivered.wheel++; };
 				const move = movementX => canvas.dispatchEvent(new MouseEvent('mousemove', {
 					bubbles: true, clientX: 200 + movementX, clientY: 200, movementX,
 				}));
-				canvas.addEventListener('mousemove', observe);
-				// Keep motion and acquisition in one browser task so SDL
-				// cannot poll between the uncaptured moves and acquisition.
+				canvas.addEventListener('mousemove', observeMove);
+				canvas.addEventListener('mousedown', observeDown);
+				document.addEventListener('mouseup', observeUp);
+				canvas.addEventListener('wheel', observeWheel);
+				// Keep uncaptured input and acquisition in one browser task so SDL
+				// cannot poll between the uncaptured events and acquisition.
 				move(31);
 				move(53);
+				canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+				canvas.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+				canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
 				canvas.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 				move(17);
-				canvas.removeEventListener('mousemove', observe);
+				canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+				canvas.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+				canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+				canvas.removeEventListener('mousemove', observeMove);
+				canvas.removeEventListener('mousedown', observeDown);
+				document.removeEventListener('mouseup', observeUp);
+				canvas.removeEventListener('wheel', observeWheel);
 				return delivered;
 			})()`);
-			assert('only_captured_motion_reaches_sdl_canvas', motion.length === 1 && motion[0] === 17, JSON.stringify(motion));
+			assert('only_captured_motion_reaches_sdl_canvas', pointer.moves.length === 1 && pointer.moves[0] === 17, JSON.stringify(pointer.moves));
+			assert('only_captured_clicks_reach_sdl_canvas', JSON.stringify(pointer.buttons) === '["down:0","up:0"]' && pointer.wheel === 1, JSON.stringify(pointer));
 			assert('capture_acquired', await ev('document.pointerLockElement === document.getElementById("canvas")'), 'canvas click acquires virtual pointer lock');
 			assert('capture_hides_hint', await ev('getComputedStyle(document.getElementById("capture-hint")).display === "none"'), 'capturing the canvas hides the hint');
 			await cdp.send('Input.dispatchKeyEvent', {
@@ -740,13 +756,21 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('resize_while_paused_resumes', !afterResizeResume.fatal && afterResizeResume.active && afterResizeResume.wanted === !noGrab, JSON.stringify(afterResizeResume));
 
 
-		// 4c. The Escape Game Menu has a diegetic Fullscreen toggle (last item,
-		// index 4 with Save/Load available) that drives the fullscreen APIs.
+		// 4c. The Escape Game Menu has Resume at the top (index 0) and a diegetic
+		// Fullscreen toggle at the bottom (index 5 with Save/Load available).
 		const arrowDown = () => sendKey('ArrowDown', 'ArrowDown', 40);
+		await sendKey('Escape', 'Escape', 27);
+		await wait(250);
+		const pausedBeforeResume = await ev('({ wanted: !!Module.dxxPointerLockWanted, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
+		await sendKey('Enter', 'Enter', 13);
+		await wait(300);
+		const afterMenuResume = await ev('({ wanted: !!Module.dxxPointerLockWanted, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
+		assert('escape_menu_resume', !pausedBeforeResume.wanted && afterMenuResume.wanted === !noGrab && afterMenuResume.active && !afterMenuResume.fatal, JSON.stringify({ pausedBeforeResume, afterMenuResume }));
+
 		const escapeMenuToggleFullscreen = async () => {
 			await sendKey('Escape', 'Escape', 27);
 			await wait(250);
-			for (let i = 0; i < 4; ++i)
+			for (let i = 0; i < 5; ++i)
 				await arrowDown();
 			await sendKey('Enter', 'Enter', 13);
 			await wait(300);
@@ -755,11 +779,12 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('escape_menu_fullscreen_enter', await ev('document.fullscreenElement?.id === "viewport" && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Fullscreen item requests fullscreen');
 		await escapeMenuToggleFullscreen();
 		assert('escape_menu_fullscreen_exit', await ev('!document.fullscreenElement && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Exit Fullscreen item leaves fullscreen');
-		// Options -> Reset Web Data... asks inside the game, then calls the
+		// Options (index 2) -> Reset Web Data... asks inside the game, then calls the
 		// page's reset hook (stubbed here so the test never reloads).
 		await ev(`window.__resetCalls = []; window.dxxResetGameData = function (c) { window.__resetCalls.push(c); }`);
 		await sendKey('Escape', 'Escape', 27);
 		await wait(250);
+		await arrowDown();
 		await arrowDown();
 		await sendKey('Enter', 'Enter', 13);
 		await wait(250);
