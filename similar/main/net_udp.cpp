@@ -38,6 +38,7 @@
 #include "net_udp_rate_limit.h"
 #include "net_udp_rejoin.h"
 #include "net_udp_v17.h"
+#include "net_transport.h"
 #include "sha256.h"
 #include "mapvote.h"
 #if DXX_DEDICATED
@@ -82,6 +83,8 @@
 #include "partial_range.h"
 #include <array>
 #include <limits>
+#include <string_view>
+#include <thread>
 #include <utility>
 
 #if !defined(WIN32)
@@ -90,9 +93,7 @@
 #include <sys/socket.h>
 #endif
 
-#if DXX_DEDICATED && defined(__linux__)
-#include <sys/epoll.h>
-#elif DXX_DEDICATED && !defined(_WIN32)
+#if DXX_DEDICATED && !defined(_WIN32)
 #include <poll.h>
 #endif
 
@@ -553,10 +554,6 @@ static bool udp_tracker_enabled()
 #endif
 }
 
-#ifndef _WIN32
-constexpr std::integral_constant<int, -1> INVALID_SOCKET{};
-#endif
-
 namespace dcx {
 
 namespace {
@@ -602,55 +599,6 @@ enum class game_info_request_result : uint8_t
 	 * multiplayer protocol than this program.
 	 */
 	version_mismatch,
-};
-
-class RAIIsocket
-{
-#ifndef _WIN32
-	typedef int SOCKET;
-	static int closesocket(SOCKET fd)
-	{
-		return close(fd);
-	}
-#endif
-	SOCKET s{INVALID_SOCKET};
-public:
-	constexpr RAIIsocket() = default;
-	RAIIsocket(int domain, int type, int protocol) : s(socket(domain, type, protocol))
-	{
-	}
-	RAIIsocket(const RAIIsocket &) = delete;
-	RAIIsocket &operator=(const RAIIsocket &) = delete;
-	RAIIsocket(RAIIsocket &&r) :
-		s{std::exchange(r.s, INVALID_SOCKET)}
-	{
-	}
-	~RAIIsocket()
-	{
-		reset();
-	}
-	RAIIsocket &operator=(RAIIsocket &&r)
-	{
-		std::swap(s, r.s);
-		return *this;
-	}
-	void reset()
-	{
-		if (s != INVALID_SOCKET)
-			closesocket(std::exchange(s, INVALID_SOCKET));
-	}
-	[[nodiscard]]
-	explicit operator bool() const { return s != INVALID_SOCKET; }
-	[[nodiscard]]
-	explicit operator bool() { return static_cast<bool>(*const_cast<const RAIIsocket *>(this)); }
-	[[nodiscard]]
-	operator SOCKET() { return s; }
-	bool operator<(auto &&) const = delete;
-	bool operator<=(auto &&) const = delete;
-	bool operator>(auto &&) const = delete;
-	bool operator>=(auto &&) const = delete;
-	bool operator==(auto &&) const = delete;
-	bool operator!=(auto &&) const = delete;
 };
 
 struct addrinfo_deleter
@@ -849,9 +797,67 @@ network_state get_effective_netgame_status(const d_level_unique_control_center_s
 	return Netgame.game_status;
 }
 
-static std::array<RAIIsocket, 2> UDP_Socket;
+/* Backends for the v17 protocol.  The protocol code below never touches a
+ * socket: it sends and receives datagrams through the transport_mux, which
+ * routes to native UDP, the dxx-gateway IPC link (dedicated servers), or the
+ * browser WebSocket bridge (Emscripten clients).
+ */
+enum transport_slot : unsigned
+{
+	slot_udp_game,
+	slot_udp_default,
+	slot_gateway,
+	slot_web,
+	slot_count,
+};
 
-void net_udp_flush(std::array<RAIIsocket, 2> &UDP_Socket);
+static_assert(slot_count == net_transport::transport_mux::max_slots);
+
+class transport_set
+{
+	std::array<std::unique_ptr<net_transport::datagram_transport>, slot_count> owned;
+public:
+	net_transport::transport_mux mux;
+	transport_set()
+	{
+		mux.set_default_slot(slot_udp_game);
+	}
+	void install(const transport_slot slot, std::unique_ptr<net_transport::datagram_transport> t)
+	{
+		mux.attach(slot, t.get());
+		owned[slot] = std::move(t);
+	}
+	void reset(const transport_slot slot)
+	{
+		mux.attach(slot, nullptr);
+		owned[slot].reset();
+	}
+	void reset()
+	{
+		for (unsigned i = 0; i != slot_count; ++i)
+			reset(static_cast<transport_slot>(i));
+	}
+	[[nodiscard]]
+	bool is_open(const transport_slot slot) const
+	{
+		return mux.is_open(slot);
+	}
+	bool open(const transport_slot slot, const uint16_t port) const
+	{
+		const auto t = mux.get(slot);
+		return t && t->open(port);
+	}
+	/* True if any backend can carry the game's datagrams. */
+	[[nodiscard]]
+	bool active() const
+	{
+		return is_open(slot_udp_game) || is_open(slot_gateway) || is_open(slot_web);
+	}
+};
+
+static transport_set UDP_Transport;
+
+void net_udp_flush();
 
 template <std::size_t Extent, std::size_t N>
 [[nodiscard]]
@@ -881,23 +887,77 @@ static bool convert_text_portstring(const std::array<char, 6> &portstring, uint1
 }
 
 /* General UDP functions - START */
-ssize_t dxx_sendto(const int sockfd, const csocket_data_buffer msg, const int flags, const csockaddr_ref to)
+[[nodiscard]]
+static net_transport::peer_address to_peer_address(const sockaddr &sa)
 {
-	ssize_t rv = sendto(sockfd, reinterpret_cast<const char *>(msg.data()), msg.size(), flags, &to.sa, to.len);
+	using namespace net_transport;
+	peer_address a;
+	switch (sa.sa_family)
+	{
+		case AF_INET:
+		{
+			sockaddr_in sin;
+			memcpy(&sin, &sa, sizeof(sin));
+			a.family = address_family::ipv4;
+			memcpy(a.ip.data(), &sin.sin_addr, 4);
+			a.port = ntohs(sin.sin_port);
+			break;
+		}
+#if DXX_USE_IPv6
+		case AF_INET6:
+		{
+			sockaddr_in6 sin6;
+			memcpy(&sin6, &sa, sizeof(sin6));
+			a.family = address_family::ipv6;
+			memcpy(a.ip.data(), &sin6.sin6_addr, 16);
+			a.port = ntohs(sin6.sin6_port);
+			a.scope_id = sin6.sin6_scope_id;
+			break;
+		}
+#endif
+		default:
+			break;
+	}
+	return a;
+}
+
+/* Fill the game's address type from a transport address.  Gateway clients may
+ * be reported as IPv4 while the server uses IPv6 sockets, so IPv4 addresses
+ * are stored in the IPv4-mapped form that dual-stack UDP clients have; then
+ * the same host has the same address whichever way it connects.
+ */
+static bool from_peer_address(const net_transport::peer_address &a, _sockaddr &out)
+{
+	using namespace net_transport;
+	out = {};
+#if DXX_USE_IPv6
+	const auto m = map_to_ipv6(a);
+	if (m.family != address_family::ipv6)
+		return false;
+	out.sin6.sin6_family = AF_INET6;
+	out.sin6.sin6_port = htons(m.port);
+	memcpy(&out.sin6.sin6_addr, m.ip.data(), 16);
+	out.sin6.sin6_scope_id = m.scope_id;
+#else
+	if (a.family != address_family::ipv4)
+		return false;
+	out.sin.sin_family = AF_INET;
+	out.sin.sin_port = htons(a.port);
+	memcpy(&out.sin.sin_addr, a.ip.data(), 4);
+#endif
+	return true;
+}
+
+ssize_t dxx_sendto(const csocket_data_buffer msg, const csockaddr_ref to)
+{
+	const auto address = to_peer_address(to.sa);
+	const ssize_t rv = address.family == net_transport::address_family::none
+		? -1
+		: UDP_Transport.mux.send_to(address, msg);
 
 	UDP_num_sendto++;
 	if (rv > 0)
 		UDP_len_sendto += rv;
-
-	return rv;
-}
-
-ssize_t dxx_recvfrom(const int sockfd, const socket_data_buffer msg, const int flags, sockaddr_ref from)
-{
-	ssize_t rv = recvfrom(sockfd, reinterpret_cast<char *>(msg.data()), msg.size(), flags, &from.sa, &from.len);
-
-	UDP_num_recvfrom++;
-	UDP_len_recvfrom += rv;
 
 	return rv;
 }
@@ -925,7 +985,7 @@ static game_info_request_result net_udp_check_game_info_request(const upid_rspan
 
 static void net_udp_send_version_deny(const _sockaddr &sender_addr)
 {
-	dxx_sendto(UDP_Socket[0], udp_response_version_deny, 0, sender_addr);
+	dxx_sendto(udp_response_version_deny, sender_addr);
 }
 
 [[nodiscard]]
@@ -1072,90 +1132,49 @@ int udp_dns_filladdr(sockaddr_ref addr, const char *host, uint16_t port, bool nu
 	return 0;
 }
 
-// Open socket
-static int udp_open_socket(RAIIsocket &sock, int port)
+// Open a UDP socket in the given transport slot.
+static int udp_open_socket(const transport_slot slot, int port)
 {
-	int bcast{1};
-
+#ifdef __EMSCRIPTEN__
+	/* Browsers have no UDP.  Games are joined from the Web Server Browser,
+	 * which calls dxx_web_connect_server.
+	 */
+	(void)slot;
+	(void)port;
+	nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "UDP is not available in the browser.\nJoin a game from the Web Server Browser.");
+	return -1;
+#else
 	// close stale socket
-	struct _sockaddr sAddr{};   // my address information
-
-	sock = RAIIsocket(sAddr.address_family, SOCK_DGRAM, 0);
-	if (!sock)
+	UDP_Transport.reset(slot);
+	auto transport = net_transport::make_udp_transport({
+		.broadcast = true,
+		.dual_stack = true,
+		.require_dual_stack = DXX_DEDICATED,
+	});
+	if (!transport->open(static_cast<uint16_t>(port)))
 	{
-		con_printf(CON_URGENT,"udp_open_socket: socket creation failed (port %i)", port);
-		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Port: %i\nCould not create socket.", port);
+		con_printf(CON_URGENT,"udp_open_socket: socket creation or bind failed (port %i)", port);
+		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Port: %i\nCould not open socket.", port);
 		return -1;
 	}
-	sAddr = {};
-	sAddr.sa.sa_family = sAddr.address_family;
-#if DXX_USE_IPv6
-	if constexpr (DXX_DEDICATED)
-	{
-		const int ipv6_only = 0;
-		if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&ipv6_only), sizeof(ipv6_only)) < 0)
-		{
-			sock.reset();
-			return -1;
-		}
-	}
-	sAddr.sin6.sin6_port = htons (port); // short, network byte order
-	sAddr.sin6.sin6_addr = IN6ADDR_ANY_INIT; // automatically fill with my IP
-#else
-	sAddr.sin.sin_port = htons (port); // short, network byte order
-	sAddr.sin.sin_addr.s_addr = INADDR_ANY; // automatically fill with my IP
-#endif
-	
-	if (bind(sock, &sAddr.sa, sizeof(sAddr)) < 0)
-	{      
-		con_printf(CON_URGENT,"udp_open_socket: bind name to socket failed (port %i)", port);
-		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Port: %i\nCould not bind name to socket.", port);
-		sock.reset();
-		return -1;
-	}
-#ifdef _WIN32
-	setsockopt(sock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&bcast), sizeof(bcast));
-#else
-	setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &bcast, sizeof(bcast));
-#endif
+	UDP_Transport.install(slot, std::move(transport));
 	return 0;
-}
-
-#ifndef MSG_DONTWAIT
-static int udp_general_packet_ready(const SOCKET sock)
-{
-	fd_set set;
-	struct timeval tv;
-
-	FD_ZERO(&set);
-	FD_SET(sock, &set);
-	tv.tv_sec = tv.tv_usec = 0;
-	if (select(sock + 1, &set, NULL, NULL, &tv) > 0)
-		return 1;
-	else
-		return 0;
-}
 #endif
+}
 
 // Returns the datagram size, or a negative value when there is no datagram.
-static ssize_t udp_receive_packet(RAIIsocket &sock, const socket_data_buffer msg, const sockaddr_ref sender_addr)
+static ssize_t udp_receive_packet(const transport_slot slot, const socket_data_buffer msg, _sockaddr &sender_addr)
 {
-	if (!sock)
+	net_transport::peer_id peer{net_transport::invalid_peer};
+	const auto msglen = UDP_Transport.mux.recv_packet(slot, peer, msg);
+	if (msglen < 0)
 		return -1;
-#ifndef MSG_DONTWAIT
-	if (!udp_general_packet_ready(sock))
+	const auto address = UDP_Transport.mux.address_of(peer);
+	if (!address || !from_peer_address(*address, sender_addr))
 		return -1;
-#endif
-	ssize_t msglen;
-		int flags{0};
-#ifdef MSG_DONTWAIT
-		flags |= MSG_DONTWAIT;
-#endif
-		msglen = dxx_recvfrom(sock, msg, flags, sender_addr);
 
-		if (msglen < 0)
-			return -1;
-
+	UDP_num_recvfrom++;
+	UDP_len_recvfrom += msglen;
 	if (std::cmp_less(msglen, msg.size()))
 		msg[msglen] = 0;
 	return msglen;
@@ -1197,6 +1216,11 @@ struct manual_join_menu_items : direct_join, manual_join_user_inputs
 	};
 	static manual_join_user_inputs s_last_inputs;
 	std::array<newmenu_item, 7> m;
+	/* Set when the menu was opened by dxx_web_connect_server: the menu joins
+	 * that server by itself instead of asking for an address.
+	 */
+	std::string web_url;
+	bool web_started{};
 	manual_join_menu_items()
 	{
 		if (s_last_inputs.hostaddrbuf[0])
@@ -1223,10 +1247,12 @@ struct manual_join_menu_items : direct_join, manual_join_user_inputs
 
 struct manual_join_menu : manual_join_menu_items, newmenu
 {
-	manual_join_menu(grs_canvas &src) :
-		newmenu(menu_title{nullptr}, menu_subtitle{"ENTER GAME ADDRESS"}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create(m, input_host_address), src)
+	manual_join_menu(grs_canvas &src, std::string url = {}) :
+		newmenu(menu_title{nullptr}, menu_subtitle{url.empty() ? "ENTER GAME ADDRESS" : "JOINING WEB SERVER"}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create(m, input_host_address), src)
 	{
+		web_url = std::move(url);
 	}
+	void begin_web_join();
 	virtual window_event_result event_handler(const d_event &event) override;
 };
 
@@ -1296,7 +1322,7 @@ namespace {
 
 void net_udp_request_game_info(const csockaddr_ref game_addr, const std::array<uint8_t, upid_length<upid::game_info_req>> &buf = udp_request_game_info_template<upid::game_info_lite_req>)
 {
-	dxx_sendto(UDP_Socket[0], buf, 0, game_addr);
+	dxx_sendto(buf, game_addr);
 }
 
 direct_join::connect_type net_udp_show_game_info(const netgame_info &Netgame);
@@ -1352,6 +1378,18 @@ Possible reasons:\n\
 	if (Netgame.protocol.udp.valid != 1)
 		return 0;		// still trying to connect
 
+	if (dj->connecting == direct_join::connect_type::connecting && UDP_Transport.is_open(slot_web))
+	{
+		/* A web client chose this server in the browser, so there is nothing
+		 * to confirm.  Fetch the game info again, as the join path does after
+		 * the info menu, and join with it.
+		 */
+		dj->connecting = direct_join::connect_type::request_join;
+		Netgame.protocol.udp.valid = 0;
+		dj->start_time = timer_query();
+		dj->last_time = 0;
+		return 0;
+	}
 	if (dj->connecting == direct_join::connect_type::connecting)
 	{
 		// show info menu and check if we join
@@ -1387,6 +1425,11 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 			}
 			break;
 		case event_type::idle:
+			if (!web_url.empty() && !web_started)
+			{
+				web_started = true;
+				begin_web_join();
+			}
 			if (connecting != direct_join::connect_type::idle)
 			{
 				if (net_udp_game_connect(this))
@@ -1403,7 +1446,7 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 			net_udp_init(); // yes, redundant call but since the menu does not know any better it would allow any IP entry as long as Netgame-entry looks okay... my head hurts...
 			if (!convert_text_portstring(guestportbuf, UDP_MyPort, false, false))
 				return window_event_result::handled;
-			sockres = udp_open_socket(UDP_Socket[0], UDP_MyPort);
+			sockres = udp_open_socket(slot_udp_game, UDP_MyPort);
 			if (sockres != 0)
 				return window_event_result::handled;
 			uint16_t hostport;
@@ -1437,6 +1480,38 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 	return newmenu::event_handler(event);
 }
 
+void manual_join_menu::begin_web_join()
+{
+	net_udp_init();
+	UDP_Transport.reset();
+	auto transport = net_transport::make_web_transport(web_url);
+	if (!transport)
+	{
+		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Web servers are only available in the browser build.");
+		return;
+	}
+	if (!transport->open(0))
+	{
+		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Could not connect to\n%s", web_url.c_str());
+		return;
+	}
+	UDP_Transport.install(slot_web, std::move(transport));
+	if (!from_peer_address(net_transport::web_server_address(web_url, UDP_PORT_DEFAULT), host_addr))
+	{
+		UDP_Transport.reset();
+		return;
+	}
+	multi_new_game();
+	N_players = 0;
+	change_playernum_to(1);
+	start_time = timer_query();
+	last_time = 0;
+
+	Netgame.players[0].protocol.udp.addr = host_addr;
+	connecting = direct_join::connect_type::connecting;
+	nm_set_item_text(m[label_status_text], "Connecting...");
+}
+
 void net_udp_manual_join_game()
 {
 	net_udp_init();
@@ -1444,6 +1519,19 @@ void net_udp_manual_join_game()
 	reset_UDP_MyPort();
 
 	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas);
+	(void)menu;
+}
+
+void net_udp_poll_web_connect()
+{
+	auto request = net_transport::take_web_connect_request();
+	if (!request)
+		return;
+	if (!request->callsign.empty())
+		InterfaceUniqueState.PilotName.copy(std::span<const char>{request->callsign.data(), request->callsign.size()});
+	net_udp_init();
+	reset_UDP_MyPort();
+	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url));
 	(void)menu;
 }
 
@@ -1691,11 +1779,11 @@ void net_udp_list_join_game(grs_canvas &canvas)
 {
 	net_udp_init();
 	const auto gamemyport{CGameArg.MplUdpMyPort};
-	if (udp_open_socket(UDP_Socket[0], gamemyport >= 1024 ? gamemyport : UDP_PORT_DEFAULT) < 0)
+	if (udp_open_socket(slot_udp_game, gamemyport >= 1024 ? gamemyport : UDP_PORT_DEFAULT) < 0)
 		return;
 
 	if (gamemyport >= 1024 && gamemyport != UDP_PORT_DEFAULT)
-		if (udp_open_socket(UDP_Socket[1], UDP_PORT_DEFAULT) < 0)
+		if (udp_open_socket(slot_udp_default, UDP_PORT_DEFAULT) < 0)
 			nm_messagebox_str(menu_title{TXT_WARNING}, nm_messagebox_tie(TXT_OK), menu_subtitle{"Cannot open default port!\nYou can only scan for games\nmanually."});
 
 	change_playernum_to(1);
@@ -1706,7 +1794,7 @@ void net_udp_list_join_game(grs_canvas &canvas)
 
 	Network_status = network_state::browsing; // We are looking at a game menu
 
-	net_udp_flush(UDP_Socket);
+	net_udp_flush();
 	net_udp_listen();  // Throw out old info
 
 	gr_set_fontcolor(canvas, BM_XRGB(15, 15, 23), TRANSPARENCY_COLOR);
@@ -1725,7 +1813,7 @@ static void net_udp_send_sequence_packet(const UDP_sequence_request_packet &seq,
 	memcpy(&buf[len], seq.callsign.operator const char *(), CALLSIGN_LEN+1);		len += CALLSIGN_LEN+1;
 	buf[len] = seq.Current_level_num;				len++;
 	buf[len] = underlying_value(seq.rank);					len++;
-	dxx_sendto(UDP_Socket[0], buf, 0, recv_addr);
+	dxx_sendto(buf, recv_addr);
 }
 
 static void net_udp_send_sequence_packet(const UDP_sequence_addplayer_packet &seq, const _sockaddr &recv_addr)
@@ -1736,7 +1824,7 @@ static void net_udp_send_sequence_packet(const UDP_sequence_addplayer_packet &se
 	memcpy(&buf[len], seq.callsign.operator const char *(), CALLSIGN_LEN+1);		len += CALLSIGN_LEN+1;
 	buf[len] = seq.player_num;				len++;
 	buf[len] = underlying_value(seq.rank);					len++;
-	dxx_sendto(UDP_Socket[0], buf, 0, recv_addr);
+	dxx_sendto(buf, recv_addr);
 }
 
 static auto build_udp_sequence_from_untrusted(const std::span<const uint8_t, upid_length<upid::request>> untrusted)
@@ -1787,7 +1875,7 @@ void net_udp_init()
 	UDP_sequence_request_packet UDP_Seq{GetMyNetRanking(), InterfaceUniqueState.PilotName, 0};
 
 	multi_new_game();
-	net_udp_flush(UDP_Socket);
+	net_udp_flush();
 
 #if DXX_USE_TRACKER
 	// Initialize the tracker info
@@ -1800,7 +1888,7 @@ void net_udp_close()
 	net_udp_clear_delayed_pdata();
 	UDP_pending_mission.reset();
 	UDP_vote_state.reset();
-	UDP_Socket = {};
+	UDP_Transport.reset();
 #ifdef _WIN32
 	WSACleanup();
 #endif
@@ -2441,7 +2529,7 @@ void net_udp_send_objects(const Network_player_added network_player_added)
 
 		Assert(loc <= UPID_MAX_SIZE);
 
-		dxx_sendto(UDP_Socket[0], std::span(object_buffer).first(loc), 0, UDP_sync_player.udp_addr);
+		dxx_sendto(std::span(object_buffer).first(loc), UDP_sync_player.udp_addr);
 	}
 
 	if (i > Highest_object_index)
@@ -2461,7 +2549,7 @@ void net_udp_send_objects(const Network_player_added network_player_added)
 			PUT_INTEL_INT(&object_buffer[5], udp_packet::object_checksum_marker);
 			object_buffer[9] = player_num;
 			PUT_INTEL_INT(&object_buffer[10], obj_count);
-			dxx_sendto(UDP_Socket[0], std::span(object_buffer).first<14>(), 0, UDP_sync_player.udp_addr);
+			dxx_sendto(std::span(object_buffer).first<14>(), UDP_sync_player.udp_addr);
 
 			// Send sync packet which tells the player who he is and to start!
 			net_udp_send_rejoin_sync(network_player_added, player_num);
@@ -2827,7 +2915,7 @@ void dispatch_table::kick_player(const _sockaddr &dump_addr, kick_player_reason 
 		underlying_value(upid::dump),
 		underlying_value(why)
 	}};
-	dxx_sendto(UDP_Socket[0], buf, 0, dump_addr);
+	dxx_sendto(buf, dump_addr);
 	if (multi_i_am_master())
 		for (playernum_t i = 1; i < N_players; i++)
 			if (dump_addr == Netgame.players[i].protocol.udp.addr)
@@ -2936,7 +3024,7 @@ void dispatch_table::send_endlevel_packet() const
 
 		for (unsigned i = 1; i < MAX_PLAYERS; ++i)
 			if (vcplayerptr(i)->connected != player_connection_status::disconnected)
-				dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[i].protocol.udp.addr);
+				dxx_sendto(buf, Netgame.players[i].protocol.udp.addr);
 	}
 	else
 	{
@@ -2957,7 +3045,7 @@ void dispatch_table::send_endlevel_packet() const
 			len += 2;
 		}
 
-		dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[0].protocol.udp.addr);
+		dxx_sendto(buf, Netgame.players[0].protocol.udp.addr);
 	}
 }
 }
@@ -3132,7 +3220,7 @@ void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_a
 	const auto buf = (info_upid == upid::game_info_lite)
 		? net_udp_prepare_light_game_info(LevelUniqueObjectState.ControlCenterState, Netgame, light.buf)
 		: net_udp_prepare_heavy_game_info(LevelUniqueObjectState.ControlCenterState, Netgame, player_address, info_upid, heavy);
-	dxx_sendto(UDP_Socket[0], buf, 0, sender_addr);
+	dxx_sendto(buf, sender_addr);
 }
 
 static unsigned MouselookMPFlag(const unsigned game_is_cooperative)
@@ -3613,14 +3701,14 @@ static void net_udp_send_to_players(const std::span<const uint8_t> buf)
 {
 	for (unsigned i = 1; i < MAX_PLAYERS; ++i)
 		if (const auto connected = vcplayerptr(i)->connected; connected != player_connection_status::disconnected && connected != player_connection_status::dedicated_host)
-			dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[i].protocol.udp.addr);
+			dxx_sendto(buf, Netgame.players[i].protocol.udp.addr);
 }
 
 }
 
 void net_udp_send_change_mission(const udp_packet::change_mission_packet &packet)
 {
-	if (!multi_i_am_master() || !UDP_Socket[0])
+	if (!multi_i_am_master() || !UDP_Transport.active())
 		return;
 	std::array<uint8_t, udp_packet::change_mission_max_size> buf;
 	if (const auto length = udp_packet::write_change_mission(buf, packet))
@@ -3755,7 +3843,7 @@ window_event_result net_udp_follow_dedicated_mission()
 
 void net_udp_send_vote_state(const udp_packet::vote_state_packet &packet)
 {
-	if (!multi_i_am_master() || !UDP_Socket[0])
+	if (!multi_i_am_master() || !UDP_Transport.active())
 		return;
 	UDP_vote_state = packet;
 	std::array<uint8_t, udp_packet::vote_state_max_size> buf;
@@ -3768,23 +3856,23 @@ void net_udp_send_vote_state(const udp_packet::vote_state_packet &packet)
 		auto personal = packet;
 		personal.my_vote = UDP_vote_choice[i] < personal.options.size() ? UDP_vote_choice[i] : udp_packet::vote_no_selection;
 		if (const auto length = udp_packet::write_vote_state(buf, personal))
-			dxx_sendto(UDP_Socket[0], std::span{buf}.first(*length), 0, Netgame.players[i].protocol.udp.addr);
+			dxx_sendto(std::span{buf}.first(*length), Netgame.players[i].protocol.udp.addr);
 	}
 }
 
 void net_udp_send_vote_cast(const uint8_t option_index)
 {
-	if (multi_i_am_master() || !UDP_Socket[0])
+	if (multi_i_am_master() || !UDP_Transport.active())
 		return;
 	std::array<uint8_t, udp_packet::vote_cast_size> buf;
 	if (udp_packet::write_vote_cast(buf, option_index))
-		dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[0].protocol.udp.addr);
+		dxx_sendto(buf, Netgame.players[0].protocol.udp.addr);
 }
 
 #if DXX_DEDICATED
 void dedicated_udp_send_notice(const int pnum, const std::string_view text)
 {
-	if (!multi_i_am_master() || !UDP_Socket[0])
+	if (!multi_i_am_master() || !UDP_Transport.active())
 		return;
 	const udp_packet::server_notice_packet packet{udp_packet::notice_severity::info, std::string{text.substr(0, udp_packet::server_notice_max_length)}};
 	if (pnum < 0)
@@ -3793,7 +3881,7 @@ void dedicated_udp_send_notice(const int pnum, const std::string_view text)
 		return;
 	std::array<uint8_t, udp_packet::server_notice_max_size> buf;
 	if (const auto length = udp_packet::write_server_notice(buf, packet))
-		dxx_sendto(UDP_Socket[0], std::span{buf}.first(*length), 0, Netgame.players[pnum].protocol.udp.addr);
+		dxx_sendto(std::span{buf}.first(*length), Netgame.players[pnum].protocol.udp.addr);
 }
 
 bool dedicated_udp_is_voter(const unsigned pnum)
@@ -3823,7 +3911,7 @@ bool dedicated_udp_set_team(const unsigned pnum, const bool red)
 
 void net_udp_send_server_notice(const udp_packet::server_notice_packet &packet)
 {
-	if (!multi_i_am_master() || !UDP_Socket[0])
+	if (!multi_i_am_master() || !UDP_Transport.active())
 		return;
 	std::array<uint8_t, udp_packet::server_notice_max_size> buf;
 	if (const auto length = udp_packet::write_server_notice(buf, packet))
@@ -5455,13 +5543,13 @@ static int net_udp_start_game()
 {
 	int i;
 
-	i = udp_open_socket(UDP_Socket[0], UDP_MyPort);
+	i = udp_open_socket(slot_udp_game, UDP_MyPort);
 
 	if (i != 0)
 		return 0;
 	
 	if (UDP_MyPort != UDP_PORT_DEFAULT)
-		i = udp_open_socket(UDP_Socket[1], UDP_PORT_DEFAULT); // Default port open for Broadcasts
+		i = udp_open_socket(slot_udp_default, UDP_PORT_DEFAULT); // Default port open for Broadcasts
 
 	if (i != 0)
 		return 0;
@@ -5525,7 +5613,7 @@ static int net_udp_wait_for_sync(void)
 		const std::array<uint8_t, 1> buf{{
 			underlying_value(upid::quit_joining)
 		}};
-		dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[0].protocol.udp.addr);
+		dxx_sendto(buf, Netgame.players[0].protocol.udp.addr);
 		N_players = 0;
 		Game_mode = {};
 		return(-1);     // they cancelled
@@ -5566,7 +5654,7 @@ static int net_udp_wait_for_requests(void)
 		newmenu_item::nm_item_text{TXT_NET_LEAVE},
 	}};
 	Network_status = network_state::waiting;
-	net_udp_flush(UDP_Socket);
+	net_udp_flush();
 
 	get_local_player().connected = player_connection_status::playing;
 
@@ -5620,7 +5708,7 @@ window_event_result dispatch_table::level_sync() const
 	if (multi_i_am_master())
 		net_udp_cancel_resync();
 
-	net_udp_flush(UDP_Socket); // Flush any old packets
+	net_udp_flush(); // Flush any old packets
 
 	if (N_players == 0)
 		result = net_udp_wait_for_sync();
@@ -5811,7 +5899,7 @@ void dispatch_table::leave_game() const
 	write_player_file();
 #endif
 
-	net_udp_flush(UDP_Socket);
+	net_udp_flush();
 	net_udp_close();
 }
 }
@@ -5821,23 +5909,23 @@ void dispatch_table::leave_game() const
 namespace dcx {
 namespace {
 
-static void net_udp_flush(RAIIsocket &s)
+static void net_udp_flush(const transport_slot slot)
 {
-	if (!s)
+	if (!UDP_Transport.is_open(slot))
 		return;
 	unsigned i{0};
 	struct _sockaddr sender_addr{};
 	std::array<uint8_t, UPID_MAX_SIZE> packet;
-	while (i < UDP_PACKETS_PER_LISTEN && udp_receive_packet(s, packet, sender_addr) >= 0)
+	while (i < UDP_PACKETS_PER_LISTEN && udp_receive_packet(slot, packet, sender_addr) >= 0)
 		++i;
 	if (i)
-		con_printf(CON_VERBOSE, "Flushed %u UDP packets from socket %i", i, static_cast<int>(s));
+		con_printf(CON_VERBOSE, "Flushed %u datagrams from transport %u", i, static_cast<unsigned>(slot));
 }
 
-void net_udp_flush(std::array<RAIIsocket, 2> &UDP_Socket)
+void net_udp_flush()
 {
-	for (auto &s : UDP_Socket)
-		net_udp_flush(s);
+	for (unsigned i = 0; i != slot_count; ++i)
+		net_udp_flush(static_cast<transport_slot>(i));
 }
 
 }
@@ -5849,17 +5937,18 @@ void net_udp_listen()
 {
 	_sockaddr sender_addr{};
 	std::array<uint8_t, UPID_MAX_SIZE> packet;
-	std::array<bool, UDP_Socket.size()> drained{};
+	std::array<bool, slot_count> drained{};
 	unsigned remaining = UDP_PACKETS_PER_LISTEN;
 	while (remaining)
 	{
 		bool received = false;
 		// Share the budget across sockets so traffic on either port can be serviced.
-		for (std::size_t i = 0; remaining && i < UDP_Socket.size(); ++i)
+		for (unsigned i = 0; remaining && i < slot_count; ++i)
 		{
 			if (drained[i])
 				continue;
-			const auto size = udp_receive_packet(UDP_Socket[i], packet, sender_addr);
+			sender_addr = {};
+			const auto size = udp_receive_packet(static_cast<transport_slot>(i), packet, sender_addr);
 			if (size < 0)
 			{
 				drained[i] = true;
@@ -5959,7 +6048,7 @@ namespace multi {
 namespace udp {
 void dispatch_table::send_position_update() const
 {
-	if (!(Game_mode & GM_NETWORK) || !UDP_Socket[0] || !Netgame.PacketsPerSec)
+	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || !Netgame.PacketsPerSec)
 		return;
 
 	using clock = std::chrono::steady_clock;
@@ -5983,7 +6072,7 @@ void dispatch_table::do_protocol_frame(int force, int listen) const
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 	static fix64 last_mdata_time = 16, last_endlevel_time = 32, last_bcast_time = 48, last_resync_time = 64;
 
-	if (!(Game_mode&GM_NETWORK) || !UDP_Socket[0])
+	if (!(Game_mode&GM_NETWORK) || !UDP_Transport.active())
 		return;
 
 	const fix64 time = timer_update();
@@ -6148,7 +6237,7 @@ static int net_udp_noloss_validate_mdata(uint32_t pkt_num, ubyte sender_pnum, co
                         if (pkt_num == i) // We got this packet already - need to REsend ACK
                         {
                                 con_printf(CON_VERBOSE, "P#%u: Resending MData ACK for pkt %i we already got by pnum %i",Player_num, pkt_num, sender_pnum);
-                                dxx_sendto(UDP_Socket[0], buf, 0, sender_addr);
+                                dxx_sendto(buf, sender_addr);
                                 return 0;
                         }
                 }
@@ -6157,7 +6246,7 @@ static int net_udp_noloss_validate_mdata(uint32_t pkt_num, ubyte sender_pnum, co
         }
 
 	con_printf(CON_VERBOSE, "P#%u: Sending MData ACK for pkt %i by pnum %i",Player_num, pkt_num, sender_pnum);
-	dxx_sendto(UDP_Socket[0], buf, 0, sender_addr);
+	dxx_sendto(buf, sender_addr);
 
 	UDP_mdata_trace[sender_pnum].cur_slot++;
 	if (std::cmp_greater_equal(UDP_mdata_trace[sender_pnum].cur_slot, UDP_MDATA_STOR_QUEUE_SIZE))
@@ -6218,7 +6307,7 @@ void net_udp_noloss_clear_mdata_trace(ubyte player_num)
  */
 void net_udp_noloss_process_queue(const fix64 time)
 {
-	if (!(Game_mode & GM_NETWORK) || !UDP_Socket[0] || !Netgame.PacketLossPrevention)
+	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || !Netgame.PacketLossPrevention)
 		return;
 
 	std::size_t resent_bytes = 0;
@@ -6251,7 +6340,7 @@ void net_udp_noloss_process_queue(const fix64 time)
 			PUT_INTEL_INT(&buf[2], packet.pkt_num[player]);
 			std::ranges::copy(std::span{packet.data}.first(packet.data_size), buf.begin() + 6);
 			const auto wire = std::span{buf}.first(6 + packet.data_size);
-			dxx_sendto(UDP_Socket[0], wire, 0, Netgame.players[player].protocol.udp.addr);
+			dxx_sendto(wire, Netgame.players[player].protocol.udp.addr);
 			resent_bytes += wire.size();
 		}
 	}
@@ -6319,7 +6408,7 @@ bool net_udp_send_mdata_to(const std::span<const uint8_t> payload, const playern
 				continue;
 			if (packet)
 				PUT_INTEL_INT(&buf[2], packet->pkt_num[i]);
-			dxx_sendto(UDP_Socket[0], std::span{buf}.first(header + payload.size()), 0, Netgame.players[i].protocol.udp.addr);
+			dxx_sendto(std::span{buf}.first(header + payload.size()), Netgame.players[i].protocol.udp.addr);
 		}
 	}
 
@@ -6435,7 +6524,7 @@ namespace udp {
 
 void dispatch_table::send_data_direct(const std::span<const uint8_t> data, const playernum_t pnum, const int needack) const
 {
-	if (!(Game_mode & GM_NETWORK) || !UDP_Socket[0] || pnum >= N_players ||
+	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || pnum >= N_players ||
 		vcplayerptr(pnum)->connected != player_connection_status::playing)
 		return;
 
@@ -6455,7 +6544,7 @@ namespace {
 
 void net_udp_send_mdata(const int needack, const fix64 time)
 {
-	if (!(Game_mode & GM_NETWORK) || !UDP_Socket[0] || !UDP_MData.mbuf_size)
+	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || !UDP_MData.mbuf_size)
 		return;
 
 	// A send may disconnect a peer and queue a new multiplayer command.
@@ -6512,7 +6601,7 @@ void net_udp_send_pdata()
 	auto &vmobjptr = Objects.vmptr;
 	std::array<uint8_t, upid_length<upid::pdata>> buf;
 
-	if (!(Game_mode&GM_NETWORK) || !UDP_Socket[0])
+	if (!(Game_mode&GM_NETWORK) || !UDP_Transport.active())
 		return;
 	auto &plr = get_local_player();
 	/* A dedicated host has connected == dedicated_host, so it never sends a
@@ -6535,11 +6624,11 @@ void net_udp_send_pdata()
 	{
 		for (unsigned i = 1; i < MAX_PLAYERS; ++i)
 			if (vcplayerptr(i)->connected != player_connection_status::disconnected)
-				dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[i].protocol.udp.addr);
+				dxx_sendto(buf, Netgame.players[i].protocol.udp.addr);
 	}
 	else
 	{
-		dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[0].protocol.udp.addr);
+		dxx_sendto(buf, Netgame.players[0].protocol.udp.addr);
 	}
 }
 
@@ -6635,7 +6724,7 @@ void net_udp_process_pdata_now(const upid_rspan<upid::pdata> data, const _sockad
 					continue;
 				auto &iplr = *vcplayerptr(i);
 				if (iplr.connected != player_connection_status::disconnected && iplr.connected != player_connection_status::waiting)
-					dxx_sendto(UDP_Socket[0], data, 0, Netgame.players[i].protocol.udp.addr);
+					dxx_sendto(data, Netgame.players[i].protocol.udp.addr);
 			}
 		}
 	}
@@ -6763,7 +6852,7 @@ void net_udp_ping_frame(fix64 time)
 		{
 			if (vcplayerptr(i)->connected == player_connection_status::disconnected)
 				continue;
-			dxx_sendto(UDP_Socket[0], buf, 0, Netgame.players[i].protocol.udp.addr);
+			dxx_sendto(buf, Netgame.players[i].protocol.udp.addr);
 		}
 		PingTime = time;
 	}
@@ -6789,7 +6878,7 @@ void net_udp_process_ping(const upid_rspan<upid::ping> data, const _sockaddr &se
 	
 	buf[0] = underlying_value(upid::pong);
 	buf[1] = Player_num;
-	dxx_sendto(UDP_Socket[0], buf, 0, sender_addr);
+	dxx_sendto(buf, sender_addr);
 }
 
 // Got a PONG from a client. Check the time and add it to our players.
@@ -7151,7 +7240,7 @@ static int udp_tracker_unregister()
 {
 	std::array<uint8_t, 1> pBuf;
 	pBuf[0] = UPID_TRACKER_REMOVE;
-	return dxx_sendto(UDP_Socket[0], pBuf, 0, TrackerSocket);
+	return dxx_sendto(pBuf, TrackerSocket);
 }
 
 }
@@ -7172,7 +7261,7 @@ static int udp_tracker_register()
 	len += snprintf(reinterpret_cast<char *>(&pBuf[1]), sizeof(pBuf)-1, "b=" UDP_REQ_ID DXX_VERSION_STR ".%hu,z=", MULTI_PROTO_VERSION );
 	memcpy(&pBuf[len], light_span.data(), light_span.size());		len += light_span.size();
 
-	return dxx_sendto(UDP_Socket[0], std::span(pBuf).first(len), 0, TrackerSocket);
+	return dxx_sendto(std::span(pBuf).first(len), TrackerSocket);
 }
 
 /* Ask the tracker to send us a list of games */
@@ -7184,7 +7273,7 @@ static int udp_tracker_reqgames()
 	pBuf[0] = UPID_TRACKER_REQGAMES;
 	len += snprintf(reinterpret_cast<char *>(&pBuf[1]), sizeof(pBuf)-1, UDP_REQ_ID DXX_VERSION_STR ".%hu", MULTI_PROTO_VERSION );
 
-	return dxx_sendto(UDP_Socket[0], std::span(pBuf).first(len), 0, TrackerSocket);
+	return dxx_sendto(std::span(pBuf).first(len), TrackerSocket);
 }
 }
 }
@@ -7270,7 +7359,7 @@ static void udp_tracker_request_holepunch(const tracker_game_id id)
 	PUT_INTEL_SHORT(&pBuf[1], TrackerGameID);
 
 	con_printf(CON_VERBOSE, "[Tracker] Sending hole-punch request for game [%i] to tracker.", TrackerGameID);
-	dxx_sendto(UDP_Socket[0], pBuf, 0, TrackerSocket);
+	dxx_sendto(pBuf, TrackerSocket);
 }
 
 /* Tracker sent us an address from a client requesting hole punching.
@@ -7317,7 +7406,7 @@ static void udp_tracker_process_holepunch(uint8_t *const data, const unsigned da
 	const std::array<uint8_t, 1> pBuf{{
 		underlying_value(upid::tracker_holepunch)
 	}};
-	dxx_sendto(UDP_Socket[0], pBuf, 0, sAddr);
+	dxx_sendto(pBuf, sAddr);
 }
 
 }
@@ -7326,38 +7415,37 @@ static void udp_tracker_process_holepunch(uint8_t *const data, const unsigned da
 #if DXX_DEDICATED
 namespace dsx {
 namespace {
-#if defined(__linux__)
-int dedicated_epoll_fd = -1;
-#elif !defined(_WIN32)
 int dedicated_admin_fd = -1;
-#endif
 }
 
-bool dedicated_udp_open(const uint16_t port, [[maybe_unused]] const int admin_fd)
+bool dedicated_udp_open(const uint16_t port, const int admin_fd, const std::string_view gateway_socket, const uint16_t gateway_port)
 {
 	net_udp_init();
 	UDP_MyPort = port;
-	if (udp_open_socket(UDP_Socket[0], port))
+	if (udp_open_socket(slot_udp_game, port))
 	{
 		net_udp_close();
 		return false;
 	}
-#if defined(__linux__)
-	dedicated_epoll_fd = epoll_create1(EPOLL_CLOEXEC);
-	epoll_event event{};
-	event.events = EPOLLIN;
-	if (dedicated_epoll_fd < 0 ||
-		epoll_ctl(dedicated_epoll_fd, EPOLL_CTL_ADD, UDP_Socket[0], &event) < 0 ||
-		(admin_fd >= 0 && epoll_ctl(dedicated_epoll_fd, EPOLL_CTL_ADD, admin_fd, &event) < 0))
+	/* The gateway link carries web clients next to the native UDP clients.
+	 * It is optional: it is opened only when the configuration names an
+	 * endpoint.
+	 */
+	if (!gateway_socket.empty() || gateway_port)
 	{
-		if (dedicated_epoll_fd >= 0)
-			close(std::exchange(dedicated_epoll_fd, -1));
-		net_udp_close();
-		return false;
+		auto gateway = net_transport::make_gateway_ipc_transport({
+			.unix_path = std::string{gateway_socket},
+			.tcp_port = gateway_port,
+		});
+		UDP_Transport.install(slot_gateway, std::move(gateway));
+		if (!UDP_Transport.open(slot_gateway, 0))
+		{
+			con_printf(CON_URGENT, "Cannot listen for dxx-gateway on %s", gateway_socket.empty() ? "loopback TCP" : std::string{gateway_socket}.c_str());
+			net_udp_close();
+			return false;
+		}
 	}
-#elif !defined(_WIN32)
 	dedicated_admin_fd = admin_fd;
-#endif
 	UDP_request_limits = {};
 	N_players = 1;
 	d_srand(static_cast<fix>(timer_update()));
@@ -7371,18 +7459,34 @@ bool dedicated_udp_open(const uint16_t port, [[maybe_unused]] const int admin_fd
 
 void dedicated_udp_wait(const int milliseconds)
 {
+	/* Wait on every open transport (native UDP, and the gateway listener and
+	 * connection) and the admin socket.  The set is small, so poll is simpler
+	 * than maintaining an epoll registration as the gateway connection comes
+	 * and goes.
+	 */
+	std::array<int, 4> fds;
+	const auto count = UDP_Transport.mux.poll_fds(fds);
+	if (!count)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+		return;
+	}
 	int result;
-#if defined(__linux__)
-	std::array<epoll_event, 2> events;
-	result = epoll_wait(dedicated_epoll_fd, events.data(), events.size(), milliseconds);
-#elif defined(_WIN32)
-	WSAPOLLFD socket{UDP_Socket[0], POLLRDNORM, 0};
-	result = WSAPoll(&socket, 1, milliseconds);
+#ifdef _WIN32
+	std::array<WSAPOLLFD, 4> sockets;
+	for (std::size_t i = 0; i != count; ++i)
+		sockets[i] = {static_cast<SOCKET>(fds[i]), POLLRDNORM, 0};
+	result = WSAPoll(sockets.data(), static_cast<ULONG>(count), milliseconds);
 	if (result == SOCKET_ERROR && WSAGetLastError() == WSAEINTR)
 		return;
 #else
-	std::array<pollfd, 2> sockets{{{UDP_Socket[0], POLLIN, 0}, {dedicated_admin_fd, POLLIN, 0}}};
-	result = poll(sockets.data(), sockets.size(), milliseconds);
+	std::array<pollfd, 5> sockets;
+	std::size_t n = 0;
+	for (std::size_t i = 0; i != count; ++i)
+		sockets[n++] = {fds[i], POLLIN, 0};
+	if (dedicated_admin_fd >= 0)
+		sockets[n++] = {dedicated_admin_fd, POLLIN, 0};
+	result = poll(sockets.data(), n, milliseconds);
 #endif
 	if (result < 0
 #ifndef _WIN32
@@ -7406,7 +7510,7 @@ void dedicated_udp_reset_level()
 	net_udp_clear_delayed_pdata();
 	net_udp_noloss_init_mdata_queue();
 	UDP_MData = {};
-	net_udp_flush(UDP_Socket);
+	net_udp_flush();
 	for (unsigned i = 1; i < N_players; ++i)
 		if (auto &connected = vmplayerptr(i)->connected; connected != player_connection_status::disconnected)
 			connected = player_connection_status::waiting;
@@ -7458,7 +7562,7 @@ void dedicated_udp_announce_level()
 		for (unsigned i = 1; i < N_players; ++i)
 			if (vcplayerptr(i)->connected == player_connection_status::waiting &&
 				Netgame.players[i].protocol.udp.addr != UDP_sync_player.udp_addr)
-				dxx_sendto(UDP_Socket[0], std::span{buf}.first(*length), 0, Netgame.players[i].protocol.udp.addr);
+				dxx_sendto(std::span{buf}.first(*length), Netgame.players[i].protocol.udp.addr);
 }
 
 void dedicated_udp_reset_votes()
@@ -7479,15 +7583,12 @@ void dedicated_udp_tally_votes(udp_packet::vote_state_packet &packet)
 
 void dedicated_udp_close()
 {
-	if (!UDP_Socket[0])
+	if (!UDP_Transport.active())
 		return;
 	net_udp_cancel_resync();
 	for (unsigned i = 1; i < N_players; ++i)
 		if (vcplayerptr(i)->connected != player_connection_status::disconnected)
 			multi::udp::dispatch->kick_player(Netgame.players[i].protocol.udp.addr, kick_player_reason::aborted);
-#if defined(__linux__)
-	close(std::exchange(dedicated_epoll_fd, -1));
-#endif
 	net_udp_close();
 }
 

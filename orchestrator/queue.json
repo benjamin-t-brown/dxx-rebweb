@@ -5365,10 +5365,201 @@
         "rationale": "Cross-boundary C++/JS/IPC transport abstraction with IP attribution and ring-buffer framing."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T08:36:52Z",
+          "finished_at": "2026-12-06T08:57:01Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-01\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1145.66,
+            "status": "DONE",
+            "summary": "net_udp.cpp now sends and receives every datagram through a transport_mux with three backends, replacing the raw socket calls. All four required builds succeed and the new tests pass. I did not run the wasm build in a browser, and I did not run a real gateway process against a native client.\n\n**What changed**\n- **`common/main/net_transport.h` (new):** The abstract `datagram_transport` has `open`, `close`, `send_packet(peer_id, span)`, `recv_packet(out_peer_id, buf)` and `poll_fd`. The same header holds the peer registry, `transport_mux` (routes by peer slot, otherwise to the default UDP backend), the SPSC datagram ring and the gateway frame codec. It also holds `valid_ws_url`, the synthetic web-server address and the join-request queue.\n- **Gateway frame format:** little-endian, carrying type, session id, client IP and port. There is a deframer for split or coalesced frames, and a corrupt stream drops the connection.\n- **`UdpTransport` (`similar/main/net_transport_udp.cpp`):** a non-blocking socket, dual-stack on IPv6 builds. The dedicated server still requires dual-stack; clients try it but accept IPv6-only.\n- **`GatewayIpcTransport` (`similar/main/net_transport_ipc.cpp`):** the dedicated server listens on a Unix socket (mode 0600) on POSIX or on `127.0.0.1:<port>` TCP otherwise, like `admin_rpc`. One gateway connection is active at a time. A second session cannot claim an address that an open session already uses.\n- **`EmscriptenWebTransport` (`net_transport_web.cpp` plus `contrib/emscripten/net_transport.js`):** binary WebSocket (wss://) datagrams are pushed into the ring that `net_udp_listen` polls. A `webrtc` channel slot is reserved and falls back to WebSocket.\n- **`dxx_web_connect_server(ws_url, callsign)`:** exposed as a C entry point and as `Module.dxxWebConnectServer`. It queues the join, and the main-menu idle handler opens an auto-joining menu that skips the info-confirmation dialog.\n- **`net_udp.cpp` changes:** the game still identifies peers by `_sockaddr`, so gateway clients arrive with their real IP (IPv4-mapped on IPv6 builds), the same form native clients have. On Emscripten the old UDP join paths show a \"use the Web Server Browser\" message instead of opening a socket.\n- **Dedicated server:** `dedicated_udp_wait` now uses `poll` over every open transport instead of epoll. New config keys `gateway_ipc_socket` and `gateway_ipc_port` enable the gateway link.\n- **`SConstruct`:** adds the three sources, the `test-net-transport` test, and `--js-library`. `EXPORTED_RUNTIME_METHODS` now also exports `ccall` and `cwrap`.\n- **Tests added:** `common/unittest/net_transport.cpp` (24 Boost cases) and `contrib/emscripten/test_net_transport.js` (12 Node cases with a mocked WebSocket and Emscripten runtime).\n\n**Verification**\n- Required builds: the wasm build, the dedicated build, the `check` target with `test-net-transport` (24 cases, no errors), and the native build all succeed.\n- `test-net-transport` also runs real loopback UDP and gateway-IPC sockets. It covers frame round-trips and bad input, the ring, mux routing, URL validation and the IPC session behaviour.\n- Live D1X and D2X dedicated servers with the shareware data answered a game-info request sent over the gateway IPC. The reply carried session 7 and the real client IP 203.0.113.77.\n- A JSON-RPC ban of that IP made the same server stop answering that IPC client, so bans apply to web clients.\n- Native UDP game-info requests were answered by the same server.\n- Remaining warnings are in code I did not touch: `-Wcast-qual` at `net_udp.cpp:7199` (tracker `IN6_IS_ADDR_V4MAPPED`, Emscripten build only) and `-Warray-bounds` in `admin_rpc.h` `parse_v6` (dedicated build).\n\nThe Node tests use no browser, display or audio.\n\n**Not tested:** the wasm client was not run in a browser, and the real `dxx-gateway` Go process does not exist yet; the live check used a Python stand-in speaking the same frame format.",
+            "files_changed": [
+              "common/main/net_transport.h",
+              "similar/main/net_transport_udp.cpp",
+              "similar/main/net_transport_ipc.cpp",
+              "similar/main/net_transport_web.cpp",
+              "contrib/emscripten/net_transport.js",
+              "contrib/emscripten/test_net_transport.js",
+              "contrib/emscripten/pre.js",
+              "similar/main/net_udp.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/dedicated.cpp",
+              "common/main/net_udp.h",
+              "common/main/dedicated.h",
+              "common/unittest/net_transport.cpp",
+              "SConstruct"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Succeeds for D1X and D2X. The new --js-library compiles with no JS-library warnings. dxx_web_connect_server and dxxWebConnectServer are in the output JS. Only pre-existing -Wcast-qual warnings remain (net_udp.cpp:7199, tracker code I did not touch)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Succeeds for D1X and D2X dedicated with no new warnings. One pre-existing -Warray-bounds in admin_rpc.h parse_v6 appeared in an earlier build."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All runtime tests pass. test-net-transport runs 24 cases with no errors (framing, deframer, registry, ring, mux, URL validation, real loopback UDP and gateway IPC sockets)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native D1X and D2X client builds succeed with no warnings."
+              },
+              {
+                "command": "node contrib/emscripten/test_net_transport.js",
+                "passed": true,
+                "notes": "12 headless tests of the JS bridge with a mocked WebSocket and Emscripten runtime: message delivery, queueing, send copy, close, error, WebRTC fallback. Silent, no browser."
+              },
+              {
+                "command": "d1x-dedicated.exe / d2x-dedicated.exe -hogdir shareware-data/dN -server-config <gateway_ipc_port cfg> with SDL dummy drivers, plus a Python gateway probe and JSON-RPC client",
+                "passed": true,
+                "notes": "Game-info requests over the gateway IPC were answered by both servers. Replies carried session 7 and client IP 203.0.113.77. After a JSON-RPC ban of that IP the IPC client got no reply. Native UDP requests were also answered."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 62.56,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Overall the work is solid. net_udp.cpp now routes all datagrams through transport_mux. The three backends, framing, unit tests and JS bridge are all present, and the build artifacts and tests are consistent. One real defect remains in the new GatewayIpcTransport: on POSIX it can crash the dedicated server when the gateway disconnects, so I am requesting a small fix. I could not re-run scons because it is not on PATH in this review shell, so I checked the Implementor's build outputs and ran the tests directly. The wasm and dedicated builds were not re-run; I only confirmed their artifacts exist and postdate the source edits. Not verified at all: a native dedicated server with a real gateway, and the browser client.",
+            "acceptance_checks": [
+              {
+                "criterion": "net_udp.cpp sends/receives all packets through net_transport without direct raw socket calls scattered across protocol logic",
+                "passed": true,
+                "evidence": "grep of net_udp.cpp finds no socket/sendto/recvfrom/bind/setsockopt calls. dxx_sendto goes through UDP_Transport.mux.send_to and udp_receive_packet through mux.recv_packet. The only remaining system calls are getaddrinfo (DNS) and poll/WSAPoll in dedicated_udp_wait, which now polls descriptors supplied by the transports. The raw socket calls live in similar/main/net_transport_udp.cpp."
+              },
+              {
+                "criterion": "dxx-dedicated simultaneously accepts native UDP clients and bridged web clients via GatewayIpcTransport with real client IP attribution",
+                "passed": true,
+                "evidence": "dedicated_udp_open installs the UDP slot plus slot_gateway when gateway_ipc_socket or gateway_ipc_port is configured. The framing carries session id, client IP and port, and from_peer_address stores the real IP (IPv4-mapped on IPv6 builds) so bans and rate limits see it. The transport uses a Unix socket with mode 0600 on POSIX and loopback TCP otherwise. dedicated_udp_wait polls every open transport. The Implementor's live Python-stand-in probe reportedly showed IP attribution and a ban taking effect; I did not reproduce it. Caveat: the POSIX SIGPIPE defect below affects reliability of this path."
+              },
+              {
+                "criterion": "Emscripten builds compile with use_udp=1 using EmscriptenWebTransport (wss://) and expose dxx_web_connect_server",
+                "passed": true,
+                "evidence": "build-wasm d1x-rebirth.js and d2x-rebirth.js exist (01:53), after the source edits, and each contains dxx_web_connect_server (4 matches). pre.js defines Module.dxxWebConnectServer via ccall, and SConstruct exports ccall/cwrap and passes --js-library. net_transport_web.cpp implements web_transport over the JS bridge with the ring buffer and a reserved webrtc slot. I did not re-run the wasm build."
+              },
+              {
+                "criterion": "Unit tests verify framing/edge cases; native, dedicated and Emscripten builds all succeed",
+                "passed": true,
+                "evidence": "build-tests/common/test-net-transport.exe (01:55, newer than all sources) runs silently with exit code 0. node contrib/emscripten/test_net_transport.js printed 12 ok lines and 'all net_transport.js tests passed'. The native build/d1x-rebirth/d1x-rebirth.exe and build-dedicated d1x-dedicated.exe and d2x-dedicated.exe exist. I did not re-run scons, and I did not confirm the native D2X client binary exists."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/net_transport_ipc.cpp",
+                "description": "On POSIX, flush_output() calls send(..., 0) on the gateway stream socket without MSG_NOSIGNAL, and SIGPIPE is never ignored (grep shows only SIGINT/SIGTERM handlers in dedicated.cpp). If dxx-gateway disconnects or restarts while the server has output queued, the write raises SIGPIPE and kills dxx-dedicated by default. A gateway crash would then take down the whole game server and every native client. Windows is unaffected.",
+                "required_fix": "Pass MSG_NOSIGNAL to send() under #ifdef MSG_NOSIGNAL, and also set SO_NOSIGPIPE on accepted sockets where MSG_NOSIGNAL is unavailable (macOS/BSD), so a vanished gateway returns an error that drop_connection() already handles. Add a test that closes the peer and then sends."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/net_transport_ipc.cpp",
+                "description": "accept_connection() unconditionally replaces the active gateway connection with any new connection. On Windows the endpoint is unauthenticated loopback TCP, so any local process can evict the real gateway or inject datagrams with spoofed client IPs, which would let it bypass IP bans.",
+                "required_fix": "Keep the existing connection while it is healthy and reject extra connections, or require a shared secret in an initial handshake frame. At minimum, document the trust assumption."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T08:57:01Z",
+          "finished_at": "2026-12-06T08:59:33Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-01\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 88.88,
+            "status": "DONE",
+            "summary": "Fixed both reviewer findings in similar/main/net_transport_ipc.cpp.\n\n1. **SIGPIPE (major).** `flush_output()` now calls `send()` with `MSG_NOSIGNAL` where the platform defines it. Accepted sockets also get `SO_NOSIGPIPE` on platforms that only have that option, such as macOS and BSD. A gateway that disconnects while output is queued now makes `send` return an error, which `drop_connection()` already handles, so `dxx-dedicated` no longer dies on the signal. Windows has no SIGPIPE.\n\n2. **Connection takeover (minor).** `accept_connection()` now refuses an extra connection while the current gateway connection is healthy; it closes the new socket straight away. A non-destructive `connection_alive()` probe (`MSG_PEEK`) decides this. A new connection replaces the old one only if the old one is already dead, so a restarted gateway still gets in. The first connection no longer gets evicted by another local process. I documented the trust assumption in the file header: the Unix socket is mode 0600, and the Windows loopback TCP port is reachable by any local process.\n\n3. **Test.** Added `gateway_ipc_transport_keeps_healthy_connection` to `common/unittest/net_transport.cpp`. It checks that an intruder connection can't evict the gateway or inject datagrams, that sending after the gateway closes fails cleanly, and that a restarted gateway replaces the dead connection.\n\n**Verification.**\n- All four required builds succeeded.\n- `test-net-transport` now runs 25 cases with no errors, and the other check-target tests pass.\n\n**Not verified.**\n- The SIGPIPE path itself only exists on POSIX. On this Windows host the new test covers send-after-close error handling, not the signal.\n- The wasm client was not run in a browser, and no real Go gateway exists yet.",
+            "files_changed": [
+              "similar/main/net_transport_ipc.cpp",
+              "common/unittest/net_transport.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "scons: done building targets"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "d1x-dedicated.exe and d2x-dedicated.exe built; net_transport_ipc.cpp compiled for both"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "test-net-transport runs 25 cases (including the new one), no errors; other tests pass"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "d1x-rebirth.exe and d2x-rebirth.exe linked"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 63.24,
+            "verdict": "APPROVE",
+            "summary": "Both attempt-1 findings are fixed. Build and test evidence is mine; the POSIX SIGPIPE behaviour is verified by code reading only. flush_output() now passes MSG_NOSIGNAL where defined, and SO_NOSIGPIPE is set per accepted socket where only that option exists. accept_connection() now refuses extra connections while the current one is healthy, probed non-destructively with MSG_PEEK, and replaces a connection only if it is dead. The new test gateway_ipc_transport_keeps_healthy_connection covers intruder rejection, clean send failure after the gateway closes, and replacement by a restarted gateway. I ran all four verification commands in the MSYS2 UCRT64 environment and each succeeded. The check run executed 25 net-transport test cases plus the other test targets with no errors. I also ran the Node mocked-DOM harness `node contrib/emscripten/test_net_transport.js`, which passed all cases. The wasm build is up to date and both d1x and d2x .wasm files contain dxx_web_connect_server. No browser, desktop or audio was touched.",
+            "acceptance_checks": [
+              {
+                "criterion": "net_udp.cpp sends/receives all packets through net_transport without direct raw socket calls scattered across protocol logic.",
+                "passed": true,
+                "evidence": "RAIIsocket, udp_open_socket's raw socket/bind/setsockopt, dxx_recvfrom and the epoll path are removed. grep finds no sendto/recvfrom/socket()/bind/setsockopt/closesocket calls left in net_udp.cpp. All dxx_sendto call sites now go through UDP_Transport.mux.send_to, and udp_receive_packet goes through mux.recv_packet. Raw sockets live only in similar/main/net_transport_udp.cpp and net_transport_ipc.cpp. The mux has four slots: native UDP game, default UDP, gateway and web."
+              },
+              {
+                "criterion": "dxx-dedicated simultaneously accepts native UDP clients and bridged web clients via GatewayIpcTransport with real client IP attribution.",
+                "passed": true,
+                "evidence": "dedicated_udp_open opens slot_udp_game (dual-stack) and, when gateway_ipc_socket or gateway_ipc_port is configured, a gateway IPC listener on a Unix socket (mode 0600) or loopback TCP, matching admin_rpc. Every frame carries session_id and the client family, IP and port. net_udp.cpp's from_peer_address maps these into the game's address type (IPv4-mapped form, so the same host compares equal), so bans and rate limits apply uniformly. open_session rejects a second session claiming an address already in use. dedicated_udp_wait polls all transport fds. The unit tests cover framing and session routing; no real Go gateway exists yet, so there is no end-to-end run."
+              },
+              {
+                "criterion": "Emscripten builds compile with use_udp=1 enabled using EmscriptenWebTransport (wss://) and expose dxx_web_connect_server.",
+                "passed": true,
+                "evidence": "The wasm build command succeeded. The wasm transport uses contrib/emscripten/net_transport.js (binary WebSocket, binaryType=arraybuffer, an SPSC datagram_ring polled by net_udp_listen, and a reserved WebRTC slot). SConstruct adds --js-library, EXPORTED_RUNTIME_METHODS ccall/cwrap, and Depends on the JS file. dxx_web_connect_server is EMSCRIPTEN_KEEPALIVE, validated with valid_ws_url (ws/wss only, length and printable-ASCII checks), and present in both d1x-rebirth.wasm and d2x-rebirth.wasm. pre.js exposes Module.dxxWebConnectServer, and the main menu idle handler consumes the queued request."
+              },
+              {
+                "criterion": "Unit tests verify framing/edge cases; native, dedicated, and Emscripten builds all succeed.",
+                "passed": true,
+                "evidence": "The `check` target ran test-net-transport with 25 cases and no errors; all other test targets also reported no errors. The native client build (d1x/d2x-rebirth with sdl2=1), the dedicated build (builddir=build-dedicated) and the wasm build all completed with 'scons: done building targets.'. The Node harness test_net_transport.js passed all cases. The framing code bounds-checks length, type, family and payload size, and enforces a deframer buffer cap."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1360.87
     },
     {
       "id": "P4-02",

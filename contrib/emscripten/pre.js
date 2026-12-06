@@ -794,3 +794,13 @@ const dxxRecordEscapeKeydown = (function () {
 			Module.dxxOnFullscreenChange(!!document.fullscreenElement);
 	});
 })();
+
+/*
+ * Join a match from the Web Server Browser without typing an address:
+ *   Module.dxxWebConnectServer('wss://host/game', 'Callsign')
+ * returns true if the request was queued.  The game starts the join from its
+ * main menu (see dxx_web_connect_server in net_transport_web.cpp).
+ */
+Module.dxxWebConnectServer = function (wsUrl, callsign) {
+	return !!Module.ccall('dxx_web_connect_server', 'number', ['string', 'string'], [wsUrl, callsign || '']);
+};

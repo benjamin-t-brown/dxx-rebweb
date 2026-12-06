@@ -78,6 +78,8 @@ struct server_config
 	std::string admin_socket;
 	std::string admin_rpc_socket;
 	uint16_t admin_rpc_port = 0;
+	std::string gateway_ipc_socket;
+	uint16_t gateway_ipc_port = 0;
 	std::string admin_password;
 	std::string state_dir;
 };
@@ -194,6 +196,8 @@ server_config read_config(const std::string &path)
 	config.admin_socket = string_value("admin_socket_path", {});
 	config.admin_rpc_socket = string_value("admin_rpc_socket", {});
 	config.admin_rpc_port = static_cast<uint16_t>(unsigned_value("admin_rpc_port", 0, 0, UINT16_MAX));
+	config.gateway_ipc_socket = string_value("gateway_ipc_socket", {});
+	config.gateway_ipc_port = static_cast<uint16_t>(unsigned_value("gateway_ipc_port", 0, 0, UINT16_MAX));
 	config.admin_password = string_value("admin_password", {});
 	config.state_dir = string_value("state_dir", {});
 	if (root.isMember("mission_pool"))
@@ -1055,7 +1059,7 @@ int run_dedicated_server(char *base_hog)
 
 		init_game();
 		InterfaceUniqueState.PilotName = "Server";
-		if (!dedicated_udp_open(config.udp_port, admin.descriptor()))
+		if (!dedicated_udp_open(config.udp_port, admin.descriptor(), config.gateway_ipc_socket, config.gateway_ipc_port))
 			throw std::runtime_error("Cannot start UDP listener on port " + std::to_string(config.udp_port));
 		struct udp_cleanup
 		{

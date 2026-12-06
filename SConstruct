@@ -4541,8 +4541,10 @@ class DXXCommon(LazyObjectConstructor):
 				# IDBFS persists /data and /home/web; see pre.js.
 				'-lidbfs.js',
 				'-sFORCE_FILESYSTEM=1',
-				'-sEXPORTED_RUNTIME_METHODS=FS',
+				'-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap',
 				'--pre-js', os.path.abspath('contrib/emscripten/pre.js').replace(chr(92), '/'),
+				# Binary WebSocket datagram bridge for net_transport.
+				'--js-library', os.path.abspath('contrib/emscripten/net_transport.js').replace(chr(92), '/'),
 			])
 			# Static dependencies installed by the contrib/emscripten build scripts.
 			if user_settings._static_adlmidi():
@@ -5216,6 +5218,12 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-smooth', ('common/unittest/net_smooth.cpp',)),
 		RuntimeTest('test-mapvote', ('common/unittest/mapvote.cpp',)),
 		RuntimeTest('test-admin-rpc', ('common/unittest/admin_rpc.cpp',)),
+		RuntimeTest('test-net-transport', (
+			'common/unittest/net_transport.cpp',
+			'similar/main/net_transport_udp.cpp',
+			'similar/main/net_transport_ipc.cpp',
+			'similar/main/net_transport_web.cpp',
+			), use_default_libs=True),
 		RuntimeTest('test-ntstring', (
 			'common/unittest/ntstring.cpp',
 			)),
@@ -5814,6 +5822,9 @@ class DXXProgram(DXXCommon):
 	)),
 		__get_objects_use_udp=DXXCommon.create_lazy_object_states_getter((LazyObjectState(sources=(
 'similar/main/net_udp.cpp',
+'similar/main/net_transport_udp.cpp',
+'similar/main/net_transport_ipc.cpp',
+'similar/main/net_transport_web.cpp',
 ),
 		transform_env= _apply_env_version_seq,
 		transform_target=_apply_target_name,
@@ -6044,6 +6055,7 @@ class DXXProgram(DXXCommon):
 			# pre.js is passed to the linker as an option, so SCons does not
 			# know that the output depends on it.
 			Depends(program, env.File('contrib/emscripten/pre.js'))
+			Depends(program, env.File('contrib/emscripten/net_transport.js'))
 		return program
 
 	def _show_build_failure_summary():

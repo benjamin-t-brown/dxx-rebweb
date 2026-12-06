@@ -837,6 +837,12 @@ window_event_result main_menu::event_handler(const d_event &event)
 			break;
 
 		case event_type::idle:
+#if DXX_USE_UDP
+			/* dxx_web_connect_server queues a join from the browser's Web
+			 * Server Browser; start it here, from inside the window loop.
+			 */
+			net_udp_poll_web_connect();
+#endif
 #if DXX_BUILD_DESCENT == 1
 #define DXX_DEMO_KEY_DELAY	45
 #elif DXX_BUILD_DESCENT == 2

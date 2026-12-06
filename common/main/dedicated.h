@@ -38,7 +38,8 @@ void dedicated_game_frame(int32_t frametime);
 void dedicated_request_intermission();
 void dedicated_level_ready();
 
-bool dedicated_udp_open(uint16_t port, int admin_fd);
+/* gateway_socket (Unix path) or gateway_port (loopback TCP) enables the dxx-gateway link for web clients. */
+bool dedicated_udp_open(uint16_t port, int admin_fd, std::string_view gateway_socket = {}, uint16_t gateway_port = 0);
 void dedicated_udp_wait(int milliseconds);
 void dedicated_udp_close();
 void dedicated_udp_reset_level();
