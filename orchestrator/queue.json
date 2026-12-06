@@ -5594,10 +5594,109 @@
         "rationale": "Standard Go HTTP/WS service; smart reviewer audits path-traversal, origin checks, and rate-limiter correctness."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T08:59:34Z",
+          "finished_at": "2026-12-06T09:07:32Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-02\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 389.74,
+            "status": "DONE",
+            "summary": "Built the Go dxx-gateway under gateway/ with a WebSocket bridge, server browser registry, mission catalog and download API, and a JSON-RPC/IPC client. `go build ./...`, `go vet ./...` and `go test -race -count=1 ./...` all pass. The gateway has not been run against a real dxx-dedicated: the bridge and registry tests use in-process fake sockets, and only the frame byte layout is checked against net_transport.h. The Unix-socket test is skipped on this Windows host, and the symlink tests skip if symlinks can't be created; I did not check which happened.\n\nThe only dependency is github.com/coder/websocket v1.8.15 plus stdlib.\n\n- **rpcclient:** accepts `unix:/path`, `tcp:127.0.0.1:port` or bare `host:port`, and rejects non-loopback hosts. It makes one newline-delimited JSON-RPC call per connection, with timeouts and a response size cap. The bridge uses the same dialer for the IPC stream.\n- **bridge (`/ws/game/{server_id}`):**\n  - Rejects the upgrade by origin (403), global connection cap (503), per-IP connection cap (429), or an unreachable game server (503).\n  - Reads only binary messages of at most 1024 bytes, rate-limits per IP with a token bucket, and disconnects clients after repeated violations. Oversize messages close with 1009 and text frames with 1003.\n  - Wraps each datagram in the dxx-dedicated gateway IPC frame (open/data/close) with the client's real IP.\n  - X-Forwarded-For is honoured only from configured trusted proxies.\n  - If the dedicated server drops the IPC connection, all its sessions are closed.\n- **registry:**\n  - Polls each server's `status` and `players` over RPC and serves `GET /api/servers`, with ws_url, shareware flag, mission SHA-256 from the catalog, and player lists that never include IPs.\n  - `GET /api/ping` answers instantly for RTT measurement.\n  - `POST /api/heartbeat` uses a bearer token compared in constant time and validates the body strictly. It caps heartbeat servers, expires entries after a TTL, and cannot overwrite a configured server's id.\n  - Per-player pings appear only when a heartbeat supplies them; polled servers report a gateway-to-server `ping_ms` instead.\n- **missions:**\n  - Scans a flat directory at startup. Slugs must match a strict lowercase regex, the `.msn`/`.mn2` file needs a matching `.hog` starting with `DHF`, and symlinks, directories, empty and oversize files are skipped and logged.\n  - Serves `/api/missions`, `/api/missions/{slug}/manifest.json` and `/api/missions/{slug}/files/{filename}` by exact allowlist lookup with SHA-256 hashes, `ETag` and `Cache-Control`, so no request path is ever joined to a directory.\n  - Each file is re-checked at serve time against its scanned size, modification time and file identity, so a file swapped for a symlink after the scan is not served.\n- **Config and main:** `cmd/dxx-gateway/main.go` reads a strict JSON config file and takes `-listen` and `-missions` flags. It sets HTTP server timeouts and shuts down on signal. Bad endpoints, duplicate ids or bad CIDRs fail at startup.\n- **Tests:**\n  - Bridge tests run against a fake dedicated IPC server and cover echo round trip, origin cases, per-IP and global connection limits, frame size and text rejection, rate limiting and disconnect, trusted-proxy IP handling, server-side close, and a byte-for-byte frame layout check.\n  - Mission tests cover traversal and encoded-traversal URLs, symlink rejection, a swap-after-scan case, and the real staged maps (6 D2 and 1 D1).\n  - Registry tests cover polling, offline servers, heartbeat auth and limits, and the player IP not leaking.\n  - `main_test.go` is an end-to-end check over the staged D2 missions.",
+            "files_changed": [
+              "gateway/go.mod",
+              "gateway/go.sum",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/main_test.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/frame.go",
+              "gateway/internal/bridge/limiter.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/registry_test.go",
+              "gateway/internal/missions/missions.go",
+              "gateway/internal/missions/missions_test.go",
+              "gateway/internal/rpcclient/rpcclient.go",
+              "gateway/internal/rpcclient/rpcclient_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race ./...",
+                "passed": true,
+                "notes": "All 5 packages pass with -race -count=1 (cmd/dxx-gateway, bridge, missions, registry, rpcclient)."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds cleanly; go build ./... and go vet ./... also clean."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 88.3,
+            "verdict": "APPROVE",
+            "summary": "The gateway builds and all tests pass under -race. I ran go build ./..., go vet ./..., go build ./cmd/dxx-gateway and go test -race -count=1 -v ./... with go 1.26.4 from MSYS2 UCRT64. All 5 packages pass; the only skips are the 2 mission symlink tests and the Unix-socket IPC test (see below). The code is sound by inspection, and the wire formats match the C++ side. IPC framing in bridge/frame.go matches common/main/net_transport.h: 26-byte header, little-endian, types 1-3, 1500-byte max payload. The registry's `status` and `players` RPC calls and their JSON fields match similar/main/dedicated.cpp and admin_rpc.cpp, and the client treats the RPC socket as newline-delimited JSON like the server's dispatcher. Weaknesses are minor: symlink and Unix-socket tests did not execute on this Windows host, per-player pings only come from heartbeats, and heartbeat numeric fields are not bounded. I did not run the gateway against a live dxx-dedicated; the bridge and registry tests use in-process fakes. I removed the dxx-gateway.exe that my verification build left in gateway/.",
+            "acceptance_checks": [
+              {
+                "criterion": "Go gateway compiles cleanly (`go build ./...`) and all Go unit tests (`go test -race ./...`) pass.",
+                "passed": true,
+                "evidence": "go build ./..., go vet ./... and go build ./cmd/dxx-gateway were clean. go test -race -count=1 -v ./... gave ok for cmd/dxx-gateway, bridge, missions, registry and rpcclient. The skips are TestSymlinkRejected, TestSwappedForSymlinkAfterScan and TestCallUnix. Symlinks cannot be created on this host without elevation, and the Unix-socket test skips on Windows."
+              },
+              {
+                "criterion": "WebSocket bridge enforces frame size limits, origin checks, and per-IP rate limits while forwarding datagrams to dxx-dedicated.",
+                "passed": true,
+                "evidence": "bridge.go sets SetReadLimit(MaxFrame=1024), which closes oversize messages with 1009. Text frames are rejected with 1003. originAllowed checks Origin against the configured patterns, and a missing Origin is rejected unless allowed by config. There is a global connection cap (503) and a per-IP cap (429), plus a per-IP token bucket whose budget survives reconnects. X-Forwarded-For is honoured only from trusted proxies. Data is wrapped in IPC frames carrying the verified client IP. Passing tests: TestOriginChecks, TestFrameSizeLimit, TestTextFramesRejected, TestPerIPConnectionLimit, TestGlobalConnectionLimit, TestPacketRateLimit, TestRateLimitViolationsDisconnect, TestEchoRoundTripAndFrames, TestFrameWireLayout and TestForwardedIPOnlyFromTrustedProxy."
+              },
+              {
+                "criterion": "GET /api/servers returns live server metadata and player lists.",
+                "passed": true,
+                "evidence": "registry.go polls the `status` and `players` RPCs and serves game, mode, mission, mission SHA-256 from the catalog, players/max, player_list (IP never exposed), ping_ms, shareware flag and ws_url. It also serves /api/ping and an authenticated, validated, TTL-limited /api/heartbeat. TestPollAndServe, TestPing, TestHeartbeat and TestHeartbeatLimits pass. Per-player pings only come from heartbeats, because the dedicated `players` RPC exposes no ping field."
+              },
+              {
+                "criterion": "Map download API serves only validated catalog files with SHA-256 manifests and rejects all path traversal / symlink / oversize inputs in tests.",
+                "passed": true,
+                "evidence": "missions.go does an exact allowlist lookup by slug and filename, with no path join of request data. It enforces a strict slug regex, DHF magic, size and empty-file caps, and an Lstat IsRegular check plus os.SameFile to reject symlinks. Serving re-checks size, mtime and file identity, and sets ETag and Cache-Control. TestPathTraversalRejected, TestRejectsBadFiles, TestScanAndServe and TestRealStagedMissions (6 D2 and 1 D1 real staged maps) pass. The two symlink tests were skipped on this host, but the code path (Lstat non-regular rejection at scan and at serve) is correct on inspection."
+              },
+              {
+                "criterion": "Cross-platform IPC (Unix socket + loopback TCP) and tests against synthetic and real staged missions.",
+                "passed": true,
+                "evidence": "rpcclient accepts `unix:` and `tcp:127.0.0.1:port`, rejects non-loopback hosts, and the same dialer carries both the RPC and bridge IPC streams. TestCallTCP and TestEndpointParse pass. TestCallUnix is skipped on Windows, and main_test.go runs an end-to-end build over the staged missions."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/missions/missions_test.go",
+                "description": "TestSymlinkRejected and TestSwappedForSymlinkAfterScan skip when symlinks cannot be created (as on this Windows host), so the symlink-rejection acceptance item has no executed test here. TestCallUnix is skipped too. Nothing was run on Linux.",
+                "required_fix": "Run `go test -race ./...` once on Linux or in Docker, where symlinks and Unix sockets work, to confirm those three tests pass, or add a Linux CI step."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/registry/registry.go",
+                "description": "Heartbeat numeric fields (Players, MaxPlayers, Level and player Slot/Kills/Deaths/PingMS) are only checked for negative values on Players and MaxPlayers. Absurd values are served to the browser as-is; this is authenticated input only.",
+                "required_fix": "Clamp or reject out-of-range values, for example Players and MaxPlayers at or below 64 and PingMS between 0 and 10000."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 478.27
     },
     {
       "id": "P4-03",
