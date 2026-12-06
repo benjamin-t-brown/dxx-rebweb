@@ -333,7 +333,7 @@
             "exit_code": 0,
             "duration_sec": 466.56,
             "verdict": "REQUEST_CHANGES",
-            "summary": "Strong netcode hardening overall across D1X and D2X—including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases—with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
+            "summary": "Strong netcode hardening overall across D1X and D2X\u2014including span-based packet readers, rejoin object validation, _sockaddr explicit equality, display text sanitization, and 13 passing D1X/D2X Boost.Test cases\u2014with clean builds and all 16 test suites passing. However, three major OOB/crash defects remain on untrusted packet paths (unchecked segment index in D2X multi_do_guided -> multi_object_warp_to_shortpos, untrusted buf[1] in multi_do_escape -> multi_make_player_ghost, and empty-span data[0] OOB read plus client queue-full OOB write in net_udp_noloss_add_queue_pkt), along with minor unchecked fields in multi.cpp. Requesting targeted fixes before approval.",
             "acceptance_checks": [
               {
                 "criterion": "All audited OOB/under-read/overflow defects in net_udp.cpp, multi.cpp, and multibot.cpp are fixed using bounds-checked spans and .check_untrusted() guards.",
@@ -1557,7 +1557,7 @@
       "id": "P2-02",
       "phase": "Phase 2: Headless Linux Dedicated Server",
       "title": "Event-Driven Headless Server Loop, Virtual Slot-0 Hosting & Match Lifecycle",
-      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1–5 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger — NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
+      "description": "Implement the autonomous dedicated server runtime loop and match state machine (`similar/main/dedicated.cpp` + `common/main/dedicated.h`):\n1. Load server configuration from JSON (`-server-config <path>`, e.g., game name, mode, mission pool, max players, PPS, playtime, kill goal, shareware/retail mode, admin socket path, UDP port).\n2. Event-driven socket polling (`epoll` on Linux / `poll`/`WSAPoll` fallback on Windows) with 1\u20135 ms tick cadence and immediate (<1 ms) relay of incoming `upid::pdata` and authorized `mdata` packets.\n3. Headless match state machine:\n   - `WaitingForPlayers`: low-CPU idle, answers queries/heartbeats, immediately transitions to `Playing` when the first player joins (no interactive lobby menu!).\n   - `Playing`: runs `GameProcessFrame()` (physics/powerups/bots/timers/multi_do_frame) with slot 0 as virtual `dedicated_host`.\n   - `Intermission`: triggers cleanly on kill goal, playtime limit, reactor destruction, or admin/vote trigger \u2014 NEVER deadlocks on 'Press ESC to Quit'.\n   - `LoadingMission`: unmounts old `.hog`, loads next mission/level, validates shareware-compatibility for shareware servers (rejecting retail-only levels at catalog scan), recomputes `segments_checksum`, and syncs connected players.\n4. Graceful shutdown on `SIGINT`/`SIGTERM` (disconnects players cleanly and flushes state/logs).",
       "depends_on": [
         "P2-01"
       ],
@@ -1792,7 +1792,7 @@
             ],
             "issues": [
               {
-                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant—including player_connection_status::end_menu—as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
+                "description": "In dedicated mode, net_udp_process_vote_cast() (line 3578) and dedicated_udp_tally_votes() (line 7254) require vcplayerptr(i)->connected == player_connection_status::playing, whereas dedicated_udp_match_player_count() treats any non-waiting participant\u2014including player_connection_status::end_menu\u2014as active. When players complete a level via AdvanceLevel/endlevel_c(end_menu) or enter intermission, their votes are silently dropped and excluded from the tally (reproduced live on both d1x-dedicated.exe and d2x-dedicated.exe: intermission vote after endlevel_c(end_menu) resolved vote_phase::failed and loaded level 2 instead of voted level 3). In-game admin votes also suffer a majority denominator/numerator mismatch if any player has reached end_menu.",
                 "file": "similar/main/net_udp.cpp",
                 "required_fix": "Use the same active-participant predicate as dedicated_udp_match_player_count() (connected != player_connection_status::waiting && player_connection_is_participant(connected)) in both net_udp_process_vote_cast() and dedicated_udp_tally_votes(), and verify intermission voting from end_menu players on both D1X and D2X.",
                 "severity": "major"
@@ -2946,23 +2946,28 @@
     {
       "id": "P3-05",
       "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
-      "title": "Fix Browser Shortcuts (Ctrl+W/Keyboard Lock), Tab Automap Esc Leak & Alt+F3 Exception Freeze",
-      "description": "Fix three smoke-test defects in the Emscripten browser port (applies to both D1X and D2X):\n1. Browser shortcuts & accidental tab close (Ctrl+W):\n   - Default controls bind LCTRL (Fire) + W (Accelerate), so firing while flying forward triggers Ctrl+W in the browser and kills the tab.\n   - In contrib/emscripten/pre.js:\n     - Install capture-phase keydown/keyup listeners that call event.preventDefault() when the game canvas is active (and focus is not on an HTML text input/textarea) for browser-hijacked keys and combos: Tab, Space, Arrow keys, F1-F11 (explicitly EXEMPT F12 so browser DevTools still open and close normally!), Backspace, Alt+*, and Ctrl+* (Ctrl+W/R/S/F/D/A/P/T/N/Tab/etc.), while still letting SDL2 receive the key event cleanly.\n     - Use the Chromium Keyboard Lock API (navigator.keyboard.lock() with an explicit key list that EXCLUDES F12 so DevTools still toggle with F12 while Ctrl+W, Ctrl+T, Ctrl+N, Alt+Tab, Tab, F1-F11, etc. are captured in fullscreen); call navigator.keyboard.unlock() on fullscreen exit.\n     - Add a beforeunload confirmation guard while a game session / gameplay is active (cleared cleanly on explicit game quit / reset) so accidental Ctrl+W in windowed mode cannot silently close the tab.\n2. Tab (Automap) wrongly toggles the game menu like Esc:\n   - Root cause: Pressing Tab opens automap (similar/main/automap.cpp). Game_wind receives window_deactivated -> event_toggle_focus(0) -> SDL_SetRelativeMouseMode(SDL_FALSE) (programmatically releasing browser pointer lock), then automap immediately receives window_activated -> event_toggle_focus(1) (re-setting web_pointer_lock_wanted = true). When the asynchronous browser pointerlockchange (locked=false) arrives, dxx_web_pointer_lock_changed(0) in common/arch/sdl/event.cpp sees web_pointer_lock_wanted == true and synthesizes a fake SDLK_ESCAPE! Also un-prevented Tab shifts DOM focus off <canvas> (e.g., to #dev-toggle).\n   - Fix common/arch/sdl/event.cpp and contrib/emscripten/pre.js so:\n     - Tab is preventDefault()'d and never blurs <canvas>.\n     - Programmatic pointer-lock releases initiated by C++ (event_change_focus<false>() / SDL_SetRelativeMouseMode(SDL_FALSE), such as Game_wind <-> automap transitions) are distinguished from user-initiated Esc pointer-lock exits and NEVER synthesize a fake SDLK_ESCAPE.\n     - Opening and closing Automap with Tab works cleanly in both pointer-locked gameplay and windowed mode without ever triggering the pause/game menu.\n3. Alt+F3 freezes the game (C++ exceptions disabled in Emscripten):\n   - Root cause: Alt+F3 calls state_restore_all() -> savegame_chooser_newmenu::create() which throws error_no_saves_found() at similar/main/state.cpp:1051 when no save games exist. Emscripten builds currently compile/link without exception catching (DISABLE_EXCEPTION_CATCHING=1 by default), so ANY C++ throw (state.cpp, menu.cpp, net_udp.cpp, game.cpp, hmp.cpp, args.cpp) aborts/freezes the WASM runtime instead of entering its catch block.\n   - Fix SConstruct Emscripten flags to enable C++ exception catching compatible with -sASYNCIFY in Emscripten 5.0.3 (e.g., -fwasm-exceptions or -fexceptions + matching link flags; verify both D1X and D2X link cleanly and try/catch actually catches thrown exceptions under Asyncify!).\n   - Also harden similar/main/state.cpp:1050-1140 so Alt+F3 with zero saved games cleanly displays 'No saved games were found!' and returns to gameplay without freezing or aborting, and Alt+F2 (Save Game) works cleanly too.",
+      "title": "Fix Browser Shortcuts (Ctrl+W/Fullscreen Keyboard Lock), Esc/Cursor Desync, Tab Automap & Alt+F3 Freeze",
+      "description": "Fix browser input, capture, and exception defects in the Emscripten web port (applies to both D1X and D2X). Note: prior P3-05 edits are already in the working tree; refine and complete them so EVERY item below passes cleanly:\n1. Browser shortcuts, Ctrl+W & Fullscreen Keyboard Lock (contrib/emscripten/pre.js):\n   - Players hold LCtrl (Slide Up) + W (Accelerate) constantly, which sends Ctrl+W to the browser.\n   - Install capture-phase keyboard handling so when the game canvas owns input, browser shortcuts (Tab, Space, Arrows/Home/End/PageUp/PageDown, Backspace, F1-F11, Alt+*, Ctrl+*, Meta+*) call preventDefault() while still reaching SDL2.\n   - Explicitly EXEMPT F12 (keep F12 out of SDL2 via stopImmediatePropagation() without preventDefault() so DevTools opens and closes normally) and scope SDL2 keyboard handling so HTML text inputs/textareas keep normal DOM events (including Enter).\n   - Fullscreen Keyboard Lock API (navigator.keyboard.lock(lockCodes)): include 'Escape', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'Tab', 'Space', 'Backspace', arrows/nav, digits, letters ('KeyW', etc.), and 'F1'-'F11' \u2014 explicitly EXCLUDING 'F12'. Call keyboard.lock(lockCodes) when entering fullscreen (retrying on click/fullscreenchange if needed) and keyboard.unlock() on fullscreen exit. Locking 'Escape' + modifiers + 'KeyW' in Fullscreen ensures LCtrl+W is 100% swallowed with zero tab close/warning, and short-tap Esc goes straight to Descent without exiting Fullscreen (Chrome's long-hold Esc remains the built-in fullscreen exit).\n   - Keep the beforeunload confirmation guard during active gameplay as a fallback safety net in windowed mode (cleared on explicit quit / confirmed reset).\n2. Fix Esc double-menu, invisible escaped cursor & pointer-lock focus desync (contrib/emscripten/pre.js, common/arch/sdl/event.cpp, common/arch/sdl/mouse.cpp, contrib/emscripten/dev.html):\n   - Never hide the browser cursor unless real Pointer Lock is held (document.pointerLockElement === canvas): on __EMSCRIPTEN__, do NOT let event_change_focus<true>() (mouse_disable_cursor()) or mouse_cursor_autohide() call SDL_ShowCursor(SDL_DISABLE) while pointer lock is NOT held! Keep the cursor visible whenever unlocked so an invisible cursor can NEVER escape the browser window. Only hide/trap the cursor via real Pointer Lock (and restore SDL_ShowCursor(SDL_ENABLE) on unlock).\n   - When gameplay wants mouse capture (web_pointer_lock_wanted == true) but Pointer Lock is NOT currently held (e.g., windowed mode after closing a menu via Esc), do NOT let uncaptured mouse motion steer the ship blindly while escaping the window; show a clean non-intrusive overlay in dev.html (e.g. 'Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)') that hides immediately once Pointer Lock is acquired or when a menu opens.\n   - Eliminate double-Esc menu bug: record the timestamp of any real Escape keydown delivered to SDL2; if pointerlockchange drops lock within ~200ms of a real Escape keydown, do NOT inject a second synthetic SDLK_ESCAPE in dxx_web_pointer_lock_changed(). Keep the programmatic-release transition guard so Tab (Automap) never triggers a spurious Esc.\n3. Alt+F3 / Alt+F2 & Emscripten C++ exceptions (SConstruct, similar/main/state.cpp):\n   - Keep -fexceptions / -sDISABLE_EXCEPTION_CATCHING=0 compatible with -sASYNCIFY in SConstruct and clean empty-save handling in state.cpp so Alt+F3 with zero saves cleanly shows 'No saved games were found!' and resumes gameplay, and Alt+F2 saves normally.\n4. Mouse-safe silent headless verification (CRITICAL on Windows):\n   - Verify pre.js logic (shortcuts, F12 exemption, HTML text inputs, Fullscreen Keyboard Lock containing Escape/ControlLeft/KeyW and excluding F12, double-Esc dedup, cursor-visible-when-unlocked, Tab Automap programmatic unlock, beforeunload) in a mocked-DOM Node harness.\n   - Verify Alt+F3 (empty saves -> OK -> resume), Alt+F2 (save), and Tab Automap in BOTH linked D1X and D2X WASM builds via silent headless Chrome (--headless=new --mute-audio with -no-grab and Page.addScriptToEvaluateOnNewDocument stubbing Element.prototype.requestPointerLock, Document.prototype.exitPointerLock, and Element.prototype.requestFullscreen so Windows Win32 SetCursorPos/ClipCursor is NEVER invoked).",
       "depends_on": [
         "P3-04"
       ],
       "target_files": [
         "contrib/emscripten/pre.js",
+        "contrib/emscripten/dev.html",
         "common/arch/sdl/event.cpp",
-        "similar/main/automap.cpp",
+        "common/arch/sdl/mouse.cpp",
+        "common/include/fwd-event.h",
+        "similar/arch/sdl/init.cpp",
+        "similar/main/game.cpp",
         "similar/main/state.cpp",
         "SConstruct"
       ],
       "acceptance_criteria": [
-        "pre.js calls preventDefault() on Tab, F1-F11, Space, arrows, Alt+*, and Ctrl+* when game canvas is active while explicitly exempting F12 so browser DevTools still open/close normally, locks keyboard via navigator.keyboard.lock() in fullscreen (excluding F12 and unlocking on exit), and registers a beforeunload guard during active gameplay.",
-        "Pressing Tab in gameplay opens/closes Automap cleanly without losing canvas focus or synthesizing a spurious Esc / game menu toggle.",
-        "Emscripten D1X and D2X builds support C++ try/catch under Asyncify and pressing Alt+F3 with no saved games cleanly shows the No saved games dialog and resumes gameplay without freezing or aborting.",
-        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all compile and pass."
+        "pre.js prevents browser shortcuts when canvas owns input while exempting F12 (kept out of SDL2) and HTML text inputs, locks Escape/ControlLeft/ControlRight/AltLeft/AltRight/KeyW/F1-F11 (excluding F12) via navigator.keyboard.lock() in fullscreen (unlocking on exit), and keeps the beforeunload guard active during gameplay in windowed mode.",
+        "On Emscripten, the browser cursor is NEVER hidden (SDL_ShowCursor(SDL_DISABLE)) unless real pointer lock is held, uncaptured mouse motion does not blindly steer gameplay while unlocked, and dev.html shows a clear click-to-capture overlay when gameplay wants capture while unlocked.",
+        "Pressing Esc never double-opens the game menu (real Escape keydown deduplicated against pointerlockchange synthetic Esc), and Tab opens/closes Automap cleanly without losing focus or synthesizing Esc.",
+        "Both D1X and D2X WASM builds catch C++ exceptions under Asyncify; silent mouse-safe headless Chrome verification confirms Alt+F3 (no saves -> dialog -> resume), Alt+F2 (save), and Tab Automap work cleanly in both games without invoking real Win32 pointer lock/fullscreen.",
+        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all compile and pass cleanly."
       ],
       "verification_commands": [
         "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
@@ -2978,200 +2983,8 @@
       "status": "pending",
       "attempts": 0,
       "blocked_reason": null,
-      "history": [
-        {
-          "attempt": 0,
-          "started_at": "2026-12-05T22:09:59Z",
-          "finished_at": "2026-12-05T22:09:59Z",
-          "implementor": {
-            "runner": "opencode",
-            "model": "opencode/big-pickle",
-            "status": "DONE",
-            "summary": "Initial P3-05 implementation is already in the working tree; apply the 3 reviewer fixes below and re-verify."
-          },
-          "reviewer": {
-            "runner": "codex",
-            "model": "gpt-6.2-sol",
-            "verdict": "REQUEST_CHANGES",
-            "summary": "Both games build, all 23 Boost.Test suites pass, and Alt+F3 and Alt+F2 work in Chrome. The linked browser builds still cancel F12, can open the Game Menu during an Automap transition, and prompt before a deliberate reset.",
-            "acceptance_checks": [
-              {
-                "criterion": "Browser shortcuts are captured during gameplay, F12 and HTML text entry are exempt, fullscreen keyboard lock releases on exit, and the unload guard clears for deliberate reset.",
-                "passed": false,
-                "evidence": "The pre.js harness passed shortcut filtering, and both Chrome builds entered and exited keyboard lock with F12 excluded from the lock list. In the linked builds, F12 still had defaultPrevented=true after SDL handled it, as did Tab and Ctrl+W on a focused HTML input. Navigating to ?reset=1 from active gameplay opened a real beforeunload dialog in both games."
-              },
-              {
-                "criterion": "Tab opens and closes Automap without losing canvas focus or synthesizing Escape.",
-                "passed": false,
-                "evidence": "Ordinary Tab open and close passed with and without pointer lock in both games. After testing Tab and Ctrl+W in a focused HTML input and returning focus to the canvas, both games showed the Game Menu without an Escape input. The browser trace recorded a programmatic unlock (0,0) followed by another unlocked notification classified as user-initiated (0,1). Canvas focus was retained."
-              },
-              {
-                "criterion": "Both WASM games support C++ exceptions under Asyncify, Alt+F3 handles zero saves, and Alt+F2 saves successfully.",
-                "passed": true,
-                "evidence": "An independent Emscripten 5.0.3 probe caught a C++ exception after Asyncify resumed and verified that its stack destructor ran. Both browser builds displayed 'No saved games were found!', returned to gameplay after OK, and wrote a save through Alt+F2."
-              },
-              {
-                "criterion": "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds pass.",
-                "passed": true,
-                "evidence": "All four SCons commands exited 0. The WASM and SDL2 targets were up to date, both dedicated executables linked, and both loaded their shareware data with -hogdir and -norun. All 23 Boost.Test suites passed on rerun with normal Windows filesystem access."
-              }
-            ],
-            "issues": [
-              {
-                "severity": "major",
-                "file": "contrib/emscripten/pre.js:302",
-                "description": "The exemptions apply only to the capture listener. SDL2's Emscripten keyboard handler runs afterward and cancels F12. Its window-level listener also forwards and cancels keys from focused HTML inputs.",
-                "required_fix": "Keep F12 and HTML text-field events out of SDL's keyboard handler while preserving normal canvas input. Verify F12 and focused-input behavior against both linked browser builds."
-              },
-              {
-                "severity": "major",
-                "file": "contrib/emscripten/pre.js:208",
-                "description": "The first unlocked notification clears the programmatic-release flag. A subsequent notification that still observes an unlocked canvas can reach common/arch/sdl/event.cpp:458 as a user exit and inject Escape while capture is wanted.",
-                "required_fix": "Track actual canvas lock transitions and associate each programmatic release with its transition. Ignore repeated unlocked observations and verify that a genuine Escape-driven lock loss still opens the menu."
-              },
-              {
-                "severity": "minor",
-                "file": "contrib/emscripten/dev.html:135",
-                "description": "The reset branch sets dxxAllowUnload after navigation reaches the reset page. The active game page has already prompted by then.",
-                "required_fix": "Set the unload bypass on the running page when the user invokes the explicit reset, before starting navigation. Verify that reset proceeds directly and ordinary navigation during gameplay still prompts."
-              }
-            ]
-          }
-        },
-        {
-          "attempt": 1,
-          "started_at": "2026-12-05T22:43:42Z",
-          "finished_at": "2026-12-05T22:46:53Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1",
-          "implementor": {
-            "runner": "opencode",
-            "model": "opencode/big-pickle",
-            "tier": "smart",
-            "exit_code": 1,
-            "duration_sec": 191.33,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "opencode exited with code 1 and no valid JSON result."
-          },
-          "reviewer": null
-        },
-        {
-          "attempt": 2,
-          "started_at": "2026-12-05T22:46:53Z",
-          "finished_at": "2026-12-05T22:46:56Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2",
-          "implementor": {
-            "runner": "opencode",
-            "model": "opencode/big-pickle",
-            "tier": "smart",
-            "exit_code": 1,
-            "duration_sec": 2.1,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "opencode exited with code 1 and no valid JSON result."
-          },
-          "reviewer": null
-        },
-        {
-          "attempt": 3,
-          "started_at": "2026-12-05T22:46:56Z",
-          "finished_at": "2026-12-05T22:46:58Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3",
-          "implementor": {
-            "runner": "opencode",
-            "model": "opencode/big-pickle",
-            "tier": "smart",
-            "exit_code": 1,
-            "duration_sec": 2.12,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "opencode exited with code 1 and no valid JSON result."
-          },
-          "reviewer": null
-        },
-        {
-          "event": "facilitator_unblock",
-          "timestamp": "2026-12-05T22:50:40Z",
-          "note": "Switching implementor to openai/gpt-6-luna#high after opencode/big-pickle 429 rate limit",
-          "reset_attempts": true
-        },
-        {
-          "attempt": 1,
-          "started_at": "2026-12-05T22:50:51Z",
-          "finished_at": "2026-12-05T22:56:02Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1",
-          "implementor": {
-            "runner": "opencode",
-            "model": "openai/gpt-6-luna#high",
-            "tier": "smart",
-            "exit_code": 0,
-            "duration_sec": 310.17,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1\\implementor_stdout.log)."
-          },
-          "reviewer": null
-        },
-        {
-          "attempt": 2,
-          "started_at": "2026-12-05T22:56:02Z",
-          "finished_at": "2026-12-05T22:57:41Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2",
-          "implementor": {
-            "runner": "opencode",
-            "model": "openai/gpt-6-luna#high",
-            "tier": "smart",
-            "exit_code": 0,
-            "duration_sec": 99.41,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_2\\implementor_stdout.log)."
-          },
-          "reviewer": null
-        },
-        {
-          "attempt": 3,
-          "started_at": "2026-12-05T22:57:41Z",
-          "finished_at": "2026-12-05T22:59:50Z",
-          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3",
-          "implementor": {
-            "runner": "opencode",
-            "model": "openai/gpt-6-luna#high",
-            "tier": "smart",
-            "exit_code": 0,
-            "duration_sec": 129.22,
-            "status": "ERROR",
-            "summary": "",
-            "files_changed": [],
-            "checks_run": [],
-            "blocked_reason": null,
-            "error": "Could not extract structured JSON result from implementor output (see C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_3\\implementor_stdout.log)."
-          },
-          "reviewer": null
-        },
-        {
-          "event": "facilitator_unblock",
-          "timestamp": "2026-12-05T23:00:57Z",
-          "note": "Fixed prompt JSON instance template so Luna does not echo raw JSON schema",
-          "reset_attempts": true
-        }
-      ],
-      "total_duration_sec": 734.41
+      "history": [],
+      "total_duration_sec": 1923.75
     },
     {
       "id": "P3-06",
