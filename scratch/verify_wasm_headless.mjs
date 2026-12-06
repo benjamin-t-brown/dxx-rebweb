@@ -901,8 +901,8 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 				booted: !!document.querySelector('script[src$="-rebirth.js"]'),
 			};
 		})()`);
-		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/.test(gate.note) && /Alt\+Enter/.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
-		assert('launch_note_reserves_backtick', /`/.test(gate.note) && /reserved/i.test(gate.note) && /Esc/.test(gate.note), gate.note);
+		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/i.test(gate.note) && /Alt\+F1-F11/i.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		assert('launch_note_reserves_backtick', /`\/~/.test(gate.note) && /reserved/i.test(gate.note) && /ESC/i.test(gate.note), gate.note);
 		const btnStyle = await ev(`['launch-fullscreen', 'launch-windowed'].map(id => {
 			const cs = getComputedStyle(document.getElementById(id));
 			return { id, bg: cs.backgroundColor, bgImage: cs.backgroundImage, border: cs.borderTopStyle, borderWidth: cs.borderTopWidth };

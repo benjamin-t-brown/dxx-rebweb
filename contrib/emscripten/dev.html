@@ -111,6 +111,9 @@
 		letter-spacing: 0.08em;
 		color: #c8ccd4;
 	}
+	#launch #launch-windowed {
+		font-size: 32px;
+	}
 	#launch button:focus { outline: none; }
 	/* Instant Descent-style fallback: metallic silver at rest, yellow-orange fade on hover/focus. */
 	#launch button .lbl {
@@ -184,7 +187,7 @@
 	<h1 id="launch-title">D1X-Rebirth</h1>
 	<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
 	<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
-	<p id="launch-note">Fullscreen is recommended: it gives the game full keyboard capture, including Ctrl+W, Alt+F1-F11 and short-tap Esc, so browser shortcuts and tab-close prompts do not interrupt gameplay. You can toggle Fullscreen anytime from the in-game Escape menu or with Alt+Enter. The ` (backtick / ~) key is reserved as a browser-safe alternative to Esc for opening and closing the in-game menu.</p>
+	<p id="launch-note">Fullscreen is recommended. It prevents keyboard shortcuts like Ctrl+W, Alt+F1-F11 and other browser functions from stopping the game as you play.<br><br>ESC is a browser-reserved key that escapes you from fullscreen and mouse control. Use `/~ as an ESC replacement if you don't want to interrupt the game but want to use the original ESC behavior.</p>
 </div>
 <button id="dev-toggle" type="button">Log</button>
 <div id="dev-panel">
@@ -467,7 +470,8 @@
 			const hot = parseFont(files['font2-2.fnt']);
 			for (const btn of document.querySelectorAll('#launch button')) {
 				const text = btn.querySelector('.lbl').textContent;
-				const a = renderFont(idle, text, 4), b = renderFont(hot, text, 4);
+				const scale = btn.id === 'launch-windowed' ? 3 : 4;
+				const a = renderFont(idle, text, scale), b = renderFont(hot, text, scale);
 				a.className = 'idle'; b.className = 'hot';
 				a.setAttribute('aria-hidden', 'true'); b.setAttribute('aria-hidden', 'true');
 				btn.appendChild(a); btn.appendChild(b);
