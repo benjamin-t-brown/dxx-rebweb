@@ -23,7 +23,7 @@ func TestRegister(t *testing.T) {
 
 	mux := http.NewServeMux()
 	err := Register(mux, Config{
-		Assets:       fstest.MapFS{"index.html": {Data: []byte("<html>")}, "shell.js": {Data: []byte("//")}},
+		Assets:       fstest.MapFS{"index.html": {Data: []byte("<html>")}, "shell.js": {Data: []byte("//")}, "settings.js": {Data: []byte("//")}},
 		SharewareDir: dir,
 	})
 	if err != nil {
@@ -49,7 +49,7 @@ func TestRegister(t *testing.T) {
 		t.Fatal("incomplete d2 pack must be omitted")
 	}
 	for path, want := range map[string]int{
-		"/": 200, "/shell.js": 200, "/shareware/d1/descent.hog": 200,
+		"/": 200, "/shell.js": 200, "/settings.js": 200, "/shareware/d1/descent.hog": 200,
 		"/shareware/d1/": 404, "/shareware/d1/missing.pig": 404, "/index.html/../x": 404,
 	} {
 		r, err := http.Get(s.URL + path)

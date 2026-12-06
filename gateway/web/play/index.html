@@ -21,32 +21,24 @@
 </div>
 
 <div id="launch">
-	<div id="launch-main">
+	<header id="topbar">
 		<div id="game-tabs" role="tablist">
-			<button type="button" role="tab" data-game="d1" class="game-tab">Descent 1</button>
-			<button type="button" role="tab" data-game="d2" class="game-tab">Descent 2</button>
+			<button type="button" role="tab" data-game="d1" class="game-tab"><img class="tab-icon" data-game="d1" src="/assets/d1-mega-missile.gif" alt=""><span>Descent 1</span></button>
+			<button type="button" role="tab" data-game="d2" class="game-tab"><img class="tab-icon" data-game="d2" src="/assets/d2-earthshaker.gif" alt=""><span>Descent 2</span></button>
 		</div>
-		<img id="launch-icon" alt="">
-		<h1 id="launch-title">D1X-Rebirth</h1>
-
+		<div id="brand"><img id="launch-icon" alt=""><span id="launch-title">D1X-Rebirth</span><span id="game-badge" class="badge"></span></div>
 		<div id="data-panel">
-			<div id="data-status">Checking game data...</div>
+			<span id="data-status">Checking game data...</span>
 			<button type="button" id="data-download" hidden>Download free shareware data</button>
 			<div class="bar" id="data-bar" hidden><div id="data-fill"></div></div>
-			<div id="data-detail"></div>
+			<span id="data-detail"></span>
 		</div>
+		<label id="callsign-field">Callsign <input id="s-callsign" maxlength="8" autocomplete="off" spellcheck="false"></label>
+		<button type="button" id="btn-settings" class="top-btn">Settings</button>
+		<button type="button" id="btn-singleplayer" class="top-btn">Singleplayer</button>
+	</header>
 
-		<div id="settings">
-			<label>Callsign <input id="s-callsign" maxlength="8" autocomplete="off" spellcheck="false"></label>
-			<label>Smoothing <select id="s-smooth"><option value="0">Off</option><option value="30">Low</option><option value="60">Default</option><option value="120">High</option></select></label>
-		</div>
-
-		<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
-		<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
-		<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>The ` (backtick / ~) key is reserved as the browser-safe alternative to Esc for opening and closing the in-game menu.</p>
-	</div>
-
-	<div id="servers">
+	<main id="servers">
 		<h2>Server Browser</h2>
 		<div id="server-filters">
 			<input id="f-text" type="search" placeholder="Search servers, maps, players" aria-label="Search">
@@ -56,13 +48,69 @@
 				<option value="">Any players</option><option value="nonempty">Has players</option>
 				<option value="open">Has open slots</option><option value="empty">Empty</option>
 			</select>
-			<label class="fs-join"><input id="join-fullscreen" type="checkbox" checked> Fullscreen</label>
+			<label class="fs-join"><input id="join-fullscreen" type="checkbox" checked> Join fullscreen</label>
 		</div>
 		<table id="server-table">
 			<thead><tr><th>Server</th><th>Game</th><th>Mode</th><th>Map</th><th>Players</th><th>RTT</th><th></th></tr></thead>
 			<tbody id="server-body"></tbody>
 		</table>
 		<div id="server-status"></div>
+	</main>
+
+	<footer id="footer-note">F11 toggles Fullscreen. The ` (backtick / ~) key is the browser-safe replacement for ESC and opens the in-game menu.</footer>
+
+	<div id="singleplayer-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Singleplayer">
+		<div class="modal-box sp-box">
+			<button type="button" class="modal-close" data-close="singleplayer-modal" aria-label="Close">&times;</button>
+			<h2>Singleplayer</h2>
+			<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
+			<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
+			<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>F11 toggles Fullscreen at any time. The ` (backtick / ~) key is reserved as the browser-safe alternative to ESC for opening and closing the in-game menu, so campaign play and the classic in-game menus stay available.</p>
+		</div>
+	</div>
+
+	<div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Settings and Controls">
+		<div class="modal-box set-box">
+			<button type="button" class="modal-close" data-close="settings-modal" aria-label="Close">&times;</button>
+			<h2>Settings &amp; Controls</h2>
+			<div id="settings-tabs" role="tablist">
+				<button type="button" role="tab" data-tab="graphics" class="set-tab">Graphics</button>
+				<button type="button" role="tab" data-tab="audio" class="set-tab">Audio</button>
+				<button type="button" role="tab" data-tab="controls" class="set-tab">Controls &amp; Mouse</button>
+				<button type="button" role="tab" data-tab="network" class="set-tab">Network</button>
+			</div>
+
+			<section id="tab-graphics" class="set-pane">
+				<label>Resolution Mode <select id="set-res"></select></label>
+				<label>Default Launch Mode <select id="set-launch"><option value="fullscreen">Fullscreen (Recommended)</option><option value="windowed">Windowed</option></select></label>
+				<label>Texture Filtering <select id="set-texfilt"></select></label>
+				<label><input id="set-vsync" type="checkbox"> VSync</label>
+				<label><input id="set-fps" type="checkbox"> FPS Counter</label>
+				<label>Gamma <input id="set-gamma" type="range" min="0" max="8" step="1"> <output id="out-gamma"></output></label>
+			</section>
+
+			<section id="tab-audio" class="set-pane">
+				<label>SFX Volume <input id="set-sfx" type="range" min="0" max="8" step="1"> <output id="out-sfx"></output></label>
+				<label>Music Volume <input id="set-music" type="range" min="0" max="8" step="1"> <output id="out-music"></output></label>
+				<label><input id="set-adlmidi" type="checkbox"> OPL3 ADLMIDI Music</label>
+			</section>
+
+			<section id="tab-controls" class="set-pane">
+				<label><input id="set-mouse" type="checkbox"> Mouse Flight / Look</label>
+				<label>Mouse X Sensitivity <input id="set-mousex" type="range" min="0" max="16" step="1"> <output id="out-mousex"></output></label>
+				<label>Mouse Y Sensitivity <input id="set-mousey" type="range" min="0" max="16" step="1"> <output id="out-mousey"></output></label>
+				<label><input id="set-inverty" type="checkbox"> Invert Y</label>
+				<label><input id="set-grab" type="checkbox"> Mouse Grab</label>
+				<table id="key-table"><thead><tr><th>Action</th><th>Key</th></tr></thead><tbody id="key-body"></tbody></table>
+				<div id="key-hint">Click a key, then press the new key. Esc cancels. ` / ~ and F12 are reserved.</div>
+				<button type="button" id="keys-reset">Reset to Defaults</button>
+			</section>
+
+			<section id="tab-network" class="set-pane">
+				<label>Callsign <input id="set-callsign" maxlength="8" autocomplete="off" spellcheck="false"></label>
+				<label>Predictive Smoothing <select id="s-smooth"></select></label>
+			</section>
+		</div>
 	</div>
 </div>
 
@@ -70,6 +118,7 @@
 <script src="/shareware.js"></script>
 <script src="/vote.js"></script>
 <script src="/browser.js"></script>
+<script src="/settings.js"></script>
 <script src="/font.js"></script>
 <script src="/shell.js"></script>
 </body>

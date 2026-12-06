@@ -667,6 +667,13 @@ static int main(int argc, char *argv[])
 	}
 	
 	ReadConfigFile(CGameCfg, GameCfg);
+#ifdef __EMSCRIPTEN__
+	/* The browser shell's Settings modal (Module.dxxWebSettings) overrides the
+	 * stored descent.cfg; save the result back to IDBFS.
+	 */
+	if (apply_web_game_settings(CGameCfg))
+		WriteConfigFile(CGameCfg, GameCfg);
+#endif
 
 	PHYSFSX_addArchiveContent();
 
@@ -805,7 +812,13 @@ static int main(int argc, char *argv[])
 				std::snprintf(plr_filename.data(), plr_filename.size(), PLAYER_DIRECTORY_STRING("%.8s.plr"), static_cast<const char *>(InterfaceUniqueState.PilotName));
 				InterfaceUniqueState.update_window_title();
 				if (PHYSFS_exists(plr_filename.data()))
+				{
 					read_player_file();
+#ifdef __EMSCRIPTEN__
+					/* read_player_file applied the browser shell's controls; persist them. */
+					write_player_file();
+#endif
+				}
 				else
 				{
 					/* First visit: create the pilot with default controls

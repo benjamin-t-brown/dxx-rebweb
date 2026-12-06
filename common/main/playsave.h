@@ -264,6 +264,11 @@ void new_player_config();
 
 int read_player_file();
 
+#ifdef __EMSCRIPTEN__
+/* Apply the browser shell's Settings & Controls (Module.dxxWebSettings) to PlayerCfg. */
+void apply_web_player_settings();
+#endif
+
 // set a new highest level for player for this mission
 }
 #endif

@@ -90,6 +90,14 @@ struct CCfg : prohibit_void_ptr<>
 extern struct CCfg CGameCfg;
 }
 
+#ifdef __EMSCRIPTEN__
+/* Reads Module.dxxWebSettings[key] (a number) set by the browser shell.
+ * Returns `fallback` if the setting or the whole object is absent.
+ */
+extern "C" int dxx_web_setting_int(const char *key, int fallback);
+extern "C" int dxx_web_has_settings();
+#endif
+
 #ifdef DXX_BUILD_DESCENT
 namespace dsx {
 struct Cfg : prohibit_void_ptr<>
@@ -110,5 +118,11 @@ extern struct Cfg GameCfg;
 
 void ReadConfigFile(CCfg &, Cfg &);
 int WriteConfigFile(const CCfg &, const Cfg &);
+#ifdef __EMSCRIPTEN__
+/* Apply Module.dxxWebSettings (graphics, audio, grab) to the game config.
+ * Returns false when the host page provided no settings.
+ */
+bool apply_web_game_settings(CCfg &);
+#endif
 }
 #endif

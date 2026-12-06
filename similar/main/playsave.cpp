@@ -27,6 +27,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include <stdexcept>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <ranges>
 #include <utility>
 #if !defined(_MSC_VER) && !defined(macintosh)
@@ -347,8 +348,55 @@ void new_player_config()
 	PlayerCfg.NetworkMessageMacro[multi_macro_message_index::_3] = "This one's headed for Uranus";
 #endif
 	PlayerCfg.NetlifeKills=0; PlayerCfg.NetlifeKilled=0;
+#ifdef __EMSCRIPTEN__
+	apply_web_player_settings();
+#endif
 }
 }
+
+#ifdef __EMSCRIPTEN__
+namespace dsx {
+
+/* Apply the controls chosen in the browser shell's Settings modal
+ * (Module.dxxWebSettings, see gateway/web/play/settings.js) over the pilot's
+ * controls.  The web settings are authoritative, so this runs whenever a pilot
+ * is created or loaded.  Keyboard slots arrive as `kb<index>` already mapped
+ * from DOM key codes to KEY_* scancodes (0xff = unbound); <index> is the slot
+ * in PlayerCfg.KeySettings.Keyboard.  The Mouse array index of "Invert pitch"
+ * is 14 (see DefaultKeySettings in kconfig.cpp).
+ */
+void apply_web_player_settings()
+{
+	if (!dxx_web_has_settings())
+		return;
+	constexpr std::size_t mouse_invert_pitch_index{14};
+	const auto setting{[](const char *key, int fallback, int lo, int hi) {
+		return std::clamp(dxx_web_setting_int(key, fallback), lo, hi);
+	}};
+	if (setting("mouseEnabled", 1, 0, 1))
+		PlayerCfg.ControlType |= CONTROL_USING_MOUSE;
+	else
+		PlayerCfg.ControlType &= ~CONTROL_USING_MOUSE;
+	PlayerCfg.MouseSens[player_config_mouse_index::turn_lr] = setting("mouseX", 8, 0, 16);
+	PlayerCfg.MouseSens[player_config_mouse_index::pitch_ud] = setting("mouseY", 8, 0, 16);
+	{
+		auto &mouse = PlayerCfg.KeySettings.Mouse;
+		if (mouse_invert_pitch_index < mouse.size())
+			mouse[static_cast<dxx_kconfig_ui_kc_mouse>(mouse_invert_pitch_index)] = static_cast<uint8_t>(setting("invertY", 0, 0, 1));
+	}
+	auto &keyboard = PlayerCfg.KeySettings.Keyboard;
+	for (std::size_t i{0}; i < keyboard.size(); ++i)
+	{
+		char key[16];
+		std::snprintf(key, sizeof(key), "kb%zu", i);
+		if (const auto scancode{dxx_web_setting_int(key, -1)}; scancode >= 0 && scancode <= 0xff)
+			keyboard[static_cast<dxx_kconfig_ui_kc_keyboard>(i)] = static_cast<uint8_t>(scancode);
+	}
+	kc_set_controls();
+}
+
+}
+#endif
 
 namespace {
 
@@ -1313,6 +1361,9 @@ int read_player_file()
 	filename[plr_filename_length - 1] = 'x';
 	read_player_dxx(filename.data());
 	plyr_read_stats(std::span(filename).first(plr_filename_length));
+#ifdef __EMSCRIPTEN__
+	apply_web_player_settings();
+#endif
 	kc_set_controls();
 
 	return EZERO;

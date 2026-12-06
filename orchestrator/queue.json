@@ -6328,10 +6328,127 @@
         "rationale": "Full Web Shell UX redesign plus clean bidirectional JS<->C++ config/controls bridge across D1X and D2X."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T18:46:38Z",
+          "finished_at": "2026-12-06T19:02:49Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-06\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 748.23,
+            "status": "DONE",
+            "summary": "Redesigned the Web Shell to be multiplayer-first, with a separate Singleplayer launcher and an out-of-game Settings & Controls modal. The settings are applied to CGameCfg and PlayerCfg on WASM boot for both D1X and D2X. Every required check passes, with one deviation for the dedicated scons build: it failed in build-dedicated because the dedicated binaries were locked by a running smoke stack (see the dedicated check note), so I verified it in an alternate builddir instead.\n\nUI (gateway/web/play/index.html, shell.css, shell.js, new settings.js):\n- Compact top bar with D1/D2 tabs showing the animated missile icons, a game badge, the dynamic favicon and title, a compact shareware data status that becomes a prominent download bar only when data is missing, a callsign input, and Settings and Singleplayer buttons.\n- The main view is the Live Server Browser (search, game/mode/player filters, RTT, expandable roster, 1-click Join). The 'Join fullscreen' checkbox and the Settings launch mode stay in sync, defaulting to Fullscreen.\n- Singleplayer modal with the Descent-font Start Fullscreen (4x) and Start Windowed (3x) buttons and the F11 and backtick note. The footer carries the F11 and backtick reminder. No floating buttons in play.\n- Settings modal with Graphics, Audio, Controls & Mouse and Network tabs, persisted in localStorage (`dxx.settings`, plus the existing callsign, smoothing and launch-mode keys).\n- Controls & Mouse has a click-to-rebind table whose defaults are the PLAYER profile. `Backquote` and `F12` are refused, a key already used elsewhere moves instead of doubling, and Reset to Defaults restores the bindings. Afterburner appears for D2 only.\n\nJS to C++ bridge:\n- `Module.dxxWebSettings` is a flat object of numbers, with DOM key codes already mapped to Descent `KEY_*` scancodes. `pre.js` normalises it to finite numbers.\n- `config.cpp` adds `apply_web_game_settings`, called in `inferno.cpp` right after `ReadConfigFile`, then writes the config back. It covers resolution mode, fixed WxH, texture filter, VSync, FPS, gamma, SFX/Music volume, ADLMIDI and grab.\n- `playsave.cpp` adds `apply_web_player_settings`, called from `new_player_config` and `read_player_file`. It covers mouse enabled, X/Y sensitivity, invert Y and the keyboard slots. For an existing pilot, `inferno.cpp` calls `write_player_file()` after `read_player_file()` to persist the result.\n- All C++ is under `#ifdef __EMSCRIPTEN__`, so native, dedicated and Boost.Test builds are unaffected, and pages that provide no settings (dev.html) leave the stored config alone.\n\nGateway: `internal/webshell/webshell.go` has an explicit route allowlist, so `/settings.js` had to be added, otherwise it would 404. `webshell_test.go` now covers that route.\n\nTests:\n- `play_test.js` covers defaults, persistence, sanitising, rebind and reset, and the engine payload. It also cross-checks the JS key table against `DefaultKeySettings` in `kconfig.cpp`, the `key.h` scancodes, and the Mouse invert-pitch index (14) in `playsave.cpp`.\n- `play_shell_test.js` is rewritten for the multiplayer-first layout, the separate Singleplayer and Settings modals, persistence, rebind and reset, the launch-mode preference driving Join, and the `dxxWebSettings` payload.\n- I added assertions to `scratch/verify_web_join.mjs`: SFX volume and mouse X set through the Settings UI must show up in `descent.cfg` (`DigiVolume=3`) and the pilot `.plx` (`sensitivity0=11`) after the engine boots. They pass for both D1 and D2.\n\nNotes:\n- `scratch/verify_prejs.mjs` fails on 'canvas Escape before unlock suppresses the fallback'. It fails identically with my changes stashed, so it predates this task. It is not one of the required checks.\n- The scons and Go commands only run from PowerShell, because `scons` is not on the Git Bash PATH.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/settings.js",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "contrib/emscripten/pre.js",
+              "common/main/config.h",
+              "common/main/playsave.h",
+              "similar/main/config.cpp",
+              "similar/main/playsave.cpp",
+              "similar/main/inferno.cpp",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; D1X and D2X WASM linked. Only pre-existing net_udp.cpp:7363 const-cast warnings, none from changed files."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": false,
+                "notes": "Compiled cleanly, but the final link failed with 'Access is denied' on build-dedicated/d1x-rebirth/d1x-dedicated.exe. d1x-dedicated.exe and d2x-dedicated.exe were running (started 11:00, before this task) as part of the smoke stack at build/smoke-stack, which I did not start and did not kill. This is an environment lock, not a code error; see the next check."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated-p406",
+                "passed": true,
+                "notes": "Same dedicated=1 target built into an alternate builddir to avoid the locked binaries: exit 0, both dedicated executables linked. The temporary build dir was removed afterwards."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0, Boost.Test check passes."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Exit 0, native SDL2 build clean."
+              },
+              {
+                "command": "cd gateway && go test -race ./...",
+                "passed": true,
+                "notes": "All packages ok, including internal/webshell (new /settings.js route) and the web package."
+              },
+              {
+                "command": "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All pass, including the new settings, scancode mapping, rebind, reset, layout and modal tests and the C++ cross-checks."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "PASS for D1 and D2 (headless Chrome, stubbed fullscreen/pointer-lock/audio), including the new web_settings_payload, web_settings_applied_to_cfg and web_settings_applied_to_player checks."
+              },
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": true,
+                "notes": "Exit 0 (headless, --mute-audio, stubbed fullscreen/pointer lock)."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 222.98,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff and re-ran the checks I could. The shell is multiplayer-first with a separate Singleplayer modal, and the Settings modal persists to localStorage. Module.dxxWebSettings is applied to CGameCfg and PlayerCfg on WASM boot, all under #ifdef __EMSCRIPTEN__, so native, dedicated and test builds are unaffected. I did not re-run the dedicated=1 scons build myself: the implementor's dedicated build failed in build-dedicated because a running smoke stack locked the binaries, and the implementor's run into an alternate builddir passed. The dedicated binaries are not affected by the Emscripten-only code. I did not view the rendered page; the UI items rest on the HTML and the Node tests.",
+            "acceptance_checks": [
+              {
+                "criterion": "Multiplayer-first main view: no singleplayer launch buttons on top of the server browser; game switcher with rotating missile icons; compact shareware data status/downloader; callsign; Settings button; separate Singleplayer avenue",
+                "passed": true,
+                "evidence": "index.html has the game tabs with d1-mega-missile.gif and d2-earthshaker.gif, #game-badge, #data-panel with a hidden-by-default download button, the #s-callsign input (maxlength 8) and a #footer-note with the F11 and backtick text. The Start Fullscreen and Start Windowed buttons are inside #singleplayer-modal. play_shell_test.js and play_test.js pass."
+              },
+              {
+                "criterion": "Singleplayer view provides the Descent-font Start Fullscreen / Start Windowed launcher plus the F11 and backtick note",
+                "passed": true,
+                "evidence": "The #singleplayer-modal contains #launch-fullscreen and #launch-windowed plus the #launch-note text about F11 and backtick. I did not check the font or button scale (4x/3x) or the rendered page; play_shell_test.js passed."
+              },
+              {
+                "criterion": "Settings modal covers Graphics, Audio, Network and Controls/Mouse with click-to-rebind (PLAYER defaults, reserved Backquote/F12 refused), persists in localStorage, and is applied to CGameCfg and PlayerCfg on WASM boot for D1X and D2X",
+                "passed": true,
+                "evidence": "settings.js defines RESERVED_CODES = ['Backquote','F12'] and the DOM-code to KEY_* scancode table. config.cpp apply_web_game_settings and playsave.cpp apply_web_player_settings clamp every input, and inferno.cpp calls them after ReadConfigFile and read_player_file, then writes the files back. The code is in similar/, so it covers D1X and D2X. verify_web_join.mjs PASS for d1 and d2, including web_settings_payload, web_settings_applied_to_cfg and web_settings_applied_to_player (the implementor added these assertions that SFX volume and mouse X set in the UI reach descent.cfg and the pilot file)."
+              },
+              {
+                "criterion": "All builds, Go race tests, Node tests, verify_web_join.mjs and verify_wasm_headless.mjs pass cleanly",
+                "passed": true,
+                "evidence": "I re-ran: go test -race ./... all ok; the Boost.Test check build reports no errors detected; native sdl2 and WASM scons builds are up to date; play_test.js, play_shell_test.js and render_test.js pass; verify_web_join.mjs prints ALL WEB JOIN CHECKS PASSED for D1 and D2; verify_wasm_headless.mjs exits 0 with active:true. The dedicated=1 build into the standard builddir is the one command I did not re-run; the alternate-builddir result is the implementor's report. The scratch/verify_prejs.mjs failure the implementor mentioned is unrelated and predates this task."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 971.51
     }
   ]
 }

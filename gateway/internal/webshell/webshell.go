@@ -128,7 +128,7 @@ func Register(mux *http.ServeMux, cfg Config) error {
 			w.Header().Set("Cache-Control", "no-cache")
 			files.ServeHTTP(w, r)
 		})
-		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/font.js", "/assets/"} {
+		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/font.js", "/assets/"} {
 			mux.Handle("GET "+p, files)
 		}
 	}

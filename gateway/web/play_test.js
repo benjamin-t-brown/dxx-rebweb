@@ -7,6 +7,9 @@ const Missions = require('./play/missions.js');
 const Shareware = require('./play/shareware.js');
 const Vote = require('./play/vote.js');
 const Browser = require('./play/browser.js');
+const Settings = require('./play/settings.js');
+const fsx = require('fs');
+const pathx = require('path');
 
 const subtle = nodeCrypto.webcrypto.subtle;
 const sha = (b) => nodeCrypto.createHash('sha256').update(b).digest('hex');
@@ -189,6 +192,121 @@ function el(tag) {
 		assert.strictEqual(toasts.children[0].className, 'toast sev1');
 		timers[0]();
 		assert.strictEqual(toasts.children.length, 0);
+	}
+	// Settings & Controls model: defaults, persistence, sanitising, rebinding, engine payload.
+	{
+		const memory = () => { const m = new Map(); return {getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), m}; };
+		const store = memory();
+		assert.deepStrictEqual(Settings.load(store), Settings.defaults(), 'missing storage -> defaults');
+		const d = Settings.defaults();
+		assert.strictEqual(d.graphics.resMode, 'fill');
+		assert.deepStrictEqual(Settings.RESOLUTIONS.map((r) => r.label), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480']);
+		assert.deepStrictEqual(Settings.TEXTURE_FILTERS.map((r) => r.label), ['Classic', 'Anisotropic', 'Linear']);
+		assert.deepStrictEqual(Settings.SMOOTHING.map((r) => r.label), ['Off', 'Low 30ms', 'Default 60ms', 'High 120ms']);
+		assert.deepStrictEqual(Settings.KEY_ACTIONS.map((a) => a.label), ['Forward', 'Reverse', 'Slide Left', 'Slide Right', 'Slide Up', 'Slide Down', 'Bank Left', 'Bank Right', 'Turn Left', 'Turn Right', 'Pitch Up', 'Pitch Down', 'Fire Primary', 'Fire Secondary', 'Flare', 'Afterburner', 'Automap', 'Rear View']);
+		assert.ok(Settings.actionsFor('d2').some((a) => a.id === 'afterburner'));
+		assert.ok(!Settings.actionsFor('d1').some((a) => a.id === 'afterburner'), 'Afterburner is D2 only');
+
+		const s = Settings.load(store);
+		s.graphics.resMode = '800x600';
+		s.graphics.texFilter = 'anisotropic';
+		s.audio.sfxVolume = 3;
+		s.controls.mouseY = 12;
+		s.controls.invertY = true;
+		assert.strictEqual(Settings.rebind(s, 'flare', 'KeyG').ok, true);
+		Settings.save(store, s);
+		assert.deepStrictEqual(Settings.load(store), s, 'settings persist through localStorage');
+
+		// Corrupt / hostile storage never escapes the valid ranges.
+		store.setItem(Settings.STORAGE_KEY, JSON.stringify({graphics: {resMode: '9x9', gamma: 99, vsync: 'yes'}, audio: {sfxVolume: -4}, controls: {mouseX: 'abc', keys: {flare: 'Backquote', automap: 'F12', rear_view: 'NotAKey', forward: 'KeyT'}}}));
+		const bad = Settings.load(store);
+		assert.strictEqual(bad.graphics.resMode, 'fill');
+		assert.strictEqual(bad.graphics.gamma, 8);
+		assert.strictEqual(bad.graphics.vsync, false);
+		assert.strictEqual(bad.audio.sfxVolume, 0);
+		assert.strictEqual(bad.controls.mouseX, 8);
+		assert.strictEqual(bad.controls.keys.flare, 'KeyF', 'reserved backtick falls back to default');
+		assert.strictEqual(bad.controls.keys.automap, 'Tab', 'F12 is never bindable');
+		assert.strictEqual(bad.controls.keys.rear_view, 'KeyR');
+		assert.strictEqual(bad.controls.keys.forward, 'KeyT');
+		store.setItem(Settings.STORAGE_KEY, '{not json');
+		assert.deepStrictEqual(Settings.load(store), Settings.defaults());
+
+		// Rebinding: reserved keys refused; a key moves instead of driving two controls.
+		const r = Settings.defaults();
+		for (const code of ['Backquote', 'F12', 'Bogus'])
+			assert.strictEqual(Settings.rebind(r, 'flare', code).ok, false, code + ' refused');
+		assert.strictEqual(r.controls.keys.flare, 'KeyF');
+		assert.deepStrictEqual(Settings.rebind(r, 'flare', 'KeyW'), {ok: true, displaced: 'forward'});
+		assert.strictEqual(r.controls.keys.forward, null);
+		assert.strictEqual(r.controls.keys.flare, 'KeyW');
+		Settings.resetKeys(r);
+		assert.deepStrictEqual(r.controls.keys, Settings.defaults().controls.keys, 'reset to defaults');
+		assert.deepStrictEqual(Settings.resetAll(store), Settings.defaults());
+		assert.deepStrictEqual(Settings.load(store), Settings.defaults());
+
+		// Engine payload: DOM code -> Descent KEY_* scancode, unbound = 0xff.
+		const e = Settings.defaults();
+		e.graphics.resMode = '1280x720';
+		e.graphics.texFilter = 'linear';
+		e.controls.keys.flare = null;
+		Settings.rebind(e, 'fire_primary', 'Space');
+		const p2 = Settings.toEngine(e, 'd2'), p1 = Settings.toEngine(e, 'd1');
+		assert.strictEqual(p2.resMode, 2);
+		assert.strictEqual(p2.resX, 1280);
+		assert.strictEqual(p2.resY, 720);
+		assert.strictEqual(p2.texFilter, 1);
+		assert.strictEqual(p2.kb28, 0xff, 'unbound flare');
+		assert.strictEqual(p2.kb25, 0x39, 'Space -> KEY_SPACEBAR');
+		assert.strictEqual(p2.kb26, 0xff, 'Space was taken from Fire Secondary');
+		assert.strictEqual(p2.kb46, 0x2A, 'D2 Afterburner = KEY_LSHIFT');
+		assert.ok(!('kb46' in p1), 'D1 payload has no Afterburner slot');
+		assert.strictEqual(Settings.toEngine(Settings.defaults(), 'd1').resMode, 0);
+		const fourThree = Settings.defaults();
+		fourThree.graphics.resMode = '43';
+		assert.strictEqual(Settings.toEngine(fourThree, 'd1').resMode, 1);
+		for (const v of Object.values(p2))
+			assert.ok(Number.isInteger(v), 'engine payload is integers only');
+
+		// Cross-check the JS tables against the C++ source of truth.
+		const root = pathx.join(__dirname, '..', '..');
+		const keyH = fsx.readFileSync(pathx.join(root, 'common', 'include', 'key.h'), 'utf8');
+		const KEY = {};
+		for (const m of keyH.matchAll(/#define\s+(KEY_\w+)\s+(0x[0-9A-Fa-f]+)/g))
+			KEY[m[1]] = parseInt(m[2], 16);
+		const kconfig = fsx.readFileSync(pathx.join(root, 'similar', 'main', 'kconfig.cpp'), 'utf8');
+		const block = (startRe) => {
+			const a = kconfig.search(startRe);
+			assert.ok(a >= 0, 'kconfig block ' + startRe);
+			return kconfig.slice(a, kconfig.indexOf('}}}', a));
+		};
+		const parseSlots = (text, game) => {
+			const out = [];
+			const marks = [];
+			let on = true;
+			for (const raw of text.split('\n')) {
+				const line = raw.trim();
+				if (/^#if\s+DXX_BUILD_DESCENT\s*==\s*1/.test(line)) on = game === 'd1';
+				else if (/^#elif\s+DXX_BUILD_DESCENT\s*==\s*2/.test(line)) on = game === 'd2';
+				else if (/^#endif/.test(line)) on = true;
+				else if (on && /^\/\/\s*Invert pitch/.test(line)) marks.push(out.length);
+				else if (on && line && !line.startsWith('//') && !line.startsWith('#') && !line.startsWith('/*'))
+					for (const tok of line.split(',').map((t) => t.trim()).filter(Boolean))
+						out.push(/^KEY_/.test(tok) ? KEY[tok] : parseInt(tok, 16));
+			}
+			return {slots: out, invertPitch: marks[0]};
+		};
+		for (const game of ['d1', 'd2']) {
+			const {slots} = parseSlots(block(/\/\*\s*Keyboard\s*\*\/\s*\{\{\{/), game);
+			for (const a of Settings.actionsFor(game))
+				assert.strictEqual(slots[a.index], Settings.SCANCODES[a.def], game + ' default for ' + a.id + ' (slot ' + a.index + ') matches DefaultKeySettings');
+		}
+		// "Invert pitch" must stay Mouse[14] for apply_web_player_settings.
+		const playsave = fsx.readFileSync(pathx.join(root, 'similar', 'main', 'playsave.cpp'), 'utf8');
+		for (const game of ['d1', 'd2']) {
+			const {invertPitch} = parseSlots(block(/\/\*\s*Mouse\s*\*\/\s*\{\{\{/), game);
+			assert.ok(new RegExp('mouse_invert_pitch_index\\{' + invertPitch + '\\}').test(playsave), game + ' Mouse invert-pitch index ' + invertPitch + ' matches playsave.cpp');
+		}
 	}
 	console.log('play_test.js ok');
 }()).catch((e) => { console.error(e); process.exit(1); });

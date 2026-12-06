@@ -1,9 +1,10 @@
 /*
  * Browser shell for the D1X / D2X Emscripten builds served by dxx-gateway:
- * game selector, shareware data loader, server browser, on-demand mission
- * downloads, map vote overlay and server notices.  The engine is booted only
- * from a user click so fullscreen, keyboard lock and audio requests are made
- * inside the gesture.
+ * multiplayer-first server browser, game selector, shareware data loader, a
+ * separate Singleplayer launcher, out-of-game Settings & Controls, on-demand
+ * mission downloads, map vote overlay and server notices.  The engine is booted
+ * only from a user click so fullscreen, keyboard lock and audio requests are
+ * made inside the gesture.
  */
 (function () {
 	'use strict';
@@ -26,6 +27,7 @@
 	let rtt = null;
 	let booted = false;
 	let installing = false;
+	let settings = DxxSettings.load(store);
 	let pollTimer = 0;
 	const viewport = $('viewport');
 	const canvas = $('canvas');
@@ -51,12 +53,14 @@
 		$('favicon-png').href = '/assets/' + id + '.png';
 		$('favicon-ico').href = '/assets/' + id + '.ico';
 		const icon = $('launch-icon');
-		icon.onload = function () { icon.style.width = (icon.naturalWidth * 4) + 'px'; };
+		icon.onload = function () { icon.style.width = (icon.naturalWidth * 2) + 'px'; };
 		icon.src = g === 'd2' ? '/assets/d2-earthshaker.gif' : '/assets/d1-mega-missile.gif';
 		$('launch-title').textContent = document.title;
+		$('game-badge').textContent = g === 'd2' ? 'D2X shareware' : 'D1X shareware';
 		for (const tab of document.querySelectorAll('.game-tab'))
 			tab.setAttribute('aria-selected', tab.dataset.game === g ? 'true' : 'false');
 		$('f-game').value = g;
+		renderKeyTable();
 		refreshData();
 		renderServers();
 		loadFonts();
@@ -75,8 +79,10 @@
 		const button = $('data-download');
 		status.className = '';
 		button.hidden = true;
+		// Only prominent while game data is missing from IDBFS.
+		$('data-panel').classList.toggle('needs-data', missing.length > 0);
 		if (!missing.length) {
-			status.textContent = 'Game data ready (cached in your browser).';
+			status.textContent = 'Shareware data ready';
 			status.className = 'ok';
 			return;
 		}
@@ -280,6 +286,7 @@
 		clearInterval(pollTimer);
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
+		closeModals();
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))];
 		// Joining a server goes straight into the match: no intro screens or
 		// movies, and the pilot is created on first use instead of prompting.
@@ -304,6 +311,7 @@
 		window.Module = {
 			canvas: canvas,
 			dxxGame: game,
+			dxxWebSettings: DxxSettings.toEngine(settings, game),
 			dxxViewportElement: viewport,
 			dxxFullscreenTarget: viewport,
 			arguments: args,
@@ -376,7 +384,176 @@
 	function joinServer(s) {
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
-		start($('join-fullscreen').checked, DxxBrowser.joinUrl(s, location));
+		start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
+	}
+
+	/* ---- modals, settings & controls ---- */
+
+	const MODALS = ['singleplayer-modal', 'settings-modal'];
+	function openModal(id) {
+		for (const m of MODALS)
+			$(m).hidden = m !== id;
+	}
+	function closeModals() {
+		for (const m of MODALS)
+			$(m).hidden = true;
+	}
+
+	function persist() {
+		settings = DxxSettings.save(store, settings);
+	}
+
+	function launchFullscreen() {
+		return store.getItem('dxx.joinFullscreen') !== '0';
+	}
+
+	function setLaunchFullscreen(on) {
+		store.setItem('dxx.joinFullscreen', on ? '1' : '0');
+		$('join-fullscreen').checked = on;
+		$('set-launch').value = on ? 'fullscreen' : 'windowed';
+	}
+
+	function setCallsign(v) {
+		store.setItem('dxx.callsign', v);
+		$('s-callsign').value = v;
+		$('set-callsign').value = v;
+	}
+
+	const KEY_HINT = 'Click a key, then press the new key. Esc cancels. ` / ~ and F12 are reserved.';
+	let listening = null;
+
+	function keyLabel(code) {
+		if (!code)
+			return 'Unbound';
+		return code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, '');
+	}
+
+	function stopListening() {
+		listening = null;
+		renderKeyTable();
+	}
+
+	function renderKeyTable() {
+		const body = $('key-body');
+		body.textContent = '';
+		for (const a of DxxSettings.actionsFor(game)) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = a.label;
+			const cell = document.createElement('td');
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.dataset.action = a.id;
+			btn.textContent = listening === a.id ? 'Press a key...' : keyLabel(settings.controls.keys[a.id]);
+			btn.className = listening === a.id ? 'listening' : '';
+			btn.addEventListener('click', function () {
+				listening = listening === a.id ? null : a.id;
+				$('key-hint').textContent = KEY_HINT;
+				renderKeyTable();
+			});
+			cell.appendChild(btn);
+			tr.append(name, cell);
+			body.appendChild(tr);
+		}
+	}
+
+	// Returns true when the key event was consumed by the rebind table.
+	function onRebindKey(e) {
+		if (!listening)
+			return false;
+		e.preventDefault();
+		e.stopPropagation();
+		if (e.code === 'Escape') {
+			stopListening();
+			return true;
+		}
+		const result = DxxSettings.rebind(settings, listening, e.code);
+		if (!result.ok) {
+			$('key-hint').textContent = DxxSettings.RESERVED_CODES.indexOf(e.code) >= 0
+				? 'That key is reserved (` / ~ opens the menu, F12 is the browser dev-tools key).'
+				: 'That key cannot be bound.';
+			return true;
+		}
+		$('key-hint').textContent = result.displaced ? 'Key moved from another action.' : KEY_HINT;
+		persist();
+		stopListening();
+		return true;
+	}
+
+	function showTab(name) {
+		for (const t of document.querySelectorAll('.set-tab'))
+			t.setAttribute('aria-selected', t.dataset.tab === name ? 'true' : 'false');
+		for (const pane of ['graphics', 'audio', 'controls', 'network'])
+			$('tab-' + pane).classList.toggle('active', pane === name);
+	}
+
+	function syncSettingsForm() {
+		const g = settings.graphics, a = settings.audio, c = settings.controls;
+		$('set-res').value = g.resMode;
+		$('set-texfilt').value = g.texFilter;
+		$('set-vsync').checked = g.vsync;
+		$('set-fps').checked = g.fps;
+		$('set-gamma').value = g.gamma;
+		$('out-gamma').textContent = g.gamma;
+		$('set-sfx').value = a.sfxVolume;
+		$('out-sfx').textContent = a.sfxVolume;
+		$('set-music').value = a.musicVolume;
+		$('out-music').textContent = a.musicVolume;
+		$('set-adlmidi').checked = a.adlmidi;
+		$('set-mouse').checked = c.mouseEnabled;
+		$('set-mousex').value = c.mouseX;
+		$('out-mousex').textContent = c.mouseX;
+		$('set-mousey').value = c.mouseY;
+		$('out-mousey').textContent = c.mouseY;
+		$('set-inverty').checked = c.invertY;
+		$('set-grab').checked = c.grab;
+		$('set-launch').value = launchFullscreen() ? 'fullscreen' : 'windowed';
+		$('s-smooth').value = store.getItem('dxx.smooth') || '60';
+		$('set-callsign').value = callsign();
+		renderKeyTable();
+	}
+
+	function bindSetting(id, apply) {
+		$(id).addEventListener('input', function () {
+			apply($(id));
+			persist();
+			syncSettingsForm();
+		});
+	}
+
+	function setupSettings() {
+		for (const r of DxxSettings.RESOLUTIONS)
+			$('set-res').add(new Option(r.label, r.id));
+		for (const f of DxxSettings.TEXTURE_FILTERS)
+			$('set-texfilt').add(new Option(f.label, f.id));
+		for (const o of DxxSettings.SMOOTHING)
+			$('s-smooth').add(new Option(o.label, o.value));
+		bindSetting('set-res', function (e) { settings.graphics.resMode = e.value; });
+		bindSetting('set-texfilt', function (e) { settings.graphics.texFilter = e.value; });
+		bindSetting('set-vsync', function (e) { settings.graphics.vsync = e.checked; });
+		bindSetting('set-fps', function (e) { settings.graphics.fps = e.checked; });
+		bindSetting('set-gamma', function (e) { settings.graphics.gamma = Number(e.value); });
+		bindSetting('set-sfx', function (e) { settings.audio.sfxVolume = Number(e.value); });
+		bindSetting('set-music', function (e) { settings.audio.musicVolume = Number(e.value); });
+		bindSetting('set-adlmidi', function (e) { settings.audio.adlmidi = e.checked; });
+		bindSetting('set-mouse', function (e) { settings.controls.mouseEnabled = e.checked; });
+		bindSetting('set-mousex', function (e) { settings.controls.mouseX = Number(e.value); });
+		bindSetting('set-mousey', function (e) { settings.controls.mouseY = Number(e.value); });
+		bindSetting('set-inverty', function (e) { settings.controls.invertY = e.checked; });
+		bindSetting('set-grab', function (e) { settings.controls.grab = e.checked; });
+		$('set-launch').addEventListener('input', function () { setLaunchFullscreen($('set-launch').value !== 'windowed'); });
+		$('set-callsign').addEventListener('input', function () { setCallsign($('set-callsign').value); });
+		$('s-smooth').addEventListener('input', function () { store.setItem('dxx.smooth', $('s-smooth').value); });
+		$('keys-reset').addEventListener('click', function () {
+			listening = null;
+			DxxSettings.resetKeys(settings);
+			persist();
+			syncSettingsForm();
+		});
+		for (const t of document.querySelectorAll('.set-tab'))
+			t.addEventListener('click', function () { showTab(t.dataset.tab); });
+		syncSettingsForm();
+		showTab('graphics');
 	}
 
 	/* ---- wiring ---- */
@@ -386,19 +563,33 @@
 	$('data-download').addEventListener('click', installData);
 	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
+	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
+	$('btn-singleplayer').addEventListener('click', function () { openModal('singleplayer-modal'); });
+	for (const btn of document.querySelectorAll('.modal-close'))
+		btn.addEventListener('click', function () { stopListening(); closeModals(); });
+	for (const id of MODALS)
+		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
+	document.addEventListener('keydown', function (e) {
+		if (booted)
+			return;
+		if (onRebindKey(e))
+			return;
+		if (e.key === 'Escape')
+			closeModals();
+	}, true);
 	for (const id of ['f-text', 'f-game', 'f-mode', 'f-players'])
 		$(id).addEventListener('input', renderServers);
 	// Joining is fullscreen unless the user has explicitly chosen windowed.
-	$('join-fullscreen').checked = store.getItem('dxx.joinFullscreen') !== '0';
-	$('join-fullscreen').addEventListener('change', function () { store.setItem('dxx.joinFullscreen', $('join-fullscreen').checked ? '1' : '0'); });
+	$('join-fullscreen').checked = launchFullscreen();
+	$('join-fullscreen').addEventListener('change', function () { setLaunchFullscreen($('join-fullscreen').checked); });
 	$('s-callsign').value = callsign();
-	$('s-callsign').addEventListener('input', function () { store.setItem('dxx.callsign', $('s-callsign').value); });
-	$('s-smooth').value = store.getItem('dxx.smooth') || '60';
-	$('s-smooth').addEventListener('input', function () { store.setItem('dxx.smooth', $('s-smooth').value); });
+	$('s-callsign').addEventListener('input', function () { setCallsign($('s-callsign').value); });
+	setupSettings();
 	canvas.addEventListener('click', function () { canvas.focus(); });
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
-	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData};
+	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData,
+		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey};
 
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
 		webConfig = cfg;

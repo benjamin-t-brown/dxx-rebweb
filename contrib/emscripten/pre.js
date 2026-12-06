@@ -22,6 +22,29 @@
 Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/data', '/home/web'];
 
 /*
+ * Module.dxxWebSettings: flat {key: number} object from the browser shell's
+ * Settings & Controls modal (gateway/web/play/settings.js).  The engine applies
+ * it to CGameCfg and PlayerCfg right after descent.cfg and the pilot file are
+ * read (apply_web_game_settings in similar/main/config.cpp, and
+ * apply_web_player_settings in similar/main/playsave.cpp), then saves the result
+ * back to IDBFS.  Normalise it here so the C++ readers only ever see finite
+ * numbers; pages that provide none (dev.html) leave the stored config alone.
+ */
+(function () {
+	const raw = Module.dxxWebSettings;
+	if (!raw || typeof raw !== 'object') {
+		Module.dxxWebSettings = null;
+		return;
+	}
+	const clean = {};
+	for (const key of Object.keys(raw)) {
+		if (typeof raw[key] === 'number' && isFinite(raw[key]))
+			clean[key] = raw[key];
+	}
+	Module.dxxWebSettings = clean;
+}());
+
+/*
  * Optional list of {url, path, sha256?, size?} entries set by the embedding
  * page.  Each entry whose path is not already present in the (just loaded)
  * filesystem is downloaded and stored, then persisted.  This is how the free

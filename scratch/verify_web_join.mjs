@@ -314,6 +314,13 @@ async function main() {
 				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[1].textContent === '${g.toUpperCase()}')?.querySelector('button.join')`;
 				await waitUntil(() => ev(`(() => { const b = ${joinBtn}; return !!b && !b.disabled; })()`), 20_000, 200, 'Join button');
 				check('join_fullscreen_default_on', await ev(`document.getElementById('join-fullscreen').checked`), 'Join Fullscreen checkbox is on by default');
+				// Change two settings through the Settings modal controls; the engine must apply them on boot.
+				await ev(`(() => {
+					const set = (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); };
+					set('set-sfx', '3');
+					set('set-mousex', '11');
+					return true;
+				})()`);
 
 				// Click Join; fullscreen / keyboard lock must be requested synchronously.
 				const afterClick = await ev(`(() => {
@@ -342,6 +349,26 @@ async function main() {
 				}
 				const activeAt = Date.now();
 				check('gameplay_active', true);
+				// Module.dxxWebSettings reached CGameCfg / PlayerCfg and was persisted (descent.cfg + pilot .plx).
+				const applied = await ev(`(() => {
+					const FS = Module.FS || window.FS;
+					const base = '/home/web/.${g}x-rebirth';
+					const walk = d => FS.readdir(d).filter(n => n !== '.' && n !== '..').flatMap(n => {
+						const p = d + '/' + n;
+						return FS.isDir(FS.stat(p).mode) ? walk(p) : [p];
+					});
+					const files = walk(base);
+					const plx = files.find(f => f.endsWith('.plx'));
+					return {
+						settings: Module.dxxWebSettings,
+						cfg: files.includes(base + '/descent.cfg') ? FS.readFile(base + '/descent.cfg', { encoding: 'utf8' }) : null,
+						plx: plx ? FS.readFile(plx, { encoding: 'utf8' }) : null,
+						files,
+					};
+				})()`);
+				check('web_settings_payload', applied.settings && applied.settings.sfxVolume === 3 && applied.settings.mouseX === 11 && applied.settings.kb30 === 0x11, JSON.stringify(applied.settings));
+				check('web_settings_applied_to_cfg', !!applied.cfg && /^DigiVolume=3$/m.test(applied.cfg), String(applied.cfg).slice(0, 300));
+				check('web_settings_applied_to_player', !!applied.plx && /\[mouse\]\s*\nflightsim=\d+\s*\nsensitivity0=11\s*\nsensitivity1=8\b/.test(applied.plx), JSON.stringify(applied.files));
 				const roster = await waitUntil(async () => {
 					const { servers } = await httpJson(`${origin}/api/servers`);
 					const s = servers.find(x => x.id === id);

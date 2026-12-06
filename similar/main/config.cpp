@@ -24,6 +24,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
  *
  */
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <stdio.h>
@@ -47,6 +48,27 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "ogl_init.h"
 #endif
 #include <memory>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+#ifdef __EMSCRIPTEN__
+/* Settings handed over by the browser shell (gateway/web/play/settings.js) as
+ * Module.dxxWebSettings, a flat object of numbers.  Absent keys and absent
+ * settings return `fallback`, so dev.html and other hosts are unaffected.
+ */
+EM_JS(int, dxx_web_has_settings, (), {
+	return Module.dxxWebSettings ? 1 : 0;
+});
+
+EM_JS(int, dxx_web_setting_int, (const char *key, int fallback), {
+	const s = Module.dxxWebSettings;
+	if (!s)
+		return fallback;
+	const v = s[UTF8ToString(key)];
+	return (typeof v === 'number' && isFinite(v)) ? (v | 0) : fallback;
+});
+#endif
 
 namespace dcx {
 
@@ -246,6 +268,62 @@ static auto build_cfg_file_text(const CCfg &CGameCfg, const Cfg &GameCfg)
 }
 
 }
+
+#ifdef __EMSCRIPTEN__
+bool apply_web_game_settings(CCfg &CGameCfg)
+{
+	if (!dxx_web_has_settings())
+		return false;
+	const auto setting{[](const char *key, int fallback, int lo, int hi) {
+		return std::clamp(dxx_web_setting_int(key, fallback), lo, hi);
+	}};
+	switch (setting("resMode", 0, 0, 2))
+	{
+		case 1:	/* Auto (Original 4:3) */
+			CGameCfg.AutoResolution = true;
+			CGameCfg.AutoResolutionKeepAspect = true;
+			break;
+		case 2:	/* fixed WxH */
+			CGameCfg.AutoResolution = false;
+			CGameCfg.AutoResolutionKeepAspect = false;
+			CGameCfg.ResolutionX = setting("resX", CGameCfg.ResolutionX, 320, 4096);
+			CGameCfg.ResolutionY = setting("resY", CGameCfg.ResolutionY, 200, 4096);
+			break;
+		default:	/* Auto (Fill Window) */
+			CGameCfg.AutoResolution = true;
+			CGameCfg.AutoResolutionKeepAspect = false;
+			break;
+	}
+#if DXX_USE_OGL
+	/* 0 classic, 1 linear (smooth), 2 anisotropic (smooth + anisotropy) */
+	switch (setting("texFilter", 0, 0, 2))
+	{
+		case 1:
+			CGameCfg.TexFilt = opengl_texture_filter::trilinear;
+			CGameCfg.TexAnisotropy = false;
+			break;
+		case 2:
+			CGameCfg.TexFilt = opengl_texture_filter::trilinear;
+			CGameCfg.TexAnisotropy = true;
+			break;
+		default:
+			CGameCfg.TexFilt = opengl_texture_filter::classic;
+			CGameCfg.TexAnisotropy = false;
+			break;
+	}
+#endif
+	CGameCfg.VSync = setting("vsync", CGameCfg.VSync, 0, 1);
+	CGameCfg.FPSIndicator = setting("fps", CGameCfg.FPSIndicator, 0, 1);
+	CGameCfg.GammaLevel = setting("gamma", CGameCfg.GammaLevel, 0, 8);
+	CGameCfg.DigiVolume = setting("sfxVolume", CGameCfg.DigiVolume, 0, 8);
+	CGameCfg.MusicVolume = setting("musicVolume", CGameCfg.MusicVolume, 0, 8);
+#if DXX_USE_ADLMIDI
+	CGameCfg.ADLMIDI_enabled = setting("adlmidi", CGameCfg.ADLMIDI_enabled, 0, 1);
+#endif
+	CGameCfg.Grabinput = setting("grab", CGameCfg.Grabinput, 0, 1);
+	return true;
+}
+#endif
 
 void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 {
