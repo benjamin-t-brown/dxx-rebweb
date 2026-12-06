@@ -6488,6 +6488,51 @@
       "attempts": 0,
       "blocked_reason": null,
       "history": []
+    },
+    {
+      "id": "P4-08",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Reload Back to Server Browser on Exit/End & Remove Redundant Server-Table Game Filter/Column (D1X & D2X)",
+      "description": "Two web-shell UX fixes across D1X and D2X:\n1. Clean exit back to Server Browser when a game ends, disconnects, or the player quits (`similar/main/net_udp.cpp`, `common/main/net_udp.h`, `similar/main/menu.cpp`, `contrib/emscripten/pre.js`, `gateway/web/play/shell.js`):\n   - Under `#ifdef __EMSCRIPTEN__`, track when a session was started via `dxx_web_connect_server` (`net_udp_poll_web_connect()`).\n   - Once that web-joined session finishes (whether the player chose Escape -> Quit Game -> Abort, the match ended, the server disconnected/kicked the player and they dismissed the dialog, or the join failed and they dismissed the error dialog) and control returns to `main_menu` as the frontmost window (`window_get_front() == this`, `!Game_wind`, and no new pending web connect request), return `window_event_result::close` from `main_menu::event_handler` so `main()` exits cleanly through `WriteConfigFile` -> cleanup -> `Module.onExit(0)` instead of leaving the player in the singleplayer Descent main menu.\n   - Singleplayer sessions (not launched via `dxx_web_connect_server`) still stay in the Descent main menu until the player chooses `Quit`, which already returns `window_event_result::close` -> `Module.onExit(0)`.\n   - Add `Module.dxxFlushFS(callback)` in `contrib/emscripten/pre.js` that cancels any pending 250ms debounce timer, runs/awaits `FS.syncfs(false, ...)` immediately (with a safe fallback timeout, e.g. 600ms, so an unavailable or stalled IndexedDB never blocks reload), and invokes `callback()`.\n   - In `gateway/web/play/shell.js`, update `Module.onExit(code)` (and expose a testable reload helper on `DxxShell` / `window.dxxReload` for Node tests) so on exit:\n     - Sets `Module.dxxGameplayActive = false` and `Module.dxxAllowUnload = true` (preventing the `beforeunload` 'Leave site?' dialog from interrupting the reload).\n     - Releases pointer lock and exits fullscreen if active.\n     - Calls `Module.dxxFlushFS` and then reloads back to the server browser (`location.reload()`, or if `?autostart` is present in the URL, navigates to the URL without `autostart` so it lands on the server browser rather than looping into singleplayer).\n     - Guard against reload loops on `onAbort` (only reload on `onExit`, not fatal boot `onAbort`).\n2. Remove redundant Descent 1 / Descent 2 filter & table column (`gateway/web/play/index.html`, `gateway/web/play/shell.js`):\n   - The top bar `#game-tabs` already switches between Descent 1 and Descent 2.\n   - Remove the redundant `<select id=\"f-game\">` dropdown from `#server-filters` and remove the redundant `<th>Game</th>` column from `#server-table` (and its `<td>` cell in `renderServers()`, updating the expanded roster row `td.colSpan` from `7` to `6`).\n   - Have `filters()` inherit `{game: game}` directly from the active top-bar tab, scope the `#f-mode` dropdown options and `#server-status` server count to the currently selected game's servers (`serversForGame`), and remove the now-unused `#f-game` event listener and assignment in `setGame()`.\n3. Tests (`gateway/web/play_shell_test.js`, `scratch/verify_web_join.mjs`):\n   - Update/add Node tests in `gateway/web/play_shell_test.js` covering: (a) `Module.onExit` setting `dxxAllowUnload = true`, flushing IDBFS, and invoking reload (stripping `?autostart` if present), (b) `onAbort` NOT triggering a reload loop, (c) `#f-game` and the `Game` table column are removed and switching the top-bar Descent 1 / Descent 2 tab filters the server table to the active game with 6 columns.\n   - Add a live verification check in `scratch/verify_web_join.mjs` verifying that quitting/ending a web-joined session triggers clean exit and return to the server browser.",
+      "depends_on": [
+        "P4-07"
+      ],
+      "target_files": [
+        "similar/main/net_udp.cpp",
+        "common/main/net_udp.h",
+        "similar/main/menu.cpp",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js",
+        "scratch/verify_web_join.mjs"
+      ],
+      "acceptance_criteria": [
+        "When a web-browser-joined multiplayer match ends, disconnects, or is aborted/quit by the player, the engine exits cleanly (after saving config) instead of dropping the user into the Descent singleplayer main menu.",
+        "On engine exit (from either multiplayer end/quit or singleplayer Quit), pre.js flushes IDBFS, sets dxxAllowUnload = true so no beforeunload prompt appears, exits fullscreen/pointer lock, and reloads back to the Server Browser.",
+        "Fatal boot errors (onAbort) do not cause an infinite reload loop.",
+        "The redundant Game dropdown (#f-game) and Game table column are removed from the Server Browser; the server list, mode dropdown, and status count inherit the active Descent 1 / Descent 2 tab at the top of the screen.",
+        "Emscripten WASM, dedicated=1, native Windows SDL2, Boost.Test check, Go gateway race tests, Node shell tests, and verify_web_join.mjs all pass cleanly for both D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./...",
+        "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Clean lifecycle wiring across main_menu, net_udp_poll_web_connect, pre.js IDBFS flush, and shell.js onExit reload."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
