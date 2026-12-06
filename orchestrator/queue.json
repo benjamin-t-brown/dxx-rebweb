@@ -4743,10 +4743,69 @@
         "rationale": "Small, well-scoped web asset and HTML metadata task."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T06:40:17Z",
+          "finished_at": "2026-12-06T06:46:11Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-09\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 189.56,
+            "status": "DONE",
+            "summary": "dev.html now sets the page title and icons from ?game=d1|d2, with D1 as the default. D1 uses d1x-rebirth.png and d1x-rebirth.ico, and D2 uses the d2x-rebirth equivalents. The URLs are relative to the page and point at the existing official assets, so nothing was copied or staged. I added a green \"Fullscreen (Recommended)\" button, with a tooltip, that calls Module.dxxSetFullscreen. A windowed-mode hint sits under it and is hidden when fullscreen or pointer-locked. In scratch/verify_wasm_headless.mjs I added .png and .ico MIME types and checks that the title starts with D1X-Rebirth or D2X-Rebirth. The harness also fetches both icon links and checks for HTTP 200 and valid PNG or ICO magic bytes. The full harness passed for d1, d1 -no-grab, d2 and d2 -no-grab, headless with stubbed pointer lock and fullscreen. The game's SDL window caption replaces the document title once it boots (e.g. \"D1X-Rebirth v0.61\"), so the title check uses startsWith.",
+            "files_changed": [
+              "contrib/emscripten/dev.html",
+              "scratch/verify_wasm_headless.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": true,
+                "notes": "Exit 0. All four runs (d1, d1 -no-grab, d2, d2 -no-grab) passed, including the new favicon-title and favicon-urls checks. Icon fetches returned HTTP 200 with valid image bytes."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 163.8,
+            "verdict": "APPROVE",
+            "summary": "dev.html now picks the page icon and title from ?game=d1|d2, with D1 as the default. It uses the official d1x/d2x PNG and ICO assets already in the repo, resolved by relative paths. I ran node scratch/verify_wasm_headless.mjs headless with stubbed pointer lock and fullscreen and it exited 0. All four runs passed (d1, d1 -no-grab, d2, d2 -no-grab), including the new favicon-title and favicon-urls checks. The diff also adds a green 'Fullscreen (Recommended)' button with a tooltip and a windowed-mode hint that is hidden in fullscreen or pointer-lock. Minor nit: the added CSS block has slightly inconsistent indentation. I did not run the fullscreen button's click behaviour; the harness only checks that the page's fullscreen state machine works.",
+            "acceptance_checks": [
+              {
+                "criterion": "dev.html?game=d1 sets the page favicon to the official D1X icon (d1x-rebirth.png / .ico) and updates the document title for D1X.",
+                "passed": true,
+                "evidence": "The inline script sets the icon hrefs to ../../d1x-rebirth/d1x-rebirth.png and ../../similar/arch/win32/d1x-rebirth.ico (D1 is the default). The harness reported the D1 icon links as http://127.0.0.1:56231/d1x-rebirth/d1x-rebirth.png and http://127.0.0.1:56231/similar/arch/win32/d1x-rebirth.ico. The document title starts with 'D1X-Rebirth' and was later replaced by the SDL caption 'D1X-Rebirth v0.61' once the game booted. The harness checks title with startsWith."
+              },
+              {
+                "criterion": "dev.html?game=d2 sets the page favicon to the official D2X icon (d2x-rebirth.png / .ico) and updates the document title for D2X.",
+                "passed": true,
+                "evidence": "The script uses id 'd2x-rebirth' when game=d2. The harness reported the D2 icon links as /d2x-rebirth/d2x-rebirth.png and /similar/arch/win32/d2x-rebirth.ico. The title was 'D2X-Rebirth v0.61'."
+              },
+              {
+                "criterion": "Both favicon URLs return HTTP 200 with valid image bytes when served from the repo root (zero 404s in browser console).",
+                "passed": true,
+                "evidence": "The harness fetched every icon link and got status 200 for all of them. PNG magic bytes were 137,80,78,71 and ICO header bytes were 0,0,1,0, for both d1 and d2. The source files exist in the repo. The initial static href values (/d1x-rebirth/...) are replaced by the script before the page loads, and that D1 default also resolved correctly in the harness."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 353.51
     }
   ]
 }

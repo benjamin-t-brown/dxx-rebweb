@@ -24,7 +24,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>DXX-Rebirth (dev)</title>
+<title>D1X-Rebirth</title>
+<link id="favicon-png" rel="icon" type="image/png" href="/d1x-rebirth/d1x-rebirth.png">
+<link id="favicon-ico" rel="alternate icon" type="image/x-icon" href="/similar/arch/win32/d1x-rebirth.ico">
+<script>
+(function () {
+	/* Set the per-game icon and title before the game starts.  Paths are
+	 * relative to this page (contrib/emscripten/) so they resolve from the
+	 * repo root regardless of mount point. */
+	const d2 = new URLSearchParams(location.search).get('game') === 'd2';
+	const id = d2 ? 'd2x-rebirth' : 'd1x-rebirth';
+	document.title = d2 ? 'D2X-Rebirth' : 'D1X-Rebirth';
+	document.getElementById('favicon-png').href = '../../' + id + '/' + id + '.png';
+	document.getElementById('favicon-ico').href = '../../similar/arch/win32/' + id + '.ico';
+})();
+</script>
 <style>
 	html, body {
 		margin: 0;
@@ -66,7 +80,34 @@
 	}
 	#dev-toggle { left: 8px; }
 	#dev-reset { right: 8px; }
-	#capture-hint {
+		#dev-fullscreen {
+			position: fixed;
+			top: 8px;
+			right: 8px;
+			z-index: 20;
+			background: #1a5a1a;
+			color: #fff;
+			border: 1px solid #5c5;
+			font: bold 13px monospace;
+			padding: 5px 12px;
+			cursor: pointer;
+		}
+		#dev-fullscreen:hover { background: #2a7a2a; }
+		#dev-fullscreen-hint {
+			position: fixed;
+			top: 40px;
+			right: 8px;
+			z-index: 20;
+			max-width: 22em;
+			text-align: right;
+			color: #9c9;
+			text-shadow: 0 0 3px #000;
+			pointer-events: none;
+		}
+		body.pointer-locked #dev-fullscreen-hint,
+		body.is-fullscreen #dev-fullscreen,
+		body.is-fullscreen #dev-fullscreen-hint { display: none; }
+		#capture-hint {
 		position: absolute;
 		left: 50%;
 		top: 12px;
@@ -107,6 +148,8 @@
 	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 </div>
+<button id="dev-fullscreen" type="button" title="Recommended: Fullscreen enables full keyboard capture, including Ctrl+W and short-tap Esc">Fullscreen (Recommended)</button>
+<div id="dev-fullscreen-hint">Windowed mode: the browser keeps Ctrl+W and long-press Esc. Fullscreen enables full keyboard capture, including Ctrl+W and short-tap Esc.</div>
 <button id="dev-toggle" type="button">Log</button>
 <button id="dev-reset" type="button">Reset data</button>
 <div id="dev-panel">
@@ -135,6 +178,17 @@
 	function updateCaptureHint() {
 		document.body.classList.toggle('capture-wanted', captureWanted && !pointerLocked);
 	}
+
+	document.getElementById('dev-fullscreen').addEventListener('click', function (e) {
+		e.stopPropagation();
+		if (window.Module && Module.dxxSetFullscreen)
+			Module.dxxSetFullscreen(true);
+		else if (viewport.requestFullscreen)
+			viewport.requestFullscreen().catch(function () {});
+	});
+	document.addEventListener('fullscreenchange', function () {
+		document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
+	});
 
 	devToggle.addEventListener('click', function (e) {
 		e.stopPropagation();

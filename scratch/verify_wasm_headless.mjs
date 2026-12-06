@@ -45,6 +45,8 @@ const MIME = {
 	'.wasm': 'application/wasm',
 	'.css': 'text/css; charset=utf-8',
 	'.json': 'application/json; charset=utf-8',
+	'.png': 'image/png',
+	'.ico': 'image/x-icon',
 };
 
 function startStaticServer() {
@@ -301,6 +303,23 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		await cdp.send('Page.navigate', { url });
 
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
+		// Favicon + title for this game: URLs must resolve with HTTP 200 and valid image bytes
+		{
+			const icons = await ev(`(async () => {
+				const out = {title: document.title, links: []};
+				for (const l of document.querySelectorAll('link[rel~="icon"]')) {
+					const r = await fetch(l.href);
+					const b = new Uint8Array(await r.arrayBuffer());
+					out.links.push({href: l.href, status: r.status, head: Array.from(b.slice(0, 4))});
+				}
+				return out;
+			})()`);
+			const id = game === 'd2' ? 'd2x-rebirth' : 'd1x-rebirth';
+			assert('favicon-title', icons.title.startsWith(game === 'd2' ? 'D2X-Rebirth' : 'D1X-Rebirth'), icons.title);
+			const okIcons = icons.links.length === 2 && icons.links.every(l => l.status === 200 && l.href.includes(id) &&
+				(l.href.endsWith('.png') ? l.head.join() === '137,80,78,71' : l.head.join() === '0,0,1,0'));
+			assert('favicon-urls', okIcons, JSON.stringify(icons.links));
+		}
 		const fatal0 = await ev('window.dxxFatal || null');
 		assert('boot', !fatal0, String(fatal0 || 'ok'));
 
