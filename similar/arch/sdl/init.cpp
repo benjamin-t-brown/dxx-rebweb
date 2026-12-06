@@ -63,6 +63,13 @@ arch_atexit arch_init()
 {
 	int t;
 
+#ifdef __EMSCRIPTEN__
+	/* Restrict SDL's keyboard listener to the game canvas.  This leaves
+	 * keyboard events on embedding-page controls to the page and prevents
+	 * SDL from cancelling their normal browser behavior.
+	 */
+	SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
+#endif
 	if (SDL_Init(SDL_INIT_VIDEO) < 0)
 		Error("SDL library initialisation failed: %s.",SDL_GetError());
 #if DXX_USE_SDLIMAGE

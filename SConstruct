@@ -4498,9 +4498,17 @@ class DXXCommon(LazyObjectConstructor):
 			if user_settings.sdlimage:
 				# The port builds only the formats named here (default: none).
 				port_flags += ('-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx')
-			env.Append(CXXFLAGS=port_flags + [
+			# Several code paths throw and catch C++ exceptions (for example,
+			# savegame_chooser_newmenu::create in similar/main/state.cpp).  The
+			# Emscripten default disables catching, which aborts the wasm
+			# runtime instead of entering the handler.  Asyncify in Emscripten
+			# 5.0.3 cannot be combined with -fwasm-exceptions, so use the
+			# JavaScript exception model and enable catching at link time.
+			exception_flags = ['-fexceptions']
+			env.Append(CXXFLAGS=port_flags + exception_flags + [
 				'-include', os.path.abspath('contrib/emscripten/dxx-libcxx-compat.h').replace(chr(92), '/'),
-			], LINKFLAGS=port_flags + [
+			], LINKFLAGS=port_flags + exception_flags + [
+				'-sDISABLE_EXCEPTION_CATCHING=0',
 				# The default -g in CXXFLAGS makes em++ warn that it limits
 				# binaryen optimization; under -Werror (SConf link tests)
 				# that warning would be fatal.

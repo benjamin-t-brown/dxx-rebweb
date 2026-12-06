@@ -42,6 +42,12 @@ static inline void event_toggle_focus(int activate_focus)
 		event_disable_focus();
 }
 
+#ifdef __EMSCRIPTEN__
+// Tell the browser shell whether a game session is active, so it can guard
+// against accidental tab closure.
+void event_set_web_gameplay_active(bool active);
+#endif
+
 #if DXX_USE_EDITOR
 // See how long we were idle for
 void event_reset_idle_seconds();

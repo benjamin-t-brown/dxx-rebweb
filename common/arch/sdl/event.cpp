@@ -361,7 +361,14 @@ static void web_set_pointer_lock_wanted(const bool wanted)
 {
 	web_pointer_lock_wanted = wanted;
 	EM_ASM({
-		Module.dxxPointerLockWanted = !!$0;
+		/* Let pre.js notice a deliberate release while the browser still
+		 * holds the lock.  The pointerlockchange that follows is part of a
+		 * normal window transition, not an Esc press.
+		 */
+		if (Module.dxxSetPointerLockWanted)
+			Module.dxxSetPointerLockWanted(!!$0);
+		else
+			Module.dxxPointerLockWanted = !!$0;
 		if (Module.dxxOnFocusChange)
 			Module.dxxOnFocusChange(!!$0);
 	}, wanted);
@@ -371,15 +378,23 @@ static void web_set_pointer_lock_wanted(const bool wanted)
 template <bool activate_focus>
 static void event_change_focus()
 {
-#ifdef __EMSCRIPTEN__
-	web_set_pointer_lock_wanted(activate_focus && CGameCfg.Grabinput);
-#endif
 	const auto enable_grab = activate_focus && CGameCfg.Grabinput && likely(!CGameArg.DbgForbidConsoleGrab);
+#ifdef __EMSCRIPTEN__
+	web_set_pointer_lock_wanted(enable_grab);
+#endif
 #if SDL_MAJOR_VERSION == 1
 	SDL_WM_GrabInput(enable_grab ? SDL_GRAB_ON : SDL_GRAB_OFF);
 #elif SDL_MAJOR_VERSION == 2
 	SDL_SetWindowGrab(g_pRebirthSDLMainWindow, enable_grab ? SDL_TRUE : SDL_FALSE);
+#ifdef __EMSCRIPTEN__
+	/* SDL relative mode hides the canvas cursor even when the browser
+	 * refused pointer lock. Pointer Lock supplies relative motion on web,
+	 * so it must be the sole authority for hiding the cursor.
+	 */
+	SDL_SetRelativeMouseMode(SDL_FALSE);
+#else
 	SDL_SetRelativeMouseMode(enable_grab ? SDL_TRUE : SDL_FALSE);
+#endif
 #endif
 	if (activate_focus)
 		mouse_disable_cursor();
@@ -399,6 +414,16 @@ void event_disable_focus()
 	event_change_focus<false>();
 }
 
+#ifdef __EMSCRIPTEN__
+/* Keep the browser's accidental-close guard in sync with a running game. */
+void event_set_web_gameplay_active(const bool active)
+{
+	EM_ASM({
+		Module.dxxGameplayActive = !!$0;
+	}, active ? 1 : 0);
+}
+#endif
+
 #if DXX_USE_EDITOR
 static fix64 last_event = 0;
 
@@ -416,16 +441,6 @@ fix event_get_idle_seconds()
 }
 
 #ifdef __EMSCRIPTEN__
-/* Called by pre.js when the browser changes pointer lock state.
- *
- * Any lock change can swallow button releases and key releases, so drop the
- * accumulated mouse state.  If the lock was lost while the game still wanted
- * it (the user pressed Esc, which the browser consumes to leave pointer lock,
- * or the tab lost focus), open Descent's pause/game menu by delivering Esc,
- * so the player is not left in a running game without mouse control.  The menu
- * calls event_disable_focus, which clears the wanted flag, so the next canvas
- * click is what re-engages the lock.
- */
 extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_viewport_resized(const int w, const int h)
 {
 	dcx::web_pending_resize_w = w;
@@ -433,10 +448,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_viewport_resized(const int w, const
 	dcx::web_pending_resize = true;
 }
 
+/* A lock change can swallow mouse releases, so reset mouse state immediately. */
 extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_changed(const int locked)
 {
+	// SDL also generates absolute motion on mouse enter/leave. Discard any
+	// queued motion from the previous lock state before processing new input.
+	SDL_FlushEvent(SDL_MOUSEMOTION);
 	dcx::mouse_flush();
-	if (locked || !dcx::web_pointer_lock_wanted)
+	if (locked)
+		dcx::mouse_disable_cursor();
+	else
+		dcx::mouse_enable_cursor();
+}
+
+/* pre.js calls this after an unexpected unlock with no matching Escape. */
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_fallback_escape()
+{
+	if (!dcx::web_pointer_lock_wanted)
 		return;
 	for (const Uint32 type : {SDL_KEYDOWN, SDL_KEYUP})
 	{

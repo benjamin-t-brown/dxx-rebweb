@@ -5,16 +5,17 @@
  * CRITICAL on Windows:
  *   Chromium --headless=new still calls real Win32 SetCursorPos/ClipCursor if a
  *   page invokes real requestPointerLock() or requestFullscreen().  This harness
- *   always launches with --headless=new --mute-audio, passes -no-grab, and stubs
+ *   always launches with --headless=new --mute-audio and stubs
  *   requestPointerLock / exitPointerLock / requestFullscreen via
  *   Page.addScriptToEvaluateOnNewDocument so OS-level pointer lock/fullscreen is
- *   NEVER invoked.
+ *   NEVER invoked. Each game also runs with -no-grab.
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 const REPO_ROOT = process.cwd();
@@ -121,6 +122,8 @@ async function waitUntil(fn, timeoutMs = 25_000, stepMs = 150) {
 const STUB_SCRIPT = `(() => {
 	let virtualLockEl = null;
 	let virtualFsEl = null;
+	let denyPointerLock = false;
+	let pointerLockRequests = 0;
 	const kbdLocks = [];
 	let kbdUnlocks = 0;
 
@@ -133,6 +136,9 @@ const STUB_SCRIPT = `(() => {
 		get() { return virtualFsEl; },
 	});
 	Element.prototype.requestPointerLock = function () {
+		pointerLockRequests++;
+		if (denyPointerLock)
+			return Promise.reject(new Error('test pointer-lock denial'));
 		virtualLockEl = this;
 		document.dispatchEvent(new Event('pointerlockchange'));
 		return Promise.resolve();
@@ -171,6 +177,8 @@ const STUB_SCRIPT = `(() => {
 	window.__dxxStub = {
 		get kbdLocks() { return kbdLocks; },
 		get kbdUnlocks() { return kbdUnlocks; },
+		get pointerLockRequests() { return pointerLockRequests; },
+		set denyPointerLock(value) { denyPointerLock = !!value; },
 		setVirtualLock(el) {
 			virtualLockEl = el;
 			document.dispatchEvent(new Event('pointerlockchange'));
@@ -178,8 +186,13 @@ const STUB_SCRIPT = `(() => {
 	};
 })();`;
 
-async function runGameCheck(browser, port, origin, game) {
-	const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+async function runGameCheck(browser, port, origin, game, noGrab = false) {
+	/* Each game/flag combination gets a private origin storage context.  This
+	 * prevents the prior Alt+F2 pass from leaving a save that invalidates the
+	 * next pass's empty-save Alt+F3 assertion.
+	 */
+	const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
+	const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
 	const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 	const target = targets.find(t => t.id === targetId);
 	const cdp = await connectCdp(target.webSocketDebuggerUrl);
@@ -240,11 +253,16 @@ async function runGameCheck(browser, port, origin, game) {
 		});
 		await wait(200);
 	};
+	const screenshotDigest = async () => {
+		const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+		return crypto.createHash('sha256').update(Buffer.from(shot.data, 'base64')).digest('hex');
+	};
 
 	try {
 		await cdp.send('Page.enable');
 		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
-		const url = `${origin}/contrib/emscripten/dev.html?game=${game}&args=-notitles,-nomovies,-nosound,-no-grab`;
+		const args = `-notitles,-nomovies,-nosound${noGrab ? ',-no-grab' : ''}`;
+		const url = `${origin}/contrib/emscripten/dev.html?game=${game}&args=${args}`;
 		await cdp.send('Page.navigate', { url });
 
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
@@ -253,7 +271,6 @@ async function runGameCheck(browser, port, origin, game) {
 
 		// Wait a few frames so SDL keyboard handlers are registered
 		await waitUntil(() => ev('(window.dxxFrames || 0) >= 5'), 10_000);
-
 		// 1. F12 exemption vs Tab prevention on canvas
 		const keyCheck = await ev(`(() => {
 			const c = document.getElementById('canvas');
@@ -287,14 +304,36 @@ async function runGameCheck(browser, port, origin, game) {
 		}
 		const inGame = await ev('!!Module.dxxGameplayActive');
 		assert('entered_gameplay', inGame, `frames=${await ev('window.dxxFrames')} log=${JSON.stringify(await ev('(window.dxxLog||[]).slice(-6)'))}`);
+		if (noGrab) {
+			const before = await ev('window.__dxxStub.pointerLockRequests');
+			await ev(`document.getElementById('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+			assert('no_grab_suppresses_capture', await ev(`window.__dxxStub.pointerLockRequests === ${before}`), 'canvas click does not request pointer lock with -no-grab');
+		}
 
-		// 3. Fullscreen Keyboard Lock check (virtual stubbed fullscreen!)
-		const fsCheck = await ev(`(async () => {
-			await document.getElementById('viewport').requestFullscreen();
+		// A page control must not inherit game shortcut suppression. Release
+		// Alt there after pressing it on the canvas, then make sure plain F3
+		// remains a plain key when canvas focus is restored.
+		await ev(`document.getElementById('canvas').focus()`);
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'rawKeyDown', code: 'AltLeft', key: 'Alt',
+			windowsVirtualKeyCode: 18, modifiers: 1, isSystemKey: true,
+		});
+		await ev(`document.getElementById('dev-toggle').focus()`);
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'keyUp', code: 'AltLeft', key: 'Alt',
+			windowsVirtualKeyCode: 18, modifiers: 0, isSystemKey: true,
+		});
+		await ev(`document.getElementById('canvas').focus()`);
+		await sendKey('F3', 'F3', 114);
+		assert('modifier_release_on_page_button', await ev('!!Module.dxxGameplayActive'), 'plain F3 does not inherit Alt after release off canvas');
+
+		// 3. Gameplay Alt+Enter must use the web fullscreen path and lock keys.
+		await sendAltCombo('Enter', 'Enter', 13);
+		const fsCheck = await ev(`(() => {
 			const locks = window.__dxxStub.kbdLocks;
 			const last = locks[locks.length - 1] || [];
-			await document.exitFullscreen();
 			return {
+				fullscreen: document.fullscreenElement?.id || null,
 				lockCount: locks.length,
 				hasEscape: last.includes('Escape'),
 				hasCtrlL: last.includes('ControlLeft'),
@@ -306,27 +345,163 @@ async function runGameCheck(browser, port, origin, game) {
 		})()`);
 		assert(
 			'fullscreen_keyboard_lock',
-			fsCheck.lockCount >= 1 && fsCheck.hasEscape && fsCheck.hasCtrlL && fsCheck.hasKeyW && fsCheck.hasF11 && !fsCheck.hasF12 && fsCheck.unlocked,
+			fsCheck.fullscreen === 'viewport' && fsCheck.lockCount >= 1 && fsCheck.hasEscape && fsCheck.hasCtrlL && fsCheck.hasKeyW && fsCheck.hasF11 && !fsCheck.hasF12,
 			JSON.stringify(fsCheck),
 		);
+		if (!noGrab) {
+			assert('capture_hint_inside_fullscreen', await ev(`(() => {
+				const hint = document.getElementById('capture-hint');
+				return document.fullscreenElement?.contains(hint) && getComputedStyle(hint).display !== 'none';
+			})()`), 'the unlocked capture hint is visible inside the fullscreen element');
+		}
+		await sendAltCombo('Enter', 'Enter', 13);
+		assert('fullscreen_keyboard_unlock', await ev('window.__dxxStub.kbdUnlocks >= 1'), 'Alt+Enter exits fullscreen and unlocks keys');
 
-		// 4. Tab Automap open + close without losing canvas focus or fatal error
+		// 4. Verify denied capture leaves the real cursor visible, then Tab
+		// opens/closes Automap and returns to an unlocked visible cursor.
+		if (!noGrab) {
+			await ev(`window.__dxxStub.denyPointerLock = true`);
+			const requestsBeforeDeniedClick = await ev('window.__dxxStub.pointerLockRequests');
+			await ev(`document.getElementById('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+			await wait(100);
+			const deniedCapture = await ev(`({
+				locked: document.pointerLockElement === document.getElementById('canvas'),
+				cursor: getComputedStyle(document.getElementById('canvas')).cursor,
+				requested: window.__dxxStub.pointerLockRequests > ${requestsBeforeDeniedClick},
+			})`);
+			assert('denied_capture_cursor_visible', !deniedCapture.locked && deniedCapture.cursor !== 'none' && deniedCapture.requested, JSON.stringify(deniedCapture));
+			await ev(`window.__dxxStub.denyPointerLock = false`);
+			// Acquire the virtual lock, then prove game-driven focus changes
+			// (Automap) explicitly release it rather than relying on SDL's
+			// relative-mouse-mode side effects.
+			const motion = await ev(`(() => {
+				const canvas = Module.canvas;
+				const delivered = [];
+				const observe = event => delivered.push(event.movementX);
+				const move = movementX => canvas.dispatchEvent(new MouseEvent('mousemove', {
+					bubbles: true, clientX: 200 + movementX, clientY: 200, movementX,
+				}));
+				canvas.addEventListener('mousemove', observe);
+				// Keep motion and acquisition in one browser task so SDL
+				// cannot poll between the uncaptured moves and acquisition.
+				move(31);
+				move(53);
+				canvas.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+				move(17);
+				canvas.removeEventListener('mousemove', observe);
+				return delivered;
+			})()`);
+			assert('only_captured_motion_reaches_sdl_canvas', motion.length === 1 && motion[0] === 17, JSON.stringify(motion));
+			assert('capture_acquired', await ev('document.pointerLockElement === document.getElementById("canvas")'), 'canvas click acquires virtual pointer lock');
+			assert('capture_hides_hint', await ev('getComputedStyle(document.getElementById("capture-hint")).display === "none"'), 'capturing the canvas hides the hint');
+			await cdp.send('Input.dispatchKeyEvent', {
+				type: 'rawKeyDown', code: 'AltLeft', key: 'Alt',
+				windowsVirtualKeyCode: 18, modifiers: 1, isSystemKey: true,
+			});
+			assert('body_focus_during_capture', await ev(`(() => {
+				const canvas = document.getElementById('canvas');
+				window.__bodyAltReleases = { canvas: 0, body: 0 };
+				canvas.addEventListener('keyup', event => {
+					if (event.code === 'AltLeft') ++window.__bodyAltReleases.canvas;
+				}, { once: true });
+				document.body.addEventListener('keyup', event => {
+					if (event.target === document.body && event.code === 'AltLeft') ++window.__bodyAltReleases.body;
+				}, { once: true });
+				canvas.blur();
+				return document.activeElement === document.body && document.pointerLockElement === canvas;
+			})()`), 'BODY receives keyboard input while pointer lock remains held');
+			await cdp.send('Input.dispatchKeyEvent', {
+				type: 'keyUp', code: 'AltLeft', key: 'Alt',
+				windowsVirtualKeyCode: 18, modifiers: 0, isSystemKey: true,
+			});
+			const releases = await ev('window.__bodyAltReleases');
+			assert('body_alt_keyup_forwarded_once', releases.canvas === 1 && releases.body === 1, JSON.stringify(releases));
+			await ev(`document.getElementById('canvas').focus()`);
+			await sendKey('F3', 'F3', 114);
+			assert('body_alt_release_clears_modifier', await ev('document.pointerLockElement === Module.canvas && Module.dxxPointerLockWanted'), 'plain F3 leaves gameplay capture intact');
+		}
+		const gameplayImage = await screenshotDigest();
 		const framesBeforeTab = await ev('window.dxxFrames');
 		await sendKey('Tab', 'Tab', 9);
 		await wait(250);
+		const automapImage = await screenshotDigest();
+		const unlockedAfterTab = await ev('document.pointerLockElement === null && getComputedStyle(document.getElementById("canvas")).cursor !== "none"');
 		await sendKey('Tab', 'Tab', 9);
 		await wait(250);
+		const gameplayAfterAutomapImage = await screenshotDigest();
 		const afterTab = await ev('({ frames: window.dxxFrames, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null, focus: document.activeElement?.id })');
-		assert('tab_automap', !afterTab.fatal && afterTab.frames > framesBeforeTab && afterTab.active && afterTab.focus === 'canvas', JSON.stringify(afterTab));
+		assert('tab_automap', !afterTab.fatal && afterTab.frames > framesBeforeTab && afterTab.active && afterTab.focus === 'canvas' && unlockedAfterTab && gameplayImage !== automapImage && automapImage !== gameplayAfterAutomapImage, JSON.stringify({ ...afterTab, unlockedAfterTab, changedVisual: gameplayImage !== automapImage && automapImage !== gameplayAfterAutomapImage }));
+		assert('tab_automap_capture_intent', await ev('Module.dxxPointerLockWanted') === !noGrab, 'gameplay capture intent honors the grab setting after Automap');
+		assert('tab_releases_capture', await ev('document.pointerLockElement === null'), 'Automap focus transition releases pointer lock');
+		assert('unlocked_cursor_visible', await ev('getComputedStyle(document.getElementById("canvas")).cursor !== "none"'), 'cursor remains visible without pointer lock');
+
+		if (!noGrab) {
+			for (const order of ['keydown_first', 'unlock_first', 'no_keydown', 'body_keydown']) {
+				const state = await ev(`(async () => {
+					const canvas = Module.canvas;
+					const unlock = () => window.__dxxStub.setVirtualLock(null);
+					const escape = target => {
+						for (const type of ['keydown', 'keyup'])
+							target.dispatchEvent(new KeyboardEvent(type, {
+								key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+							}));
+					};
+					canvas.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+					const acquired = document.pointerLockElement === canvas && Module.dxxPointerLockWanted;
+					if ('${order}' === 'keydown_first') escape(canvas);
+					if ('${order}' === 'body_keydown') {
+						canvas.blur();
+						escape(document.activeElement);
+					}
+					unlock();
+					let waitedForKeydown = true;
+					if ('${order}' === 'unlock_first') {
+						await new Promise(resolve => setTimeout(resolve, 75));
+						waitedForKeydown = Module.dxxPointerLockWanted;
+						escape(canvas);
+					}
+					const result = {
+						acquired,
+						waitedForKeydown,
+						unlocked: !document.pointerLockElement,
+						cursor: getComputedStyle(canvas).cursor,
+						bodyFocused: document.activeElement === document.body,
+					};
+					canvas.focus();
+					return result;
+				})()`);
+				await wait(350);
+				const paused = await ev('Module.dxxGameplayActive && !Module.dxxPointerLockWanted && !window.dxxFatal');
+				assert(`escape_${order}_pauses_once`, state.acquired && state.waitedForKeydown && state.unlocked && state.cursor !== 'none'
+					&& (order !== 'body_keydown' || state.bodyFocused) && paused, JSON.stringify({ ...state, paused }));
+				if (order === 'no_keydown') {
+					assert('pause_menu_hides_hint', await ev('getComputedStyle(document.getElementById("capture-hint")).display === "none"'), 'the pause menu hides the hint');
+					await sendAltCombo('Enter', 'Enter', 13);
+					assert('pause_menu_fullscreen', await ev('document.fullscreenElement?.id === "viewport"'), 'Alt+Enter requests fullscreen from the pause menu');
+					await sendAltCombo('Enter', 'Enter', 13);
+					assert('pause_menu_fullscreen_exit', await ev('!document.fullscreenElement'), 'Alt+Enter exits fullscreen from the pause menu');
+				}
+				await sendKey('Escape', 'Escape', 27);
+				assert(`escape_${order}_resumes`, await ev('Module.dxxPointerLockWanted'), 'a separate Escape resumes gameplay');
+			}
+		}
 
 		// 5. Alt+F3 with zero saved games -> should NOT freeze/abort, Enter dismisses dialog and resumes
+		const savesBeforeF3 = await ev(`(() => {
+			const dir = '/home/web/.' + '${game}x-rebirth';
+			return Module.FS.readdir(dir).filter(f => /\\.sg[0-9a-z]$/i.test(f));
+		})()`);
+		assert('alt_f3_starts_with_zero_saves', savesBeforeF3.length === 0, JSON.stringify(savesBeforeF3));
 		const framesBeforeF3 = await ev('window.dxxFrames');
+		const beforeF3Image = await screenshotDigest();
 		await sendAltCombo('F3', 'F3', 114);
 		await wait(300);
+		const restoreDialogImage = await screenshotDigest();
+		assert('alt_f3_empty_restore_dialog', beforeF3Image !== restoreDialogImage && !await ev('Module.dxxPointerLockWanted'), 'empty-save dialog changes the rendered view and suspends capture intent');
 		await sendKey('Enter', 'Enter', 13);
 		await wait(300);
 		const afterF3 = await ev('({ frames: window.dxxFrames, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
-		assert('alt_f3_zero_saves', !afterF3.fatal && afterF3.frames > framesBeforeF3 && afterF3.active, JSON.stringify(afterF3));
+		assert('alt_f3_zero_saves', !afterF3.fatal && afterF3.frames > framesBeforeF3 && afterF3.active && await ev('Module.dxxPointerLockWanted') === !noGrab, JSON.stringify(afterF3));
 
 		// 6. Alt+F2 save game -> Enter -> Enter -> verify save file written in /home/web
 		await sendAltCombo('F2', 'F2', 113);
@@ -350,6 +525,7 @@ async function runGameCheck(browser, port, origin, game) {
 	} finally {
 		cdp.close();
 		try { await browser.send('Target.closeTarget', { targetId }); } catch {}
+		try { await browser.send('Target.disposeBrowserContext', { browserContextId }); } catch {}
 	}
 	return results;
 }
@@ -402,6 +578,9 @@ async function main() {
 			const res = await runGameCheck(browser, port, origin, g);
 			all.push(res);
 			console.log(`PASS [${g}]:`, res.checks.map(c => c.name).join(', '));
+			const noGrab = await runGameCheck(browser, port, origin, g, true);
+			all.push(noGrab);
+			console.log(`PASS [${g} -no-grab]:`, noGrab.checks.map(c => c.name).join(', '));
 		}
 		console.log('ALL HEADLESS CHECKS PASSED:', JSON.stringify(all, null, 2));
 	} finally {

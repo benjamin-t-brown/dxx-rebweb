@@ -1094,6 +1094,35 @@ void state_poll_autosave_game(d_game_unique_state &GameUniqueState, const d_leve
 
 namespace {
 
+/* Test whether any slot contains a readable savegame.  The chooser below
+ * throws if loading is requested with no savegames, but testing first lets
+ * the empty case be a normal message rather than an exception unwinding a
+ * partially-constructed menu, which also keeps it working on runtimes with
+ * limited exception support.
+ */
+static bool any_savegames_exist()
+{
+	d_game_unique_state::savegame_file_path filename;
+	d_game_unique_state::savegame_description desc;
+	for (unsigned i = 0; i < NUM_SAVES; ++i)
+		if (read_savegame_properties(i, filename, &desc, nullptr))
+			return true;
+	return false;
+}
+
+struct no_saved_games_found_messagebox : passive_messagebox
+{
+	no_saved_games_found_messagebox(grs_canvas &canvas) :
+		passive_messagebox(menu_title{nullptr}, menu_subtitle{"No saved games were found!"}, TXT_OK, canvas)
+	{
+	}
+};
+
+static void show_no_saved_games(grs_canvas &canvas)
+{
+	run_blocking_newmenu<no_saved_games_found_messagebox>(canvas);
+}
+
 /* Present a menu for selection of a savegame filename.
  * For saving, dsc should be a pre-allocated buffer into which the new
  * savegame description will be stored.
@@ -1120,20 +1149,21 @@ static d_game_unique_state::save_slot state_get_savegame_filename(grs_canvas &ca
 		 * requested one or not.
 		 */
 	}
+	if (!dsc && !any_savegames_exist())
+	{
+		show_no_saved_games(canvas);
+		return d_game_unique_state::save_slot::None;
+	}
 	std::unique_ptr<savegame_chooser_newmenu> win;
 	try {
 		win = savegame_chooser_newmenu::create(caption, canvas, dsc, fname);
 	}
 	catch (const savegame_chooser_newmenu::error_no_saves_found &)
 	{
-		struct error_no_saves_found : passive_messagebox
-		{
-			error_no_saves_found(grs_canvas &canvas) :
-				passive_messagebox(menu_title{nullptr}, menu_subtitle{"No saved games were found!"}, TXT_OK, canvas)
-			{
-			}
-		};
-		run_blocking_newmenu<error_no_saves_found>(canvas);
+		/* Kept as a fallback for a savegame that disappears between the
+		 * check above and the chooser's own scan.
+		 */
+		show_no_saved_games(canvas);
 		return d_game_unique_state::save_slot::None;
 	}
 	win->send_creation_events();

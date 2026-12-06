@@ -52,9 +52,9 @@
 		max-width: 100%;
 		max-height: 100%;
 	}
-	#dev-toggle {
+	#dev-toggle,
+	#dev-reset {
 		position: fixed;
-		left: 8px;
 		bottom: 8px;
 		z-index: 20;
 		background: rgba(17, 17, 17, 0.75);
@@ -64,7 +64,25 @@
 		padding: 3px 8px;
 		cursor: pointer;
 	}
-	#dev-toggle:hover { color: #fff; border-color: #888; }
+	#dev-toggle { left: 8px; }
+	#dev-reset { right: 8px; }
+	#capture-hint {
+		position: absolute;
+		left: 50%;
+		top: 12px;
+		transform: translateX(-50%);
+		z-index: 15;
+		display: none;
+		padding: 7px 12px;
+		background: rgba(0, 0, 0, 0.72);
+		border: 1px solid #666;
+		color: #eee;
+		pointer-events: none;
+		white-space: nowrap;
+	}
+	body.capture-wanted #capture-hint { display: block; }
+	#dev-toggle:hover,
+	#dev-reset:hover { color: #fff; border-color: #888; }
 	#dev-panel {
 		position: fixed;
 		left: 8px;
@@ -87,8 +105,10 @@
 <body>
 <div id="viewport">
 	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 </div>
 <button id="dev-toggle" type="button">Log</button>
+<button id="dev-reset" type="button">Reset data</button>
 <div id="dev-panel">
 	<div id="status">Initializing...</div>
 	<div id="log"></div>
@@ -108,11 +128,37 @@
 	const log = document.getElementById('log');
 	const canvas = document.getElementById('canvas');
 	const devToggle = document.getElementById('dev-toggle');
+	const devReset = document.getElementById('dev-reset');
 	const devPanel = document.getElementById('dev-panel');
+	let captureWanted = false;
+	let pointerLocked = false;
+	function updateCaptureHint() {
+		document.body.classList.toggle('capture-wanted', captureWanted && !pointerLocked);
+	}
 
 	devToggle.addEventListener('click', function (e) {
 		e.stopPropagation();
 		devPanel.classList.toggle('open');
+	});
+
+	/* Deleting the persisted filesystem is an explicit, deliberate reset.  Set
+	 * the unload bypass on the currently running page before navigating, or
+	 * the game's beforeunload guard would ask for confirmation first.
+	 */
+	function resetGameData() {
+		if (!window.confirm('Reset game data? This permanently deletes downloaded game data and all pilots and saved games.'))
+			return;
+		window.dxxAllowUnload = true;
+		if (window.Module)
+			Module.dxxAllowUnload = true;
+		const resetQuery = new URLSearchParams(location.search);
+		resetQuery.set('reset', '1');
+		location.search = resetQuery.toString();
+	}
+	window.dxxResetGameData = resetGameData;
+	devReset.addEventListener('click', function (e) {
+		e.stopPropagation();
+		resetGameData();
 	});
 
 	function append(text, cls) {
@@ -133,6 +179,9 @@
 		window.dxxFatal = text;
 	}
 	if (query.get('reset')) {
+		// This navigation is deliberate, so do not trip the game's
+		// accidental-close guard.
+		window.dxxAllowUnload = true;
 		let pending = 2;
 		for (const name of ['/data', '/home/web']) {
 			const request = indexedDB.deleteDatabase(name);
@@ -172,7 +221,13 @@
 		onAbort: function (what) { fatal('abort: ' + what); },
 		onExit: function (code) { append('exited with status ' + code); },
 		dxxOnPointerLockChange: function (locked) {
+			pointerLocked = !!locked;
 			document.body.classList.toggle('pointer-locked', !!locked);
+			updateCaptureHint();
+		},
+		dxxOnFocusChange: function (wanted) {
+			captureWanted = !!wanted;
+			updateCaptureHint();
 		},
 		dxxDataFiles: shareware_files[game].map(function (name) {
 			return {url: data + '/' + game + '/' + name, path: '/data/' + name};

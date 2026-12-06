@@ -169,7 +169,7 @@ void gr_set_mode_from_window_size()
 	gr_set_mode(Game_screen_mode);
 }
 #elif SDL_MAJOR_VERSION == 2
-static void gr_set_mode_from_window_size(SDL_Window *const SDLWindow)
+static void gr_set_mode_from_window_size([[maybe_unused]] SDL_Window *const SDLWindow)
 {
 	assert(SDLWindow);
 #ifdef __EMSCRIPTEN__

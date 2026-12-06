@@ -1894,6 +1894,9 @@ window_event_result game_window::event_handler(const d_event &event)
 				show_menus();
 			event_toggle_focus(0);
 			key_toggle_repeat(1);
+#ifdef __EMSCRIPTEN__
+			event_set_web_gameplay_active(false);
+#endif
 			Game_wind = nullptr;
 			return window_event_result::ignored;
 
@@ -1916,6 +1919,9 @@ void game()
 {
 	hide_menus();
 	Game_wind = game_setup();
+#ifdef __EMSCRIPTEN__
+	event_set_web_gameplay_active(true);
+#endif
 }
 
 }

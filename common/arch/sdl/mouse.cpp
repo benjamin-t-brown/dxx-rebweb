@@ -12,6 +12,9 @@
 
 #include <string.h>
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "maths.h"
 #include "timer.h"
@@ -43,6 +46,21 @@ struct mouseinfo : flushable_mouseinfo
 };
 
 static mouseinfo Mouse;
+
+#ifdef __EMSCRIPTEN__
+static bool web_pointer_lock_held()
+{
+	return EM_ASM_INT({
+		return !!(document.pointerLockElement
+			&& document.pointerLockElement === (Module.canvas || document.getElementById('canvas')));
+	});
+}
+
+static bool web_pointer_lock_wanted()
+{
+	return EM_ASM_INT({ return !!Module.dxxPointerLockWanted; });
+}
+#endif
 
 }
 
@@ -164,6 +182,13 @@ window_event_result mouse_button_handler(const SDL_MouseButtonEvent *const mbe)
 
 window_event_result mouse_motion_handler(const SDL_MouseMotionEvent *const mme)
 {
+#ifdef __EMSCRIPTEN__
+	/* Never steer from unbounded absolute/unlocked motion while capture is
+	 * wanted but the browser has not granted pointer lock.
+	 */
+	if (web_pointer_lock_wanted() && !web_pointer_lock_held())
+		return window_event_result::ignored;
+#endif
 	Mouse.cursor_time = timer_query();
 #if SDL_MAJOR_VERSION == 2
 	if (SDL_GetRelativeMouseMode())
@@ -266,6 +291,13 @@ template <bool noactivate>
 static void mouse_change_cursor()
 {
 	Mouse.cursor_enabled = (!noactivate && !CGameArg.CtlNoMouse && !CGameArg.CtlNoCursor);
+#ifdef __EMSCRIPTEN__
+	if (!web_pointer_lock_held())
+	{
+		SDL_ShowCursor(SDL_ENABLE);
+		return;
+	}
+#endif
 	if (!Mouse.cursor_enabled)
 		SDL_ShowCursor(SDL_DISABLE);
 }
@@ -287,6 +319,13 @@ void mouse_cursor_autohide()
 {
 	static fix64 hidden_time = 0;
 
+#ifdef __EMSCRIPTEN__
+	if (!web_pointer_lock_held())
+	{
+		SDL_ShowCursor(SDL_ENABLE);
+		return;
+	}
+#endif
 	const auto is_showing = SDL_ShowCursor(SDL_QUERY);
 	int result;
 	if (Mouse.cursor_enabled)
