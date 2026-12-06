@@ -99,13 +99,14 @@
 	#launch img { width: 96px; height: 96px; }
 	#launch h1 { margin: 0; font: bold 28px monospace; color: #fff; }
 	#launch button {
-		min-width: 24em;
+		min-width: 0;
+		max-width: 100%;
 		background: none;
 		border: none;
-		padding: 8px 18px;
+		padding: 10px 18px;
 		margin: 0;
 		cursor: pointer;
-		font: bold 22px/1.2 "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+		font: bold 44px/1.2 "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
 		color: #c8ccd4;
@@ -126,7 +127,7 @@
 		background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%);
 	}
 	/* Real Descent bitmap font canvases (filled in from the shareware HOG when available). */
-	#launch button canvas { display: none; image-rendering: pixelated; margin: 0 auto; }
+	#launch button canvas { display: none; image-rendering: pixelated; margin: 0 auto; max-width: 95vw; object-fit: contain; }
 	#launch button.bitmap canvas.idle { display: block; }
 	#launch button.bitmap:hover canvas.idle,
 	#launch button.bitmap:focus-visible canvas.idle { display: none; }
@@ -181,8 +182,8 @@
 <div id="launch">
 	<img id="launch-icon" alt="">
 	<h1 id="launch-title">D1X-Rebirth</h1>
-	<button id="launch-fullscreen" type="button"><span class="lbl">Start Game Fullscreen (Recommended)</span></button>
-	<button id="launch-windowed" type="button"><span class="lbl">Start Game Windowed</span></button>
+	<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
+	<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
 	<p id="launch-note">Fullscreen is recommended: it gives the game full keyboard capture, including Ctrl+W, Alt+F1-F11 and short-tap Esc, so browser shortcuts and tab-close prompts do not interrupt gameplay. You can toggle Fullscreen anytime from the in-game Escape menu or with Alt+Enter. The ` (backtick / ~) key is reserved as a browser-safe alternative to Esc for opening and closing the in-game menu.</p>
 </div>
 <button id="dev-toggle" type="button">Log</button>
@@ -466,7 +467,7 @@
 			const hot = parseFont(files['font2-2.fnt']);
 			for (const btn of document.querySelectorAll('#launch button')) {
 				const text = btn.querySelector('.lbl').textContent;
-				const a = renderFont(idle, text, 2), b = renderFont(hot, text, 2);
+				const a = renderFont(idle, text, 4), b = renderFont(hot, text, 4);
 				a.className = 'idle'; b.className = 'hot';
 				a.setAttribute('aria-hidden', 'true'); b.setAttribute('aria-hidden', 'true');
 				btn.appendChild(a); btn.appendChild(b);

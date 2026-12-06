@@ -901,7 +901,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 				booted: !!document.querySelector('script[src$="-rebirth.js"]'),
 			};
 		})()`);
-		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Game Fullscreen (Recommended)' && gate.windowedText === 'Start Game Windowed' && /Ctrl\+W/.test(gate.note) && /Alt\+Enter/.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/.test(gate.note) && /Alt\+Enter/.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
 		assert('launch_note_reserves_backtick', /`/.test(gate.note) && /reserved/i.test(gate.note) && /Esc/.test(gate.note), gate.note);
 		const btnStyle = await ev(`['launch-fullscreen', 'launch-windowed'].map(id => {
 			const cs = getComputedStyle(document.getElementById(id));
@@ -912,7 +912,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 		// accessible label text must stay intact.
 		await waitUntil(() => ev('window.dxxLaunchFont !== undefined'), 20_000);
 		const fontState = await ev(`({ loaded: window.dxxLaunchFont, canvases: document.querySelectorAll('#launch button canvas').length, text: document.getElementById('launch-fullscreen').textContent })`);
-		assert('launch_descent_font_loaded', fontState.loaded === true && fontState.canvases === 4 && fontState.text === 'Start Game Fullscreen (Recommended)', JSON.stringify(fontState));
+		assert('launch_descent_font_loaded', fontState.loaded === true && fontState.canvases === 4 && fontState.text === 'Start Fullscreen', JSON.stringify(fontState));
 		assert('launch_gate_waits_for_click', !gate.booted && !gate.devToggleVisible && !gate.oldButtons, JSON.stringify(gate));
 		await ev(`document.getElementById('launch-fullscreen').click()`);
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
