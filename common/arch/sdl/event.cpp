@@ -468,6 +468,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_changed(const int lock
 		dcx::mouse_enable_cursor();
 }
 
+/* pre.js calls this on beforeunload, blur and hidden visibility.  The browser
+ * can swallow the keyup of a held key (for example, when the leave-site prompt
+ * is cancelled), which would leave it stuck in keyd_pressed.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_release_all_keys()
+{
+	dcx::key_flush();
+}
+
+/* Lets the headless verifier observe keyd_pressed (for example KEY_LCTRL). */
+extern "C" EMSCRIPTEN_KEEPALIVE int dxx_web_key_held(const int keycode)
+{
+	return dcx::keyd_pressed[keycode] ? 1 : 0;
+}
+
 /* pre.js calls this after an unexpected unlock with no matching Escape. */
 extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_pointer_lock_fallback_escape()
 {

@@ -817,7 +817,17 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 			case KEY_ESC:
 			{
 				const bool allow_saveload{!(Game_mode & GM_MULTI) || (+(Game_mode & GM_MULTI_COOP) && Player_num == 0)};
+#ifdef __EMSCRIPTEN__
+				const char *const fullscreen_label = gr_check_fullscreen() ? "Exit Fullscreen" : "Enter Fullscreen";
+				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Abort Game", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label) : nm_messagebox_tie("Abort Game", TXT_OPTIONS_, fullscreen_label), menu_subtitle{"Game Menu"});
+				if (choice == (allow_saveload ? 4 : 2))
+				{
+					gr_toggle_fullscreen();
+					return window_event_result::handled;
+				}
+#else
 				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Abort Game", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME) : nm_messagebox_tie("Abort Game", TXT_OPTIONS_), menu_subtitle{"Game Menu"});
+#endif
 				switch(choice)
 				{
 					case 0:

@@ -28,6 +28,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include <string.h>
 #include <ranges>
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "digi.h"
 #include "menu.h"
@@ -1107,11 +1110,20 @@ static void gameplay_config();
 }
 }
 
+#ifdef __EMSCRIPTEN__
+#define DXX_WEB_OPTIONS_MENU(VERB)	\
+	DXX_MENUITEM(VERB, MENU, "Reset Web Data...", reset_web_data)	\
+
+#else
+#define DXX_WEB_OPTIONS_MENU(VERB)
+#endif
+
 #define DXX_OPTIONS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, MENU, "Sound & music...", sfx)	\
 	DXX_MENUITEM(VERB, MENU, TXT_CONTROLS_, controls)	\
 	DXX_MENUITEM(VERB, MENU, "Graphics...", graphics)	\
 	DXX_MENUITEM(VERB, MENU, "Gameplay...", misc)	\
+	DXX_WEB_OPTIONS_MENU(VERB)	\
 
 namespace {
 
@@ -1160,6 +1172,12 @@ window_event_result options_menu::event_handler(const d_event &event)
 				case options_menu_items::misc:
 					gameplay_config();
 					break;
+#ifdef __EMSCRIPTEN__
+				case options_menu_items::reset_web_data:
+					if (!nm_messagebox(menu_title{nullptr}, {TXT_YES, TXT_NO}, "Reset all downloaded data,\npilots & saves?"))
+						emscripten_run_script("if (window.dxxResetGameData) window.dxxResetGameData(true);");
+					break;
+#endif
 			}
 			return window_event_result::handled;	// stay in menu until escape
 		}

@@ -299,7 +299,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		await cdp.send('Page.enable');
 		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
 		const args = `-notitles,-nomovies,-nosound${noGrab ? ',-no-grab' : ''}`;
-		const url = `${origin}/contrib/emscripten/dev.html?game=${game}&args=${args}`;
+		const url = `${origin}/contrib/emscripten/dev.html?game=${game}&dev=1&args=${args}`;
 		await cdp.send('Page.navigate', { url });
 
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
@@ -322,6 +322,15 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		}
 		const fatal0 = await ev('window.dxxFatal || null');
 		assert('boot', !fatal0, String(fatal0 || 'ok'));
+		// No floating corner chrome: the old HTML buttons are gone and the
+		// launch screen is not covering the game during automated starts.
+		const chrome = await ev(`(() => ({
+			fullscreenBtn: !!document.getElementById('dev-fullscreen'),
+			fullscreenHint: !!document.getElementById('dev-fullscreen-hint'),
+			resetBtn: !!document.getElementById('dev-reset'),
+			launchVisible: getComputedStyle(document.getElementById('launch')).display !== 'none',
+		}))()`);
+		assert('no_floating_corner_buttons', !chrome.fullscreenBtn && !chrome.fullscreenHint && !chrome.resetBtn && !chrome.launchVisible, JSON.stringify(chrome));
 
 		// Wait a few frames so SDL keyboard handlers are registered
 		await waitUntil(() => ev('(window.dxxFrames || 0) >= 5'), 10_000);
@@ -386,6 +395,47 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		})()`);
 		assert('beforeunload_suspends_audio', audioCheck.before.state === 'running' && audioCheck.during.state === 'suspended' && audioCheck.during.suspend === audioCheck.before.suspend + 1 && audioCheck.during.prevented, JSON.stringify(audioCheck));
 		assert('beforeunload_resumes_after_cancel', audioCheck.after.state === 'running' && audioCheck.after.resume > 0, JSON.stringify(audioCheck));
+
+		// 2c. Holding Ctrl when the leave-site prompt appears: the browser
+		// swallows the keyup after Cancel, so the key must be released by the
+		// beforeunload/blur flush in both JS (held map) and C++ keyd_pressed.
+		await ev(`document.getElementById('canvas').focus()`);
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'rawKeyDown', code: 'ControlLeft', key: 'Control',
+			windowsVirtualKeyCode: 17, modifiers: 2,
+		});
+		await waitUntil(() => ev('Module._dxx_web_key_held(0x1D) === 1'), 3_000, 50).catch(() => null);
+		const ctrlHeld = await ev(`({ js: Module.dxxHeldGameKeys(), cpp: Module._dxx_web_key_held(0x1D) })`);
+		assert('ctrl_held_before_unload', ctrlHeld.js.includes('ControlLeft') && ctrlHeld.cpp === 1, JSON.stringify(ctrlHeld));
+		const ctrlAfterUnload = await ev(`(async () => {
+			window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+			const out = { js: Module.dxxHeldGameKeys(), cpp: Module._dxx_web_key_held(0x1D) };
+			await new Promise(resolve => setTimeout(resolve, 150));
+			out.cppLater = Module._dxx_web_key_held(0x1D);
+			return out;
+		})()`);
+		assert('ctrl_released_on_beforeunload', ctrlAfterUnload.js.length === 0 && ctrlAfterUnload.cpp === 0 && ctrlAfterUnload.cppLater === 0, JSON.stringify(ctrlAfterUnload));
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'keyUp', code: 'ControlLeft', key: 'Control',
+			windowsVirtualKeyCode: 17, modifiers: 0,
+		});
+		// Window blur releases held keys as well.
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'rawKeyDown', code: 'ControlLeft', key: 'Control',
+			windowsVirtualKeyCode: 17, modifiers: 2,
+		});
+		const ctrlAfterBlur = await ev(`(async () => {
+			await new Promise(resolve => setTimeout(resolve, 100));
+			const before = Module.dxxHeldGameKeys().length;
+			window.dispatchEvent(new Event('blur'));
+			return { before, js: Module.dxxHeldGameKeys(), cpp: Module._dxx_web_key_held(0x1D) };
+		})()`);
+		assert('ctrl_released_on_blur', ctrlAfterBlur.before === 1 && ctrlAfterBlur.js.length === 0 && ctrlAfterBlur.cpp === 0, JSON.stringify(ctrlAfterBlur));
+		await cdp.send('Input.dispatchKeyEvent', {
+			type: 'keyUp', code: 'ControlLeft', key: 'Control',
+			windowsVirtualKeyCode: 17, modifiers: 0,
+		});
+		await wait(100);
 
 		// A page control must not inherit game shortcut suppression. Release
 		// Alt there after pressing it on the canvas, then make sure plain F3
@@ -690,6 +740,42 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('resize_while_paused_resumes', !afterResizeResume.fatal && afterResizeResume.active && afterResizeResume.wanted === !noGrab, JSON.stringify(afterResizeResume));
 
 
+		// 4c. The Escape Game Menu has a diegetic Fullscreen toggle (last item,
+		// index 4 with Save/Load available) that drives the fullscreen APIs.
+		const arrowDown = () => sendKey('ArrowDown', 'ArrowDown', 40);
+		const escapeMenuToggleFullscreen = async () => {
+			await sendKey('Escape', 'Escape', 27);
+			await wait(250);
+			for (let i = 0; i < 4; ++i)
+				await arrowDown();
+			await sendKey('Enter', 'Enter', 13);
+			await wait(300);
+		};
+		await escapeMenuToggleFullscreen();
+		assert('escape_menu_fullscreen_enter', await ev('document.fullscreenElement?.id === "viewport" && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Fullscreen item requests fullscreen');
+		await escapeMenuToggleFullscreen();
+		assert('escape_menu_fullscreen_exit', await ev('!document.fullscreenElement && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Exit Fullscreen item leaves fullscreen');
+		// Options -> Reset Web Data... asks inside the game, then calls the
+		// page's reset hook (stubbed here so the test never reloads).
+		await ev(`window.__resetCalls = []; window.dxxResetGameData = function (c) { window.__resetCalls.push(c); }`);
+		await sendKey('Escape', 'Escape', 27);
+		await wait(250);
+		await arrowDown();
+		await sendKey('Enter', 'Enter', 13);
+		await wait(250);
+		for (let i = 0; i < 4; ++i)
+			await arrowDown();
+		await sendKey('Enter', 'Enter', 13);
+		await wait(250);
+		assert('reset_web_data_needs_confirm', (await ev('window.__resetCalls.length')) === 0, 'no reset before the in-game confirmation is accepted');
+		await sendKey('Enter', 'Enter', 13);
+		await wait(250);
+		assert('reset_web_data_confirmed', JSON.stringify(await ev('window.__resetCalls')) === '[true]', 'in-game confirmation triggers window.dxxResetGameData(true)');
+		// Leave Options, then resume gameplay from the Game Menu.
+		await sendKey('Escape', 'Escape', 27);
+		await wait(300);
+		assert('options_reset_menu_returns', await ev('Module.dxxGameplayActive && !window.dxxFatal'), 'game still active after the Options menu closes');
+
 		// 5. Alt+F3 with zero saved games -> should NOT freeze/abort, Enter dismisses dialog and resumes
 		const savesBeforeF3 = await ev(`(() => {
 			const dir = '/home/web/.' + '${game}x-rebirth';
@@ -726,6 +812,65 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 			};
 		})()`);
 		assert('alt_f2_save', !afterF2.fatal && afterF2.active && afterF2.saves.length >= 1, JSON.stringify(afterF2));
+	} finally {
+		cdp.close();
+		try { await browser.send('Target.closeTarget', { targetId }); } catch {}
+		try { await browser.send('Target.disposeBrowserContext', { browserContextId }); } catch {}
+	}
+	return results;
+}
+
+async function runLaunchGateCheck(browser, port, origin, game) {
+	const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
+	const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+	const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+	const cdp = await connectCdp(targets.find(t => t.id === targetId).webSocketDebuggerUrl);
+	const results = { game: `${game} launch-gate`, checks: [] };
+	const assert = (name, ok, detail = '') => {
+		results.checks.push({ name, ok: !!ok, detail });
+		if (!ok) throw new Error(`[${game} launch-gate] FAILED ${name}: ${detail}`);
+	};
+	const ev = async expr => {
+		const res = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture: true });
+		if (res.exceptionDetails)
+			throw new Error(`[${game}] Eval error: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+		return res.result.value;
+	};
+	try {
+		await cdp.send('Page.enable');
+		// SDL audio needs the browser's real (headless --mute-audio) AudioContext here.
+		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT.replace('window.AudioContext = TestAudioContext;', '') });
+		await cdp.send('Page.navigate', { url: `${origin}/contrib/emscripten/dev.html?game=${game}` });
+		await waitUntil(() => ev(`!!document.getElementById('launch-fullscreen')`), 10_000);
+		const gate = await ev(`(() => {
+			const vis = id => { const e = document.getElementById(id); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; };
+			const id = '${game}x-rebirth';
+			return {
+				launch: vis('launch'),
+				fullscreenText: document.getElementById('launch-fullscreen').textContent,
+				windowedText: document.getElementById('launch-windowed').textContent,
+				note: document.getElementById('launch-note').textContent,
+				icon: document.getElementById('launch-icon').src.includes(id),
+				title: document.getElementById('launch-title').textContent,
+				devToggleVisible: vis('dev-toggle'),
+				oldButtons: ['dev-fullscreen', 'dev-fullscreen-hint', 'dev-reset'].some(i => !!document.getElementById(i)),
+				booted: !!document.querySelector('script[src$="-rebirth.js"]'),
+			};
+		})()`);
+		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Game Fullscreen (Recommended)' && gate.windowedText === 'Start Game Windowed' && /Ctrl\+W/.test(gate.note) && /Alt\+Enter/.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		assert('launch_gate_waits_for_click', !gate.booted && !gate.devToggleVisible && !gate.oldButtons, JSON.stringify(gate));
+		await ev(`document.getElementById('launch-fullscreen').click()`);
+		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
+		const after = await ev(`({
+			fatal: window.dxxFatal || null,
+			fullscreen: document.fullscreenElement?.id || null,
+			kbdLocks: window.__dxxStub.kbdLocks.length,
+			launchHidden: getComputedStyle(document.getElementById('launch')).display === 'none',
+			devToggleVisible: getComputedStyle(document.getElementById('dev-toggle')).display !== 'none',
+			oldButtons: ['dev-fullscreen', 'dev-fullscreen-hint', 'dev-reset'].some(i => !!document.getElementById(i)),
+		})`);
+		assert('launch_fullscreen_boots', !after.fatal && after.fullscreen === 'viewport' && after.kbdLocks >= 1 && after.launchHidden, JSON.stringify(after));
+		assert('launch_no_corner_buttons_in_play', !after.devToggleVisible && !after.oldButtons, JSON.stringify(after));
 	} finally {
 		cdp.close();
 		try { await browser.send('Target.closeTarget', { targetId }); } catch {}
@@ -779,6 +924,9 @@ async function main() {
 		const toRun = games.length ? games : ['d1', 'd2'];
 		const all = [];
 		for (const g of toRun) {
+			const gate = await runLaunchGateCheck(browser, port, origin, g);
+			all.push(gate);
+			console.log(`PASS [${g} launch-gate]:`, gate.checks.map(c => c.name).join(', '));
 			const res = await runGameCheck(browser, port, origin, g);
 			all.push(res);
 			console.log(`PASS [${g}]:`, res.checks.map(c => c.name).join(', '));

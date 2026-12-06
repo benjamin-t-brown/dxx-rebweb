@@ -20,6 +20,9 @@
 		                 (default /shareware-data)
 		args=<a,b,c>     extra command line arguments, comma separated
 		reset=1          erase the persisted /data and /home/web, then reload
+		autostart=1      skip the launch screen and boot immediately
+		                 (args=... also skips it)
+		dev=1            show the Log toggle button
 -->
 <html lang="en">
 <head>
@@ -66,10 +69,10 @@
 		max-width: 100%;
 		max-height: 100%;
 	}
-	#dev-toggle,
-	#dev-reset {
+	#dev-toggle {
 		position: fixed;
 		bottom: 8px;
+		left: 8px;
 		z-index: 20;
 		background: rgba(17, 17, 17, 0.75);
 		color: #aaa;
@@ -77,36 +80,37 @@
 		font: 12px monospace;
 		padding: 3px 8px;
 		cursor: pointer;
+		display: none;
 	}
-	#dev-toggle { left: 8px; }
-	#dev-reset { right: 8px; }
-		#dev-fullscreen {
-			position: fixed;
-			top: 8px;
-			right: 8px;
-			z-index: 20;
-			background: #1a5a1a;
-			color: #fff;
-			border: 1px solid #5c5;
-			font: bold 13px monospace;
-			padding: 5px 12px;
-			cursor: pointer;
-		}
-		#dev-fullscreen:hover { background: #2a7a2a; }
-		#dev-fullscreen-hint {
-			position: fixed;
-			top: 40px;
-			right: 8px;
-			z-index: 20;
-			max-width: 22em;
-			text-align: right;
-			color: #9c9;
-			text-shadow: 0 0 3px #000;
-			pointer-events: none;
-		}
-		body.pointer-locked #dev-fullscreen-hint,
-		body.is-fullscreen #dev-fullscreen,
-		body.is-fullscreen #dev-fullscreen-hint { display: none; }
+	body.dev-mode #dev-toggle { display: block; }
+	#launch {
+		position: fixed;
+		inset: 0;
+		z-index: 30;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 14px;
+		background: #000;
+		text-align: center;
+	}
+	#launch.hidden { display: none; }
+	#launch img { width: 96px; height: 96px; }
+	#launch h1 { margin: 0; font: bold 28px monospace; color: #fff; }
+	#launch button {
+		min-width: 24em;
+		background: #222;
+		color: #fff;
+		border: 1px solid #666;
+		font: bold 15px monospace;
+		padding: 10px 18px;
+		cursor: pointer;
+	}
+	#launch button:hover { background: #333; border-color: #aaa; }
+	#launch #launch-fullscreen { background: #1a5a1a; border-color: #5c5; }
+	#launch #launch-fullscreen:hover { background: #2a7a2a; }
+	#launch p { max-width: 38em; margin: 6px 24px 0; color: #9c9; line-height: 1.5; }
 		#capture-hint {
 		position: absolute;
 		left: 50%;
@@ -122,8 +126,7 @@
 		white-space: nowrap;
 	}
 	body.capture-wanted #capture-hint { display: block; }
-	#dev-toggle:hover,
-	#dev-reset:hover { color: #fff; border-color: #888; }
+	#dev-toggle:hover { color: #fff; border-color: #888; }
 	#dev-panel {
 		position: fixed;
 		left: 8px;
@@ -148,10 +151,14 @@
 	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 </div>
-<button id="dev-fullscreen" type="button" title="Recommended: Fullscreen enables full keyboard capture, including Ctrl+W and short-tap Esc">Fullscreen (Recommended)</button>
-<div id="dev-fullscreen-hint">Windowed mode: the browser keeps Ctrl+W and long-press Esc. Fullscreen enables full keyboard capture, including Ctrl+W and short-tap Esc.</div>
+<div id="launch">
+	<img id="launch-icon" alt="">
+	<h1 id="launch-title">D1X-Rebirth</h1>
+	<button id="launch-fullscreen" type="button">Start Game Fullscreen (Recommended)</button>
+	<button id="launch-windowed" type="button">Start Game Windowed</button>
+	<p id="launch-note">Fullscreen is recommended: it gives the game full keyboard capture, including Ctrl+W, Alt+F1-F11 and short-tap Esc, so browser shortcuts and tab-close prompts do not interrupt gameplay. You can toggle Fullscreen anytime from the in-game Escape menu or with Alt+Enter.</p>
+</div>
 <button id="dev-toggle" type="button">Log</button>
-<button id="dev-reset" type="button">Reset data</button>
 <div id="dev-panel">
 	<div id="status">Initializing...</div>
 	<div id="log"></div>
@@ -171,7 +178,14 @@
 	const log = document.getElementById('log');
 	const canvas = document.getElementById('canvas');
 	const devToggle = document.getElementById('dev-toggle');
-	const devReset = document.getElementById('dev-reset');
+	const launch = document.getElementById('launch');
+	const autostart = query.has('autostart') || query.has('args') || query.has('reset');
+	if (query.get('dev') === '1')
+		document.body.classList.add('dev-mode');
+	document.getElementById('launch-icon').src = '../../' + game + 'x-rebirth/' + game + 'x-rebirth.png';
+	document.getElementById('launch-title').textContent = game === 'd2' ? 'D2X-Rebirth' : 'D1X-Rebirth';
+	if (autostart)
+		launch.classList.add('hidden');
 	const devPanel = document.getElementById('dev-panel');
 	let captureWanted = false;
 	let pointerLocked = false;
@@ -179,13 +193,6 @@
 		document.body.classList.toggle('capture-wanted', captureWanted && !pointerLocked);
 	}
 
-	document.getElementById('dev-fullscreen').addEventListener('click', function (e) {
-		e.stopPropagation();
-		if (window.Module && Module.dxxSetFullscreen)
-			Module.dxxSetFullscreen(true);
-		else if (viewport.requestFullscreen)
-			viewport.requestFullscreen().catch(function () {});
-	});
 	document.addEventListener('fullscreenchange', function () {
 		document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
 	});
@@ -199,8 +206,8 @@
 	 * the unload bypass on the currently running page before navigating, or
 	 * the game's beforeunload guard would ask for confirmation first.
 	 */
-	function resetGameData() {
-		if (!window.confirm('Reset game data? This permanently deletes downloaded game data and all pilots and saved games.'))
+	function resetGameData(confirmed) {
+		if (confirmed !== true && !window.confirm('Reset game data? This permanently deletes downloaded game data and all pilots and saved games.'))
 			return;
 		window.dxxAllowUnload = true;
 		if (window.Module)
@@ -210,10 +217,6 @@
 		location.search = resetQuery.toString();
 	}
 	window.dxxResetGameData = resetGameData;
-	devReset.addEventListener('click', function (e) {
-		e.stopPropagation();
-		resetGameData();
-	});
 
 	function append(text, cls) {
 		const line = document.createElement('div');
@@ -294,10 +297,47 @@
 	};
 	canvas.addEventListener('click', function () { canvas.focus(); });
 
-	const script = document.createElement('script');
-	script.src = build + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js';
-	script.onerror = function () { fatal('cannot load ' + script.src); };
-	document.body.appendChild(script);
+	let booted = false;
+	function boot() {
+		if (booted)
+			return;
+		booted = true;
+		launch.classList.add('hidden');
+		const script = document.createElement('script');
+		script.src = build + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js';
+		script.onerror = function () { fatal('cannot load ' + script.src); };
+		document.body.appendChild(script);
+	}
+	/* The fullscreen, keyboard lock and audio requests must be made inside
+	 * the click gesture, so they come before the (asynchronous) game load.
+	 */
+	document.getElementById('launch-fullscreen').addEventListener('click', function () {
+		try {
+			const p = viewport.requestFullscreen && viewport.requestFullscreen();
+			if (p && p.catch)
+				p.catch(function () {});
+		} catch (e) {
+		}
+		try {
+			const k = navigator.keyboard;
+			const p = k && k.lock && k.lock();
+			if (p && p.catch)
+				p.catch(function () {});
+		} catch (e) {
+		}
+		try {
+			const Ctx = window.AudioContext || window.webkitAudioContext;
+			if (Ctx) {
+				window.dxxLaunchAudio = new Ctx();
+				window.dxxLaunchAudio.resume().catch(function () {});
+			}
+		} catch (e) {
+		}
+		boot();
+	});
+	document.getElementById('launch-windowed').addEventListener('click', boot);
+	if (autostart)
+		boot();
 }());
 </script>
 </body>

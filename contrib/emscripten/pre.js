@@ -376,7 +376,8 @@ const dxxRecordEscapeKeydown = (function () {
 		return;
 	Module.dxxGameplayActive = !!Module.dxxGameplayActive;
 	Module.dxxKeyboardCapture = !!Module.dxxKeyboardCapture;
-	const gameKeysDown = new Set();
+	/* Held game keys: identity -> {key, code, location}. */
+	const gameKeysDown = new Map();
 
 	function getCanvas() {
 		return Module.canvas || document.getElementById('canvas');
@@ -453,7 +454,7 @@ const dxxRecordEscapeKeydown = (function () {
 			return;
 		}
 		if (event.type === 'keydown') {
-			gameKeysDown.add(keyIdentity(event));
+			gameKeysDown.set(keyIdentity(event), {key: event.key, code: event.code, location: event.location});
 		} else if (event.type === 'keyup') {
 			gameKeysDown.delete(keyIdentity(event));
 		}
@@ -461,6 +462,33 @@ const dxxRecordEscapeKeydown = (function () {
 		if (event.type !== 'keypress' && isBrowserHijackedKey(event))
 			event.preventDefault();
 	}
+	/*
+	 * A browser can swallow the keyup of a held key (for example, Ctrl+W
+	 * raises the leave-site prompt, and releasing Ctrl while it is open
+	 * delivers no keyup), leaving the key stuck in SDL and keyd_pressed.
+	 * Release everything held on beforeunload, blur and hidden visibility.
+	 */
+	function releaseAllGameKeys() {
+		const canvas = getCanvas();
+		if (canvas) {
+			for (const rec of Array.from(gameKeysDown.values())) {
+				canvas.dispatchEvent(new KeyboardEvent('keyup', {
+					key: rec.key, code: rec.code, location: rec.location,
+					bubbles: true, cancelable: true,
+				}));
+			}
+		}
+		gameKeysDown.clear();
+		if (Module._dxx_web_release_all_keys)
+			Module._dxx_web_release_all_keys();
+	}
+	Module.dxxReleaseAllGameKeys = releaseAllGameKeys;
+	Module.dxxHeldGameKeys = function () { return Array.from(gameKeysDown.keys()); };
+	window.addEventListener('blur', releaseAllGameKeys);
+	document.addEventListener('visibilitychange', function () {
+		if (document.visibilityState === 'hidden')
+			releaseAllGameKeys();
+	});
 	window.addEventListener('keydown', onKey, true);
 	window.addEventListener('keyup', onKey, true);
 	window.addEventListener('keypress', onKey, true);
@@ -527,6 +555,7 @@ const dxxRecordEscapeKeydown = (function () {
 	 * deliberately, such as the dev page's reset action.
 	 */
 	window.addEventListener('beforeunload', function (event) {
+		releaseAllGameKeys();
 		if (!Module.dxxGameplayActive
 			|| Module.dxxAllowUnload || window.dxxAllowUnload)
 			return;
