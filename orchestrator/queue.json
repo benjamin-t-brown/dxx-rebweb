@@ -4431,10 +4431,169 @@
         "rationale": "Cross-layer JS/WASM pointer-lock/Escape timing state machine plus C++ cockpit/render sub-buffer resize handling."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T06:03:50Z",
+          "finished_at": "2026-12-06T06:26:16Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-10\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 1346.27,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T06:26:16Z",
+          "finished_at": "2026-12-06T06:26:18Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-10\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.25,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-06T06:26:18Z",
+          "finished_at": "2026-12-06T06:26:20Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-10\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode/big-pickle",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.2,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-06T06:28:12Z",
+          "note": "Switching implementor from opencode/big-pickle (hit HTTP 429 free limit) to claude/sonnet. Big Pickle already wrote draft P3-10 edits in the working tree (event.cpp, pre.js, inferno.cpp, menu.cpp, automap.cpp, verify_wasm_headless.mjs) and hit a native Windows compile error at similar/main/menu.cpp:1508 (dsx::init_gauges() namespace). Please audit all working-tree edits against every P3-10 acceptance criterion, fix any issues/compile errors, and run all required verification commands.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T06:28:20Z",
+          "finished_at": "2026-12-06T06:34:49Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-10\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 226.58,
+            "status": "DONE",
+            "summary": "I audited the draft P3-10 edits already in the working tree and fixed the one compile error. The error was at similar/main/menu.cpp:1508, where `dsx::init_gauges()` resolved to an incomplete type inside the anonymous namespace; it is now `init_gauges()`. I changed nothing else, because the draft edits matched all four fixes in the spec. (1) pre.js: `Module.dxxSuspendAudio()` suspends all tracked AudioContexts, including `Module.SDL2.audioContext`. beforeunload calls it and schedules a resume. Resume also runs on focus, visibilitychange and user input. (2) inferno.cpp window_resize and menu.cpp apply_resolution: `game_init_render_sub_buffers` now runs only when there is no Game_wind. With a Game_wind, they rebuild the window canvas, then run `init_cockpit`, `init_gauges` and `reset_cockpit`. A new event.cpp change also notifies window handlers (event_send) after the default handler, so the automap subcanvas is rebuilt on resize. (3) pre.js: an unexpected pointer-lock unlock fires the fallback Escape immediately, with no 200ms timer. A trailing duplicate keydown is suppressed for 50ms or until keyup. (4) pre.js: `exitPointerLock` is deferred to a microtask and runs only if `dxxPointerLockWanted` is still false, so Tab toggles Automap without dropping the lock. verify_wasm_headless.mjs covers all four fixes for D1X and D2X. It runs with stubbed pointer lock/fullscreen, WebAudio and mute, and the existing security, F12, Alt+F2 and Alt+F3 checks still pass. All five required verification commands pass.",
+            "files_changed": [
+              "contrib/emscripten/pre.js",
+              "similar/main/inferno.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/automap.cpp",
+              "common/arch/sdl/event.cpp",
+              "scratch/verify_wasm_headless.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0, no compiler errors or warnings; D1X and D2X WASM built."
+              },
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": true,
+                "notes": "Ran twice, exit 0 both times. ALL HEADLESS CHECKS PASSED for d1, d1 -no-grab, d2 and d2 -no-grab. Covered: beforeunload suspend/resume, resize-while-paused (600x1000 viewport height stays 666), immediate Escape (latency under 120ms, no double-Escape in keydown-first and unlock-first orders), Tab Automap keeping pointer lock and a hidden cursor, and Esc closing Automap."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0; Boost.Test reported 'No errors detected' for every test binary."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Failed at first on the menu.cpp:1508 error. After the fix, D1X and D2X native Windows SDL2 built cleanly."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; dedicated builds succeeded."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 162.3,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the full diff (pre.js, inferno.cpp, menu.cpp, automap.cpp, event.cpp, verify_wasm_headless.mjs) and re-ran all five verification commands myself. All pass with exit 0. The work is in shared similar/ and common/ code, so D1X and D2X are in parity.\n\n1. Audio mute: Module.dxxSuspendAudio suspends every tracked context, including Module.SDL2.audioContext, and beforeunload calls it. A setTimeout(0) that only runs after the user stays on the page resumes audio. focus, visibilitychange and the existing user-input listeners also resume it.\n2. Resize layout: game_init_render_sub_buffers is now only called in the !Game_wind branch in both inferno.cpp and menu.cpp. With a Game_wind, the window canvas is rebuilt, then init_cockpit, init_gauges and reset_cockpit run, so Screen_3d_window is no longer clobbered. event.cpp now also calls event_send after the default handler on web resize, so the automap subcanvas is rebuilt.\n3. Escape latency: an unexpected unlock fires the fallback Escape with no timer. A trailing keydown within 50ms, or before the keyup, is swallowed. The keydown-first path still suppresses the fallback, and a body-targeted Escape still triggers it.\n4. Tab Automap: exitPointerLock is deferred to a microtask and runs only if dxxPointerLockWanted is still false. A menu, which leaves wanted false, still releases the lock.\n5. Harness: it adds checks for all four fixes, and the existing F12, Alt+F2, Alt+F3 and capture checks pass.\n\nVerification was silent. The harness runs --headless=new --mute-audio, stubs requestPointerLock, exitPointerLock and requestFullscreen via addScriptToEvaluateOnNewDocument, and passes -no-grab for the -no-grab runs.",
+            "acceptance_checks": [
+              {
+                "criterion": "beforeunload suspends tracked WebAudio AudioContexts before showing the confirmation prompt and cleanly resumes audio if the user stays on the page.",
+                "passed": true,
+                "evidence": "pre.js diff: suspendAll() covers the tracked contexts plus Module.SDL2.audioContext and is exposed as Module.dxxSuspendAudio. The beforeunload handler calls it before preventDefault and schedules a setTimeout(0) resume. focus, visibilitychange and the user-input listeners also resume. Harness checks beforeunload_suspends_audio and beforeunload_resumes_after_cancel pass for d1, d1 -no-grab, d2 and d2 -no-grab."
+              },
+              {
+                "criterion": "Resizing the browser window while paused in the Escape menu (including narrow portrait sizes like 600x1000) immediately preserves proper cockpit/3D viewport/crosshair positioning without clobbering Screen_3d_window or requiring Esc resume to fix.",
+                "passed": true,
+                "evidence": "inferno.cpp window_resize and menu.cpp apply_resolution now call game_init_render_sub_buffers only when there is no Game_wind. With a Game_wind they rebuild the canvas, then run init_cockpit, init_gauges and reset_cockpit. Harness checks resize_while_paused_keeps_cockpit and resize_while_paused_resumes pass for all four configs, and automap_resize_updates_layout passes for d1 and d2."
+              },
+              {
+                "criterion": "Pressing Esc while pointer-locked opens the Escape pause menu immediately without a ~150-200ms timer lag, while still preventing double-Escape in both keydown-first and unlock-first browsers.",
+                "passed": true,
+                "evidence": "The setTimeout/escapeGracePeriod path is removed from the unlock handler. The unlock handler calls Module._dxx_web_pointer_lock_fallback_escape() synchronously, and recordEscapeKeydown suppresses a trailing keydown within 50ms or before its keyup. Harness checks escape_unlock_first_immediate, escape_unlock_first_pauses_once, escape_keydown_first_pauses_once, escape_body_keydown_pauses_once and the matching resume checks pass for d1 and d2."
+              },
+              {
+                "criterion": "Pressing Tab to toggle Automap on and off during pointer-locked gameplay keeps pointer lock active and the cursor hidden without requiring a re-click, while pressing Esc during Automap exits Automap (and unlocks/shows cursor in windowed mode).",
+                "passed": true,
+                "evidence": "dxxSetPointerLockWanted(false) now calls schedulePointerLockExit(), a microtask that exits only if dxxPointerLockWanted is still false. The pointerlockchange handler resets the cursor style to default after a real release. Harness checks tab_automap_seamless, tab_automap_keeps_capture and escape_closes_automap pass for d1 and d2, and tab_automap_seamless and tab_automap_keeps_capture pass in the -no-grab runs."
+              },
+              {
+                "criterion": "Emscripten WASM, native Windows SDL2, dedicated=1, Boost.Test check, and silent headless Chrome verification (verify_wasm_headless.mjs) all pass cleanly for both D1X and D2X.",
+                "passed": true,
+                "evidence": "All five commands run in the MSYS2 ucrt64 environment, exit 0. The Emscripten WASM build was already up to date. node scratch/verify_wasm_headless.mjs ended with ALL HEADLESS CHECKS PASSED for d1, d1 -no-grab, d2 and d2 -no-grab, with 0 \"ok\": false entries. The Boost.Test check build showed '*** No errors detected' for every binary. The native SDL2 and dedicated builds are up to date with no errors."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1739.91
     },
     {
       "id": "P3-08",

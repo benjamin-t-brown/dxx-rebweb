@@ -44,6 +44,9 @@ char copyright[] = "DESCENT II  COPYRIGHT (C) 1994-1996 PARALLAX SOFTWARE CORPOR
 #include <string.h>
 #include <limits.h>
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #if DXX_USE_SCREENSHOT_FORMAT_PNG
 #include <png.h>
 #endif
@@ -69,6 +72,8 @@ char copyright[] = "DESCENT II  COPYRIGHT (C) 1994-1996 PARALLAX SOFTWARE CORPOR
 #include "dedicated.h"
 #include "u_mem.h"
 #include "screens.h"
+#include "gauges.h"
+#include "automap.h"
 #include "texmerge.h"
 #include "menu.h"
 #include "digi.h"
@@ -328,14 +333,28 @@ window_event_result standard_handler(const d_event &event)
 				newmenu_free_background();
 				gr_set_mode(new_mode);
 				Game_screen_mode = new_mode;
-				if (Game_wind)
+				if (const auto g = Game_wind)
 				{
-					auto sm = Screen_mode;
+					/* Keep the game window's canvas aligned with the new
+					 * screen.  init_cockpit() then rebuilds
+					 * Screen_3d_window from the cockpit geometry rather
+					 * than letting the full-height call below clobber it
+					 * and shove the 3D view/crosshair toward the bottom.
+					 */
+					gr_init_sub_canvas(g->w_canv, grd_curscreen->sc_canvas, 0, 0, w, h);
+					const auto sm = Screen_mode;
 					Screen_mode = SCREEN_GAME;
 					init_cockpit();
+					dsx::init_gauges();
+					/* Game_wind is usually paused behind a menu here, so
+					 * its normal activation handler will not run until
+					 * the user resumes.  Redraw the cockpit now.
+					 */
+					reset_cockpit();
 					Screen_mode = sm;
 				}
-				game_init_render_sub_buffers(*grd_curcanv, 0, 0, w, h);
+				else
+					game_init_render_sub_buffers(*grd_curcanv, 0, 0, w, h);
 			}
 			return window_event_result::handled;
 		}
@@ -828,6 +847,35 @@ static int main(int argc, char *argv[])
 }
 
 }
+
+#ifdef __EMSCRIPTEN__
+/* Debug/verification hook for scratch/verify_wasm_headless.mjs.  Reports the
+ * current gameplay viewport geometry without changing any state, so the
+ * harness can prove that a resize while paused rebuilt the cockpit layout
+ * immediately instead of waiting for Esc to resume.
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_report_game_layout()
+{
+	EM_ASM({
+		Module.dxxGameLayout = {};
+		Module.dxxGameLayout.screen_width = $0;
+		Module.dxxGameLayout.screen_height = $1;
+		Module.dxxGameLayout.viewport_x = $2;
+		Module.dxxGameLayout.viewport_y = $3;
+		Module.dxxGameLayout.viewport_width = $4;
+		Module.dxxGameLayout.viewport_height = $5;
+		Module.dxxGameLayout.game_window = !!$6;
+		Module.dxxGameLayout.automap = !!$7;
+		Module.dxxGameLayout.screen_is_game = !!$8;
+		Module.dxxGameLayout.cockpit_mode = $9;
+	},
+		dcx::grd_curscreen->get_screen_width(), dcx::grd_curscreen->get_screen_height(),
+		dcx::Screen_3d_window.cv_bitmap.bm_x, dcx::Screen_3d_window.cv_bitmap.bm_y,
+		dcx::Screen_3d_window.cv_bitmap.bm_w, dcx::Screen_3d_window.cv_bitmap.bm_h,
+		dsx::Game_wind != nullptr ? 1 : 0, static_cast<int>(dcx::Automap_active), dsx::Screen_mode == SCREEN_GAME ? 1 : 0,
+		static_cast<int>(PlayerCfg.CockpitMode[1]));
+}
+#endif
 
 int main(int argc, char *argv[])
 {

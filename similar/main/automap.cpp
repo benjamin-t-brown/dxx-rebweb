@@ -28,6 +28,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #if DXX_USE_OGL
 #include "ogl_init.h"
@@ -221,15 +224,29 @@ static void init_automap_subcanvas(grs_subcanvas &view, grs_canvas &container)
 	if (VR_stereo != StereoFormat::None) {
 		const auto &&[x, y, w, h]{gr_build_stereo_viewport_window(VR_stereo, (SWIDTH / 23), (SHEIGHT / 6), (SWIDTH / 1.1), (SHEIGHT / 1.45))};
 		gr_init_sub_canvas(view, container, x, y, w, h);
-		return;
 	}
-#endif
-#if DXX_BUILD_DESCENT == 1
-	if (MacHog)
-		gr_init_sub_canvas(view, container, 38*(SWIDTH/640.0), 77*(SHEIGHT/480.0), 564*(SWIDTH/640.0), 381*(SHEIGHT/480.0));
 	else
 #endif
-		gr_init_sub_canvas(view, container, (SWIDTH/23), (SHEIGHT/6), (SWIDTH/1.1), (SHEIGHT/1.45));
+	{
+#if DXX_BUILD_DESCENT == 1
+		if (MacHog)
+			gr_init_sub_canvas(view, container, 38*(SWIDTH/640.0), 77*(SHEIGHT/480.0), 564*(SWIDTH/640.0), 381*(SHEIGHT/480.0));
+		else
+#endif
+			gr_init_sub_canvas(view, container, (SWIDTH/23), (SHEIGHT/6), (SWIDTH/1.1), (SHEIGHT/1.45));
+	}
+#ifdef __EMSCRIPTEN__
+	/* Debug/verification hook: prove a browser resize rebuilt the private
+	 * automap subcanvas, not just the main gameplay screen.
+	 */
+	EM_ASM({
+		Module.dxxAutomapLayout = {};
+		Module.dxxAutomapLayout.x = $0;
+		Module.dxxAutomapLayout.y = $1;
+		Module.dxxAutomapLayout.width = $2;
+		Module.dxxAutomapLayout.height = $3;
+	}, view.cv_bitmap.bm_x, view.cv_bitmap.bm_y, view.cv_bitmap.bm_w, view.cv_bitmap.bm_h);
+#endif
 }
 
 static void automap_build_edge_list(automap &am, int add_all_edges);

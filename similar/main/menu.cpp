@@ -40,6 +40,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "dxxerror.h"
 #include "bm.h"
 #include "screens.h"
+#include "gauges.h"
 #include "joy.h"
 #include "player.h"
 #include "vecmat.h"
@@ -1480,29 +1481,42 @@ void screen_resolution_menu::apply_resolution(const screen_mode new_mode) const
 #ifdef __EMSCRIPTEN__
 	gr_set_mode(new_mode);
 	Game_screen_mode = new_mode;
-	if (const auto g = Game_wind)
-	{
-		auto sm = Screen_mode;
-		Screen_mode = SCREEN_GAME;
-		init_cockpit();
-		Screen_mode = sm;
-		g->send_event(d_event{event_type::window_activated});
-		g->send_event(d_event{event_type::window_deactivated});
-	}
-	WriteConfigFile(CGameCfg, GameCfg);
+	const bool mode_changed = true;
 #else
-	if (new_mode != Game_screen_mode)
+	const bool mode_changed = new_mode != Game_screen_mode;
+	if (mode_changed)
 	{
 		gr_set_mode(new_mode);
 		Game_screen_mode = new_mode;
-		if (const auto g = Game_wind) // shortly activate Game_wind so it's canvas will align to new resolution. really minor glitch but whatever
+	}
+#endif
+	if (const auto g = Game_wind)
+	{
+		if (mode_changed)
 		{
+			/* gr_set_mode() rebuilt the screen, so the game window's
+			 * subcanvas is stale.  Rebuild it and then let
+			 * init_cockpit() choose the cockpit-mode viewport height.
+			 * Calling game_init_render_sub_buffers() here with the full
+			 * screen height would overwrite that with a full-height 3D
+			 * view and push the cockpit/crosshair to the bottom.
+			 */
+			gr_init_sub_canvas(g->w_canv, grd_curscreen->sc_canvas, 0, 0, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
+			auto sm = Screen_mode;
+			Screen_mode = SCREEN_GAME;
+			init_cockpit();
+			init_gauges();
+			reset_cockpit();
+			Screen_mode = sm;
 			g->send_event(d_event{event_type::window_activated});
 			g->send_event(d_event{event_type::window_deactivated});
 		}
 	}
+	else if (mode_changed)
+		game_init_render_sub_buffers(*grd_curcanv, 0, 0, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
+#ifdef __EMSCRIPTEN__
+	WriteConfigFile(CGameCfg, GameCfg);
 #endif
-	game_init_render_sub_buffers(*grd_curcanv, 0, 0, SM_W(Game_screen_mode), SM_H(Game_screen_mode));
 }
 
 template <std::size_t Offset, auto PMF>

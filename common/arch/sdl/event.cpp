@@ -278,7 +278,14 @@ static void dispatch_pending_web_resize()
 	if (w >= 320 && h >= 200)
 	{
 		const d_window_size_event e{w, h};
+		/* The default handler owns the screen mode and gameplay layout.
+		 * The window handlers own per-window canvases (notably the
+		 * automap's private subcanvas), so notify them too.  Unlike
+		 * event_send(), call_default_handler() is not blocked by a modal
+		 * front window, which is why the default handler must run first.
+		 */
 		call_default_handler(e);
+		event_send(e);
 	}
 }
 #endif

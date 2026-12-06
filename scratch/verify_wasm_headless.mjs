@@ -174,6 +174,28 @@ const STUB_SCRIPT = `(() => {
 	navigator.keyboard.unlock = function () {
 		kbdUnlocks++;
 	};
+	/* Pure-JS AudioContext so the beforeunload suspension check never needs
+	 * a real audio device.  pre.js wraps this constructor and tracks the
+	 * resulting instances.
+	 */
+	class TestAudioContext {
+		constructor() {
+			this.state = 'suspended';
+			this.dxxSuspendCount = 0;
+			this.dxxResumeCount = 0;
+		}
+		suspend() {
+			this.state = 'suspended';
+			this.dxxSuspendCount++;
+			return Promise.resolve();
+		}
+		resume() {
+			this.state = 'running';
+			this.dxxResumeCount++;
+			return Promise.resolve();
+		}
+	}
+	window.AudioContext = TestAudioContext;
 	window.__dxxStub = {
 		get kbdLocks() { return kbdLocks; },
 		get kbdUnlocks() { return kbdUnlocks; },
@@ -257,6 +279,19 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
 		return crypto.createHash('sha256').update(Buffer.from(shot.data, 'base64')).digest('hex');
 	};
+	const setViewport = async (width, height) => {
+		await cdp.send('Emulation.setDeviceMetricsOverride', {
+			width, height, deviceScaleFactor: 1, mobile: false,
+		});
+		/* pre.js coalesces resize events for 50ms; leave several frames for
+		 * the game to apply the new screen mode and cockpit layout.
+		 */
+		await wait(350);
+	};
+	const getGameLayout = async () => {
+		await ev('Module._dxx_web_report_game_layout && Module._dxx_web_report_game_layout()');
+		return ev('Module.dxxGameLayout || null');
+	};
 
 	try {
 		await cdp.send('Page.enable');
@@ -309,6 +344,29 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 			await ev(`document.getElementById('canvas').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
 			assert('no_grab_suppresses_capture', await ev(`window.__dxxStub.pointerLockRequests === ${before}`), 'canvas click does not request pointer lock with -no-grab');
 		}
+
+		// 2b. The beforeunload leave-site guard must mute WebAudio while the
+		// browser modal freezes the page, then resume when the user cancels.
+		// The test dispatches the event directly (no real navigation/dialog)
+		// so it stays silent and headless.
+		const audioCheck = await ev(`(async () => {
+			const ctx = new AudioContext();
+			window.__dxxTestAudio = ctx;
+			await ctx.resume();
+			const before = { state: ctx.state, suspend: ctx.dxxSuspendCount };
+			const unload = new Event('beforeunload', { cancelable: true });
+			window.dispatchEvent(unload);
+			const during = {
+				state: ctx.state,
+				suspend: ctx.dxxSuspendCount,
+				prevented: unload.defaultPrevented,
+			};
+			await new Promise(resolve => setTimeout(resolve, 60));
+			const after = { state: ctx.state, resume: ctx.dxxResumeCount };
+			return { before, during, after };
+		})()`);
+		assert('beforeunload_suspends_audio', audioCheck.before.state === 'running' && audioCheck.during.state === 'suspended' && audioCheck.during.suspend === audioCheck.before.suspend + 1 && audioCheck.during.prevented, JSON.stringify(audioCheck));
+		assert('beforeunload_resumes_after_cancel', audioCheck.after.state === 'running' && audioCheck.after.resume > 0, JSON.stringify(audioCheck));
 
 		// A page control must not inherit game shortcut suppression. Release
 		// Alt there after pressing it on the canvas, then make sure plain F3
@@ -420,23 +478,72 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 			await sendKey('F3', 'F3', 114);
 			assert('body_alt_release_clears_modifier', await ev('document.pointerLockElement === Module.canvas && Module.dxxPointerLockWanted'), 'plain F3 leaves gameplay capture intact');
 		}
+		// 3. Tab toggles the Automap without dropping pointer lock: the
+		// focus handoff defers document.exitPointerLock() to a microtask and
+		// cancels it when the Automap window immediately asks for capture.
 		const gameplayImage = await screenshotDigest();
 		const framesBeforeTab = await ev('window.dxxFrames');
+		const lockBeforeTab = await ev('document.pointerLockElement === Module.canvas');
 		await sendKey('Tab', 'Tab', 9);
 		await wait(250);
 		const automapImage = await screenshotDigest();
-		const unlockedAfterTab = await ev('document.pointerLockElement === null && getComputedStyle(document.getElementById("canvas")).cursor !== "none"');
+		const automapOpen = await ev(`({
+			locked: document.pointerLockElement === Module.canvas,
+			cursor: getComputedStyle(document.getElementById('canvas')).cursor,
+			wanted: !!Module.dxxPointerLockWanted,
+			active: !!Module.dxxGameplayActive,
+			fatal: window.dxxFatal || null,
+			frames: window.dxxFrames,
+			focus: document.activeElement?.id,
+		})`);
+		const automapLayout = await ev('Module.dxxAutomapLayout || null');
 		await sendKey('Tab', 'Tab', 9);
 		await wait(250);
 		const gameplayAfterAutomapImage = await screenshotDigest();
-		const afterTab = await ev('({ frames: window.dxxFrames, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null, focus: document.activeElement?.id })');
-		assert('tab_automap', !afterTab.fatal && afterTab.frames > framesBeforeTab && afterTab.active && afterTab.focus === 'canvas' && unlockedAfterTab && gameplayImage !== automapImage && automapImage !== gameplayAfterAutomapImage, JSON.stringify({ ...afterTab, unlockedAfterTab, changedVisual: gameplayImage !== automapImage && automapImage !== gameplayAfterAutomapImage }));
-		assert('tab_automap_capture_intent', await ev('Module.dxxPointerLockWanted') === !noGrab, 'gameplay capture intent honors the grab setting after Automap');
-		assert('tab_releases_capture', await ev('document.pointerLockElement === null'), 'Automap focus transition releases pointer lock');
-		assert('unlocked_cursor_visible', await ev('getComputedStyle(document.getElementById("canvas")).cursor !== "none"'), 'cursor remains visible without pointer lock');
+		const afterTab = await ev(`({
+			locked: document.pointerLockElement === Module.canvas,
+			cursor: getComputedStyle(document.getElementById('canvas')).cursor,
+			wanted: !!Module.dxxPointerLockWanted,
+			active: !!Module.dxxGameplayActive,
+			fatal: window.dxxFatal || null,
+			frames: window.dxxFrames,
+			focus: document.activeElement?.id,
+		})`);
+		const tabVisual = gameplayImage !== automapImage && automapImage !== gameplayAfterAutomapImage;
+		assert('tab_automap_seamless', !automapOpen.fatal && !afterTab.fatal && automapOpen.active && afterTab.active
+			&& afterTab.frames > framesBeforeTab && automapOpen.frames > framesBeforeTab
+			&& automapOpen.focus === 'canvas' && afterTab.focus === 'canvas'
+			&& automapOpen.wanted === !noGrab && afterTab.wanted === !noGrab
+			&& (!noGrab ? (lockBeforeTab && automapOpen.locked && afterTab.locked && automapOpen.cursor === 'none' && afterTab.cursor === 'none') : true)
+			&& tabVisual && !!automapLayout && automapLayout.width > 0 && automapLayout.height > 0,
+			JSON.stringify({ lockBeforeTab, automapOpen, afterTab, automapLayout, tabVisual }));
+		assert('tab_automap_keeps_capture', noGrab || await ev('document.pointerLockElement === Module.canvas && getComputedStyle(document.getElementById("canvas")).cursor === "none"'), 'Automap focus handoff keeps pointer lock and hides the cursor');
 
 		if (!noGrab) {
-			for (const order of ['keydown_first', 'unlock_first', 'no_keydown', 'body_keydown']) {
+			// Resizing while the automap is open must update the screen mode
+			// and rebuild the automap's private subcanvas.
+			await sendKey('Tab', 'Tab', 9);
+			await wait(250);
+			const automapLayoutBeforeResize = await ev('Module.dxxAutomapLayout || null');
+			await setViewport(600, 1000);
+			const automapLayoutAfterResize = await ev('Module.dxxAutomapLayout || null');
+			const automapResizeLayout = await getGameLayout();
+			assert('automap_resize_updates_layout',
+				automapResizeLayout && automapResizeLayout.automap && automapResizeLayout.screen_width === 600 && automapResizeLayout.screen_height === 1000
+				&& automapLayoutAfterResize && automapLayoutAfterResize.width > 0 && automapLayoutAfterResize.height > 0
+				&& automapLayoutBeforeResize && (automapLayoutAfterResize.width !== automapLayoutBeforeResize.width || automapLayoutAfterResize.height !== automapLayoutBeforeResize.height),
+				JSON.stringify({ automapLayoutBeforeResize, automapLayoutAfterResize, layout: automapResizeLayout }));
+			await setViewport(900, 720);
+			await sendKey('Tab', 'Tab', 9);
+			await wait(250);
+		}
+
+		// 4. Escape semantics.  Windowed Chrome swallows the keydown that
+		// exits pointer lock, so pre.js synthesizes it immediately instead of
+		// waiting ~200ms; a browser that delivers the keydown too must not
+		// produce a second Escape.
+		if (!noGrab) {
+			for (const order of ['keydown_first', 'unlock_first', 'body_keydown']) {
 				const state = await ev(`(async () => {
 					const canvas = Module.canvas;
 					const unlock = () => window.__dxxStub.setVirtualLock(null);
@@ -448,21 +555,28 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 					};
 					canvas.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 					const acquired = document.pointerLockElement === canvas && Module.dxxPointerLockWanted;
+					let latency = null;
 					if ('${order}' === 'keydown_first') escape(canvas);
 					if ('${order}' === 'body_keydown') {
 						canvas.blur();
 						escape(document.activeElement);
 					}
+					const started = performance.now();
 					unlock();
-					let waitedForKeydown = true;
 					if ('${order}' === 'unlock_first') {
-						await new Promise(resolve => setTimeout(resolve, 75));
-						waitedForKeydown = Module.dxxPointerLockWanted;
+						/* Simulate a browser that also delivers the trailing
+						 * keydown from the same physical press. */
 						escape(canvas);
+						while (performance.now() - started < 500) {
+							if (!Module.dxxPointerLockWanted)
+								break;
+							await new Promise(resolve => setTimeout(resolve, 5));
+						}
+						latency = performance.now() - started;
 					}
 					const result = {
 						acquired,
-						waitedForKeydown,
+						latency,
 						unlocked: !document.pointerLockElement,
 						cursor: getComputedStyle(canvas).cursor,
 						bodyFocused: document.activeElement === document.body,
@@ -472,9 +586,10 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 				})()`);
 				await wait(350);
 				const paused = await ev('Module.dxxGameplayActive && !Module.dxxPointerLockWanted && !window.dxxFatal');
-				assert(`escape_${order}_pauses_once`, state.acquired && state.waitedForKeydown && state.unlocked && state.cursor !== 'none'
+				assert(`escape_${order}_pauses_once`, state.acquired && state.unlocked && state.cursor !== 'none'
 					&& (order !== 'body_keydown' || state.bodyFocused) && paused, JSON.stringify({ ...state, paused }));
-				if (order === 'no_keydown') {
+				if (order === 'unlock_first') {
+					assert('escape_unlock_first_immediate', state.latency !== null && state.latency < 120, JSON.stringify(state));
 					assert('pause_menu_hides_hint', await ev('getComputedStyle(document.getElementById("capture-hint")).display === "none"'), 'the pause menu hides the hint');
 					await sendAltCombo('Enter', 'Enter', 13);
 					assert('pause_menu_fullscreen', await ev('document.fullscreenElement?.id === "viewport"'), 'Alt+Enter requests fullscreen from the pause menu');
@@ -484,7 +599,77 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 				await sendKey('Escape', 'Escape', 27);
 				assert(`escape_${order}_resumes`, await ev('Module.dxxPointerLockWanted'), 'a separate Escape resumes gameplay');
 			}
+
+			// Esc during the Automap closes it; in windowed mode the browser
+			// has already released capture and the cursor must be visible.
+			await sendKey('Tab', 'Tab', 9);
+			await wait(250);
+			const automapBeforeEsc = await screenshotDigest();
+			const escDuringAutomap = await ev(`(async () => {
+				const canvas = Module.canvas;
+				const started = performance.now();
+				window.__dxxStub.setVirtualLock(null);
+				canvas.dispatchEvent(new KeyboardEvent('keydown', {
+					key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+				}));
+				canvas.dispatchEvent(new KeyboardEvent('keyup', {
+					key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+				}));
+				while (performance.now() - started < 500) {
+					if (!document.pointerLockElement)
+						break;
+					await new Promise(resolve => setTimeout(resolve, 5));
+				}
+				return { locked: !!document.pointerLockElement, wanted: !!Module.dxxPointerLockWanted };
+			})()`);
+			await wait(350);
+			const afterAutomapEsc = await screenshotDigest();
+			const automapEscState = await ev(`({
+				active: !!Module.dxxGameplayActive,
+				wanted: !!Module.dxxPointerLockWanted,
+				locked: !!document.pointerLockElement,
+				cursor: getComputedStyle(document.getElementById('canvas')).cursor,
+				fatal: window.dxxFatal || null,
+			})`);
+			assert('escape_closes_automap', !automapEscState.fatal && automapEscState.active && afterAutomapEsc !== automapBeforeEsc
+				&& automapEscState.wanted && !automapEscState.locked && automapEscState.cursor !== 'none' && !escDuringAutomap.locked,
+				JSON.stringify({ escDuringAutomap, automapEscState, changed: afterAutomapEsc !== automapBeforeEsc }));
 		}
+
+		// 4b. Resizing while paused in the Escape menu must immediately
+		// rebuild the full_cockpit viewport (2/3 of the screen height) instead
+		// of clobbering Screen_3d_window with the full height and shoving the
+		// crosshair toward the bottom until Esc resumes.
+		// Earlier modifier tests press plain F3, which cycles the cockpit
+		// style; return to full_cockpit so the 2/3-height expectation is
+		// meaningful.
+		for (let i = 0; i < 3; ++i) {
+			const layout = await getGameLayout();
+			if (layout && layout.cockpit_mode === 0) break;
+			await sendKey('F3', 'F3', 114);
+			await wait(250);
+		}
+		const cockpitLayout = await getGameLayout();
+		await sendKey('Escape', 'Escape', 27);
+		await wait(250);
+		const pausedBeforeResize = await ev('Module.dxxGameplayActive && !Module.dxxPointerLockWanted');
+		await setViewport(600, 1000);
+		const pausedLayout = await getGameLayout();
+		assert('resize_while_paused_keeps_cockpit', cockpitLayout && cockpitLayout.cockpit_mode === 0
+			&& pausedBeforeResize && pausedLayout && pausedLayout.game_window
+			&& pausedLayout.screen_width === 600 && pausedLayout.screen_height === 1000
+			&& pausedLayout.viewport_width === 600 && pausedLayout.viewport_height === Math.floor(1000 * 2 / 3)
+			&& pausedLayout.viewport_y === 0, JSON.stringify({ cockpitLayout, pausedBeforeResize, pausedLayout }));
+		await setViewport(900, 720);
+		await sendKey('Escape', 'Escape', 27);
+		await wait(250);
+		const afterResizeResume = await ev(`({
+			active: !!Module.dxxGameplayActive,
+			wanted: !!Module.dxxPointerLockWanted,
+			fatal: window.dxxFatal || null,
+		})`);
+		assert('resize_while_paused_resumes', !afterResizeResume.fatal && afterResizeResume.active && afterResizeResume.wanted === !noGrab, JSON.stringify(afterResizeResume));
+
 
 		// 5. Alt+F3 with zero saved games -> should NOT freeze/abort, Enter dismisses dialog and resumes
 		const savesBeforeF3 = await ev(`(() => {

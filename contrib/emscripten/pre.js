@@ -160,15 +160,17 @@ for (const name of ['requestPointerLock', 'requestFullscreen']) {
  * event_change_focus) sets Module.dxxPointerLockWanted while gameplay wants
  * mouse capture, and a click on the canvas turns that into a request.
  * pointerlockchange is reported back through Module._dxx_web_pointer_lock_changed,
- * which clears stale mouse state. On unexpected unlock, wait briefly for a
- * matching canvas Escape before requesting a fallback Escape from the game.
+ * which clears stale mouse state.  On an unexpected unlock, the browser that
+ * swallowed the Escape keydown needs a fallback Escape immediately; a browser
+ * that also delivers that keydown gets the duplicate suppressed.
  *
  * C++ also releases the lock deliberately when focus moves between windows
- * (for example, Game_wind <-> automap).  Those releases are asynchronous and
- * the target window may already want the lock again by the time the browser
- * reports the change, so remember that the release was programmatic.  Without
- * that, the stale "unlocked" notification would look like an Esc press and
- * open the pause menu every time the automap is toggled.
+ * (for example, Game_wind <-> automap).  Those releases are deferred to a
+ * microtask so that a same-turn handoff (Tab toggles the automap and the
+ * destination window immediately wants capture again) never drops the lock or
+ * shows the cursor.  A release that is still wanted after the microtask is
+ * real and is recorded as programmatic, so the stale "unlocked" notification
+ * is not mistaken for an Esc press.
  *
  * The embedding page can also set:
  *   Module.dxxOnFocusChange(wanted)   the game started or stopped wanting capture
@@ -186,10 +188,18 @@ const dxxRecordEscapeKeydown = (function () {
 	if (typeof document === 'undefined')
 		return;
 	const escapeGracePeriodMs = 200;
+	/* When the browser delivers Escape *after* it has already reported the
+	 * unlock, that keydown belongs to the same physical press as the now
+	 * synthetic fallback Escape.  Suppress it for a short window (or until
+	 * its keyup) so the pause menu does not receive a double Escape.
+	 */
+	const fallbackEscapeDedupMs = 50;
 	let lastEscapeKeydown = -Infinity;
-	let unlockEscapeTimer;
+	let fallbackEscapeAt = -Infinity;
+	let fallbackEscapeAwaitingKeyup = false;
 	let dxxPointerLockObserved = false;
 	let dxxPointerLockPendingRelease = false;
+	let dxxPointerLockExitScheduled = false;
 	function canvas() {
 		return Module.canvas || document.getElementById('canvas');
 	}
@@ -197,9 +207,28 @@ const dxxRecordEscapeKeydown = (function () {
 		const c = canvas();
 		return !!c && document.pointerLockElement === c;
 	}
-	function cancelUnlockEscape() {
-		clearTimeout(unlockEscapeTimer);
-		unlockEscapeTimer = undefined;
+	function schedulePointerLockExit() {
+		if (dxxPointerLockExitScheduled)
+			return;
+		dxxPointerLockExitScheduled = true;
+		const exit = function () {
+			dxxPointerLockExitScheduled = false;
+			/* A window transition such as Tab to Automap can release the
+			 * lock and then immediately ask for it again in the same task.
+			 * A synchronous exitPointerLock would drop it and reveal the
+			 * cursor until the next click.  Only release if the game still
+			 * does not want capture when the microtask runs.
+			 */
+			if (Module.dxxPointerLockWanted || !locked())
+				return;
+			dxxPointerLockPendingRelease = true;
+			if (document.exitPointerLock)
+				document.exitPointerLock();
+		};
+		if (typeof queueMicrotask === 'function')
+			queueMicrotask(exit);
+		else
+			Promise.resolve().then(exit);
 	}
 	function reportPointerLock(now) {
 		const c = canvas();
@@ -218,17 +247,8 @@ const dxxRecordEscapeKeydown = (function () {
 	Module.dxxSetPointerLockWanted = function (wanted) {
 		wanted = !!wanted;
 		Module.dxxPointerLockWanted = wanted;
-		if (!wanted)
-			cancelUnlockEscape();
 		if (!wanted && locked())
-		{
-			/* Mark only an actual release request.  A stale marker would
-			 * misclassify a later browser-initiated unlock as programmatic.
-			 */
-			dxxPointerLockPendingRelease = true;
-			if (document.exitPointerLock)
-				document.exitPointerLock();
-		}
+			schedulePointerLockExit();
 		const c = canvas();
 		if (c && c.style && c.style.setProperty)
 			c.style.setProperty('cursor', locked() ? 'none' : 'default', 'important');
@@ -259,7 +279,6 @@ const dxxRecordEscapeKeydown = (function () {
 			 */
 			if (!dxxPointerLockObserved) {
 				dxxPointerLockObserved = true;
-				cancelUnlockEscape();
 				reportPointerLock(true);
 				/* A request can be granted after focus has moved away.
 				 * Immediately release it rather than trapping the pointer.
@@ -282,28 +301,56 @@ const dxxRecordEscapeKeydown = (function () {
 		const programmatic = dxxPointerLockPendingRelease;
 		dxxPointerLockPendingRelease = false;
 		reportPointerLock(false);
-		if (programmatic || !Module.dxxPointerLockWanted
-			|| performance.now() - lastEscapeKeydown <= escapeGracePeriodMs)
+		if (programmatic || !Module.dxxPointerLockWanted)
 			return;
-		/* The browser can deliver pointerlockchange before the canvas gets
-		 * Escape. Give SDL's keydown the same grace period in either order.
-		 * Cursor and capture UI updates above still happen immediately.
+		const unlockTime = performance.now();
+		/* A browser that delivers canvas Escape before the unlock has
+		 * already given the game the key; no fallback is needed.
 		 */
-		unlockEscapeTimer = setTimeout(function () {
-			unlockEscapeTimer = undefined;
-			if (Module.dxxPointerLockWanted && !locked() && Module._dxx_web_pointer_lock_fallback_escape)
-				Module._dxx_web_pointer_lock_fallback_escape();
-		}, escapeGracePeriodMs);
+		if (unlockTime - lastEscapeKeydown <= escapeGracePeriodMs)
+			return;
+		/* A browser that swallows canvas Escape to exit pointer lock
+		 * gives the game nothing.  Fire the fallback in the same turn
+		 * rather than waiting a timer, so the pause menu opens without
+		 * the old ~200ms delay.  Any trailing duplicate keydown from the
+		 * same physical press is suppressed above.
+		 */
+		fallbackEscapeAt = unlockTime;
+		fallbackEscapeAwaitingKeyup = true;
+		if (Module._dxx_web_pointer_lock_fallback_escape)
+			Module._dxx_web_pointer_lock_fallback_escape();
 	});
 	// Block the context menu so right-click can be a game button.
 	document.addEventListener('contextmenu', function (e) {
 		if (e.target === canvas())
 			e.preventDefault();
 	});
-	return function () {
-		lastEscapeKeydown = performance.now();
-		cancelUnlockEscape();
+	const recordEscapeKeydown = function (delivered) {
+		const keydownTime = performance.now();
+		/* Consume the trailing keydown that some browsers deliver after
+		 * they already reported the pointer-lock unlock that triggered the
+		 * fallback Escape.  Its keyup ends the window early.
+		 */
+		if (fallbackEscapeAwaitingKeyup
+			&& keydownTime - fallbackEscapeAt <= fallbackEscapeDedupMs)
+			return delivered;
+		fallbackEscapeAwaitingKeyup = false;
+		/* Only an Escape that actually reaches the canvas reaches SDL.
+		 * A browser that targets body gives the game nothing, so leaving
+		 * lastEscapeKeydown untouched lets pointerlockchange synthesize
+		 * the fallback instead of assuming the key was delivered.
+		 */
+		if (delivered)
+			lastEscapeKeydown = keydownTime;
+		return false;
 	};
+	/* A real keyup from that press also ends the suppression window, so a
+	 * later deliberate Escape press is never mistaken for the duplicate.
+	 */
+	recordEscapeKeydown.noteKeyup = function () {
+		fallbackEscapeAwaitingKeyup = false;
+	};
+	return recordEscapeKeydown;
 })();
 
 /*
@@ -371,6 +418,27 @@ const dxxRecordEscapeKeydown = (function () {
 		const canvas = getCanvas();
 		if (!canvas)
 			return;
+		const isEscape = event.key === 'Escape' || event.code === 'Escape';
+		if (isEscape && dxxRecordEscapeKeydown)
+		{
+			/* Record Escape on any target, but mark whether it reached
+			 * the canvas.  A body-targeted Escape never reaches SDL, so
+			 * the fallback must still fire on the matching unlock.
+			 */
+			if (event.type === 'keydown' && dxxRecordEscapeKeydown(event.target === canvas))
+			{
+				/* This keydown is the duplicate of the physical press
+				 * that already produced a fallback Escape.  SDL would
+				 * otherwise see two Escapes and toggle the pause menu
+				 * twice.
+				 */
+				event.stopImmediatePropagation();
+				event.preventDefault();
+				return;
+			}
+			if (event.type === 'keyup' && dxxRecordEscapeKeydown.noteKeyup)
+				dxxRecordEscapeKeydown.noteKeyup();
+		}
 		/* Pointer lock does not change SDL's keyboard target. Release a held
 		 * game key once if its keyup lands elsewhere, and let the original
 		 * event continue to its page target.
@@ -385,8 +453,6 @@ const dxxRecordEscapeKeydown = (function () {
 			return;
 		}
 		if (event.type === 'keydown') {
-			if (event.key === 'Escape' || event.code === 'Escape')
-				dxxRecordEscapeKeydown();
 			gameKeysDown.add(keyIdentity(event));
 		} else if (event.type === 'keyup') {
 			gameKeysDown.delete(keyIdentity(event));
@@ -464,6 +530,19 @@ const dxxRecordEscapeKeydown = (function () {
 		if (!Module.dxxGameplayActive
 			|| Module.dxxAllowUnload || window.dxxAllowUnload)
 			return;
+		/* The browser freezes this thread while the "Leave site?" modal is
+		 * visible, but WebAudio keeps playing (and looping its last buffer).
+		 * Suspend every known context before the prompt and schedule a
+		 * resume that only runs if the user stays on the page.
+		 */
+		if (Module.dxxSuspendAudio)
+			Module.dxxSuspendAudio();
+		setTimeout(function () {
+			if (!Module.dxxGameplayActive || Module.dxxAllowUnload || window.dxxAllowUnload)
+				return;
+			if (Module.dxxResumeAudio)
+				Module.dxxResumeAudio();
+		}, 0);
 		event.preventDefault();
 		event.returnValue = '';
 		return '';
@@ -506,24 +585,59 @@ const dxxRecordEscapeKeydown = (function () {
 		window[name] = Wrapped;
 	}
 	const events = ['click', 'keydown', 'touchend', 'pointerdown'];
-	function resumeAll() {
-		const known = contexts.slice();
+	function knownContexts() {
+		/* SDL2 can create its own context without going through the
+		 * constructors above, so include it explicitly.  Deduplicate
+		 * because it may also have been constructed through the wrapper.
+		 */
+		const known = new Set(contexts);
 		if (Module.SDL2 && Module.SDL2.audioContext)
-			known.push(Module.SDL2.audioContext);
+			known.add(Module.SDL2.audioContext);
+		return known;
+	}
+	function resumeAll() {
+		const known = knownContexts();
 		let pending = false;
 		for (const ctx of known) {
 			if (ctx.state === 'running')
 				continue;
 			pending = true;
 			try {
-				ctx.resume().catch(function () {});
+				const p = ctx.resume();
+				if (p && p.catch)
+					p.catch(function () {});
 			} catch (e) {
 			}
 		}
-		Module.dxxAudioResumed = known.length > 0 && !pending;
+		Module.dxxAudioResumed = known.size > 0 && !pending;
 	}
+	/* beforeunload calls this before the browser freezes the page for its
+	 * leave-site confirmation.  Resuming is handled by the scheduled
+	 * callback in the beforeunload listener plus focus/user-input events.
+	 */
+	function suspendAll() {
+		for (const ctx of knownContexts()) {
+			if (ctx.state !== 'running' || typeof ctx.suspend !== 'function')
+				continue;
+			try {
+				const p = ctx.suspend();
+				if (p && p.catch)
+					p.catch(function () {});
+			} catch (e) {
+			}
+		}
+	}
+	Module.dxxSuspendAudio = suspendAll;
 	for (const type of events)
 		window.addEventListener(type, resumeAll, true);
+	/* Covers focus restored after the user cancels the leave-site prompt,
+	 * plus a tab that was backgrounded while a context was suspended. */
+	window.addEventListener('focus', resumeAll);
+	if (typeof document !== 'undefined')
+		document.addEventListener('visibilitychange', function () {
+			if (document.visibilityState !== 'hidden')
+				resumeAll();
+		});
 	Module.dxxResumeAudio = resumeAll;
 })();
 
