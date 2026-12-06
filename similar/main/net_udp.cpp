@@ -1536,7 +1536,11 @@ void net_udp_poll_web_connect()
 	if (!request)
 		return;
 	if (!request->callsign.empty())
-		InterfaceUniqueState.PilotName.copy(std::span<const char>{request->callsign.data(), request->callsign.size()});
+		/* Normalize exactly as -pilot does, so that PilotName matches the
+		 * .plr filename and the callsign that the host echoes back in
+		 * upid::sync.
+		 */
+		InterfaceUniqueState.PilotName.copy_pilot_name(std::span<const char>{request->callsign.data(), request->callsign.size()});
 	net_udp_init();
 	reset_UDP_MyPort();
 	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url));
@@ -3427,7 +3431,12 @@ static bool net_udp_process_game_info_heavy(const std::span<const uint8_t> data,
 		sync || *game_status == network_state::starting || *game_status == network_state::playing))
 		return false;
 	const auto player_index = game.protocol.udp.your_index;
-	if (sync ? (player_index >= game.numplayers || !connected_slots[player_index] || game.max_numplayers > NumNetPlayerPositions)
+	/* A dedicated host's virtual slot 0 has no start position, so an
+	 * 8-player dedicated game advertises max_numplayers == 9 on a level
+	 * with 8 start positions.
+	 */
+	if (sync ? (player_index >= game.numplayers || !connected_slots[player_index] ||
+			!udp_packet::valid_sync_capacity(game.max_numplayers, game.players[0].connected == player_connection_status::dedicated_host, NumNetPlayerPositions))
 			: (player_index != MULTI_PNUM_UNDEF && player_index >= game.numplayers))
 		return false;
 	game.game_flag = netgame_rule_flags{input.u8()};
@@ -3865,7 +3874,7 @@ bool mission_file_exists(const char *const slug)
 	return false;
 }
 
-mission_availability default_ensure_mission_available(const std::string_view slug, const std::array<uint8_t, MISSION_HASH_SIZE> &sha256)
+mission_availability default_ensure_mission_available(const std::string_view slug, [[maybe_unused]] const std::array<uint8_t, MISSION_HASH_SIZE> &sha256)
 {
 	const std::string name{dedicated_mission_name(std::string{slug}.c_str())};
 	if (Current_mission && !d_stricmp(name.c_str(), &*Current_mission->filename))

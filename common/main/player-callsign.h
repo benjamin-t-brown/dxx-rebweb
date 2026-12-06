@@ -55,6 +55,21 @@ struct callsign_t
 	{
 		copy_lower(std::span<const char, Extent>(sc.begin(), sc.size()));
 	}
+	/* Copy a user-supplied pilot name so that it can be used verbatim as the
+	 * `.plr` filename: lower-case, and every character other than a-z, 0-9,
+	 * '_' and '-' replaced by '_'.  Returns false if the result is empty.
+	 */
+	bool copy_pilot_name(const std::span<const char> sc)
+	{
+		a = {};
+		const auto n{std::min(array_length - 1, sc.size())};
+		for (std::size_t i{0}; i != n; ++i)
+		{
+			const auto c{lower_predicate(sc[i])};
+			a[i] = ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') ? c : '_';
+		}
+		return n != 0;
+	}
 	void lower()
 	{
 		const auto ba{a.begin()};

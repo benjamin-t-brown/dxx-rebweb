@@ -9,6 +9,7 @@
 #include "net_udp_v17.h"
 #include "player.h"
 #include <limits>
+#include <string_view>
 #endif
 
 #undef main
@@ -103,6 +104,41 @@ BOOST_AUTO_TEST_CASE(max_netgame_slots_keeps_8_playable_slots)
 	// A dedicated host adds a ninth slot that needs no start position.
 	BOOST_TEST(max_netgame_slots(true) == MAX_PLAYERS);
 	BOOST_TEST(valid_player_counts(8, 8, max_netgame_slots(false), false));
+}
+
+BOOST_AUTO_TEST_CASE(dedicated_8_player_sync_capacity_is_accepted)
+{
+	constexpr unsigned start_positions = 8;
+	// An 8-player dedicated game advertises 9 slots: virtual host slot 0 plus 8 playable.
+	constexpr auto dedicated_slots = max_netgame_slots(true);
+	BOOST_TEST(dedicated_slots == 9u);
+	BOOST_TEST(valid_player_counts(1, 2, dedicated_slots, false));
+	BOOST_TEST(valid_sync_capacity(dedicated_slots, true, start_positions));
+	// Smaller dedicated games and the 1-slot minimum (host only) are fine.
+	for (unsigned n = 1; n <= dedicated_slots; ++n)
+		BOOST_TEST(valid_sync_capacity(n, true, start_positions));
+	// More playable slots than start positions is still rejected.
+	BOOST_TEST(!valid_sync_capacity(dedicated_slots + 1, true, start_positions));
+	BOOST_TEST(!valid_sync_capacity(dedicated_slots, true, start_positions - 1));
+	// A dedicated host cannot advertise zero slots.
+	BOOST_TEST(!valid_sync_capacity(0, true, start_positions));
+	// Without a dedicated host, slot 0 is playable and consumes a start position.
+	BOOST_TEST(valid_sync_capacity(8, false, start_positions));
+	BOOST_TEST(!valid_sync_capacity(9, false, start_positions));
+	BOOST_TEST(valid_sync_capacity(8, false, MAX_PLAYERS));
+}
+
+BOOST_AUTO_TEST_CASE(pilot_names_are_normalized_for_filenames)
+{
+	callsign_t c;
+	BOOST_TEST(c.copy_pilot_name(std::span<const char>{"MyPilot", 7}));
+	BOOST_TEST(std::string_view(c.a.data()) == "mypilot");
+	constexpr std::string_view unsafe{"A b/..\\c"};
+	BOOST_TEST(c.copy_pilot_name(std::span<const char>{unsafe.data(), unsafe.size()}));
+	BOOST_TEST(std::string_view(c.a.data()) == "a_b____c");
+	BOOST_TEST(c.copy_pilot_name(std::span<const char>{"abcdefghijkl", 12}));
+	BOOST_TEST(std::string_view(c.a.data()) == "abcdefgh");
+	BOOST_TEST(!c.copy_pilot_name(std::span<const char>{}));
 }
 
 BOOST_AUTO_TEST_CASE(pdata_v2_is_55_bytes_and_round_trips)

@@ -253,6 +253,12 @@
 		return (store.getItem('dxx.callsign') || '').replace(/[^\x20-\x7e]/g, '').slice(0, 8);
 	}
 
+	// The engine names the pilot file after the callsign: lower-case, only
+	// a-z 0-9 _ -, at most 8 characters.  Mirror that so both sides agree.
+	function pilotName() {
+		return callsign().toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 8) || 'pilot';
+	}
+
 	function showMissionProgress(info) {
 		const overlay = $('mission-overlay');
 		if (info.phase === 'done' || info.phase === 'error') {
@@ -275,6 +281,10 @@
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))];
+		// Joining a server goes straight into the match: no intro screens or
+		// movies, and the pilot is created on first use instead of prompting.
+		if (opts.join)
+			args.push('-notitles', '-nomovies', '-pilot', pilotName());
 		let pointerLocked = false, captureWanted = false;
 		const updateHint = function () { document.body.classList.toggle('capture-wanted', captureWanted && !pointerLocked); };
 		const vote = DxxVote.createVoteOverlay(document, $('vote'), function (i) {
@@ -314,7 +324,7 @@
 				window.dxxRunning = true;
 				canvas.focus();
 				if (opts.join) {
-					if (!Module.dxxWebConnectServer(opts.join, callsign()))
+					if (!Module.dxxWebConnectServer(opts.join, pilotName()))
 						toast(2, 'Could not join: invalid server address');
 				}
 			}],
@@ -378,6 +388,9 @@
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const id of ['f-text', 'f-game', 'f-mode', 'f-players'])
 		$(id).addEventListener('input', renderServers);
+	// Joining is fullscreen unless the user has explicitly chosen windowed.
+	$('join-fullscreen').checked = store.getItem('dxx.joinFullscreen') !== '0';
+	$('join-fullscreen').addEventListener('change', function () { store.setItem('dxx.joinFullscreen', $('join-fullscreen').checked ? '1' : '0'); });
 	$('s-callsign').value = callsign();
 	$('s-callsign').addEventListener('input', function () { store.setItem('dxx.callsign', $('s-callsign').value); });
 	$('s-smooth').value = store.getItem('dxx.smooth') || '60';
@@ -385,7 +398,7 @@
 	canvas.addEventListener('click', function () { canvas.focus(); });
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
-	window.DxxShell = {setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData};
+	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData};
 
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
 		webConfig = cfg;

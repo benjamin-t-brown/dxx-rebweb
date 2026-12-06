@@ -1,0 +1,390 @@
+#!/usr/bin/env node
+/**
+ * Silent headless end-to-end check of the Web Shell "Join" flow for D1X and D2X.
+ *
+ * Starts a real d1x-dedicated and d2x-dedicated (max_players = 8) behind a
+ * dxx-gateway on ephemeral localhost ports, opens the Web Shell in headless
+ * Chrome, clicks Join and verifies, for each game, that:
+ *   - Fullscreen (and keyboard lock) is requested inside the click itself;
+ *   - the engine is started with -notitles -nomovies -pilot <callsign>;
+ *   - the client completes upid::sync and enters live gameplay
+ *     (Module.dxxGameplayActive === true) without any splash or pilot menu;
+ *   - /api/servers reports players == 1 for that server;
+ *   - the client is still connected after the 15 s sync/timeout window
+ *     (observed for ~17 s) with no pkttimeout kick and no fatal error.
+ *
+ * Silent by construction: Chrome runs --headless=new --mute-audio, and
+ * requestPointerLock / requestFullscreen / navigator.keyboard.lock /
+ * are replaced by pure-JS stubs before any page script runs, so
+ * neither the physical cursor, the display, nor the speakers are touched.
+ *
+ * Usage: node scratch/verify_web_join.mjs [d1] [d2]
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
+
+const ROOT = process.cwd();
+const IS_WIN = process.platform === 'win32';
+const EXE = IS_WIN ? '.exe' : '';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const HARD_TIMEOUT_MS = 240_000;
+const STAY_CONNECTED_MS = 17_000;
+
+const CHROME_BIN = [
+	process.env.CHROME_PATH,
+	'C:/Program Files/Google/Chrome/Application/chrome.exe',
+	'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+	'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+	'/usr/bin/google-chrome',
+	'/usr/bin/chromium',
+	'/usr/bin/chromium-browser',
+].filter(Boolean).find(p => fs.existsSync(p));
+if (!CHROME_BIN) {
+	console.error('ERROR: No Chrome/Chromium binary found (set CHROME_PATH).');
+	process.exit(2);
+}
+
+function childEnv() {
+	const env = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+	if (IS_WIN) {
+		for (const bin of ['C:\\progs\\msys2\\ucrt64\\bin', 'C:\\msys64\\ucrt64\\bin']) {
+			if (fs.existsSync(bin)) {
+				env.PATH = bin + path.delimiter + env.PATH;
+				const goroot = path.join(path.dirname(bin), 'lib', 'go');
+				if (fs.existsSync(goroot) && !(env.GOROOT && fs.existsSync(env.GOROOT)))
+					env.GOROOT = goroot;
+				break;
+			}
+		}
+	}
+	return env;
+}
+
+function freePort() {
+	return new Promise((resolve, reject) => {
+		const s = net.createServer();
+		s.once('error', reject);
+		s.listen(0, '127.0.0.1', () => {
+			const { port } = s.address();
+			s.close(() => resolve(port));
+		});
+	});
+}
+
+async function waitUntil(fn, timeoutMs, stepMs = 150, what = 'condition') {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const v = await fn();
+		if (v) return v;
+		if (Date.now() > deadline)
+			throw new Error(`Timed out waiting for ${what}`);
+		await wait(stepMs);
+	}
+}
+
+function connectCdp(wsUrl) {
+	return new Promise((resolve, reject) => {
+		const ws = new WebSocket(wsUrl);
+		const pending = new Map();
+		let seq = 0;
+		ws.onopen = () => resolve({
+			send(method, params = {}) {
+				return new Promise((res, rej) => {
+					const id = ++seq;
+					pending.set(id, { res, rej });
+					ws.send(JSON.stringify({ id, method, params }));
+				});
+			},
+			close() { try { ws.close(); } catch {} },
+		});
+		ws.onerror = reject;
+		ws.onmessage = ({ data }) => {
+			const msg = JSON.parse(String(data));
+			if (msg.id && pending.has(msg.id)) {
+				const { res, rej } = pending.get(msg.id);
+				pending.delete(msg.id);
+				if (msg.error) rej(new Error(JSON.stringify(msg.error)));
+				else res(msg.result);
+			}
+		};
+	});
+}
+
+// Runs before any page script: no OS-level pointer lock, fullscreen, keyboard
+// lock is ever used (audio is the real, --mute-audio'd context).  Counters record what the shell asked for.
+const STUB_SCRIPT = `(() => {
+	let lockEl = null, fsEl = null;
+	const t0 = performance.now();
+	const stub = { fullscreen: [], kbdLocks: [], pointerLocks: 0, audioResumes: 0 };
+	Object.defineProperty(document, 'pointerLockElement', { configurable: true, get() { return lockEl; } });
+	Object.defineProperty(document, 'fullscreenElement', { configurable: true, get() { return fsEl; } });
+	Element.prototype.requestPointerLock = function () {
+		stub.pointerLocks++;
+		lockEl = this;
+		document.dispatchEvent(new Event('pointerlockchange'));
+		return Promise.resolve();
+	};
+	Document.prototype.exitPointerLock = function () {
+		if (lockEl) { lockEl = null; document.dispatchEvent(new Event('pointerlockchange')); }
+	};
+	Element.prototype.requestFullscreen = function () {
+		stub.fullscreen.push({ id: this.id, at: performance.now() - t0 });
+		fsEl = this;
+		document.dispatchEvent(new Event('fullscreenchange'));
+		return Promise.resolve();
+	};
+	Document.prototype.exitFullscreen = function () {
+		if (fsEl) { fsEl = null; document.dispatchEvent(new Event('fullscreenchange')); }
+		return Promise.resolve();
+	};
+	if (!navigator.keyboard)
+		Object.defineProperty(navigator, 'keyboard', { configurable: true, value: {} });
+	navigator.keyboard.lock = function (codes) { stub.kbdLocks.push(codes || null); return Promise.resolve(); };
+	navigator.keyboard.unlock = function () {};
+	// SDL needs a working AudioContext; Chrome runs --mute-audio, so the real one
+	// is silent.  Only count resume() calls made on it.
+	for (const name of ['AudioContext', 'webkitAudioContext']) {
+		const Ctx = window[name];
+		if (Ctx && Ctx.prototype && Ctx.prototype.resume) {
+			const resume = Ctx.prototype.resume;
+			Ctx.prototype.resume = function () { stub.audioResumes++; return resume.apply(this, arguments); };
+		}
+	}
+	window.__dxxStub = stub;
+})();`;
+
+async function httpJson(url) {
+	const r = await fetch(url);
+	if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+	return r.json();
+}
+
+async function main() {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-web-join-'));
+	const procs = [];
+	const logs = { d1: '', d2: '', gateway: '' };
+	let chrome = null, browser = null;
+	const env = childEnv();
+
+	const watchdog = setTimeout(() => {
+		console.error(`ERROR: Hard timeout (${HARD_TIMEOUT_MS} ms) exceeded.`);
+		cleanup().finally(() => process.exit(124));
+	}, HARD_TIMEOUT_MS);
+	watchdog.unref();
+
+	async function cleanup() {
+		try { browser?.close(); } catch {}
+		try { chrome?.kill(); } catch {}
+		for (const p of procs.reverse()) { try { p.kill(); } catch {} }
+		await wait(500);
+		try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+	}
+
+	try {
+		const wanted = process.argv.slice(2).filter(g => g === 'd1' || g === 'd2');
+		const games = wanted.length ? wanted : ['d1', 'd2'];
+
+		// DXX_DEDICATED_DIR overrides the dedicated builddir (default build-dedicated).
+		const dedDir = path.resolve(ROOT, process.env.DXX_DEDICATED_DIR || 'build-dedicated');
+		const dedicated = {
+			d1: path.join(dedDir, 'd1x-rebirth', 'd1x-dedicated' + EXE),
+			d2: path.join(dedDir, 'd2x-rebirth', 'd2x-dedicated' + EXE),
+		};
+		for (const g of games)
+			if (!fs.existsSync(dedicated[g])) throw new Error(`Missing dedicated binary ${dedicated[g]}`);
+		for (const g of games) {
+			const js = path.join(ROOT, 'build-wasm', `${g}x-rebirth`, `${g}x-rebirth.js`);
+			if (!fs.existsSync(js)) throw new Error(`Missing WASM build ${js}`);
+		}
+
+		// Build the gateway.
+		const gwExe = path.join(tmp, 'dxx-gateway' + EXE);
+		const build = spawnSync('go', ['build', '-o', gwExe, './cmd/dxx-gateway'], { cwd: path.join(ROOT, 'gateway'), env, encoding: 'utf8' });
+		if (build.status !== 0) throw new Error('go build failed: ' + build.stdout + build.stderr);
+		const hash = spawnSync(gwExe, ['-hash-password'], { input: 'verify-web-join\n', env, encoding: 'utf8' });
+		if (hash.status !== 0) throw new Error('hash-password failed: ' + hash.stderr);
+
+		// Ephemeral ports.
+		const httpPort = await freePort();
+		const cfgs = {};
+		for (const g of games) {
+			cfgs[g] = { udp: await freePort(), rpc: await freePort(), ipc: await freePort() };
+		}
+		const missionsDir = path.join(tmp, 'missions');
+		fs.mkdirSync(missionsDir);
+
+		const serverCfg = (g, name) => ({
+			game_name: name, mode: 'anarchy', data_mode: 'shareware', max_players: 8, pps: 20,
+			playtime_seconds: 600, kill_goal: 20, intermission_seconds: 20, intermission_vote_sec: 15,
+			udp_port: cfgs[g].udp, admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
+			admin_password: 'verify-web-join', state_dir: path.join(tmp, 'state-' + g),
+		});
+		const gwCfg = {
+			listen: `127.0.0.1:${httpPort}`,
+			missions_dir: missionsDir,
+			public_ws_base: `ws://127.0.0.1:${httpPort}`,
+			allowed_origins: [`127.0.0.1:${httpPort}`, `localhost:${httpPort}`],
+			admin: { enabled: true, password_hash_env: 'DXX_ADMIN_PASSWORD_HASH', audit_log: path.join(tmp, 'admin-audit.jsonl'), secure_cookies: false },
+			web: { enabled: true, wasm_dir: path.join(ROOT, 'build-wasm'), shareware_dir: path.join(ROOT, 'shareware-data') },
+			servers: games.map(g => ({
+				id: `${g}-e2e`, game: `${g}x`, name: `${g.toUpperCase()} E2E`, shareware: true,
+				rpc: `tcp:127.0.0.1:${cfgs[g].rpc}`, ipc: `tcp:127.0.0.1:${cfgs[g].ipc}`,
+			})),
+		};
+
+		const spawnLogged = (key, cmd, args, extraEnv = {}) => {
+			const p = spawn(cmd, args, { env: { ...env, ...extraEnv }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+			const sink = d => { logs[key] += d.toString(); };
+			p.stdout.on('data', sink);
+			p.stderr.on('data', sink);
+			procs.push(p);
+			return p;
+		};
+
+		for (const g of games) {
+			const cfgPath = path.join(tmp, `${g}x-server.json`);
+			fs.writeFileSync(cfgPath, JSON.stringify(serverCfg(g, `${g.toUpperCase()} E2E`), null, 2));
+			spawnLogged(g, dedicated[g], ['-hogdir', path.join(ROOT, 'shareware-data', g), '-server-config', cfgPath]);
+		}
+		await wait(1500);
+		const gwCfgPath = path.join(tmp, 'gateway.json');
+		fs.writeFileSync(gwCfgPath, JSON.stringify(gwCfg, null, 2));
+		spawnLogged('gateway', gwExe, ['-config', gwCfgPath], { DXX_ADMIN_PASSWORD_HASH: hash.stdout.trim() });
+
+		const origin = `http://127.0.0.1:${httpPort}`;
+		await waitUntil(async () => {
+			try {
+				const { servers } = await httpJson(`${origin}/api/servers`);
+				return servers.length === games.length && servers.every(s => s.online);
+			} catch { return false; }
+		}, 30_000, 300, 'gateway and dedicated servers to come online');
+		console.log(`stack up: gateway ${origin}, games ${games.join(', ')}`);
+
+		// Headless, muted Chrome.
+		const userDataDir = path.join(tmp, 'chrome');
+		chrome = spawn(CHROME_BIN, [
+			'--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`,
+			'--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+			'--window-size=900,720', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank',
+		], { windowsHide: true, stdio: 'ignore' });
+		const cdpPort = await waitUntil(() => {
+			try {
+				const first = fs.readFileSync(path.join(userDataDir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0].trim();
+				return /^\d+$/.test(first) ? first : null;
+			} catch { return null; }
+		}, 15_000, 100, 'Chrome DevTools port');
+		const ver = await httpJson(`http://127.0.0.1:${cdpPort}/json/version`);
+		browser = await connectCdp(ver.webSocketDebuggerUrl);
+
+		const results = [];
+		for (const g of games) {
+			const callsign = g === 'd1' ? '' : 'WebTest'; // blank -> "pilot"; mixed case -> normalized
+			const expectPilot = g === 'd1' ? 'pilot' : 'webtest';
+			const id = `${g}-e2e`;
+			const checks = new Set();
+			const check = (name, ok, detail = '') => {
+				checks.add(name);
+				if (!ok) throw new Error(`[${g}] FAILED ${name}: ${detail}`);
+			};
+
+			const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
+			const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+			const targets = await httpJson(`http://127.0.0.1:${cdpPort}/json/list`);
+			const cdp = await connectCdp(targets.find(t => t.id === targetId).webSocketDebuggerUrl);
+			const ev = async expr => {
+				const res = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture: true });
+				if (res.exceptionDetails)
+					throw new Error(`[${g}] eval error: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+				return res.result.value;
+			};
+			try {
+				await cdp.send('Page.enable');
+				await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
+				await cdp.send('Page.navigate', { url: `${origin}/?game=${g}` });
+				await waitUntil(() => ev(`!!window.DxxShell`), 15_000, 100, 'Web Shell');
+				if (callsign)
+					await ev(`localStorage.setItem('dxx.callsign', ${JSON.stringify(callsign)}); document.getElementById('s-callsign').value = ${JSON.stringify(callsign)}; true`);
+				else
+					await ev(`localStorage.removeItem('dxx.callsign'); true`);
+
+				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[1].textContent === '${g.toUpperCase()}')?.querySelector('button.join')`;
+				await waitUntil(() => ev(`(() => { const b = ${joinBtn}; return !!b && !b.disabled; })()`), 20_000, 200, 'Join button');
+				check('join_fullscreen_default_on', await ev(`document.getElementById('join-fullscreen').checked`), 'Join Fullscreen checkbox is on by default');
+
+				// Click Join; fullscreen / keyboard lock must be requested synchronously.
+				const afterClick = await ev(`(() => {
+					${joinBtn}.click();
+					return { fs: window.__dxxStub.fullscreen.slice(), kbd: window.__dxxStub.kbdLocks.length, audio: window.__dxxStub.audioResumes,
+						args: window.Module && window.Module.arguments ? window.Module.arguments.slice() : null };
+				})()`);
+				check('fullscreen_requested_in_click', afterClick.fs.length === 1 && afterClick.fs[0].id === 'viewport', JSON.stringify(afterClick));
+				check('keyboard_lock_requested_in_click', afterClick.kbd >= 1, JSON.stringify(afterClick));
+				check('audio_resumed_in_click', afterClick.audio >= 1, JSON.stringify(afterClick));
+				const a = afterClick.args || [];
+				check('args_skip_splash_and_pilot_prompt',
+					a.includes('-notitles') && a.includes('-nomovies') && a[a.indexOf('-pilot') + 1] === expectPilot, JSON.stringify(a));
+
+				// Live gameplay.
+				try {
+					await waitUntil(async () => {
+						if (await ev('window.dxxFatal || null'))
+							throw new Error(`[${g}] fatal: ${await ev('window.dxxFatal')}`);
+						return ev('!!(window.Module && Module.dxxGameplayActive)');
+					}, 90_000, 250, `${g} gameplay to become active`);
+				} catch (e) {
+					const dump = await ev(`JSON.stringify({ frames: window.dxxFrames, fatal: window.dxxFatal || null, log: (window.dxxLog || []).slice(-40) })`).catch(() => '?');
+					console.error(`[${g}] client state at failure: ${dump}`);
+					throw e;
+				}
+				const activeAt = Date.now();
+				check('gameplay_active', true);
+				const roster = await waitUntil(async () => {
+					const { servers } = await httpJson(`${origin}/api/servers`);
+					const s = servers.find(x => x.id === id);
+					return s && s.players === 1 ? s : null;
+				}, 15_000, 250, `${id} to report players == 1`);
+				check('api_servers_players_1', roster.players === 1, JSON.stringify(roster));
+				if (Array.isArray(roster.player_list) && roster.player_list.length)
+					check('roster_pilot_name', roster.player_list.some(p => String(p.name).toLowerCase() === expectPilot), JSON.stringify(roster.player_list));
+
+				// Stay connected past the 15 s sync / timeout window.
+				while (Date.now() - activeAt < STAY_CONNECTED_MS) {
+					await wait(1000);
+					const state = await ev(`({ fatal: window.dxxFatal || null, active: !!Module.dxxGameplayActive })`);
+					check('no_fatal_while_connected', !state.fatal, state.fatal);
+					check('still_active_while_connected', state.active, 'gameplay ended early');
+				}
+				const { servers } = await httpJson(`${origin}/api/servers`);
+				const live = servers.find(x => x.id === id);
+				check('still_listed_after_timeout_window', live && live.players === 1, JSON.stringify(live));
+				const clientLog = (await ev('(window.dxxLog || []).join("\\n")')) || '';
+				const bad = /pkttimeout|failed receiving|removed from the game|kicked by host/i;
+				check('no_client_kick', !bad.test(clientLog), clientLog.split('\n').filter(l => bad.test(l)).join(' | '));
+				check('no_server_kick', !/pkttimeout/i.test(logs[g]), logs[g].slice(-500));
+				check('no_pilot_menu_blocking', await ev('!!Module.dxxGameplayActive'), 'gameplay not active at end');
+				console.log(`PASS [${g}]:`, [...checks].join(', '));
+				results.push({ game: g, checks: [...checks] });
+			} finally {
+				cdp.close();
+				try { await browser.send('Target.closeTarget', { targetId }); } catch {}
+				try { await browser.send('Target.disposeBrowserContext', { browserContextId }); } catch {}
+			}
+		}
+		console.log('ALL WEB JOIN CHECKS PASSED:', JSON.stringify(results));
+	} catch (err) {
+		console.error(err);
+		console.error('--- dedicated d1 log tail ---\n' + logs.d1.slice(-1200));
+		console.error('--- dedicated d2 log tail ---\n' + logs.d2.slice(-1200));
+		console.error('--- gateway log tail ---\n' + logs.gateway.slice(-1200));
+		process.exitCode = 1;
+	} finally {
+		clearTimeout(watchdog);
+		await cleanup();
+	}
+}
+
+main();

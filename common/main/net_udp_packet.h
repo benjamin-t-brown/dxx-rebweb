@@ -120,6 +120,18 @@ constexpr std::size_t endlevel_client_size = 8 + 2 * MAX_PLAYERS;
 	return MAX_PLAYABLE_PLAYERS + (dedicated_host ? 1u : 0u);
 }
 
+/* True if a sync packet's max_numplayers fits the loaded level.  A dedicated
+ * host occupies slot 0 without a start position, so only the remaining
+ * max_numplayers - 1 slots must fit in the level's start positions.
+ */
+[[nodiscard]] constexpr bool valid_sync_capacity(const unsigned max_numplayers, const bool dedicated_host, const unsigned start_positions)
+{
+	if (dedicated_host && max_numplayers < 1)
+		return false;
+	const auto playable_slots = dedicated_host ? max_numplayers - 1 : max_numplayers;
+	return playable_slots <= start_positions;
+}
+
 [[nodiscard]] constexpr bool valid_player_counts(const unsigned connected, const unsigned players, const unsigned capacity, const bool forming)
 {
 	// The host can accept more candidates than it will select for a forming game.

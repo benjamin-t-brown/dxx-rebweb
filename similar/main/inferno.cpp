@@ -795,11 +795,25 @@ static int main(int argc, char *argv[])
 				strcpy(&filename[j], ".plr");
 				j += 4;
 			}
-			if (PHYSFS_exists(filename))
+			/* Normalize the name once, so that PilotName, the .plr filename,
+			 * and the callsign sent to a multiplayer host all agree.
+			 */
+			const std::size_t name_length = (std::cmp_greater(j, 4) && !strcmp(&filename[j - 4], ".plr")) ? std::distance(b, &filename[j - 4]) : std::distance(b, &filename[j]);
+			if (InterfaceUniqueState.PilotName.copy_pilot_name(std::span<const char>(b, name_length)))
 			{
-				InterfaceUniqueState.PilotName.copy(std::span<const char>(b, std::distance(b, &filename[j - 4])));
+				std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".plr") + CALLSIGN_LEN> plr_filename;
+				std::snprintf(plr_filename.data(), plr_filename.size(), PLAYER_DIRECTORY_STRING("%.8s.plr"), static_cast<const char *>(InterfaceUniqueState.PilotName));
 				InterfaceUniqueState.update_window_title();
-				read_player_file();
+				if (PHYSFS_exists(plr_filename.data()))
+					read_player_file();
+				else
+				{
+					/* First visit: create the pilot with default controls
+					 * instead of showing the Select Pilot menu.
+					 */
+					new_player_config();
+					write_player_file();
+				}
 				WriteConfigFile(CGameCfg, GameCfg);
 			}
 		}

@@ -62,19 +62,32 @@ setImmediate(async () => {
 	doc.body.appendChild = (s) => scripts.push(s);
 	sandbox.Module = undefined;
 	sandbox.DxxShell.setGame('d2');
+	assert.strictEqual(el('join-fullscreen').checked, true, 'Join Fullscreen defaults on');
+	let fullscreenRequests = 0, keyboardLocks = 0;
+	el('viewport').requestFullscreen = () => { fullscreenRequests++; return Promise.resolve(); };
+	sandbox.navigator = {keyboard: {lock: () => { keyboardLocks++; return Promise.resolve(); }}};
 	sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
+	assert.strictEqual(fullscreenRequests, 1, 'Join requests fullscreen inside the click');
+	assert.strictEqual(keyboardLocks, 1, 'Join requests keyboard lock inside the click');
 	assert.strictEqual(scripts.length, 1);
 	assert.strictEqual(scripts[0].src, '/game/d2x-rebirth/d2x-rebirth.js');
 	const M = sandbox.Module;
 	assert.strictEqual(JSON.stringify(M.arguments.slice(0, 2)), '["-hogdir","/data"]');
 	assert.ok(M.arguments.includes('-net-smooth-ms'));
-	let joined = null;
-	M.dxxWebConnectServer = (u, c) => { joined = u; return true; };
+	for (const a of ['-notitles', '-nomovies', '-pilot'])
+		assert.ok(M.arguments.includes(a), 'join passes ' + a);
+	assert.strictEqual(M.arguments[M.arguments.indexOf('-pilot') + 1], 'pilot', 'blank callsign defaults to pilot');
+	let joined = null, joinedAs = null;
+	M.dxxWebConnectServer = (u, c) => { joined = u; joinedAs = c; return true; };
 	M.postRun[0]();
 	assert.strictEqual(joined, 'wss://play.test/ws/game/s');
+	assert.strictEqual(joinedAs, 'pilot');
 	assert.strictEqual(typeof M.dxxDownloadMission, 'function');
 	assert.strictEqual(typeof M.dxxPollMission, 'function');
 	assert.strictEqual(typeof M.dxxOnVoteState, 'function');
+	// Callsigns are normalized the way the engine names the .plr file.
+	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'Ace Pilot!' : null);
+	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilo');
 	console.log('play_shell_test.js ok');
 	process.exit(0);
 });
