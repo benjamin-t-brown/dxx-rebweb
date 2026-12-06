@@ -71,6 +71,18 @@ static inline const grs_bitmap *rle_expand_texture(const grs_bitmap &bmp)
 	return &bmp;
 }
 
+/* Return true if `bmp` has dimensions and pixel data that can be sampled.
+ * Under DXX_DEDICATED, `piggy_bitmap_page_in` never loads pixels, so entries in
+ * `GameBitmaps` have `bm_w == 0`, `bm_h == 0`, and `bm_data == nullptr`.
+ * Callers that sample pixels or compute `% bm_w` / `% bm_h` must check this
+ * first.  `bm_data` is also `nullptr` if a game data file is missing.
+ */
+[[nodiscard]]
+static inline bool bitmap_has_pixel_data(const grs_bitmap &bmp)
+{
+	return bmp.bm_w && bmp.bm_h && bmp.bm_data;
+}
+
 void rle_cache_flush();
 void rle_swap_0_255(grs_bitmap &bmp);
 void rle_remap(grs_bitmap &bmp, const std::array<color_palette_index, 256> &colormap);

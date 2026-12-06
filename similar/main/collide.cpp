@@ -662,7 +662,12 @@ int check_effect_blowup(const d_level_shared_destructible_light_state &LevelShar
 
 			//this can be blown up...did we hit it?
 
-			if (!force_blowup_flag) {
+			/* Under DXX_DEDICATED (or if a game data file is missing), the bitmap
+			 * has no dimensions and no pixel data.  Skip the pixel transparency
+			 * test and treat the hit as a hit on the overlay.
+			 */
+			bool bitmap_pixels_available{bitmap_has_pixel_data(*bm)};
+			if (!force_blowup_flag && bitmap_pixels_available) {
 				const auto hitpoint = find_hitpoint_uv(pnt,seg,side,0);	//evil: always say face zero
 				auto &u = hitpoint.u;
 				auto &v = hitpoint.v;
@@ -689,16 +694,13 @@ int check_effect_blowup(const d_level_shared_destructible_light_state &LevelShar
 						break;
 				}
 				bm = rle_expand_texture(*bm);
+				bitmap_pixels_available = bm && bitmap_has_pixel_data(*bm);
 			}
 
 #if DXX_BUILD_DESCENT == 1
-			if (gr_gpixel (*bm, x, y) != TRANSPARENCY_COLOR)
+			if (force_blowup_flag || !bitmap_pixels_available || gr_gpixel (*bm, x, y) != TRANSPARENCY_COLOR)
 #elif DXX_BUILD_DESCENT == 2
-			if (force_blowup_flag || (
-				likely(bm->bm_data != nullptr) &&
-				/* `bm->bm_data` will only be `nullptr` if a game data file is missing. */
-				bm->bm_data[y*bm->bm_w+x] != TRANSPARENCY_COLOR)
-			)
+			if (force_blowup_flag || !bitmap_pixels_available || bm->bm_data[y*bm->bm_w+x] != TRANSPARENCY_COLOR)
 #endif
 			{		//not trans, thus on effect
 #if DXX_BUILD_DESCENT == 2

@@ -1196,7 +1196,14 @@ int check_trans_wall(const vms_vector &pnt, const vcsegptridx_t seg, const siden
 			PIGGY_PAGE_IN(texture1);
 			return &GameBitmaps[texture1];
 		} (GameBitmaps, Textures[get_texture_index(tmap_num)]) );
+	/* Under DXX_DEDICATED (or if a game data file is missing), the bitmap has
+	 * no dimensions and no pixel data.  Treat the wall as opaque.
+	 */
+	if (!bitmap_has_pixel_data(rbm)) [[unlikely]]
+		return 0;
 	const auto bm{rle_expand_texture(rbm)};
+	if (!bm || !bitmap_has_pixel_data(*bm)) [[unlikely]]
+		return 0;
 
 	bmx = static_cast<unsigned>(f2i(u*bm->bm_w)) % bm->bm_w;
 	bmy = static_cast<unsigned>(f2i(v*bm->bm_h)) % bm->bm_h;
@@ -1208,9 +1215,6 @@ int check_trans_wall(const vms_vector &pnt, const vcsegptridx_t seg, const siden
 #if DXX_BUILD_DESCENT == 1
 	return (gr_gpixel (*bm, bmx, bmy) == TRANSPARENCY_COLOR);
 #elif DXX_BUILD_DESCENT == 2
-	if (!bm->bm_data) [[unlikely]]
-		/* `bm->bm_data` will only be `nullptr` if a game data file is missing. */
-		return 0;
 	return (bm->bm_data[bmy*bm->bm_w+bmx] == TRANSPARENCY_COLOR);
 #endif
 }

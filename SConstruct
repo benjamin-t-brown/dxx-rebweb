@@ -5199,6 +5199,9 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-homing', (
 			'common/unittest/homing.cpp',
 			)),
+		RuntimeTest('test-bitmap-pixel-guard', (
+			'common/unittest/bitmap_pixel_guard.cpp',
+			)),
 		RuntimeTest('test-enumerate', (
 			'common/unittest/enumerate.cpp',
 			)),

@@ -270,28 +270,32 @@ grs_bitmap &texmerge_get_cached_bitmap(GameBitmaps_array &GameBitmaps, const Tex
 #if DXX_USE_OGL
 	ogl_freebmtexture(mb);
 #endif
-	if (!bitmap_top.bm_data) [[unlikely]]
-		/* `bitmap_top.bm_data` will only be `nullptr` if a game data file is missing. */
-		return mb;
-	if (!bitmap_bottom.bm_data) [[unlikely]]
-		/* `bitmap_bottom.bm_data` will only be `nullptr` if a game data file is missing. */
-		return mb;
-
-	auto &expanded_top_bmp{*rle_expand_texture(bitmap_top)};
-	auto &expanded_bottom_bmp{*rle_expand_texture(bitmap_bottom)};
-	if (bitmap_top.get_flag_mask(BM_FLAG_SUPER_TRANSPARENT))
+	if (!bitmap_top.bm_data || !bitmap_bottom.bm_data) [[unlikely]]
 	{
-		merge_textures<merge_transform_super_xparent>(expanded_bottom_bmp.bm_w, expanded_top_bmp.bm_data, expanded_bottom_bmp.bm_data, mb.get_bitmap_data(), orient);
-		gr_set_bitmap_flags(mb, BM_FLAG_TRANSPARENT);
+		/* `bm_data` will be `nullptr` if a game data file is missing, or if
+		 * running as DXX_DEDICATED, where bitmap pixels are never loaded.  Cache
+		 * the empty merged bitmap so that the returned reference remains valid
+		 * after `merged_bitmap` goes out of scope.
+		 */
+	}
+	else
+	{
+		auto &expanded_top_bmp{*rle_expand_texture(bitmap_top)};
+		auto &expanded_bottom_bmp{*rle_expand_texture(bitmap_bottom)};
+		if (bitmap_top.get_flag_mask(BM_FLAG_SUPER_TRANSPARENT))
+		{
+			merge_textures<merge_transform_super_xparent>(expanded_bottom_bmp.bm_w, expanded_top_bmp.bm_data, expanded_bottom_bmp.bm_data, mb.get_bitmap_data(), orient);
+			gr_set_bitmap_flags(mb, BM_FLAG_TRANSPARENT);
 #if !DXX_USE_OGL
-		mb.avg_color = bitmap_top.avg_color;
+			mb.avg_color = bitmap_top.avg_color;
 #endif
-	} else	{
-		merge_textures<merge_transform_new>(expanded_bottom_bmp.bm_w, expanded_top_bmp.bm_data, expanded_bottom_bmp.bm_data, mb.get_bitmap_data(), orient);
-		mb.set_flags(bitmap_bottom.get_flag_mask(~BM_FLAG_RLE));
+		} else	{
+			merge_textures<merge_transform_new>(expanded_bottom_bmp.bm_w, expanded_top_bmp.bm_data, expanded_bottom_bmp.bm_data, mb.get_bitmap_data(), orient);
+			mb.set_flags(bitmap_bottom.get_flag_mask(~BM_FLAG_RLE));
 #if !DXX_USE_OGL
-		mb.avg_color = bitmap_bottom.avg_color;
+			mb.avg_color = bitmap_bottom.avg_color;
 #endif
+		}
 	}
 
 	least_recently_used->key = cache_lookup_key;

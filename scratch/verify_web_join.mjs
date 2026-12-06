@@ -33,6 +33,7 @@ const EXE = IS_WIN ? '.exe' : '';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const HARD_TIMEOUT_MS = 240_000;
 const STAY_CONNECTED_MS = 17_000;
+const FIRE_MS = 10_000;
 
 const CHROME_BIN = [
 	process.env.CHROME_PATH,
@@ -167,6 +168,7 @@ async function main() {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-web-join-'));
 	const procs = [];
 	const logs = { d1: '', d2: '', gateway: '' };
+	const dedicatedProcs = {};	// game key -> { proc, exit: null | { code, signal } }
 	let chrome = null, browser = null;
 	const env = childEnv();
 
@@ -248,7 +250,9 @@ async function main() {
 		for (const g of games) {
 			const cfgPath = path.join(tmp, `${g}x-server.json`);
 			fs.writeFileSync(cfgPath, JSON.stringify(serverCfg(g, `${g.toUpperCase()} E2E`), null, 2));
-			spawnLogged(g, dedicated[g], ['-hogdir', path.join(ROOT, 'shareware-data', g), '-server-config', cfgPath]);
+			const proc = spawnLogged(g, dedicated[g], ['-hogdir', path.join(ROOT, 'shareware-data', g), '-server-config', cfgPath]);
+			const entry = dedicatedProcs[g] = { proc, exit: null };
+			proc.on('exit', (code, signal) => { entry.exit = { code, signal }; });
 		}
 		await wait(1500);
 		const gwCfgPath = path.join(tmp, 'gateway.json');
@@ -378,6 +382,63 @@ async function main() {
 				if (Array.isArray(roster.player_list) && roster.player_list.length)
 					check('roster_pilot_name', roster.player_list.some(p => String(p.name).toLowerCase() === expectPilot), JSON.stringify(roster.player_list));
 
+				// Fire weapons continuously while rotating and moving.  Shots hit
+				// destructible lights / monitors / switches / transparent grates,
+				// which used to crash the dedicated server (divide by zero on the
+				// pixel-less bitmaps of DXX_DEDICATED).  Input goes through CDP key
+				// events only: no OS-level pointer lock, no mouse.
+				await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+				const keyDefs = {
+					fire1: { key: 'Control', code: 'ControlLeft', vk: 17, location: 1 },
+					fire2: { key: ' ', code: 'Space', vk: 32, location: 0 },
+					forward: { key: 'a', code: 'KeyA', vk: 65, location: 0 },
+					left: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37, location: 0 },
+					right: { key: 'ArrowRight', code: 'ArrowRight', vk: 39, location: 0 },
+					up: { key: 'ArrowUp', code: 'ArrowUp', vk: 38, location: 0 },
+					down: { key: 'ArrowDown', code: 'ArrowDown', vk: 40, location: 0 },
+				};
+				const keyEvent = (name, down) => {
+					const k = keyDefs[name];
+					return cdp.send('Input.dispatchKeyEvent', {
+						type: down ? 'rawKeyDown' : 'keyUp', key: k.key, code: k.code,
+						windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, location: k.location,
+					});
+				};
+				const held = new Set();
+				const setKey = async (name, down) => {
+					if (down === held.has(name)) return;
+					await keyEvent(name, down);
+					if (down) held.add(name); else held.delete(name);
+				};
+				check('dedicated_alive_before_firing', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
+				const fireStart = Date.now();
+				const turns = ['left', 'up', 'right', 'down'];
+				let fireStep = 0;
+				await setKey('forward', true);
+				await setKey('fire1', true);
+				try {
+					while (Date.now() - fireStart < FIRE_MS) {
+						const turn = turns[Math.floor(fireStep / 4) % turns.length];
+						for (const t of turns) await setKey(t, t === turn);
+						await setKey('fire2', fireStep % 8 === 0);
+						await wait(250);
+						fireStep++;
+						check('dedicated_alive_while_firing', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit) + '\n' + logs[g].slice(-500));
+						const st = await ev(`({ fatal: window.dxxFatal || null, active: !!Module.dxxGameplayActive })`);
+						check('no_fatal_while_firing', !st.fatal, st.fatal);
+						check('still_active_while_firing', st.active, 'gameplay ended while firing');
+					}
+				} finally {
+					for (const name of [...held]) await setKey(name, false).catch(() => {});
+				}
+				check('fire_input_sent', fireStep >= 20, `fireStep=${fireStep}`);
+				await wait(1000);
+				check('dedicated_alive_after_firing', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit) + '\n' + logs[g].slice(-500));
+				check('dedicated_no_crash_log', !/divide|SIGFPE|0xC0000094|segmentation|access violation|assertion failed/i.test(logs[g]), logs[g].slice(-500));
+				const afterFire = await httpJson(`${origin}/api/servers`);
+				const firedRoster = afterFire.servers.find(x => x.id === id);
+				check('still_listed_after_firing', firedRoster && firedRoster.online && firedRoster.players === 1, JSON.stringify(firedRoster));
+
 				// Stay connected past the 15 s sync / timeout window.
 				while (Date.now() - activeAt < STAY_CONNECTED_MS) {
 					await wait(1000);
@@ -393,6 +454,7 @@ async function main() {
 				check('no_client_kick', !bad.test(clientLog), clientLog.split('\n').filter(l => bad.test(l)).join(' | '));
 				check('no_server_kick', !/pkttimeout/i.test(logs[g]), logs[g].slice(-500));
 				check('no_pilot_menu_blocking', await ev('!!Module.dxxGameplayActive'), 'gameplay not active at end');
+				check('dedicated_alive_at_end', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
 				console.log(`PASS [${g}]:`, [...checks].join(', '));
 				results.push({ game: g, checks: [...checks] });
 			} finally {
