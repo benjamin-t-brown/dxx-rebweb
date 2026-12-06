@@ -47,6 +47,7 @@ const MIME = {
 	'.json': 'application/json; charset=utf-8',
 	'.png': 'image/png',
 	'.ico': 'image/x-icon',
+	'.gif': 'image/gif',
 };
 
 function startStaticServer() {
@@ -905,6 +906,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT.replace('window.AudioContext = TestAudioContext;', '') });
 		await cdp.send('Page.navigate', { url: `${origin}/contrib/emscripten/dev.html?game=${game}` });
 		await waitUntil(() => ev(`!!document.getElementById('launch-fullscreen')`), 10_000);
+		await waitUntil(() => ev(`(() => { const i = document.getElementById('launch-icon'); return i.complete && i.naturalWidth > 0; })()`), 10_000);
 		const gate = await ev(`(() => {
 			const vis = id => { const e = document.getElementById(id); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; };
 			const id = '${game}x-rebirth';
@@ -913,7 +915,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 				fullscreenText: document.getElementById('launch-fullscreen').textContent,
 				windowedText: document.getElementById('launch-windowed').textContent,
 				note: document.getElementById('launch-note').textContent,
-				icon: document.getElementById('launch-icon').src.includes(id),
+				icon: document.getElementById('launch-icon').src.endsWith('/assets/${game === 'd2' ? 'd2-earthshaker.gif' : 'd1-mega-missile.gif'}'),
 				title: document.getElementById('launch-title').textContent,
 				devToggleVisible: vis('dev-toggle'),
 				oldButtons: ['dev-fullscreen', 'dev-fullscreen-hint', 'dev-reset'].some(i => !!document.getElementById(i)),
@@ -921,6 +923,17 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 			};
 		})()`);
 		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/i.test(gate.note) && /Alt\+F1-F11/i.test(gate.note) && /Press F11 to enter fullscreen or select it from the in-game menu\./.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		{
+			const li = await ev(`(async () => {
+				const el = document.getElementById('launch-icon');
+				const r = await fetch(el.src);
+				const b = new Uint8Array(await r.arrayBuffer());
+				const rect = el.getBoundingClientRect();
+				return {src: el.src, status: r.status, head: String.fromCharCode(...b.slice(0, 6)), nw: el.naturalWidth,
+					rw: rect.width, rh: rect.height, ir: getComputedStyle(el).imageRendering};
+			})()`);
+			assert('launch_icon_gif', li.status === 200 && li.head === 'GIF89a' && li.nw > 0 && li.rw > 0 && li.rh > 0 && li.ir === 'pixelated', JSON.stringify(li));
+		}
 		assert('launch_note_reserves_backtick', /`\/~/.test(gate.note) && /reserved/i.test(gate.note) && /ESC/i.test(gate.note), gate.note);
 		const btnStyle = await ev(`['launch-fullscreen', 'launch-windowed'].map(id => {
 			const cs = getComputedStyle(document.getElementById(id));

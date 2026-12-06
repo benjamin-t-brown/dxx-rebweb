@@ -96,7 +96,7 @@
 		text-align: center;
 	}
 	#launch.hidden { display: none; }
-	#launch img { width: 96px; height: 96px; }
+	#launch img { width: auto; height: auto; image-rendering: pixelated; }
 	#launch h1 { margin: 0; font: bold 28px monospace; color: #fff; }
 	#launch button {
 		min-width: 0;
@@ -213,7 +213,10 @@
 	const autostart = query.has('autostart') || query.has('args') || query.has('reset');
 	if (query.get('dev') === '1')
 		document.body.classList.add('dev-mode');
-	document.getElementById('launch-icon').src = '../../' + game + 'x-rebirth/' + game + 'x-rebirth.png';
+	const launchIcon = document.getElementById('launch-icon');
+	// Crisp 4x integer scale of the native-resolution vclip frames
+	launchIcon.addEventListener('load', () => { launchIcon.style.width = (launchIcon.naturalWidth * 4) + 'px'; });
+	launchIcon.src = game === 'd2' ? 'assets/d2-earthshaker.gif' : 'assets/d1-mega-missile.gif';
 	document.getElementById('launch-title').textContent = game === 'd2' ? 'D2X-Rebirth' : 'D1X-Rebirth';
 	if (autostart)
 		launch.classList.add('hidden');

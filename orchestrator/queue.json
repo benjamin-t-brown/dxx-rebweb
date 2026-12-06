@@ -5254,10 +5254,77 @@
         "rationale": "Well-scoped binary sprite extraction (PPIG/RLE -> GIF89a) and HTML/CSS wiring."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T08:16:08Z",
+          "finished_at": "2026-12-06T08:25:00Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-14\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 284.7,
+            "status": "DONE",
+            "summary": "Added contrib/emscripten/extract_launch_gifs.py. It parses the D2 PPIG v2 GROUPA.PIG, handling RLE and RLE_BIG, and reads the groupa.256 palette from DESCENT2.HOG with 6-bit to 8-bit expansion. It writes looping transparent GIF89a files with Pillow: assets/d1-mega-missile.gif (mmissile, 15 frames, 57x37) and assets/d2-earthshaker.gif (erthshkr, 15 frames, 54x36). Both use 70ms frames, disposal=2 and transparent index 255. I checked one frame of the Mega Missile GIF by eye and it looked clean; I did not view the Earthshaker frames. dev.html now sets #launch-icon to the matching GIF per game, scaled 4x by integer with image-rendering: pixelated. The favicon links still use the official PNG/ICO files. verify_wasm_headless.mjs now serves .gif as image/gif. It also has a new launch_icon_gif check in the launch-gate test: HTTP 200, GIF89a header, naturalWidth > 0, non-zero rendered size and pixelated. The full headless run passes for D1 and D2, including the favicon checks, with no failing checks in the output.",
+            "files_changed": [
+              "contrib/emscripten/extract_launch_gifs.py",
+              "contrib/emscripten/assets/d1-mega-missile.gif",
+              "contrib/emscripten/assets/d2-earthshaker.gif",
+              "contrib/emscripten/dev.html",
+              "scratch/verify_wasm_headless.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": true,
+                "notes": "Exit 0 with no failing checks. The launch_icon_gif check passes for d1 and d2, and the favicon checks still pass."
+              },
+              {
+                "command": "python contrib/emscripten/extract_launch_gifs.py",
+                "passed": true,
+                "notes": "Wrote both 15-frame GIFs. Pillow confirmed GIF89a, loop=0, 70ms frames."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 246.98,
+            "verdict": "APPROVE",
+            "summary": "Both GIFs are valid 15-frame looping transparent GIF89a files (70ms frames, disposal 2, transparent index 255) with 15 distinct frames each. dev.html shows the matching GIF as #launch-icon at a 4x integer scale with image-rendering: pixelated, and the favicon links are unchanged. The headless verifier passes with exit 0 and no failing checks, including a new launch_icon_gif check for both games. I did not re-run the extraction script or compare the extracted pixels against the original PIG data.",
+            "acceptance_checks": [
+              {
+                "criterion": "GIFs are valid multi-frame looping transparent GIF89a animations (15 frames each) extracted from GROUPA.PIG",
+                "passed": true,
+                "evidence": "Pillow reports d1-mega-missile.gif as GIF89a, 15 frames, 57x37, loop=0, 70ms, transparency=255, disposal 2. d2-earthshaker.gif is the same except 54x36. Each file has 15 distinct RGBA frames, so there is no duplicate or smeared output. I did not re-run the extractor or compare pixels against the PIG, and I did not view the frames."
+              },
+              {
+                "criterion": "dev.html shows the Mega Missile GIF for d1 and the Earthshaker GIF for d2 as #launch-icon with image-rendering: pixelated; favicons keep the official PNG/ICO",
+                "passed": true,
+                "evidence": "The diff sets the src per game and a 4x integer width on load, with CSS image-rendering: pixelated. The favicon links are untouched, and the favicon-title and favicon-urls checks pass."
+              },
+              {
+                "criterion": "node scratch/verify_wasm_headless.mjs passes for D1 and D2 including HTTP 200 and GIF89a checks",
+                "passed": true,
+                "evidence": "Exit 0 with no \"ok\": false results. launch_icon_gif passes for d1 (status 200, head GIF89a, naturalWidth 57, rendered 228x148, pixelated) and for d2. The d1 and d2 launch-gate, main and -no-grab groups all report PASS."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 531.83
     }
   ]
 }
