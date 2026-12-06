@@ -227,15 +227,15 @@ constexpr struct player_config::KeySettings DefaultKeySettings{
 		// Turn right
 		KEY_RIGHT, KEY_PAD6,
 		// Slide on
-		KEY_LALT, 0xff,
+		0xff, 0xff,
 		// Slide left
 		KEY_A, KEY_PAD1,
 		// Slide right
 		KEY_D, KEY_PAD3,
 		// Slide up
-		KEY_C, KEY_PADMINUS,
+		KEY_LCTRL, KEY_PADMINUS,
 		// Slide down
-		KEY_X, KEY_PADPLUS,
+		KEY_LALT, KEY_PADPLUS,
 		// Bank on
 		0xff, 0xff,
 		// Bank left
@@ -243,7 +243,7 @@ constexpr struct player_config::KeySettings DefaultKeySettings{
 		// Bank right
 		KEY_E, KEY_PAD9,
 		// Fire primary
-		KEY_LCTRL, KEY_RCTRL,
+		0xff, KEY_RCTRL,
 		// Fire secondary
 		KEY_SPACEBAR, 0xff,
 		// Fire flare
