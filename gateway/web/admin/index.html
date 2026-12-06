@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DXX Web Admin</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<section id="login" class="login hidden">
+  <form id="login-form" class="card">
+    <h1>DXX <span>ADMIN</span></h1>
+    <label>Password <input id="login-pw" type="password" autocomplete="current-password" required autofocus></label>
+    <button type="submit">Log in</button>
+    <p id="login-err" class="err"></p>
+  </form>
+</section>
+
+<main id="app" class="hidden">
+  <header class="bar">
+    <h1>DXX <span>ADMIN</span></h1>
+    <select id="server-select" aria-label="Server"></select>
+    <span id="conn" class="pill">connecting</span>
+    <span class="spacer"></span>
+    <button id="logout" class="ghost">Log out</button>
+  </header>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <div class="grid">
+    <section class="card wide" id="match">
+      <h2>Live Match</h2>
+      <dl id="match-info" class="kv"></dl>
+      <div class="row">
+        <button data-act="restart_level">Restart level</button>
+        <button data-act="end_level" title="End the level now: intermission, then the map vote / next map">Intermission / vote</button>
+      </div>
+      <p id="vote-info" class="muted"></p>
+    </section>
+
+    <section class="card wide" id="scoreboard-card">
+      <h2>Scoreboard</h2>
+      <table id="scoreboard">
+        <thead><tr><th>#</th><th>Player</th><th>Team</th><th>Kills</th><th>Deaths</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Announcement</h2>
+      <form id="say-form" class="row">
+        <input id="say-msg" maxlength="180" placeholder="Message to all players" required>
+        <button type="submit">Send</button>
+      </form>
+      <h2>Events / Chat</h2>
+      <ul id="events" class="log"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Maps</h2>
+      <div class="row">
+        <select id="map-select" aria-label="Map"></select>
+        <input id="map-level" type="number" min="1" max="255" value="1" aria-label="Level">
+        <select id="map-mode" aria-label="Mode">
+          <option value="">(keep mode)</option>
+          <option>anarchy</option><option>team_anarchy</option><option>robot_anarchy</option>
+          <option>cooperative</option><option>bounty</option><option>capture_flag</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="map-switch">Switch map now</button>
+        <button id="map-queue">Queue next</button>
+        <button id="map-rot-add" class="ghost">Add to rotation</button>
+      </div>
+      <h2>Rotation</h2>
+      <ol id="rotation" class="list"></ol>
+      <div class="row"><button id="rot-save">Save rotation</button></div>
+    </section>
+
+    <section class="card">
+      <h2>Rules</h2>
+      <form id="rules-form" class="rules"></form>
+      <h3>Not yet editable</h3>
+      <p class="muted">Mode, PPS, mouselook, friendly fire and allowed items need server-side set_rules support.</p>
+      <dl id="rules-readonly" class="kv"></dl>
+    </section>
+
+    <section class="card">
+      <h2>Bans</h2>
+      <form id="ban-form" class="row">
+        <input id="ban-target" placeholder="IP, CIDR, slot or name" required>
+        <input id="ban-dur" type="number" min="0" value="3600" aria-label="Seconds (0 = permanent)">
+        <input id="ban-reason" maxlength="120" placeholder="Reason">
+        <button type="submit">Ban</button>
+      </form>
+      <ul id="bans" class="list"></ul>
+    </section>
+
+    <section class="card wide">
+      <h2>Audit log</h2>
+      <table id="audit">
+        <thead><tr><th>Time</th><th>Actor</th><th>Server</th><th>Action</th><th>Result</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </div>
+</main>
+<script src="admin.js"></script>
+</body>
+</html>

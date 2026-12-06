@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,9 +15,11 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/admin"
 	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
@@ -32,12 +35,17 @@ import (
 //	  "allowed_origins": ["play.example.com"],
 //	  "trusted_proxies": ["127.0.0.1/32"],
 //	  "heartbeat_token_env": "DXX_GATEWAY_HEARTBEAT_TOKEN",
+//	  "admin": {"enabled": true, "listen": "127.0.0.1:8081",
+//	            "password_hash_env": "DXX_ADMIN_PASSWORD_HASH",
+//	            "api_token_env": "DXX_ADMIN_API_TOKEN",
+//	            "audit_log": "/var/log/dxx/admin-audit.jsonl", "secure_cookies": true},
 //	  "servers": [{"id":"d2-1","game":"d2x","name":"D2 FFA","shareware":true,
 //	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock"}]
 //	}
 //
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
 type fileConfig struct {
+	Admin             *adminConfig            `json:"admin,omitempty"`
 	Listen            string                  `json:"listen"`
 	MissionsDir       string                  `json:"missions_dir"`
 	MaxMissionBytes   int64                   `json:"max_mission_file_bytes"`
@@ -51,6 +59,20 @@ type fileConfig struct {
 	PacketsPerSecond  float64                 `json:"packets_per_second"`
 	PacketBurst       int                     `json:"packet_burst"`
 	Servers           []registry.ServerConfig `json:"servers"`
+}
+
+// adminConfig enables the Web Admin dashboard under /admin/.  When Listen is
+// set it is served only on that address (keep it on loopback or a management
+// network) and is not exposed on the public listener.  The password hash
+// (Argon2id, see -hash-password) and API token are read from the named
+// environment variables so secrets stay out of the config file.
+type adminConfig struct {
+	Enabled         bool   `json:"enabled"`
+	Listen          string `json:"listen"`
+	PasswordHashEnv string `json:"password_hash_env"`
+	APITokenEnv     string `json:"api_token_env"`
+	AuditLog        string `json:"audit_log"`
+	SecureCookies   bool   `json:"secure_cookies"`
 }
 
 func loadConfig(path string) (fileConfig, error) {
@@ -75,7 +97,17 @@ func main() {
 	cfgPath := flag.String("config", "", "path to JSON config file")
 	listen := flag.String("listen", "", "override listen address")
 	missionsDir := flag.String("missions", "", "override missions directory")
+	hashPassword := flag.Bool("hash-password", false, "read a password from stdin, print its Argon2id hash and exit")
 	flag.Parse()
+	if *hashPassword {
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		hash, err := admin.HashPassword(strings.TrimRight(line, "\r\n"), admin.DefaultPasswordParams)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(hash)
+		return
+	}
 
 	cfg, err := loadConfig(*cfgPath)
 	if err != nil {
@@ -88,10 +120,11 @@ func main() {
 		cfg.MissionsDir = *missionsDir
 	}
 
-	handler, reg, err := build(cfg)
+	app, err := buildApp(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
+	handler, reg := app.public, app.reg
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go reg.Run(ctx)
@@ -109,17 +142,54 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+	if app.admin != nil {
+		asrv := &http.Server{
+			Addr:              cfg.Admin.Listen,
+			Handler:           app.admin,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+		}
+		go func() {
+			<-ctx.Done()
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = asrv.Shutdown(sctx)
+		}()
+		go func() {
+			log.Printf("dxx-gateway admin listening on %s", cfg.Admin.Listen)
+			if err := asrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatal(err)
+			}
+		}()
+	}
 	log.Printf("dxx-gateway listening on %s", cfg.Listen)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }
 
+// app is the wired gateway: the public handler plus, when the admin UI is
+// configured with its own listener, the separate admin handler.
+type app struct {
+	public http.Handler
+	admin  http.Handler // non-nil only when served on admin.listen
+	reg    *registry.Registry
+}
+
 // build wires the catalog, registry and bridge into one handler.
 func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
+	a, err := buildApp(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.public, a.reg, nil
+}
+
+func buildApp(cfg fileConfig) (*app, error) {
 	cat, err := missions.Scan(cfg.MissionsDir, missions.Options{MaxFileSize: cfg.MaxMissionBytes})
 	if err != nil {
-		return nil, nil, fmt.Errorf("scan missions: %w", err)
+		return nil, fmt.Errorf("scan missions: %w", err)
 	}
 	log.Printf("mission catalog: %d missions from %s", len(cat.List()), cfg.MissionsDir)
 	for _, s := range cat.Skipped {
@@ -134,7 +204,7 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 	for _, p := range cfg.TrustedProxies {
 		pre, err := netip.ParsePrefix(p)
 		if err != nil {
-			return nil, nil, fmt.Errorf("trusted_proxies %q: %w", p, err)
+			return nil, fmt.Errorf("trusted_proxies %q: %w", p, err)
 		}
 		bc.TrustedProxies = append(bc.TrustedProxies, pre)
 	}
@@ -142,7 +212,7 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 	seen := map[string]bool{}
 	for _, s := range cfg.Servers {
 		if s.ID == "" || seen[s.ID] {
-			return nil, nil, fmt.Errorf("server id %q is empty or duplicated", s.ID)
+			return nil, fmt.Errorf("server id %q is empty or duplicated", s.ID)
 		}
 		seen[s.ID] = true
 		for _, ep := range []rpcclient.Endpoint{s.RPC, s.IPC} {
@@ -150,7 +220,7 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 				continue
 			}
 			if _, _, err := ep.Parse(); err != nil {
-				return nil, nil, fmt.Errorf("server %s: %w", s.ID, err)
+				return nil, fmt.Errorf("server %s: %w", s.ID, err)
 			}
 		}
 		if s.IPC != "" {
@@ -177,6 +247,59 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 	mux := http.NewServeMux()
 	cat.Register(mux)
 	reg.Register(mux)
-	bridge.New(bc, targets).Register(mux)
-	return mux, reg, nil
+	br := bridge.New(bc, targets)
+	br.Register(mux)
+
+	out := &app{public: mux, reg: reg}
+	if cfg.Admin != nil && cfg.Admin.Enabled {
+		ah, err := buildAdmin(cfg, cat, br)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Admin.Listen != "" {
+			amux := http.NewServeMux()
+			ah.Register(amux)
+			out.admin = amux
+		} else {
+			ah.Register(mux)
+		}
+	}
+	return out, nil
+}
+
+func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge) (*admin.Admin, error) {
+	ac := cfg.Admin
+	acfg := admin.Config{
+		Missions:      cat.List,
+		SecureCookies: ac.SecureCookies,
+		ClientIP: func(r *http.Request) string {
+			if ip, ok := br.ClientIP(r); ok {
+				return ip.String()
+			}
+			return r.RemoteAddr
+		},
+	}
+	if ac.PasswordHashEnv != "" {
+		acfg.PasswordHash = os.Getenv(ac.PasswordHashEnv)
+	}
+	if ac.APITokenEnv != "" {
+		acfg.APIToken = os.Getenv(ac.APITokenEnv)
+	}
+	if acfg.PasswordHash == "" && acfg.APIToken == "" {
+		return nil, errors.New("admin enabled but neither password_hash_env nor api_token_env provides a secret")
+	}
+	if ac.AuditLog != "" {
+		f, err := os.OpenFile(ac.AuditLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("admin audit log: %w", err)
+		}
+		acfg.Audit = f
+	}
+	for _, s := range cfg.Servers {
+		if s.RPC == "" {
+			continue
+		}
+		acfg.Servers = append(acfg.Servers, admin.Server{ID: s.ID, Name: s.Name, Game: s.Game, Caller: rpcclient.New(s.RPC)})
+	}
+	return admin.New(acfg)
 }

@@ -5727,10 +5727,208 @@
         "rationale": "Web Admin UI + auth middleware; smart reviewer verifies auth, session security, CSRF, and input validation."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T09:07:32Z",
+          "finished_at": "2026-12-06T09:15:26Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-03\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 393.34,
+            "status": "DONE",
+            "summary": "Added the Web Admin dashboard and API to dxx-gateway. Both verification commands pass: `go test -race ./...` is green across all packages (new admin tests included) and `go build ./cmd/dxx-gateway` succeeds. The dashboard was not loaded in a browser; I only syntax-checked admin.js with `node --check` and tested the embedded files through the Go handler.\n\nAuth and security (internal/admin): Argon2id login (golang.org/x/crypto added), optional bearer API token (skips CSRF), HttpOnly/SameSite=Strict cookies scoped to /admin/ with optional Secure, sessions stored by SHA-256 with 1h idle and 8h absolute limits, CSRF token plus same-origin check on cookie-authenticated mutations, per-IP lockout (5 failures in 10 min locks the IP for 15 min, covering bad passwords and bad bearer tokens), and a JSON audit log (file plus in-memory ring at /admin/api/audit) recording mutations, logins, logouts, and CSRF/validation/bearer denials.\n\nAPI under /admin/api/ (all require auth): servers, maps (validated catalog), audit, servers/{id}/state, servers/{id}/maps, SSE servers/{id}/stream, and mutations kick, ban, unban, move_team, mute, say, switch_map, queue_next_map, set_rotation, set_rules, restart_level, end_level. The gateway rejects unknown or missing keys and bad slugs, then proxies to the dxx-dedicated JSON-RPC; dedicated does the rest of the validation. RPC errors map to 400/409/502.\n\nDashboard (web/admin, embedded via web/embed.go): login, live match info, scoreboard with kick/ban/mute/move-team, events, announcements, map switch/queue, rotation editor, rules form, bans, audit log; SSE with polling fallback; no inline script or style so it works under the strict CSP.\n\nWiring (cmd/dxx-gateway/main.go): optional `admin` config (enabled, listen, password_hash_env, api_token_env, audit_log, secure_cookies). With `listen` set, admin is served only on that address and is not reachable on the public listener; otherwise it mounts on the main mux. New `-hash-password` flag reads stdin and prints an Argon2id hash (ran it, works).\n\nLimits: the rules editor only exposes what dxx-dedicated's set_rules accepts today (game name, max players, playtime, kill goal, intermission/vote settings, RTV and early-lock thresholds, allow-extend). Mouselook, friendly fire, PPS and allowed items are not accepted by set_rules yet and need server-side support. There is no dedicated vote-trigger RPC, so \"Intermission / vote\" calls end_level. I did not run the live dedicated server; proxying is tested against a fake RPC caller.\n\nTests: internal/admin/admin_test.go covers auth on every route, CSRF rejection, lockout and reset, session expiry and logout, bearer behaviour, per-action proxying, validation, RPC error mapping, audit entries, state aggregate, and SSE. cmd/dxx-gateway/admin_test.go covers shared-listener, separate-listener, disabled, and missing-secret wiring.",
+            "files_changed": [
+              "gateway/go.mod",
+              "gateway/go.sum",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/admin_test.go",
+              "gateway/internal/admin/admin.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/admin/audit.go",
+              "gateway/internal/admin/password.go",
+              "gateway/internal/admin/session.go",
+              "gateway/internal/admin/admin_test.go",
+              "gateway/web/embed.go",
+              "gateway/web/admin/index.html",
+              "gateway/web/admin/admin.css",
+              "gateway/web/admin/admin.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race ./...",
+                "passed": true,
+                "notes": "All packages pass, including new internal/admin and cmd/dxx-gateway admin tests."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds cleanly; the -hash-password flag was also exercised and printed a valid Argon2id hash."
+              },
+              {
+                "command": "cd gateway && go vet ./... && node --check web/admin/admin.js",
+                "passed": true,
+                "notes": "No vet findings; admin.js syntax is valid."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 80.11,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The backend is solid. `go test -race -count=1 ./...` passes in all packages, `go build ./cmd/dxx-gateway` and `go vet` are clean, and the RPC method names and parameter keys match `common/main/admin_rpc.h`. Auth, CSRF, lockout, audit and proxying are implemented and tested. Two things block approval: the dashboard reads a status field the server never sends, so uptime never displays, and the rules editor omits the rules the spec names. I did not load the dashboard in a browser; I reviewed `admin.js` by reading it against the C++ JSON shapes.",
+            "acceptance_checks": [
+              {
+                "criterion": "All /admin/api/* endpoints require valid authentication and reject unauthenticated or CSRF-missing mutation requests.",
+                "passed": true,
+                "evidence": "In `internal/admin/admin.go`, every route except `POST /admin/api/login` goes through `guard()`, including the `/admin/api/` catch-all, which returns a 404 only after auth. Cookie sessions on mutations require a matching `X-CSRF-Token` and a same-origin check. Bearer tokens skip CSRF. `TestAPIRequiresAuthentication`, `TestCSRFRejectedOnMutations` and `TestBearerTokenBypassesCSRFButNotAuth` pass."
+              },
+              {
+                "criterion": "Password auth with Argon2id, HttpOnly/SameSite=Strict cookies, brute-force lockout, bearer token option.",
+                "passed": true,
+                "evidence": "`password.go` implements PHC Argon2id with bounded parameters and constant-time comparison. The cookie is HttpOnly, SameSite=Strict, scoped to `/admin/`, and stored server-side as a SHA-256 hash with idle and absolute expiry. The per-IP lockout (5 failures, 15 minute lock) covers bad passwords and bad bearer tokens. `TestLoginCookieAttributes`, `TestLoginBruteForceLockout`, `TestBadBearerTokensTriggerLockout` and `TestSuccessfulLoginResetsFailures` pass."
+              },
+              {
+                "criterion": "Backend admin API proxies live status, kick, ban/unban, move team, mute, say, map switch/queue, rotation, rules, restart, end level to dxx-dedicated JSON-RPC.",
+                "passed": true,
+                "evidence": "The `actions` map in `api.go` matches the method names and exact `allow_only` key sets in `admin_rpc.h`. The state aggregate calls status, players, rules, rotation, bans, vote_status and recent_events. RPC errors map to 400, 409 and 502. Proxying is tested against a fake caller only, not a live dedicated server."
+              },
+              {
+                "criterion": "Dashboard displays live match state, scoreboard, chat/events and provides working controls for map switching, rotation, rules, kick/ban/move/mute, announcements.",
+                "passed": false,
+                "evidence": "The controls exist and SSE with a polling fallback is wired. `render()` reads `s.uptime`, but the dedicated `status` RPC (`similar/main/dedicated.cpp` line 569) returns `uptime_sec`, so uptime is never shown. The rules form omits PPS, mouselook, friendly fire, allowed items and game mode, which the spec lists. The server `rules` read already returns `pps` and `mode`, but they are not displayed."
+              },
+              {
+                "criterion": "Every admin mutation writes an audit log entry.",
+                "passed": true,
+                "evidence": "`handleAction` writes an entry for ok, RPC-error and validation-denied outcomes. CSRF denials, logins, logouts and bearer failures are also audited. Entries go to the JSON-lines file and an in-memory ring served at `/admin/api/audit`. `TestActionProxying`, `TestActionValidation`, `TestRPCErrorMapping` and `TestAuditRingKeepsNewestFirst` exercise these paths."
+              },
+              {
+                "criterion": "go test -race ./... passes with full auth/CSRF/API test coverage; go build succeeds.",
+                "passed": true,
+                "evidence": "I ran `go test -race -count=1 ./...` with Go 1.26.4 from `/c/progs/msys2/ucrt64/bin`. All packages are ok, including `internal/admin` and `cmd/dxx-gateway`. `go build ./cmd/dxx-gateway` and `go vet ./...` succeed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/admin/admin.js",
+                "description": "The dashboard was written against assumed JSON shapes and one does not match the real server. `render()` uses `s.uptime`, but the dedicated `status` RPC returns `uptime_sec`. The Uptime row therefore never appears. The Go tests use fake RPC payloads, so they do not catch this.",
+                "required_fix": "Read `s.uptime_sec` (keep `s.uptime` as an optional fallback). Align any test fixtures with the real `status`, `players`, `rotation`, `bans` and `recent_events` shapes from `admin_rpc.h`, `admin_rpc.cpp` and `dedicated.cpp`. Add a Node or mocked-DOM test of `render()` against those real shapes."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/admin/admin.js",
+                "description": "The spec says the live rule editor covers game mode, PPS, mouselook, friendly fire and allowed items, and the form has none of them. The implementor says `set_rules` does not accept them. The `rules` read already returns `pps`, `mode`, `data_mode` and `exclude_recent_maps`, but the dashboard drops them. Silently omitting spec'd controls leaves the criterion unmet and untracked.",
+                "required_fix": "Show the server-reported read-only rules (mode, pps, data_mode, exclude_recent_maps) in the rules panel, and mark them as not yet editable in the UI. Add a queued follow-up task for `admin_rpc.h`/`dedicated.cpp` to support mouselook, friendly fire, PPS and allowed items in `set_rules` and `rules`, plus the matching gateway field list. Alternatively, implement those rules end to end in this task."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/admin/api.go",
+                "description": "`handleStream` authenticates once. An open SSE stream keeps pushing server state after the session is logged out, expires or hits its idle limit. A session that has expired can still read live state.",
+                "required_fix": "Re-validate the session (or bearer token) on each tick and end the stream when it is no longer valid. Add a test for this."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/admin/admin.js",
+                "description": "The `server-select` change handler resets `rulesDirty` but not `rotation._editing`. A locally edited rotation from one server can carry over after switching servers, and live updates for the new server are then ignored.",
+                "required_fix": "Reset `rotation._editing = false` when the selected server changes."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T09:15:26Z",
+          "finished_at": "2026-12-06T09:17:49Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-03\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 72.51,
+            "status": "DONE",
+            "summary": "Addressed all four reviewer findings. (1) The dashboard now reads `uptime_sec`, with `uptime` as a fallback. I checked the dashboard's player, ban, event, rotation, rules and status shapes against `admin_rpc.h`, `admin_rpc.cpp` and `dedicated.cpp`. (2) The rules panel now shows the server-reported read-only rules (mode, pps, data_mode, exclude_recent_maps) and also mouselook, friendly_fire and allowed_items if the server ever reports them. A 'Not yet editable' note says these need server-side `set_rules` support. These controls are still not editable. `set_rules` in dxx-dedicated does not accept them, and the acceptance criterion for them is only partly met. They need a follow-up task for `admin_rpc.h` and `dedicated.cpp` plus the gateway field list. I did not edit `queue.json`, so the Facilitator needs to queue it. (3) The SSE stream (`handleStream`) now re-validates the cookie session on every tick through a new `sessionStore.valid()`, which does not refresh the idle timer, and ends the stream on logout, expiry or idle timeout. Bearer-token streams are unchanged. I added `TestStreamEndsWhenSessionLogsOut`. (4) Changing the server selector now resets `rotation` and `rotation._editing`. I added a mocked-DOM Node test, `web/render_test.js`, that runs `render()` against realistic dedicated JSON shapes. It is run from the Go test `web/render_test.go`, which skips if node is missing. The test file sits outside `web/admin/` so it is not embedded or served. I did not load the dashboard in a real browser; nothing was run on the desktop.",
+            "files_changed": [
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/render_test.js",
+              "gateway/web/render_test.go",
+              "gateway/internal/admin/session.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/admin/admin_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including the new stream-revalidation test and the web render test."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Build succeeded."
+              },
+              {
+                "command": "cd gateway && go vet ./... && node --check web/admin/admin.js && node web/render_test.js",
+                "passed": true,
+                "notes": "vet is clean, the JS syntax check passes, and the mocked-DOM render test prints 'render_test ok'."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 69.98,
+            "verdict": "APPROVE",
+            "summary": "All four attempt-1 findings are fixed. `go test -race -count=1 ./...` passes in all 7 packages. `go build ./cmd/dxx-gateway`, `go vet ./...` and `node web/render_test.js` are clean. I ran Go 1.26.4 from /c/progs/msys2/ucrt64/bin and Node, with no browser and no desktop interaction. Fixes confirmed in code: the dashboard reads `uptime_sec` (with a fallback), matching `dedicated.cpp` `status()`; the read-only rules panel shows mode, pps, data_mode and exclude_recent_maps under a 'Not yet editable' heading; SSE re-validates the cookie session each tick via `sessionStore.valid()` and TestStreamEndsWhenSessionLogsOut passes; the server-selector change resets `rotation` and `rotation._editing`. The editable rule keys and ranges in `admin.js` match `validate_rules_patch` in `admin_rpc.h`. One spec gap remains and I judged it acceptable: PPS, mode, mouselook, friendly fire and allowed items are not editable. `set_rules` in `dedicated.cpp` and `admin_rpc.h` does not accept them, and the server `rules` read reports only mode, data_mode and pps (plus exclude_recent_maps); it does not report mouselook, friendly_fire or allowed_items at all. The attempt-1 review offered an alternative to implementing them in this task: show the read-only values and queue a follow-up. The read-only display is done. The follow-up is NOT yet in `orchestrator/queue.json`. The Facilitator should queue a dxx-dedicated task (D1X and D2X together) to add those rules to `set_rules` and `rules`, plus the matching `RULES` field list in `gateway/web/admin/admin.js`. Smaller notes: the dashboard 'events' view shows the server's `recent_events` log (admin say, kick, ban, join/leave). I found no server-side logging of player chat, so player chat is not shown. There is also no dedicated vote-trigger RPC, so 'Intermission / vote' calls `end_level`. Both limits come from the dxx-dedicated RPC surface, not the gateway.",
+            "acceptance_checks": [
+              {
+                "criterion": "All /admin/api/* endpoints require valid authentication and reject unauthenticated or CSRF-missing mutation requests.",
+                "passed": true,
+                "evidence": "In admin.go routes(), every API route except POST /admin/api/login is wrapped in guard(), including the /admin/api/ catch-all, which returns a 404 only after authentication. guard() accepts a bearer token (SHA-256, constant-time compare) or a session cookie, otherwise 401. Cookie-session mutations require a matching X-CSRF-Token plus a same-origin check, otherwise 403, and the denial is audited. Session cookies are HttpOnly and SameSite=Strict. Tests pass: TestAPIRequiresAuthentication, TestCSRFRejectedOnMutations, TestBearerTokenBypassesCSRFButNotAuth, TestLoginCookieAttributes, TestLoginBruteForceLockout, TestBadBearerTokensTriggerLockout, TestLogoutAndExpiry, TestStreamEndsWhenSessionLogsOut. Login uses Argon2id (password.go) with a bounded concurrency semaphore."
+              },
+              {
+                "criterion": "Dashboard displays live match state, scoreboard, chat/events and provides working controls for map switching, rotation, rules, kick/ban/move/mute, and announcements.",
+                "passed": true,
+                "evidence": "I checked admin.js against the dedicated JSON shapes. The status fields (uptime_sec, mission, title, level, players, max_players), the players array, the rotation array and the events array (seq, time, type, message) all match dedicated.cpp and admin_rpc.h. SSE with a polling fallback is wired. web/render_test.js runs render() in a mocked-DOM Node harness and prints 'render_test ok'. Controls present: switch map now, queue next, rotation add/reorder/remove/save, rules form (10 editable keys whose ranges match validate_rules_patch), kick, 1-hour ban, mute, move team, manual ban, unban, announcements, restart level, end level. The rules form does not cover mode, PPS, mouselook, friendly fire or allowed items. The server does not accept them in set_rules. They are shown read-only with a 'Not yet editable' note (see summary). Player chat is not shown because the server does not log it."
+              },
+              {
+                "criterion": "Every admin mutation writes an audit log entry.",
+                "passed": true,
+                "evidence": "In api.go handleAction, an AuditEntry is written for each outcome: ok, RPC error and validation denied. Login, logout, bad-password, bearer-denied and CSRF-denied events are also audited. Entries go to a JSON-lines io.Writer and an in-memory ring served at GET /admin/api/audit. Tests TestActionProxying, TestActionValidation, TestRPCErrorMapping and TestAuditRingKeepsNewestFirst pass."
+              },
+              {
+                "criterion": "`go test -race ./...` passes with full auth/CSRF/API test coverage; `go build ./cmd/dxx-gateway` succeeds.",
+                "passed": true,
+                "evidence": "I ran go test -race -count=1 ./... and all 7 packages report ok. go build ./cmd/dxx-gateway printed BUILD_OK and go vet ./... printed VET_OK. internal/admin/admin_test.go has 639 lines covering auth on every route, CSRF, lockout and reset, session expiry and logout, bearer behaviour, per-action proxying, validation, RPC error mapping, state aggregation, SSE, and stream termination on logout. cmd/dxx-gateway/admin_test.go covers wiring, including a separate admin listener."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 616.34
     },
     {
       "id": "P4-04",
