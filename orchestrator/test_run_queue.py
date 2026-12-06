@@ -453,6 +453,22 @@ class TestQueueOrchestrator(unittest.TestCase):
         self.assertEqual(args.implementor_model, "openai/gpt-6-luna#high")
         self.assertEqual(args.reviewer_model, "gpt-6.2-sol")
 
+    def test_format_previous_attempts_renders_facilitator_notes(self) -> None:
+        rendered = rq.format_previous_attempts(
+            {
+                "history": [
+                    {
+                        "event": "facilitator_unblock",
+                        "timestamp": "2026-12-06T00:00:00Z",
+                        "note": "Use ephemeral port 0",
+                    }
+                ]
+            }
+        )
+        self.assertIn("Facilitator Note", rendered)
+        self.assertIn("Use ephemeral port 0", rendered)
+        self.assertNotIn("Attempt None", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

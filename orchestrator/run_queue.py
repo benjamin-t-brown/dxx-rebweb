@@ -538,6 +538,17 @@ def format_previous_attempts(task: dict[str, Any]) -> str:
         return "None (this is attempt 1)."
     lines: list[str] = []
     for entry in history:
+        event = entry.get("event")
+        if event == "facilitator_unblock":
+            lines.append(f"### Facilitator Note ({entry.get('timestamp', '')})")
+            if entry.get("note"):
+                lines.append(f"- Unblocked: {entry['note']}")
+            continue
+        if event == "facilitator_block":
+            lines.append(f"### Facilitator Block ({entry.get('timestamp', '')})")
+            if entry.get("reason"):
+                lines.append(f"- Blocked: {entry['reason']}")
+            continue
         att = entry.get("attempt")
         lines.append(f"### Attempt {att} ({entry.get('started_at', '')})")
         impl = entry.get("implementor") or {}
