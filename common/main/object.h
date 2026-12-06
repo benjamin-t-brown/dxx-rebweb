@@ -207,6 +207,13 @@ struct player_info
 	fix64 Auto_fire_fusion_cannon_time;
 };
 
+inline void record_anarchy_player_kill(player_info &killer, player_info &victim)
+{
+	++killer.net_kills_total;
+	++killer.KillGoalCount;
+	++victim.net_killed_total;
+}
+
 }
 
 namespace dcx {

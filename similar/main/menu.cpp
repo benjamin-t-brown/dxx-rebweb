@@ -550,7 +550,7 @@ static window_event_result player_menu_keycommand( listbox *lb,const d_event &ev
 					int ret;
 					char name[PATH_MAX];
 
-					snprintf(name, sizeof(name), PLAYER_DIRECTORY_STRING("%.8s.plr"), items[citem]);
+					snprintf(name, sizeof(name), PLAYER_DIRECTORY_STRING("%.*s.plr"), CALLSIGN_LEN, items[citem]);
 
 					ret = !PHYSFS_delete(name);
 
@@ -558,15 +558,15 @@ static window_event_result player_menu_keycommand( listbox *lb,const d_event &ev
 					{
 						delete_player_saved_games( items[citem] );
 						// delete PLX file
-						snprintf(plxfile, sizeof(plxfile), PLAYER_DIRECTORY_STRING("%.8s.plx"), items[citem]);
+						snprintf(plxfile, sizeof(plxfile), PLAYER_DIRECTORY_STRING("%.*s.plx"), CALLSIGN_LEN, items[citem]);
 						if (PHYSFS_exists(plxfile))
 							PHYSFS_delete(plxfile);
 						// delete EFF file
-						snprintf(efffile, sizeof(efffile), PLAYER_DIRECTORY_STRING("%.8s.eff"), items[citem]);
+						snprintf(efffile, sizeof(efffile), PLAYER_DIRECTORY_STRING("%.*s.eff"), CALLSIGN_LEN, items[citem]);
 						if (PHYSFS_exists(efffile))
 							PHYSFS_delete(efffile);
 						// delete NGP file
-						snprintf(ngpfile, sizeof(ngpfile), PLAYER_DIRECTORY_STRING("%.8s.ngp"), items[citem]);
+						snprintf(ngpfile, sizeof(ngpfile), PLAYER_DIRECTORY_STRING("%.*s.ngp"), CALLSIGN_LEN, items[citem]);
 						if (PHYSFS_exists(ngpfile))
 							PHYSFS_delete(ngpfile);
 					}

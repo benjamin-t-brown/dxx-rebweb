@@ -137,8 +137,108 @@ BOOST_AUTO_TEST_CASE(pilot_names_are_normalized_for_filenames)
 	BOOST_TEST(c.copy_pilot_name(std::span<const char>{unsafe.data(), unsafe.size()}));
 	BOOST_TEST(std::string_view(c.a.data()) == "a_b____c");
 	BOOST_TEST(c.copy_pilot_name(std::span<const char>{"abcdefghijkl", 12}));
-	BOOST_TEST(std::string_view(c.a.data()) == "abcdefgh");
+	BOOST_TEST(std::string_view(c.a.data()) == "abcdefghijkl");
+	BOOST_TEST(c.copy_pilot_name(std::span<const char>{"abcdefghijklmnopqrst", 20}));
+	BOOST_TEST(std::string_view(c.a.data()) == "abcdefghijklmnopqrst");
 	BOOST_TEST(!c.copy_pilot_name(std::span<const char>{}));
+}
+
+BOOST_AUTO_TEST_CASE(dedicated_host_slot_accepts_direct_and_reliable_client_packets)
+{
+	BOOST_TEST(multi_slot_accepts_mdata(0, player_connection_status::dedicated_host, false));
+	BOOST_TEST(!multi_slot_accepts_mdata(0, player_connection_status::dedicated_host, true));
+	BOOST_TEST(!multi_slot_accepts_mdata(1, player_connection_status::dedicated_host, false));
+	BOOST_TEST(multi_slot_accepts_mdata(1, player_connection_status::playing, false));
+}
+
+BOOST_AUTO_TEST_CASE(anarchy_kill_updates_killer_and_victim_totals)
+{
+	player_info killer{}, victim{};
+	killer.net_kills_total = 3;
+	killer.KillGoalCount = 4;
+	victim.net_killed_total = 2;
+	record_anarchy_player_kill(killer, victim);
+	BOOST_TEST(killer.net_kills_total == 4);
+	BOOST_TEST(killer.KillGoalCount == 5);
+	BOOST_TEST(victim.net_killed_total == 3);
+}
+
+BOOST_AUTO_TEST_CASE(multiplayer_respawn_timeout_is_five_seconds)
+{
+	constexpr fix five_seconds = F1_0 * 5;
+	BOOST_TEST(!multiplayer_respawn_timeout_elapsed(five_seconds - 1));
+	BOOST_TEST(multiplayer_respawn_timeout_elapsed(five_seconds));
+	BOOST_TEST(multiplayer_respawn_timeout_elapsed(five_seconds + 1));
+}
+
+BOOST_AUTO_TEST_CASE(multiplayer_callsign_length_is_checked_after_normalization)
+{
+	for (const std::string_view input : {"", "A", "AB", "ABCDEFGHIJKLMNOPQRST"})
+	{
+		callsign_t pilot;
+		pilot.copy_pilot_name(std::span{input.data(), input.size()});
+		const bool valid = input.size() >= 2;
+		BOOST_TEST(valid_multiplayer_callsign(pilot) == valid);
+		const auto wire = write_sequence_packet(upid::request, pilot, 1, 0);
+		BOOST_TEST(valid_multiplayer_callsign(read_sequence_packet(wire).callsign) == valid);
+	}
+
+	// A character stripped by the wire decoder does not count toward the minimum.
+	callsign_t untrusted;
+	untrusted = "a\x7f";
+	const auto wire = write_sequence_packet(upid::request, untrusted, 1, 0);
+	BOOST_TEST(!valid_multiplayer_callsign(read_sequence_packet(wire).callsign));
+}
+
+BOOST_AUTO_TEST_CASE(twenty_character_callsigns_round_trip_in_v17_join_and_addplayer_packets)
+{
+	constexpr std::string_view full_name{"ABCDEFGHIJKLMNOPQRST"};
+	callsign_t pilot;
+	BOOST_REQUIRE(pilot.copy_pilot_name(std::span{full_name.data(), full_name.size()}));
+	const auto check_packet = [&pilot](const upid type, const unsigned opcode, const uint8_t level_or_slot, const uint8_t rank) {
+		const auto wire = write_sequence_packet(type, pilot, level_or_slot, rank);
+		static_assert(wire.size() == 24);
+		BOOST_TEST(wire[0] == opcode);
+		BOOST_TEST(std::string_view(reinterpret_cast<const char *>(wire.data() + 1), 20) == "abcdefghijklmnopqrst");
+		BOOST_TEST(wire[21] == 0);
+		BOOST_TEST(wire[22] == level_or_slot);
+		BOOST_TEST(wire[23] == rank);
+
+		const auto decoded = read_sequence_packet(wire);
+		BOOST_TEST(std::string_view(decoded.callsign.a.data()) == "abcdefghijklmnopqrst");
+		BOOST_TEST(decoded.level_or_slot == level_or_slot);
+		BOOST_TEST(decoded.rank == rank);
+	};
+	check_packet(upid::request, 8, static_cast<uint8_t>(-2), 3);
+	check_packet(upid::addplayer, 7, 8, 5);
+}
+
+BOOST_AUTO_TEST_CASE(join_approval_name_matches_only_the_same_full_callsign)
+{
+	/* RefusePlayerName keeps the whole callsign of the pending joiner.  The
+	 * same pilot must match, and a different pilot whose first eight
+	 * characters agree must not.
+	 */
+	callsign_t requester;
+	BOOST_TEST(requester.copy_pilot_name(std::span<const char>{"abcdefghijklmnopqrst", 20}));
+	callsign_t impostor;
+	BOOST_TEST(impostor.copy_pilot_name(std::span<const char>{"abcdefghuvwxyzuvwxyz", 20}));
+	callsign_t refuse_player_name;
+	refuse_player_name = requester;
+	BOOST_TEST(!(refuse_player_name != requester));
+	BOOST_TEST((refuse_player_name != impostor));
+	BOOST_TEST(std::string_view(refuse_player_name.a.data()) == "abcdefghijklmnopqrst");
+}
+
+BOOST_AUTO_TEST_CASE(legacy_savegame_callsign_field_keeps_eight_characters)
+{
+	/* Classic savegames and high-score files store a fixed 9-byte field. */
+	static_assert(sizeof(legacy_callsign_t) == 9u);
+	legacy_callsign_t legacy{};
+	legacy.a = {{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', '\0'}};
+	callsign_t name;
+	name.copy(std::span<const char>{legacy.a});
+	BOOST_TEST(std::string_view(name.a.data()) == "abcdefgh");
 }
 
 BOOST_AUTO_TEST_CASE(pdata_v2_is_55_bytes_and_round_trips)

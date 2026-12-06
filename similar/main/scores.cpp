@@ -93,7 +93,7 @@ struct stats_info
 #elif DXX_BUILD_DESCENT == 2
 	static constexpr std::size_t disk_size{28};
 #endif
-	callsign_t name;
+	legacy_callsign_t name;
 	int		score;
 	sbyte   starting_level;
 	sbyte   ending_level;
@@ -360,7 +360,8 @@ static void scores_fill_struct(stats_info * stats)
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
 	auto &plr = get_local_player();
-	stats->name = plr.callsign;
+	stats->name.a = {};
+	std::ranges::copy_n(plr.callsign.a.begin(), LEGACY_CALLSIGN_LEN, stats->name.a.begin());
 	auto &player_info = get_local_plrobj().ctype.player_info;
 	stats->score = player_info.mission.score;
 	stats->ending_level = plr.level;
@@ -562,7 +563,7 @@ struct scores_menu_items
 
 void scores_menu_items::prepare_row(row &r, const stats_info &stats, std::ostringstream &oss)
 {
-	r.name = stats.name;
+	r.name.copy(std::span<const char>{stats.name.a.data(), LEGACY_CALLSIGN_LEN});
 	r.diff_level = stats.diff_level;
 	{
 		/* This std::ostringstream is shared among multiple rows, to
@@ -666,7 +667,7 @@ static void scores_draw_item(grs_canvas &canvas, const grs_font &cv_font, const 
 		gr_string(canvas, cv_font, shared_item_context.name, fspacy_y, TXT_EMPTY);
 		return;
 	}
-	gr_string(canvas, cv_font, shared_item_context.name, fspacy_y, stats.name);
+	gr_string(canvas, cv_font, shared_item_context.name, fspacy_y, stats.name.a.data());
 	scores_rputs(canvas, cv_font, shared_item_context.score, fspacy_y, stats.score.data());
 
 	if (const auto d = build_difficulty_level_from_untrusted(stats.diff_level))
@@ -741,7 +742,7 @@ window_event_result scores_menu::event_handler(const d_event &event)
 			gr_string(canvas, medium3_font, 0x8000, border_y, TXT_HIGH_SCORES);
 			auto &game_font = *GAME_FONT;
 			gr_set_fontcolor(canvas, BM_XRGB(28, 28, 28), TRANSPARENCY_COLOR);
-			gr_printf(canvas, game_font, 0x8000, fspacy(16) + border_y, "\"%s\"  - %s", cool_saying.data(), static_cast<const char *>(scores[0].name));
+			gr_printf(canvas, game_font, 0x8000, fspacy(16) + border_y, "\"%s\"  - %s", cool_saying.data(), scores[0].name.a.data());
 			const font_x_scaled_float fspacx_line_number{fspacx(34) + border_x};
 			const score_items_context shared_item_context(fspacx, border_x);
 			gr_set_fontcolor(canvas, BM_XRGB(31, 26, 5), TRANSPARENCY_COLOR);

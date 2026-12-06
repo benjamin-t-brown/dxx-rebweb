@@ -613,17 +613,21 @@ inline std::optional<ip_addr> parse_v6(std::string_view text)
 		else if (pos == text.size())
 			return std::nullopt;	// trailing single colon
 	}
+	constexpr std::size_t group_count = 8;
 	const auto total = head.size() + tail.size();
-	if (gap ? total > 7 : total != 8)
+	if (gap ? total >= group_count : total != group_count)
 		return std::nullopt;
-	std::array<uint16_t, 8> groups{};
-	std::ranges::copy(head, groups.begin());
-	std::ranges::copy(tail, groups.end() - static_cast<std::ptrdiff_t>(tail.size()));
+	const auto tail_start = group_count - tail.size();
 	ip_addr out;
-	for (unsigned i = 0; i != 8; ++i)
+	for (std::size_t i = 0; i != group_count; ++i)
 	{
-		out.bytes[i * 2] = static_cast<uint8_t>(groups[i] >> 8);
-		out.bytes[i * 2 + 1] = static_cast<uint8_t>(groups[i]);
+		uint16_t group = 0;
+		if (i < head.size())
+			group = head[i];
+		else if (i >= tail_start)
+			group = tail[i - tail_start];
+		out.bytes[i * 2] = static_cast<uint8_t>(group >> 8);
+		out.bytes[i * 2 + 1] = static_cast<uint8_t>(group);
 	}
 	return out;
 }

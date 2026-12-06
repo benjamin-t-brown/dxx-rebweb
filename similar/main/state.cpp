@@ -89,10 +89,17 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #define STATE_VERSION 7
 #define STATE_MATCEN_VERSION 25 // specific version of metcen info written into D1 savegames. Currenlty equal to GAME_VERSION (see gamesave.cpp). If changed, then only along with STATE_VERSION.
 #define STATE_COMPATIBLE_VERSION 6
+constexpr int STATE_COOP_CALLSIGN_VERSION = 8;
 #elif DXX_BUILD_DESCENT == 2
 #define STATE_VERSION 22
 #define STATE_COMPATIBLE_VERSION 20
+constexpr int STATE_COOP_CALLSIGN_VERSION = 23;
 #endif
+/* Cooperative savegames record each pilot's full callsign.  Singleplayer
+ * savegames keep STATE_VERSION and the classic 8-character layout, so they
+ * stay byte-compatible with savegames written before callsigns were widened.
+ */
+static_assert(callsign_t::array_length == 21);
 // 0 - Put DGSS (Descent Game State Save) id at tof.
 // 1 - Added Difficulty level save
 // 2 - Added cheats.enabled flag
@@ -776,7 +783,8 @@ namespace {
 // turn player to player_rw to be saved to Savegame.
 static void state_player_to_player_rw(const relocated_player_data &rpd, const player *pl, player_rw *pl_rw, const player_info &pl_info)
 {
-	pl_rw->callsign = pl->callsign;
+	pl_rw->callsign.a = {};
+	std::ranges::copy_n(pl->callsign.a.begin(), LEGACY_CALLSIGN_LEN, pl_rw->callsign.a.begin());
 	memset(pl_rw->net_address, 0, 6);
 	pl_rw->connected                 = underlying_value(pl->connected);
 	pl_rw->objnum                    = pl->objnum;
@@ -847,7 +855,7 @@ static void state_player_to_player_rw(const relocated_player_data &rpd, const pl
 
 static void state_player_rw_to_player(const player_rw *pl_rw, player *pl, player_info &pl_info, relocated_player_data &rpd)
 {
-	pl->callsign = pl_rw->callsign;
+	pl->callsign.copy(std::span{pl_rw->callsign.a}.first<LEGACY_CALLSIGN_LEN>());
 	pl->connected                 = player_connection_status{pl_rw->connected};
 	pl->objnum                    = pl_rw->objnum;
 	pl_info.powerup_flags         = player_flags(pl_rw->flags);
@@ -913,7 +921,23 @@ namespace {
 
 void state_format_savegame_filename(d_game_unique_state::savegame_file_path &filename, const unsigned i)
 {
-	snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.8s.%cg%x"), static_cast<const char *>(InterfaceUniqueState.PilotName), +(Game_mode & GM_MULTI_COOP) ? 'm' : 's', i);
+	snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.*s.%cg%x"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName), +(Game_mode & GM_MULTI_COOP) ? 'm' : 's', i);
+}
+
+static std::size_t state_coop_callsign_size(const int version)
+{
+	return version >= STATE_COOP_CALLSIGN_VERSION ? sizeof(callsign_t) : sizeof(legacy_callsign_t);
+}
+
+static bool state_read_coop_callsign(PHYSFS_File *const fp, callsign_t &callsign, const int version)
+{
+	const auto size = state_coop_callsign_size(version);
+	auto &name = callsign.a;
+	name = {};
+	if (!std::cmp_equal(PHYSFSX_readBytes(fp, name.data(), size), size))
+		return false;
+	name[size - 1] = 0;
+	return true;
 }
 
 void state_autosave_game(const int multiplayer)
@@ -963,15 +987,17 @@ uint8_t read_savegame_properties(const std::size_t savegame_index, d_game_unique
 	if (memcmp(id, dgss_id, 4))
 		return 0;
 	//Read version
-	unsigned version;
+	int version;
 	if (PHYSFSX_readBytes(fp, &version, sizeof(version)) != sizeof(version))
 		return 0;
-	if (!(version >= STATE_COMPATIBLE_VERSION || SWAPINT(version) >= STATE_COMPATIBLE_VERSION))
+	if (version & 0xffff0000)
+		version = SWAPINT(version);
+	if (version < STATE_COMPATIBLE_VERSION)
 		return 0;
 	// In case it's Coop, handle state_game_id & callsign as well
 	if (+(Game_mode & GM_MULTI_COOP))
 	{
-		PHYSFS_seek(fp, PHYSFS_tell(fp) + sizeof(PHYSFS_sint32) + sizeof(char)*CALLSIGN_LEN+1); // skip state_game_id, callsign
+		PHYSFS_seek(fp, PHYSFS_tell(fp) + sizeof(PHYSFS_sint32) + state_coop_callsign_size(version)); // skip state_game_id, callsign
 	}
 	d_game_unique_state::savegame_description desc_storage;
 	d_game_unique_state::savegame_description &desc = dsc ? *dsc : desc_storage;
@@ -1370,7 +1396,7 @@ int state_save_all_sub(const char *filename, const char *desc)
 
 //Save version
 	{
-		const int i = STATE_VERSION;
+		const int i = +(Game_mode & GM_MULTI_COOP) ? STATE_COOP_CALLSIGN_VERSION : STATE_VERSION;
 		PHYSFSX_writeBytes(fp, &i, sizeof(int));
 	}
 
@@ -1378,7 +1404,8 @@ int state_save_all_sub(const char *filename, const char *desc)
 	if (+(Game_mode & GM_MULTI_COOP))
 	{
 		PHYSFSX_writeBytes(fp, &state_game_id, sizeof(unsigned));
-		PHYSFSX_writeBytes(fp, &get_local_player().callsign, sizeof(char) * CALLSIGN_LEN + 1);
+		const auto &callsign = get_local_player().callsign.a;
+		PHYSFSX_writeBytes(fp, callsign.data(), callsign.size());
 	}
 
 //Save description
@@ -1657,7 +1684,7 @@ int state_save_all_sub(const char *filename, const char *desc)
 			m = -1;
 		PHYSFSX_writeBytes(fp, &m, sizeof(m));
 	}
-	PHYSFS_seek(fp, PHYSFS_tell(fp) + (NUM_MARKERS)*(CALLSIGN_LEN+1)); // MarkerOwner is obsolete
+	PHYSFS_seek(fp, PHYSFS_tell(fp) + (NUM_MARKERS)*(LEGACY_CALLSIGN_LEN+1)); // MarkerOwner is obsolete
 	range_for (const auto &m, MarkerState.message)
 		PHYSFSX_writeBytes(fp, m.data(), m.size());
 
@@ -1748,6 +1775,8 @@ int state_save_all_sub(const char *filename, const char *desc)
 		{
 			state_write_player(fp, i, rpd, player_info);
 		}
+		range_for (const auto &i, partial_const_range(Players, MAX_PLAYABLE_PLAYERS))
+			PHYSFSX_writeBytes(fp, i.callsign.a.data(), i.callsign.a.size());
 		PHYSFSX_writeBytes(fp, Netgame.mission_title.data(), Netgame.mission_title.size());
 		{
 			/* The savegame format holds an 8 character name.  The full mission
@@ -1935,8 +1964,7 @@ int state_restore_all_sub(const d_level_shared_destructible_light_state &LevelSh
 	{
 		callsign_t saved_callsign;
 		state_game_id = PHYSFSX_readSXE32(fp, swap);
-		PHYSFSX_readBytes(fp, &saved_callsign, sizeof(char) * CALLSIGN_LEN + 1);
-		if (!(saved_callsign == get_local_player().callsign)) // check the callsign of the palyer who saved this state. It MUST match. If we transferred this savegame from pilot A to pilot B, others won't be able to restore us. So bail out here if this is the case.
+		if (!state_read_coop_callsign(fp, saved_callsign, version) || strcmp(saved_callsign, get_local_player().callsign))
 		{
 			return 0;
 		}
@@ -2371,7 +2399,7 @@ int state_restore_all_sub(const d_level_shared_destructible_light_state &LevelSh
 	if (version >= 17) {
 		range_for (auto &i, MarkerState.imobjidx)
 			i = vcobjidx_t::check_nothrow_index(PHYSFSX_readUXE32(fp, swap)).value_or(object_none);
-		PHYSFS_seek(fp, PHYSFS_tell(fp) + (NUM_MARKERS)*(CALLSIGN_LEN+1)); // skip obsolete MarkerOwner
+		PHYSFS_seek(fp, PHYSFS_tell(fp) + (NUM_MARKERS)*(LEGACY_CALLSIGN_LEN+1)); // skip obsolete MarkerOwner
 		range_for (auto &i, MarkerState.message)
 		{
 			std::array<char, MARKER_MESSAGE_LEN> a;
@@ -2529,12 +2557,16 @@ int state_restore_all_sub(const d_level_shared_destructible_light_state &LevelSh
 				multi_reset_player_object(obj);
 			}
 		}
+		if (version >= STATE_COOP_CALLSIGN_VERSION)
+			for (auto &i : restore_players)
+				if (!state_read_coop_callsign(fp, i.callsign, version))
+					return 0;
 		for (playernum_t i = 0; i < MAX_PLAYABLE_PLAYERS; i++) // copy restored players to the current slots
 		{
 			for (unsigned j = 0; j < MAX_PLAYABLE_PLAYERS; j++)
 			{
 				// map stored players to current players depending on their unique (which we made sure) callsign
-				if (vcplayerptr(i)->connected == player_connection_status::playing && restore_players[j].connected == player_connection_status::playing && vcplayerptr(i)->callsign == restore_players[j].callsign)
+				if (vcplayerptr(i)->connected == player_connection_status::playing && restore_players[j].connected == player_connection_status::playing && !strcmp(vcplayerptr(i)->callsign, restore_players[j].callsign))
 				{
 					auto &p = *vmplayerptr(i);
 					p = restore_players[j];
@@ -2661,8 +2693,7 @@ unsigned state_get_game_id(const d_game_unique_state::savegame_file_path &filena
 
 // Read Coop state_game_id to validate the savegame we are about to load matches the others
 	state_game_id = PHYSFSX_readSXE32(fp, swap);
-	PHYSFSX_readBytes(fp, &saved_callsign, sizeof(char) * CALLSIGN_LEN + 1);
-	if (!(saved_callsign == get_local_player().callsign)) // check the callsign of the palyer who saved this state. It MUST match. If we transferred this savegame from pilot A to pilot B, others won't be able to restore us. So bail out here if this is the case.
+	if (!state_read_coop_callsign(fp, saved_callsign, version) || strcmp(saved_callsign, get_local_player().callsign))
 		return 0;
 
 	return state_game_id;

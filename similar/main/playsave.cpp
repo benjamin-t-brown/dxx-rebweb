@@ -833,7 +833,7 @@ void plyr_save_stats(const char *const callsign, int kills, int deaths)
 	if (content_length < 0 || std::cmp_greater_equal(content_length, file_contents.size()))
 		return;
 	std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".eff") + CALLSIGN_LEN> filename;
-	const auto plr_filename_length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.8s.eff"), callsign)};
+	const auto plr_filename_length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.*s.eff"), CALLSIGN_LEN, callsign)};
 	if (plr_filename_length < 0 || std::cmp_greater_equal(plr_filename_length, filename.size()))
 		return;
 	if (RAIIPHYSFS_File f{PHYSFS_openWrite(filename.data())})
@@ -1000,7 +1000,7 @@ int read_player_file()
 	Assert(Player_num < MAX_PLAYERS);
 
 	std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".plr") + CALLSIGN_LEN> filename;
-	const auto plr_filename_length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.8s.plr"), static_cast<const char *>(InterfaceUniqueState.PilotName))};
+	const auto plr_filename_length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.*s.plr"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName))};
 	if (plr_filename_length < 0 || std::cmp_greater_equal(plr_filename_length, filename.size()))
 		return -1;
 	auto &&[file, physfserr]{PHYSFSX_openReadBuffered(filename.data())};
@@ -1553,9 +1553,9 @@ void write_player_file()
 	PHYSFSX_request_persist();
 	errno_ret = WriteConfigFile(CGameCfg, GameCfg);
 
-	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.8s.plx"), static_cast<const char *>(InterfaceUniqueState.PilotName));
+	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.*s.plx"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName));
 	write_player_dxx(filename);
-	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.8s.plr"), static_cast<const char *>(InterfaceUniqueState.PilotName));
+	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.*s.plr"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName));
 	auto file = PHYSFSX_openWriteBuffered(filename).first;
 	if (!file)
 		return;
@@ -1758,7 +1758,7 @@ void read_netgame_profile(netgame_info *ng)
 	ng->TrackerNATWarned = TrackerNATHolePunchWarn::Unset;
 #endif
 
-	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.8s.ngp"), static_cast<const char *>(InterfaceUniqueState.PilotName));
+	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.*s.ngp"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName));
 	auto file = PHYSFSX_openReadBuffered(filename).first;
 	if (!file)
 		return;
@@ -1872,7 +1872,7 @@ void read_netgame_profile(netgame_info *ng)
 void write_netgame_profile(const netgame_info *ng)
 {
 	char filename[PATH_MAX];
-	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.8s.ngp"), static_cast<const char *>(InterfaceUniqueState.PilotName));
+	snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.*s.ngp"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName));
 	auto file = PHYSFSX_openWriteBuffered(filename).first;
 	if (!file)
 		return;

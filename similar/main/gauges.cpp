@@ -3503,8 +3503,6 @@ namespace {
 static void hud_show_kill_list(fvcobjptr &vcobjptr, grs_canvas &canvas, const game_mode_flags Game_mode)
 {
 	playernum_array_t player_list;
-	int n_left,x0,x1,x2,y,save_y;
-
 	if (Show_kill_list_timer > 0)
 	{
 		Show_kill_list_timer -= FrameTime;
@@ -3512,146 +3510,119 @@ static void hud_show_kill_list(fvcobjptr &vcobjptr, grs_canvas &canvas, const ga
 			Show_kill_list = show_kill_list_mode::None;
 	}
 
-	const playernum_t n_players = (Show_kill_list == show_kill_list_mode::team_kills)
-		? 2
-		: multi_get_kill_list(player_list);
-
-	if (n_players <= 4)
-		n_left = n_players;
-	else
-		n_left = (n_players+1)/2;
-
-	const auto &&fspacx = FSPACX();
-	const auto &&fspacx43 = fspacx(43);
-
-	x1 = fspacx43;
-
-	const auto is_multiplayer_cooperative{+(Game_mode & GM_MULTI_COOP)};
-	if (is_multiplayer_cooperative)
-		x1 = fspacx(31);
-
-	auto &game_font = *GAME_FONT;
-	const auto &&line_spacing = LINE_SPACING(game_font, game_font);
-	save_y = y = canvas.cv_bitmap.bm_h - n_left * line_spacing;
-
+	const bool team_list = Show_kill_list == show_kill_list_mode::team_kills;
+	const playernum_t n_players = team_list ? 2 : multi_get_kill_list(player_list);
+	const auto n_left = n_players <= 4 ? n_players : (n_players + 1) / 2;
+	const bool cooperative = +(Game_mode & GM_MULTI_COOP);
+	const bool match_limits = Netgame.KillGoal || Netgame.PlayTimeAllowed.count();
+	const bool show_ping = PlayerCfg.MultiPingHud && !team_list;
+	const auto &game_font = *GAME_FONT;
+	const auto line_spacing = LINE_SPACING(game_font, game_font);
+	const int gap = std::max(2, static_cast<int>(FSPACX(2)));
+	int top = canvas.cv_bitmap.bm_h - n_left * line_spacing;
 	if (PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit)
-	{
-		save_y = y -= fspacx(6);
-		if (is_multiplayer_cooperative)
-			x1 = fspacx(33);
-	}
+		top -= FSPACX(6);
 
-	const auto bm_w = canvas.cv_bitmap.bm_w;
-	const auto &&bmw_x0_cockpit = bm_w - fspacx(PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit ? 53 : 60);
-	// Right edge of name, change this for width problems
-	const auto &&bmw_x1_multi = bm_w - fspacx(is_multiplayer_cooperative ? 27 : 15);
-	const auto &&fspacx1 = fspacx(1);
-	const auto &&fspacx2 = fspacx(2);
-	const auto &&fspacx18 = fspacx(18);
-        const auto &&fspacx35 = fspacx(35);
-        const auto &&fspacx64 = fspacx(64);
-	x0 = fspacx1;
+	struct kill_list_row
+	{
+		callsign_t name;
+		std::array<char, 32> score;
+		std::array<char, 16> ping;
+		color_t color;
+	};
+	struct kill_list_widths
+	{
+		int name = 0, score = 0, ping = 0;
+	};
+	std::array<kill_list_row, MAX_PLAYERS> rows;
+	std::array<kill_list_widths, 2> columns{};
+	const auto text_width = [&game_font](const char *text) {
+		return static_cast<int>(gr_get_string_size(game_font, text).width);
+	};
 	for (const uint8_t i : xrange(n_players))
 	{
-		playernum_t player_num;
-		callsign_t name;
-
-		if (i>=n_left) {
-			x0 = bmw_x0_cockpit;
-			x1 = bmw_x1_multi;
-                        if (PlayerCfg.MultiPingHud)
-                        {
-                                x0 -= fspacx35;
-                                x1 -= fspacx35;
-                        }
-			if (i==n_left)
-				y = save_y;
-
-			if (Netgame.KillGoal || Netgame.PlayTimeAllowed.count())
-				x1 -= fspacx18;
-		}
-		else  if (Netgame.KillGoal || Netgame.PlayTimeAllowed.count())
-		{
-			x1 = fspacx43;
-			x1 -= fspacx18;
-		}
-
-		if (Show_kill_list == show_kill_list_mode::team_kills)
-			player_num = i;
-		else
-			player_num = player_list[i];
-		auto &p = *vcplayerptr(player_num);
-
-		color_t fontcolor;
+		const auto player_num = team_list ? i : player_list[i];
+		const auto &p = *vcplayerptr(player_num);
+		auto &row = rows[i];
 		rgb color;
 		if (Show_kill_list == show_kill_list_mode::_1 || Show_kill_list == show_kill_list_mode::efficiency)
 		{
-			if (vcplayerptr(player_num)->connected != player_connection_status::playing)
+			if (p.connected != player_connection_status::playing)
 				color.r = color.g = color.b = 12;
-			else {
+			else
 				color = player_rgb[get_player_or_team_color(Netgame, Game_mode, player_num)];
-			}
 		}
 		else
-		{
 			color = player_rgb[get_player_color(player_num)];
-		}
-		fontcolor = BM_XRGB(color.r, color.g, color.b);
-		gr_set_fontcolor(canvas, fontcolor, TRANSPARENCY_COLOR);
+		row.color = BM_XRGB(color.r, color.g, color.b);
 
-		if (Show_kill_list == show_kill_list_mode::team_kills)
-			name = Netgame.team_name[(team_number{i})];
+		if (team_list)
+			row.name = Netgame.team_name[(team_number{i})];
 		else if (+(Game_mode & GM_BOUNTY) && player_num == Bounty_target && (GameTime64 & 0x10000))
-		{
-			name = "[TARGET]";
-		}
+			row.name = "[TARGET]";
 		else
-			name = vcplayerptr(player_num)->callsign;	// Note link to above if!!
-		auto [sw, sh] = gr_get_string_size(game_font, static_cast<const char *>(name));
-		{
-			const auto b = x1 - x0 - fspacx2;
-			if (sw > b)
-				for (char *e = &name.buffer()[strlen(name)];;)
-				{
-					 *--e = 0;
-					 sw = gr_get_string_size(game_font, name).width;
-					 if (!(sw > b))
-						 break;
-				}
-		}
-		gr_string(canvas, game_font, x0, y, name, sw, sh);
+			row.name = p.callsign;
+		row.name.buffer()[10] = 0;
 
-		auto &player_info = vcobjptr(p.objnum)->ctype.player_info;
+		const auto &info = vcobjptr(p.objnum)->ctype.player_info;
 		if (Show_kill_list == show_kill_list_mode::efficiency)
 		{
-			const int eff = (player_info.net_killed_total + player_info.net_kills_total <= 0)
-				? 0
-				: static_cast<int>(
-					static_cast<float>(player_info.net_kills_total) / (
-						static_cast<float>(player_info.net_killed_total) + static_cast<float>(player_info.net_kills_total)
-					) * 100.0
-				);
-			gr_printf(canvas, game_font, x1, y, "%i%%", eff <= 0 ? 0 : eff);
+			const int total = info.net_killed_total + info.net_kills_total;
+			const int efficiency = total <= 0 ? 0 : static_cast<int>(static_cast<float>(info.net_kills_total) / total * 100.0);
+			snprintf(row.score.data(), row.score.size(), "%d%%", std::max(0, efficiency));
 		}
-		else if (Show_kill_list == show_kill_list_mode::team_kills)
-			gr_printf(canvas, game_font, x1, y, "%3d", team_kills[(team_number{i})]);
-		else if (is_multiplayer_cooperative)
-			gr_printf(canvas, game_font, x1, y, "%-6d", player_info.mission.score);
-		else if (Netgame.KillGoal || Netgame.PlayTimeAllowed.count())
-			gr_printf(canvas, game_font, x1, y, "%3d(%d)", player_info.net_kills_total, player_info.KillGoalCount);
+		else if (team_list)
+			snprintf(row.score.data(), row.score.size(), "%d", team_kills[(team_number{i})]);
+		else if (cooperative)
+			snprintf(row.score.data(), row.score.size(), "%d", info.mission.score);
+		else if (match_limits)
+			snprintf(row.score.data(), row.score.size(), "%d(%d)", info.net_kills_total, info.KillGoalCount);
 		else
-			gr_printf(canvas, game_font, x1, y, "%3d", player_info.net_kills_total);
+			snprintf(row.score.data(), row.score.size(), "%d", info.net_kills_total);
 
-		if (PlayerCfg.MultiPingHud && Show_kill_list != show_kill_list_mode::team_kills)
-                {
-					if (is_multiplayer_cooperative)
-                                x2 = SWIDTH - (fspacx64/2);
-                        else
-                                x2 = x0 + fspacx64;
-			gr_printf(canvas, game_font, x2, y, "%4dms", Netgame.players[player_num].ping);
-                }
+		auto &widths = columns[i >= n_left];
+		widths.name = std::max(widths.name, text_width(row.name));
+		widths.score = std::max(widths.score, text_width(row.score.data()));
+		if (show_ping)
+		{
+			snprintf(row.ping.data(), row.ping.size(), "%dms", Netgame.players[player_num].ping);
+			widths.ping = std::max(widths.ping, text_width(row.ping.data()));
+		}
+	}
 
-		y += line_spacing;
+	const int canvas_width = canvas.cv_bitmap.bm_w;
+	const bool two_sides = n_left < n_players;
+	const auto stats_width = [gap, show_ping](const kill_list_widths &widths) {
+		return gap + widths.score + (show_ping ? gap + widths.ping : 0);
+	};
+	const int left_stats = stats_width(columns[0]);
+	const int right_stats = two_sides ? stats_width(columns[1]) : 0;
+	const int available_names = std::max(0, canvas_width - left_stats - right_stats - gap * (two_sides ? 3 : 2));
+	/* Share the space between names if the measured columns would overlap. */
+	const int left_name = std::min(columns[0].name, std::max(available_names / 2, available_names - columns[1].name));
+	columns[0].name = left_name;
+	columns[1].name = std::min(columns[1].name, available_names - left_name);
+
+	for (const uint8_t i : xrange(n_players))
+	{
+		const bool right = i >= n_left;
+		const auto &widths = columns[right];
+		const int x = right ? canvas_width - gap - right_stats - widths.name : gap;
+		const int y = top + (right ? i - n_left : i) * line_spacing;
+		auto &row = rows[i];
+		auto &name = row.name.buffer();
+		auto [width, height] = gr_get_string_size(game_font, name);
+		for (auto end = name + strlen(name); width > static_cast<unsigned>(widths.name) && end != name;)
+		{
+			*--end = 0;
+			width = gr_get_string_size(game_font, name).width;
+		}
+		gr_set_fontcolor(canvas, row.color, TRANSPARENCY_COLOR);
+		gr_string(canvas, game_font, x, y, name, width, height);
+		const int score_x = x + widths.name + gap;
+		gr_string(canvas, game_font, score_x, y, row.score.data());
+		if (show_ping)
+			gr_string(canvas, game_font, score_x + widths.score + gap, y, row.ping.data());
 	}
 }
 

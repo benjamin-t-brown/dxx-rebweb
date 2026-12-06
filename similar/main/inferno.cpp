@@ -58,7 +58,7 @@ char copyright[] = "DESCENT II  COPYRIGHT (C) 1994-1996 PARALLAX SOFTWARE CORPOR
 #endif
 
 #include <cctype>
-#include <locale>
+#include <string_view>
 #include "pstypes.h"
 #include "strutil.h"
 #include "console.h"
@@ -779,37 +779,15 @@ static int main(int argc, char *argv[])
 		InterfaceUniqueState.PilotName.fill(0);
 		if (!CGameArg.SysPilot.empty())
 		{
-			char filename[sizeof(PLAYER_DIRECTORY_TEXT) + CALLSIGN_LEN + 4];
-
-			/* Step over the literal PLAYER_DIRECTORY_TEXT when it is
-			 * present.  Point at &filename[0] when
-			 * PLAYER_DIRECTORY_TEXT is absent.
-			 */
-			const auto b = &filename[-CGameArg.SysUsePlayersDir];
-			snprintf(filename, sizeof(filename), PLAYER_DIRECTORY_STRING("%.12s"), CGameArg.SysPilot.c_str());
-			/* The pilot name is never used after this.  Clear it to
-			 * free the allocated memory, if any.
-			 */
+			std::string_view pilot_argument{CGameArg.SysPilot};
+			if (pilot_argument.size() >= 4 && !d_stricmp(&pilot_argument[pilot_argument.size() - 4], ".plr"))
+				pilot_argument.remove_suffix(4);
+			const auto valid_name = InterfaceUniqueState.PilotName.copy_pilot_name(std::span{pilot_argument.data(), pilot_argument.size()});
 			CGameArg.SysPilot.clear();
-			auto p = b;
-			for (const auto &facet = std::use_facet<std::ctype<char>>(std::locale::classic()); char &c = *p; ++p)
-			{
-				c = facet.tolower(static_cast<uint8_t>(c));
-			}
-			auto j = p - filename;
-			if (std::cmp_less(j, sizeof(filename) - 4) && (j <= 4 || strcmp(&filename[j - 4], ".plr"))) // if player hasn't specified .plr extension in argument, add it
-			{
-				strcpy(&filename[j], ".plr");
-				j += 4;
-			}
-			/* Normalize the name once, so that PilotName, the .plr filename,
-			 * and the callsign sent to a multiplayer host all agree.
-			 */
-			const std::size_t name_length = (std::cmp_greater(j, 4) && !strcmp(&filename[j - 4], ".plr")) ? std::distance(b, &filename[j - 4]) : std::distance(b, &filename[j]);
-			if (InterfaceUniqueState.PilotName.copy_pilot_name(std::span<const char>(b, name_length)))
+			if (valid_name)
 			{
 				std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".plr") + CALLSIGN_LEN> plr_filename;
-				std::snprintf(plr_filename.data(), plr_filename.size(), PLAYER_DIRECTORY_STRING("%.8s.plr"), static_cast<const char *>(InterfaceUniqueState.PilotName));
+				std::snprintf(plr_filename.data(), plr_filename.size(), PLAYER_DIRECTORY_STRING("%.*s.plr"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName));
 				InterfaceUniqueState.update_window_title();
 				if (PHYSFS_exists(plr_filename.data()))
 				{

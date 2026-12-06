@@ -179,6 +179,7 @@ enum class kick_player_reason : uint8_t
 	level,
 	kicked,
 	pkttimeout,
+	invalid_callsign,
 };
 
 enum class player_ship_color : uint8_t;
@@ -712,7 +713,8 @@ extern playernum_t Bounty_target;
 extern per_player_array<std::array<bitmap_index, N_PLAYER_SHIP_TEXTURES>> multi_player_textures;
 
 // Globals for protocol-bound Refuse-functions
-extern char RefuseThisPlayer,WaitForRefuseAnswer,RefuseTeam,RefusePlayerName[12];
+extern char RefuseThisPlayer,WaitForRefuseAnswer,RefuseTeam;
+extern callsign_t RefusePlayerName;
 extern fix64 RefuseTimeLimit;
 #define REFUSE_INTERVAL (F1_0*8)
 

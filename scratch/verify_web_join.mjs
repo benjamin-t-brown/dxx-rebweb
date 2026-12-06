@@ -271,7 +271,7 @@ async function main() {
 		// Headless, muted Chrome.
 		const userDataDir = path.join(tmp, 'chrome');
 		chrome = spawn(CHROME_BIN, [
-			'--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`,
+			'--headless=new', '--no-grab', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`,
 			'--no-first-run', '--no-default-browser-check', '--disable-background-networking',
 			'--window-size=900,720', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank',
 		], { windowsHide: true, stdio: 'ignore' });

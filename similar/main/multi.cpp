@@ -378,7 +378,8 @@ ushort my_segments_checksum{0};
 per_player_array<std::array<bitmap_index, N_PLAYER_SHIP_TEXTURES>> multi_player_textures;
 
 // Globals for protocol-bound Refuse-functions
-char RefuseThisPlayer=0,WaitForRefuseAnswer=0,RefuseTeam,RefusePlayerName[12];
+char RefuseThisPlayer=0,WaitForRefuseAnswer=0,RefuseTeam;
+callsign_t RefusePlayerName;
 fix64 RefuseTimeLimit{0};
 
 }
@@ -937,6 +938,7 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 
 	else
 	{
+		bool victim_kill_counted = false;
 		short adjust{1};
 		/* Dead stores to prevent bogus -Wmaybe-uninitialized warnings
 		 * when the optimization level prevents the compiler from
@@ -978,15 +980,16 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 			}
 			else
 			{
-				++ killer->ctype.player_info.net_kills_total;
-				++ killer->ctype.player_info.KillGoalCount;
+				record_anarchy_player_kill(killer->ctype.player_info, killed.ctype.player_info);
+				victim_kill_counted = true;
 			}
 			
 			if (Newdemo_state == ND_STATE_RECORDING)
 				newdemo_record_multi_kill(killer_pnum, 1);
 		}
 
-		++ killed.ctype.player_info.net_killed_total;
+		if (!victim_kill_counted)
+			++ killed.ctype.player_info.net_killed_total;
 		const char *name0, *name1;
 		if (killer_pnum == Player_num) {
 			if (+(Game_mode & GM_MULTI_COOP))

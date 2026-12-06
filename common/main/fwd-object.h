@@ -193,6 +193,11 @@ enum class player_dead_state : uint8_t
 	exploded,
 };
 
+[[nodiscard]] constexpr bool multiplayer_respawn_timeout_elapsed(const fix time_dead)
+{
+	return time_dead >= F1_0 * 5;
+}
+
 namespace dcx {
 
 extern player_dead_state Player_dead_state;          // !0 means player is dead!

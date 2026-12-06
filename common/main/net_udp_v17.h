@@ -92,6 +92,43 @@ using mission_hash = std::array<uint8_t, mission_hash_size>;
 	return sender_proto_version == MULTI_PROTO_VERSION;
 }
 
+// Callsign readers and writers leave room for the terminator.
+[[nodiscard]] constexpr bool valid_multiplayer_callsign(const callsign_t &callsign)
+{
+	return callsign[0u] != '\0' && callsign[1u] != '\0';
+}
+
+// Join requests carry a level number and addplayer packets carry a slot.
+constexpr std::size_t sequence_packet_size = 1 + callsign_t::array_length + 2;
+
+struct sequence_packet_fields
+{
+	callsign_t callsign;
+	uint8_t level_or_slot;
+	uint8_t rank;
+};
+
+[[nodiscard]] inline std::array<uint8_t, sequence_packet_size> write_sequence_packet(const upid opcode,
+	const callsign_t &callsign, const uint8_t level_or_slot, const uint8_t rank)
+{
+	std::array<uint8_t, sequence_packet_size> wire;
+	wire.front() = static_cast<uint8_t>(opcode);
+	std::ranges::copy(callsign.a, wire.begin() + 1);
+	wire[sequence_packet_size - 2] = level_or_slot;
+	wire.back() = rank;
+	return wire;
+}
+
+// The caller has already dispatched the opcode and checked the packet size.
+[[nodiscard]] inline sequence_packet_fields read_sequence_packet(const std::span<const uint8_t, sequence_packet_size> wire)
+{
+	return {
+		read_callsign(wire.subspan<1, callsign_t::array_length>(), true),
+		wire[sequence_packet_size - 2],
+		wire.back(),
+	};
+}
+
 /*
  * A mission slug names a mission on the host's filesystem and in URLs.  Only
  * characters that are safe in both places are accepted.

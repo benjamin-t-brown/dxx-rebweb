@@ -137,7 +137,21 @@ template <>
 constexpr std::size_t upid_length<upid::game_info_req> = 13;
 
 template <>
-constexpr std::size_t upid_length<upid::game_info> = sizeof(netgame_info);
+constexpr std::size_t upid_length<upid::game_info> =
+	8 +  // type, version, recipient slot
+	MAX_PLAYERS * (callsign_t::array_length + 2) +
+	4 + 9 + 8 + 1 +  // level and game options
+#if DXX_BUILD_DESCENT == 1
+	2 +  // granted items and duplicate powerups
+#else
+	8 +  // granted items, duplicate powerups and D2 game options
+#endif
+	3 + 2 * callsign_t::array_length +
+	MAX_PLAYERS * (4 + 2 * MAX_PLAYERS + 2 + 2 + 4 + 1) +  // locations and player stats
+	6 + 20 + 6 +  // checksum, team kills and remaining game options
+	NETGAME_NAME_LEN + MISSION_NAME_LEN + MISSION_SLUG_MAX_LENGTH + MISSION_HASH_SIZE;
+// Game info and sync share the same encoder and wire layout.
+static_assert(upid_length<upid::game_info> <= UPID_MAX_SIZE);
 
 template <>
 constexpr std::size_t upid_length<upid::game_info_lite_req> = 13;
@@ -149,7 +163,7 @@ template <>
 constexpr std::size_t upid_length<upid::dump> = 2;
 
 template <>
-constexpr std::size_t upid_length<upid::addplayer> = 3 + (CALLSIGN_LEN + 1);
+constexpr std::size_t upid_length<upid::addplayer> = udp_packet::sequence_packet_size;
 
 template <>
 constexpr std::size_t upid_length<upid::request> = upid_length<upid::addplayer>;
@@ -428,7 +442,7 @@ struct UDP_sequence_request_packet : UDP_sequence_packet
 struct UDP_sequence_addplayer_packet : UDP_sequence_packet
 {
 	const uint8_t player_num;
-	UDP_sequence_addplayer_packet(const netplayer_info::player_rank rank, const callsign_t &callsign, const int8_t player_num) :
+	UDP_sequence_addplayer_packet(const netplayer_info::player_rank rank, const callsign_t &callsign, const uint8_t player_num) :
 		UDP_sequence_packet(upid::addplayer, rank, callsign), player_num(player_num)
 	{
 	}
@@ -879,6 +893,16 @@ static void reset_UDP_MyPort()
 	UDP_MyPort = CGameArg.MplUdpMyPort >= 1024 ? CGameArg.MplUdpMyPort : UDP_PORT_DEFAULT;
 }
 
+constexpr char multiplayer_callsign_error[] = "Multiplayer callsigns must be 2 to " DXX_STRINGIZE(CALLSIGN_LEN) " characters.";
+
+static bool net_udp_check_local_callsign()
+{
+	if (udp_packet::valid_multiplayer_callsign(InterfaceUniqueState.PilotName))
+		return true;
+	nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "%s\nSelect or create another pilot.", multiplayer_callsign_error);
+	return false;
+}
+
 static bool convert_text_portstring(const std::array<char, 6> &portstring, uint16_t &outport, bool allow_privileged, bool silent)
 {
 	char *porterror;
@@ -1010,6 +1034,7 @@ static std::optional<kick_player_reason> build_kick_player_reason_from_untrusted
 		case static_cast<uint8_t>(kick_player_reason::level):
 		case static_cast<uint8_t>(kick_player_reason::kicked):
 		case static_cast<uint8_t>(kick_player_reason::pkttimeout):
+		case static_cast<uint8_t>(kick_player_reason::invalid_callsign):
 			return static_cast<kick_player_reason>(why);
 		default:
 			return std::nullopt;
@@ -1522,6 +1547,8 @@ void manual_join_menu::begin_web_join()
 
 void net_udp_manual_join_game()
 {
+	if (!net_udp_check_local_callsign())
+		return;
 	net_udp_init();
 
 	reset_UDP_MyPort();
@@ -1555,6 +1582,8 @@ void net_udp_poll_web_connect()
 		 * upid::sync.
 		 */
 		InterfaceUniqueState.PilotName.copy_pilot_name(std::span<const char>{request->callsign.data(), request->callsign.size()});
+	if (!net_udp_check_local_callsign())
+		return;
 	net_udp_init();
 	reset_UDP_MyPort();
 	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url));
@@ -1803,6 +1832,8 @@ window_event_result netgame_list_game_menu::event_handler(const d_event &event)
 
 void net_udp_list_join_game(grs_canvas &canvas)
 {
+	if (!net_udp_check_local_callsign())
+		return;
 	net_udp_init();
 	const auto gamemyport{CGameArg.MplUdpMyPort};
 	if (udp_open_socket(slot_udp_game, gamemyport >= 1024 ? gamemyport : UDP_PORT_DEFAULT) < 0)
@@ -1833,48 +1864,24 @@ namespace {
 
 static void net_udp_send_sequence_packet(const UDP_sequence_request_packet &seq, const _sockaddr &recv_addr)
 {
-	std::array<uint8_t, upid_length<upid::request>> buf;
-	std::size_t len{0};
-	buf[0] = underlying_value(seq.type);						len++;
-	memcpy(&buf[len], seq.callsign.operator const char *(), CALLSIGN_LEN+1);		len += CALLSIGN_LEN+1;
-	buf[len] = seq.Current_level_num;				len++;
-	buf[len] = underlying_value(seq.rank);					len++;
-	dxx_sendto(buf, recv_addr);
+	dxx_sendto(udp_packet::write_sequence_packet(seq.type, seq.callsign, static_cast<uint8_t>(seq.Current_level_num), underlying_value(seq.rank)), recv_addr);
 }
 
 static void net_udp_send_sequence_packet(const UDP_sequence_addplayer_packet &seq, const _sockaddr &recv_addr)
 {
-	std::array<uint8_t, upid_length<upid::addplayer>> buf;
-	std::size_t len{0};
-	buf[0] = underlying_value(seq.type);						len++;
-	memcpy(&buf[len], seq.callsign.operator const char *(), CALLSIGN_LEN+1);		len += CALLSIGN_LEN+1;
-	buf[len] = seq.player_num;				len++;
-	buf[len] = underlying_value(seq.rank);					len++;
-	dxx_sendto(buf, recv_addr);
-}
-
-static auto build_udp_sequence_from_untrusted(const std::span<const uint8_t, upid_length<upid::request>> untrusted)
-{
-	/* Skip over the first byte, since it is the UPID code */
-	std::size_t position = 1;
-	const auto callsign = udp_packet::read_callsign(untrusted.subspan(position, CALLSIGN_LEN + 1), true);
-	position += CALLSIGN_LEN + 1;
-	const netplayer_info::player_rank rank = build_rank_from_untrusted(untrusted[++position]);
-	return std::tuple(callsign, rank);
+	dxx_sendto(udp_packet::write_sequence_packet(seq.type, seq.callsign, seq.player_num, underlying_value(seq.rank)), recv_addr);
 }
 
 UDP_sequence_request_packet UDP_sequence_request_packet::build_from_untrusted(const upid_rspan<upid::request> untrusted)
 {
-	auto &&[callsign, rank] = build_udp_sequence_from_untrusted(untrusted.template first<upid_length<upid::request>>());
-	const int8_t Current_level_num = untrusted[1 + CALLSIGN_LEN + 1];
-	return {rank, callsign, Current_level_num};
+	const auto [callsign, level, rank] = udp_packet::read_sequence_packet(untrusted);
+	return {build_rank_from_untrusted(rank), callsign, static_cast<int8_t>(level)};
 }
 
 UDP_sequence_addplayer_packet UDP_sequence_addplayer_packet::build_from_untrusted(const upid_rspan<upid::addplayer> untrusted)
 {
-	auto &&[callsign, rank] = build_udp_sequence_from_untrusted(untrusted.template first<upid_length<upid::addplayer>>());
-	const int8_t player_num = untrusted[1 + CALLSIGN_LEN + 1];
-	return {rank, callsign, player_num};
+	const auto [callsign, slot, rank] = udp_packet::read_sequence_packet(untrusted);
+	return {build_rank_from_untrusted(rank), callsign, slot};
 }
 
 void net_udp_init()
@@ -2937,17 +2944,25 @@ static void net_udp_remove_player(const struct _sockaddr &udp_addr)
 
 }
 
-namespace dsx {
-namespace multi {
-namespace udp {
-void dispatch_table::kick_player(const _sockaddr &dump_addr, kick_player_reason why) const
+namespace {
+
+void net_udp_send_dump(const _sockaddr &dump_addr, const kick_player_reason why)
 {
-	// Inform player that he was not chosen for the netgame
 	const std::array<uint8_t, upid_length<upid::dump>> buf{{
 		underlying_value(upid::dump),
 		underlying_value(why)
 	}};
 	dxx_sendto(buf, dump_addr);
+}
+
+}
+
+namespace dsx {
+namespace multi {
+namespace udp {
+void dispatch_table::kick_player(const _sockaddr &dump_addr, kick_player_reason why) const
+{
+	net_udp_send_dump(dump_addr, why);
 	if (multi_i_am_master())
 		for (playernum_t i = 1; i < N_players; i++)
 			if (dump_addr == Netgame.players[i].protocol.udp.addr)
@@ -3597,6 +3612,7 @@ static void net_udp_process_dump(const upid_rspan<upid::dump> data, const _socka
 		case kick_player_reason::aborted:
 		case kick_player_reason::connected:
 		case kick_player_reason::level:
+		case kick_player_reason::invalid_callsign:
 			Network_status = network_state::menu; // stop us from sending before message
 			{
 			const char *dump_string;
@@ -3625,6 +3641,9 @@ static void net_udp_process_dump(const upid_rspan<upid::dump> data, const _socka
 					break;
 				case kick_player_reason::level:
 					dump_string = TXT_NET_GAME_WRONGLEV;
+					break;
+				case kick_player_reason::invalid_callsign:
+					dump_string = multiplayer_callsign_error;
 					break;
 			}
 			nm_messagebox_str(menu_title{nullptr}, TXT_OK, menu_subtitle{dump_string});
@@ -4203,24 +4222,29 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 				s && net_udp_allow_request(sender_addr, udp_packet::request_kind::join))
 			{
 				const auto their = UDP_sequence_request_packet::build_from_untrusted(*s);
-				if (Network_status == network_state::starting) 
-			{
-				// Someone wants to join our game!
-				net_udp_add_player(their, sender_addr);
-			}
+				if (!udp_packet::valid_multiplayer_callsign(their.callsign))
+				{
+					net_udp_send_dump(sender_addr, kick_player_reason::invalid_callsign);
+					break;
+				}
+				if (Network_status == network_state::starting)
+				{
+					// Someone wants to join our game!
+					net_udp_add_player(their, sender_addr);
+				}
 				else if (Network_status == network_state::waiting)
-			{
-				// Someone is ready to recieve a sync packet
-				net_udp_process_request(their, sender_addr);
-			}
+				{
+					// Someone is ready to receive a sync packet.
+					net_udp_process_request(their, sender_addr);
+				}
 				else if (Network_status == network_state::playing)
-			{
-				// Someone wants to join a game in progress!
-				if (Netgame.RefusePlayers)
-					net_udp_do_refuse_stuff(their, sender_addr);
-				else
-					net_udp_welcome_player(their, sender_addr);
-			}
+				{
+					// Someone wants to join a game in progress!
+					if (Netgame.RefusePlayers)
+						net_udp_do_refuse_stuff(their, sender_addr);
+					else
+						net_udp_welcome_player(their, sender_addr);
+				}
 			}
 			break;
 		case upid::quit_joining:
@@ -5208,6 +5232,8 @@ namespace dsx {
 
 window_event_result net_udp_setup_game(const d_select_event &)
 {
+	if (!net_udp_check_local_callsign())
+		return window_event_result::handled;
 	param_opt opt;
 	auto &m = opt.m;
 	char level_text[32];
@@ -6498,7 +6524,7 @@ void net_udp_noloss_process_queue(const fix64 time)
 		{
 			if (packet.player_ack[player])
 				continue;
-			if (vcplayerptr(player)->connected != player_connection_status::playing)
+			if (!multi_slot_accepts_mdata(player, vcplayerptr(player)->connected, multi_i_am_master()))
 			{
 				packet.player_ack[player] = 1;
 				continue;
@@ -6703,7 +6729,7 @@ namespace udp {
 void dispatch_table::send_data_direct(const std::span<const uint8_t> data, const playernum_t pnum, const int needack) const
 {
 	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || pnum >= N_players ||
-		vcplayerptr(pnum)->connected != player_connection_status::playing)
+		!multi_slot_accepts_mdata(pnum, vcplayerptr(pnum)->connected, multi_i_am_master()))
 		return;
 
 	if (!multi_i_am_master() && pnum != 0)
@@ -7127,14 +7153,14 @@ void net_udp_do_refuse_stuff(const UDP_sequence_request_packet &their, const str
 			HUD_init_message(HM_MULTI, "%s%s'%s' wants to join (accept: F6)", rankstr.first, rankstr.second, their.callsign.operator const char *());
 		}
 	
-		strcpy(RefusePlayerName, their.callsign);
+		RefusePlayerName = their.callsign;
 		RefuseTimeLimit=timer_query();
 		RefuseThisPlayer=0;
 		WaitForRefuseAnswer=1;
 	}
 	else
 	{
-		if (strcmp(RefusePlayerName, their.callsign))
+		if (RefusePlayerName != their.callsign)
 			return;
 	
 		if (RefuseThisPlayer)
@@ -7167,7 +7193,7 @@ void net_udp_do_refuse_stuff(const UDP_sequence_request_packet &their, const str
 			RefuseTimeLimit=0;
 			RefuseThisPlayer=0;
 			WaitForRefuseAnswer=0;
-			if (!strcmp(RefusePlayerName, their.callsign))
+			if (RefusePlayerName == their.callsign)
 				multi::udp::dispatch->kick_player(peer_addr, kick_player_reason::dork);
 			return;
 		}
@@ -7374,9 +7400,11 @@ static int sender_is_tracker(const _sockaddr &sender, const _sockaddr &tracker)
 	{
 		if (tf == AF_INET)
 		{
-			if (IN6_IS_ADDR_V4MAPPED(&sender.sin6.sin6_addr))
+			constexpr std::array<uint8_t, 12> v4_mapped_prefix{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff}};
+			const std::span sender_bytes{sender.sin6.sin6_addr.s6_addr};
+			if (std::ranges::equal(v4_mapped_prefix, sender_bytes.first<v4_mapped_prefix.size()>()))
 			{
-				if (memcmp(&sender.sin6.sin6_addr.s6_addr[12], &tracker.sin.sin_addr, sizeof(tracker.sin.sin_addr)))
+				if (memcmp(sender_bytes.last<4>().data(), &tracker.sin.sin_addr, sizeof(tracker.sin.sin_addr)))
 					return 0;
 				tp = tracker.sin.sin_port;
 			}

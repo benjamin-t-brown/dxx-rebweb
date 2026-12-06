@@ -42,7 +42,8 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #define AFTERBURNER_MAX_TIME    (F1_0*5)    // Max time afterburner can be on.
 #endif
 #endif
-#define CALLSIGN_LEN                8       // so can use as filename (was: 12)
+#define LEGACY_CALLSIGN_LEN         8       // classic savegame and high-score field
+#define CALLSIGN_LEN                20      // so can use as filename
 
 // Amount of time player is cloaked.
 #define CLOAK_TIME_MAX          (F1_0*30)

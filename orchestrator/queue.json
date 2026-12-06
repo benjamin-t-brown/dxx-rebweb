@@ -6780,14 +6780,546 @@
       ],
       "model_recommendations": {
         "implementor": "smart",
-        "reviewer": "smart",
+        "reviewer": "competent",
         "rationale": "Touches core net_udp reliable/direct packet delivery, kill computation, HUD layout, and CALLSIGN_LEN ABI/savegame compatibility across D1X and D2X."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T21:31:07Z",
+          "finished_at": "2026-12-06T21:54:56Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6-luna",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1428.95,
+            "status": "BLOCKED",
+            "summary": "Fixed dedicated-host direct/reliable packet acceptance, added Anarchy kill tally updates and tests, enforced five-second multiplayer auto-respawn, widened kill-list name space, and raised runtime callsigns to 20 characters while preserving 8-character savegame/high-score fields. Dedicated and SDL2 builds pass for D1X and D2X. Full verification is blocked by local PhysicsFS initialization failures and a stalled Emscripten setup.",
+            "files_changed": [
+              "common/main/fwd-object.h",
+              "common/main/fwd-player.h",
+              "common/main/object.h",
+              "common/main/player-callsign.h",
+              "common/main/player.h",
+              "common/unittest/net_udp_v17.cpp",
+              "scratch/verify_web_join.mjs",
+              "similar/main/gauges.cpp",
+              "similar/main/inferno.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/object.cpp",
+              "similar/main/playsave.cpp",
+              "similar/main/scores.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built D1X and D2X dedicated servers successfully after final changes."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Built D1X and D2X native SDL2 clients successfully after final changes."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": false,
+                "notes": "The new protocol tests passed, but the suite stopped on six physfsrwops fixture failures: std::logic_error basic_string::_S_construct null not valid."
+              },
+              {
+                "command": "build-tests/common/test-net-udp-v17-d1x.exe; build-tests/common/test-net-udp-v17-d2x.exe",
+                "passed": true,
+                "notes": "Both variants passed all 22 test cases, including dedicated-host acceptance, Anarchy tallies, respawn threshold, and 20-character callsigns."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": false,
+                "notes": "Stalled during initial configuration at checking path to assembler. The documented emsdk_env.ps1 activation also reported permission denied writing emsdk_set_env.ps1 under C:\\progs\\emsdk."
+              },
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": false,
+                "notes": "Gateway started, but both dedicated binaries failed before networking with PHYSFSX_init: Failed to init PhysFS: no error. Direct launch reproduced the failure."
+              },
+              {
+                "command": "git diff --check -- common/main/fwd-object.h common/main/fwd-player.h common/main/object.h common/main/player-callsign.h common/main/player.h common/unittest/net_udp_v17.cpp scratch/verify_web_join.mjs similar/main/gauges.cpp similar/main/inferno.cpp similar/main/menu.cpp similar/main/multi.cpp similar/main/net_udp.cpp similar/main/object.cpp similar/main/playsave.cpp similar/main/scores.cpp similar/main/state.cpp",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": "Full acceptance verification requires resolving local environment blockers: PhysicsFS initialization fails for dedicated binaries and the physfsrwops test fixtures, while the Emscripten SCons setup stalls during assembler discovery and the SDK environment script cannot write its setup file under C:\\progs\\emsdk.",
+            "error": null
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-06T21:56:47Z",
+          "note": "Codex Windows workspace-write sandbox blocked PHYSFS_init and C:\\progs\\emsdk. Now running with --yolo (sandbox bypassed, computer-use still disabled). Attempt 1 edits are already in the working tree and verified to pass Boost.Test check outside the sandbox; please finish verifying build-wasm, dedicated, native, check, go test, and verify_web_join.mjs (and fix anything found) then return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T21:56:57Z",
+          "finished_at": "2026-12-06T22:10:25Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6-luna",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 230.21,
+            "status": "DONE",
+            "summary": "Completed the D1X and D2X fixes for dedicated-host packet acceptance, Anarchy kill tallies, multiplayer auto-respawn, kill-list name width, and 20-character callsigns while preserving legacy savegame and high-score fields. Required builds, Boost.Test checks, gateway race tests, and silent web join checks passed for both games.",
+            "files_changed": [
+              "common/main/fwd-object.h",
+              "common/main/fwd-player.h",
+              "common/main/object.h",
+              "common/main/player-callsign.h",
+              "common/main/player.h",
+              "common/unittest/net_udp_v17.cpp",
+              "scratch/verify_web_join.mjs",
+              "similar/main/gauges.cpp",
+              "similar/main/inferno.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/object.cpp",
+              "similar/main/playsave.cpp",
+              "similar/main/scores.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Dedicated D1X and D2X builds passed."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Boost.Test check passed."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native SDL2 D1X and D2X builds passed."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "WASM D1X and D2X builds passed."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed race tests."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "Silent headless web join checks passed for D1X and D2X."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 577.74,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All six verification commands passed. Independent two-client tests confirmed reliable kill delivery, Anarchy scoring, and multiplayer respawn in both games. The callsign change introduces a network-reachable buffer overflow and breaks long-name pilot startup and cooperative restore. The HUD still clips names and ping values.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dedicated slot 0 accepts direct and reliable client packets.",
+                "passed": true,
+                "evidence": "Both send and retransmission paths use the dedicated-slot predicate. In each game, a headless fixture dropped the first client kill datagram and observed an identical retransmission followed by a dedicated-host ACK for the same sequence."
+              },
+              {
+                "criterion": "Anarchy player kills update the killer, victim, and dedicated server in D1X and D2X.",
+                "passed": true,
+                "evidence": "After a controlled player death in each game, both clients and the dedicated process showed one killer net kill, one killer kill-goal point, and one victim death. The dedicated admin roster agreed with the process counters."
+              },
+              {
+                "criterion": "Multiplayer supports early respawn and automatic respawn at five seconds, with singleplayer behavior preserved.",
+                "passed": true,
+                "evidence": "The threshold tests passed for both games. In the headless fixture, an input after the explosion respawned the victim at about 2.2 seconds. Without input, respawn occurred at about 5.0 seconds. The new branch requires multiplayer, an exploded player, and an inactive endlevel sequence."
+              },
+              {
+                "criterion": "Both HUD columns display up to ten callsign characters without clipping names, scores, or ping.",
+                "passed": false,
+                "evidence": "In both shipped small HUD fonts, ten lowercase w glyphs measure 60 logical pixels. With match limits active, the left name budget is 58 pixels and the right budget is 36 or 43. With ping enabled, the right-side ping starts only 6 or 13 pixels from the canvas edge, so ordinary ping labels are clipped."
+              },
+              {
+                "criterion": "The engine, pilot filenames, Protocol v17, and admin RPC support 20-character callsigns while preserving classic savegame and high-score formats.",
+                "passed": false,
+                "evidence": "Both games joined and reported a full 20-character name through admin when the probe supplied it directly to the engine. The probe bypassed the web shell's eight-character cap, which is queued under P4-10. The same startup probe created only a 12-character .plr and .plx filename. Game-info and sync packets measured 655 bytes in D1X and 662 in D2X, below the 1024-byte cap. Classic record sizes remain fixed, but native join approval and cooperative restore fail to handle the expanded name."
+              },
+              {
+                "criterion": "Dedicated, native SDL2, WASM, Boost.Test, gateway race tests, and headless web join verification pass.",
+                "passed": true,
+                "evidence": "Each of the four SCons commands exited zero. All gateway packages passed the Go race suite. The unmodified headless web join command passed for D1X and D2X."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "critical",
+                "file": "similar/main/net_udp.cpp:7131",
+                "description": "Join approval copies a network-supplied callsign into RefusePlayerName with strcpy. The destination is still 12 bytes in similar/main/multi.cpp and common/main/multi.h. A valid callsign of 12 to 20 characters writes past the buffer when join approval is enabled.",
+                "required_fix": "Store the pending name as callsign_t and assign the parsed value directly. Update the declaration and comparisons, and cover a full-length callsign through the approval path in both games."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/gauges.cpp:3545",
+                "description": "The widened name columns still truncate ten-character callsigns in both games. With match limits enabled, the new right-side ping offset places most of the ping label beyond the canvas edge.",
+                "required_fix": "Measure and reserve space for the name, score, and ping on each side. Cap the displayed callsign at ten characters and verify a wide ten-character name with both match-limit settings and ping enabled."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/inferno.cpp:788",
+                "description": "The -pilot startup path still applies %.12s before normalization. Both games created abcdefghijkl.plr and abcdefghijkl.plx when given the 20-character pilot abcdefghijklmnopqrst, so startup can load or create the wrong profile.",
+                "required_fix": "Strip an optional .plr suffix from the startup argument before applying CALLSIGN_LEN. Verify creation and reopening of a 20-character pilot through -pilot in both games."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/state.cpp:2542",
+                "description": "Cooperative saves truncate player names to eight characters, then restore compares the truncated records with full live callsigns. Pilots with longer names fail the roster match and can be disconnected. The header identity check also treats different pilots with the same first eight characters as the same pilot.",
+                "required_fix": "Persist and match full cooperative pilot identities using a versioned multiplayer record or extension. Preserve the classic singleplayer layout and legacy cooperative reads. Test long-name restore with two pilots that share the same eight-character prefix."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T22:21:47Z",
+          "finished_at": "2026-12-06T22:44:48Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 1380.75,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "claude exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-06T22:44:48Z",
+          "finished_at": "2026-12-06T22:44:51Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_3",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 3.51,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "claude exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-06T23:13:03Z",
+          "note": "Previous implementor (Haiku) already applied fixes in the working tree for all 4 of Attempt 1's review issues (RefusePlayerName overflow, gauges.cpp 10-char/ping layout, inferno.cpp -pilot truncation, state.cpp coop save/restore full callsigns, and net_udp_v17.cpp tests) before hitting a Claude 429 session limit. Please review the existing working-tree diff against all 4 issues, finish/fix anything remaining, run all 6 verification commands cleanly, and return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T23:13:38Z",
+          "finished_at": "2026-12-06T23:41:08Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1441.5,
+            "status": "DONE",
+            "summary": "Completed P4-09 for D1X and D2X. Headless probes confirmed dedicated-host retransmission, matching Anarchy kill tallies on both clients and the server, early and five-second respawn, and ten-character HUD names alongside scores and pings. Both games accepted, created, and reopened 20-character pilots. Cooperative saves distinguished pilots with the same eight-character prefix and restored legacy saves. Classic singleplayer save and high-score record sizes were preserved.",
+            "files_changed": [
+              "common/main/fwd-object.h",
+              "common/main/fwd-player.h",
+              "common/main/multi.h",
+              "common/main/object.h",
+              "common/main/player-callsign.h",
+              "common/main/player.h",
+              "common/unittest/net_udp_v17.cpp",
+              "scratch/verify_web_join.mjs",
+              "similar/main/gauges.cpp",
+              "similar/main/inferno.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/object.cpp",
+              "similar/main/playsave.cpp",
+              "similar/main/scores.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built both dedicated servers."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All 25 Boost.Test executables passed."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Built both native SDL2 clients."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Built both WASM clients. Emscripten emitted existing warnings from the IPv6 tracker macro during recompilation."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All eight Go packages passed race testing."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "Both games passed the silent headless join, gameplay, and return-to-browser checks."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 208.59,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The dedicated kill fix, respawn behavior, HUD layout, and 20-character engine support are verified for D1X and D2X. All requested verification commands passed. Native multiplayer still accepts one-character callsigns, and the new Boost test stops short of a Protocol v17 packet round trip.",
+            "acceptance_checks": [
+              {
+                "criterion": "Direct sends and Packet Loss Prevention accept a dedicated host in slot 0.",
+                "passed": true,
+                "evidence": "Both send_data_direct and net_udp_noloss_process_queue use the dedicated-host predicate. D1X and D2X Boost tests passed, and the headless probe logs show a retransmission after the first client kill packet was dropped in each game."
+              },
+              {
+                "criterion": "Anarchy kills update the tally on both clients and the dedicated server in D1X and D2X.",
+                "passed": true,
+                "evidence": "The headless probe logs report one killer kill, one kill-goal point, and one victim death on both clients. The probes also assert the same three counters on each dedicated server."
+              },
+              {
+                "criterion": "Multiplayer supports early input respawn and automatic respawn at the five-second game-time threshold. Singleplayer behavior stays the same.",
+                "passed": true,
+                "evidence": "Both Boost binaries passed the threshold tests immediately below, at, and above five seconds. The headless probes exercised early input and automatic respawn in both games. The new automatic path is gated on multiplayer, explosion, and an inactive endlevel sequence."
+              },
+              {
+                "criterion": "The HUD shows ten-character names on both sides with a kill goal or time limit active.",
+                "passed": true,
+                "evidence": "The recorded D1X and D2X HUD probes measured both columns with ten-character names, scores, and pings. Both limit settings passed the canvas-edge and non-overlap assertions."
+              },
+              {
+                "criterion": "The engine, pilot files, Protocol v17, and admin RPC carry 20-character callsigns while retaining the classic binary formats.",
+                "passed": true,
+                "evidence": "The headless probe logs show both games creating and reopening full-length pilot files and reporting the full callsigns through admin RPC. Observed game-info and sync packets were 655 bytes for D1X and 662 bytes for D2X, below the 1,024-byte cap. The classic player and high-score records retain their nine-byte callsign fields and compile-time size checks."
+              },
+              {
+                "criterion": "Native multiplayer enforces the task's two-character minimum for callsigns.",
+                "passed": false,
+                "evidence": "The native pilot creation path rejects only empty input, copy_pilot_name succeeds for a one-character result, and the dedicated join handler has no minimum-length check after decoding the callsign."
+              },
+              {
+                "criterion": "Boost.Test covers a 20-character callsign round trip through Protocol v17.",
+                "passed": false,
+                "evidence": "The new test passes the bytes of an in-memory callsign_t directly to read_callsign. It bypasses the packet encoder, packet framing, and field offsets used in live play."
+              },
+              {
+                "criterion": "WASM, dedicated, native SDL2, Boost.Test, Go race tests, and the silent headless web join check pass.",
+                "passed": true,
+                "evidence": "The four requested SCons commands exited successfully, all eight Go packages passed race testing, and verify_web_join.mjs passed for both games through gameplay and return to the server browser."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/net_udp.cpp",
+                "description": "Native clients can join dedicated multiplayer with a one-character callsign, outside the task's stated two-to-twenty-character range.",
+                "required_fix": "Validate the normalized callsign at multiplayer entry and on the dedicated server. Give native players clear feedback for a one-character name while preserving access to existing singleplayer pilot files. Cover the one-, two-, and twenty-character boundaries."
+              },
+              {
+                "severity": "minor",
+                "file": "common/unittest/net_udp_v17.cpp",
+                "description": "The callsign test can pass even if a production Protocol v17 packet truncates the name or uses the wrong field offset.",
+                "required_fix": "Add Boost coverage that encodes and decodes a real Protocol v17 packet through the production codec and asserts the full twenty-character callsign and adjacent fields in both game variants."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T23:41:08Z",
+          "finished_at": "2026-12-06T23:54:50Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-09\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 579.58,
+            "status": "DONE",
+            "summary": "Completed P4-09 for D1X and D2X. Dedicated hosts now receive and retry reliable kill packets, multiplayer respawns automatically after five seconds, and the HUD reserves space for ten-character names alongside scores and pings. Multiplayer enforces 2–20 character callsigns, cooperative saves retain full pilot identities, and classic singleplayer save and high-score layouts remain compatible. All six required checks passed. The supplemental browser probe supplied a 20-character name directly to the engine because the Web Shell input limit is tracked in P4-10.",
+            "files_changed": [
+              "common/main/admin_rpc.h",
+              "common/main/fwd-object.h",
+              "common/main/fwd-player.h",
+              "common/main/multi.h",
+              "common/main/net_udp_v17.h",
+              "common/main/object.h",
+              "common/main/player-callsign.h",
+              "common/main/player.h",
+              "common/unittest/net_udp_v17.cpp",
+              "scratch/verify_web_join.mjs",
+              "similar/main/gauges.cpp",
+              "similar/main/inferno.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/object.cpp",
+              "similar/main/playsave.cpp",
+              "similar/main/scores.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built both dedicated servers."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Both Boost.Test variants passed, including the callsign boundaries and production v17 join and add-player packet round trips."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Built both native clients. An auxiliary startup probe timed out with SDL dummy video. The WASM probe exercised the shared pilot startup code."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Built both browser clients."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed the race suite."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "Both games joined, stayed connected through the timeout window, and returned to the server browser in muted headless Chromium."
+              },
+              {
+                "command": "python -u -",
+                "passed": true,
+                "notes": "Loopback UDP probes confirmed that both dedicated servers rejected one-character names and returned full two- and twenty-character names in sync packets."
+              },
+              {
+                "command": "node --input-type=module -",
+                "passed": true,
+                "notes": "The supplemental headless probe verified 20-character pilot filenames and full callsigns in the server roster for both games."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 241.86,
+            "verdict": "APPROVE",
+            "summary": "P4-09 meets the acceptance criteria for D1X and D2X. All six required commands passed on the reviewed working tree. I reran the builds, test suites, browser smoke test, and callsign admission probe, and checked the recorded headless kill, respawn, and HUD results against the current code.",
+            "acceptance_checks": [
+              {
+                "criterion": "Direct sends and Packet Loss Prevention accept a dedicated host in slot 0.",
+                "passed": true,
+                "evidence": "Both production guards use the same dedicated-host predicate. Both Protocol v17 Boost.Test binaries passed. The recorded headless probes dropped the first kill datagram in each game and confirmed an identical retransmission and a matching host ACK."
+              },
+              {
+                "criterion": "Anarchy kills update the tally on both clients and the dedicated server.",
+                "passed": true,
+                "evidence": "The recorded two-client probes measured one killer net kill, one killer kill-goal point, and one victim death on both clients and the dedicated server in each game. I traced the production client report through the host broadcast and kill computation."
+              },
+              {
+                "criterion": "Multiplayer supports early input respawn and automatic respawn at five seconds while preserving singleplayer behavior.",
+                "passed": true,
+                "evidence": "Both Boost.Test binaries passed the checks immediately below, at, and above five seconds. The recorded headless probes respawned at about 2.1 seconds with input and at the first sampled frame after five seconds without input. The automatic path requires multiplayer, an exploded player, and an inactive endlevel sequence."
+              },
+              {
+                "criterion": "Both HUD columns display up to ten callsign characters alongside scores and pings with a kill goal or time limit active.",
+                "passed": true,
+                "evidence": "The recorded D1X and D2X HUD probes tested both limit settings and verified that ten wide glyphs, scores, and pings fit within the canvas without overlap. I inspected the current measured column layout and independently confirmed that ten lowercase w glyphs measure 60 pixels in each shipped low-resolution HUD font."
+              },
+              {
+                "criterion": "The engine, pilot filenames, Protocol v17, and admin RPC support 20-character callsigns while preserving classic savegame and high-score formats.",
+                "passed": true,
+                "evidence": "Both dedicated binaries rejected a one-character name and returned complete two- and twenty-character names in a fresh loopback probe. Game-info and sync packets measured 655 bytes for D1X and 662 for D2X, below the 1,024-byte cap. Both Boost.Test variants exercised the production join and add-player codecs. Recorded probes verified full pilot filenames and admin roster names. Classic records retain their nine-byte callsign fields and existing size checks. Browser Shell input expansion is tracked in P4-10."
+              },
+              {
+                "criterion": "Dedicated, native SDL2, WASM, Boost.Test, Go race tests, and silent headless web join verification pass.",
+                "passed": true,
+                "evidence": "All four SCons commands exited zero, all eight Go packages passed the race suite, and verify_web_join.mjs passed for both games through gameplay, the connection timeout window, and return to the server browser."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 5285.19
     },
     {
       "id": "P4-10",
@@ -6821,7 +7353,7 @@
       ],
       "model_recommendations": {
         "implementor": "smart",
-        "reviewer": "smart",
+        "reviewer": "competent",
         "rationale": "Front-end typography, bitmap font integration across dynamic buttons, callsign validation, and fixed modal layout."
       },
       "max_attempts": 3,
@@ -6869,7 +7401,7 @@
       ],
       "model_recommendations": {
         "implementor": "smart",
-        "reviewer": "smart",
+        "reviewer": "competent",
         "rationale": "Combines password auth tokens, brute-force rate limiting, dynamic subprocess room orchestration, idle reaping, admin controls, and browser modals."
       },
       "max_attempts": 3,

@@ -1582,7 +1582,6 @@ window_event_result dead_player_frame(const d_robot_info_array &Robot_info)
 	if (Player_dead_state != player_dead_state::no)
 	{
 		time_dead += FrameTime;
-
 		//	If unable to create camera at time of death, create now.
 		if (Dead_player_camera == Viewer_save) {
 			const auto &player = get_local_plrobj();
@@ -1666,6 +1665,14 @@ window_event_result dead_player_frame(const d_robot_info_array &Robot_info)
 		}
 
 
+		if (Player_dead_state == player_dead_state::exploded && +(Game_mode & GM_MULTI) &&
+			Endlevel_sequence == endlevel_sequence::off && multiplayer_respawn_timeout_elapsed(time_dead) &&
+			!GameViewUniqueState.Death_sequence_aborted)
+		{
+			GameViewUniqueState.Death_sequence_aborted = 1;
+			game_flush_respawn_inputs(Controls);
+		}
+
 		if (GameViewUniqueState.Death_sequence_aborted)
 		{
 			auto &player_info = get_local_plrobj().ctype.player_info;
@@ -1678,6 +1685,8 @@ window_event_result dead_player_frame(const d_robot_info_array &Robot_info)
 				}
 			}
 
+			if (+(Game_mode & GM_MULTI))
+				time_dead = 0;
 			return DoPlayerDead();		//kill_player();
 		}
 	}

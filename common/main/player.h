@@ -58,6 +58,11 @@ enum class player_connection_status : uint8_t
 	dedicated_host,	// slot 0 only: a host that is present but does not play
 };
 
+[[nodiscard]] constexpr bool multi_slot_accepts_mdata(const unsigned slot, const player_connection_status status, const bool local_master)
+{
+	return status == player_connection_status::playing || (slot == 0 && !local_master && status == player_connection_status::dedicated_host);
+}
+
 /* A dedicated host occupies slot 0 but has no ship, score, or team.  Code that
  * counts or iterates over the players of a game uses this to skip it.
  */
@@ -128,7 +133,7 @@ namespace dsx {
 struct player_rw
 {
 	// Who am I data
-	callsign_t callsign;   // The callsign of this player, for net purposes.
+	legacy_callsign_t callsign;   // The callsign of this player, for net purposes.
 	ubyte   net_address[6];         // The network address of the player.
 	uint8_t connected;              // Is the player connected or not?
 	int     objnum;                 // What object number this player is. (made an int by mk because it's very often referenced)

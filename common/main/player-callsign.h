@@ -17,7 +17,17 @@
 #include "dxxsconf.h"
 #include <array>
 
-#define CALLSIGN_LEN                8       // so can use as filename (was: 12)
+#define LEGACY_CALLSIGN_LEN         8       // classic savegame and high-score field
+#define CALLSIGN_LEN                20      // so can use as filename
+
+/* Fixed-size on-disk callsign field, as written by classic savegames and
+ * high-score files.  Runtime code uses `callsign_t`.
+ */
+struct legacy_callsign_t
+{
+	std::array<char, LEGACY_CALLSIGN_LEN + 1> a;
+};
+static_assert(sizeof(legacy_callsign_t) == LEGACY_CALLSIGN_LEN + 1, "legacy_callsign_t too big");
 
 struct callsign_t
 {
