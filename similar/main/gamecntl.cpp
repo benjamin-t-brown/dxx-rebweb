@@ -938,12 +938,14 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 			multi_send_message_start();
 			break;
 
+#ifndef __EMSCRIPTEN__
 		case KEY_F9:
 		case KEY_F10:
 		case KEY_F11:
 		case KEY_F12:
 			multi_send_macro(key);
 			break;		// send taunt macros
+#endif
 
 #if defined(__APPLE__) || defined(macintosh)
 		case KEY_9 + KEY_COMMAND:
@@ -960,12 +962,14 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 			break;
 #endif
 
+#ifndef __EMSCRIPTEN__
 		case KEY_SHIFTED + KEY_F9:
 		case KEY_SHIFTED + KEY_F10:
 		case KEY_SHIFTED + KEY_F11:
 		case KEY_SHIFTED + KEY_F12:
 			multi_define_macro(key);
 			break;		// redefine taunt macros
+#endif
 
 #if defined(__APPLE__) || defined(macintosh)
 		case KEY_9 + KEY_SHIFTED + KEY_COMMAND:

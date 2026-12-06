@@ -187,7 +187,7 @@
 	<h1 id="launch-title">D1X-Rebirth</h1>
 	<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
 	<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
-	<p id="launch-note">Fullscreen is recommended. It prevents keyboard shortcuts like Ctrl+W, Alt+F1-F11 and other browser functions from stopping the game as you play.<br><br>ESC is a browser-reserved key that escapes you from fullscreen and mouse control. Use `/~ as an ESC replacement if you don't want to interrupt the game but want to use the original ESC behavior.</p>
+	<p id="launch-note">Fullscreen is recommended. It prevents keyboard shortcuts like Ctrl+W, Alt+F1-F11 and other browser functions from stopping the game as you play. Press F11 to enter fullscreen or select it from the in-game menu.<br><br>ESC is a browser-reserved key that escapes you from fullscreen and mouse control. Use `/~ as an ESC replacement if you don't want to interrupt the game but want to use the original ESC behavior.</p>
 </div>
 <button id="dev-toggle" type="button">Log</button>
 <div id="dev-panel">
@@ -367,6 +367,39 @@
 		boot();
 	});
 	document.getElementById('launch-windowed').addEventListener('click', boot);
+	/* Plain F11 before the WASM runtime (and its pre.js handler) exists:
+	 * toggle JS fullscreen on the viewport instead of Chrome's native one.
+	 */
+	function onLaunchF11(event) {
+		if (window.Module && Module.dxxHandleF11)
+			return;
+		if (event.key !== 'F11' && event.code !== 'F11')
+			return;
+		if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
+			return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (event.type !== 'keydown' || event.repeat)
+			return;
+		try {
+			if (document.fullscreenElement) {
+				const p = document.exitFullscreen();
+				if (p && p.catch)
+					p.catch(function () {});
+			} else {
+				const p = viewport.requestFullscreen && viewport.requestFullscreen();
+				if (p && p.catch)
+					p.catch(function () {});
+				const k = navigator.keyboard;
+				const l = k && k.lock && k.lock();
+				if (l && l.catch)
+					l.catch(function () {});
+			}
+		} catch (e) {
+		}
+	}
+	window.addEventListener('keydown', onLaunchF11, true);
+	window.addEventListener('keyup', onLaunchF11, true);
 	/* Descent bitmap font buttons.  The fonts are read at runtime from the
 	 * shareware HOG (nothing copyrighted is checked in): a "DHF" HOG directory
 	 * holding "PSFN" fonts with an embedded 6-bit RGB palette (see

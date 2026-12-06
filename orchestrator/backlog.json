@@ -4,6 +4,40 @@
   "notes": "Future phases (Phases 2-5) held in backlog until promoted into queue.json.",
   "tasks": [
     {
+      "id": "P3-14",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Extract Rotating Mega Missile & Earthshaker Missile GIFs and Use as D1X/D2X Launch Screen Icons",
+      "description": "Create animated rotating GIFs of the Mega Missile (for D1X) and Earthshaker Missile (for D2X) from the local retail D2 data at C:\\Games\\d2x-rebirth and display them as the opening launch-screen icons in contrib/emscripten/dev.html (keeping the existing D1X/D2X PNG/ICO assets as browser tab favicons):\n1. Create a clean, reproducible extraction script (contrib/emscripten/extract_launch_gifs.py) that reads C:\\Games\\d2x-rebirth\\GROUPA.PIG (D2 PPIG v2 format, handling BM_FLAG_RLE / BM_FLAG_RLE_BIG decompression per similar/main/piggy.cpp & common/2d/rle.cpp, transparent index 255) and palette groupa.256 from C:\\Games\\d2x-rebirth\\DESCENT2.HOG (768 bytes of 6-bit RGB -> 8-bit via v*4+(v>>4)):\n   - Extract all 15 animation frames of \"mmissile\" (Mega Missile) -> contrib/emscripten/assets/d1-mega-missile.gif\n   - Extract all 15 animation frames of \"erthshkr\" (Earthshaker Missile) -> contrib/emscripten/assets/d2-earthshaker.gif\n   - Encode looping transparent animated GIFs (e.g., via Pillow if installed or pure-Python GIF89a LZW writer, ~60-80ms per frame matching Descent's ~15fps vclip rotation speed, disposal=2 so transparent frames never smear over each other!).\n2. Update contrib/emscripten/dev.html:\n   - Use assets/d1-mega-missile.gif (for ?game=d1) and assets/d2-earthshaker.gif (for ?game=d2) on #launch-icon with crisp `image-rendering: pixelated` sizing (e.g., 128x128 or crisp 2x integer scale matching the 64x64 sprites).\n   - Keep the official D1X/D2X PNG & ICO assets as the browser tab favicons (<link id=\"favicon-png\"> / <link id=\"favicon-ico\">).\n3. Update scratch/verify_wasm_headless.mjs:\n   - Add .gif MIME type (image/gif) to the local static test server.\n   - Verify #launch-icon resolves to d1-mega-missile.gif (for d1) and d2-earthshaker.gif (for d2) with HTTP 200, valid GIF89a header, naturalWidth > 0, and non-empty rendered dimensions, while keeping favicon checks passing.",
+      "depends_on": [
+        "P3-13"
+      ],
+      "target_files": [
+        "contrib/emscripten/extract_launch_gifs.py",
+        "contrib/emscripten/assets/d1-mega-missile.gif",
+        "contrib/emscripten/assets/d2-earthshaker.gif",
+        "contrib/emscripten/dev.html",
+        "scratch/verify_wasm_headless.mjs"
+      ],
+      "acceptance_criteria": [
+        "contrib/emscripten/assets/d1-mega-missile.gif and contrib/emscripten/assets/d2-earthshaker.gif are valid multi-frame looping transparent GIF89a animations extracted cleanly from mmissile (15 frames) and erthshkr (15 frames) in GROUPA.PIG with correct groupa.256 colors and no RLE corruption or frame-smearing.",
+        "dev.html?game=d1 displays d1-mega-missile.gif and dev.html?game=d2 displays d2-earthshaker.gif as #launch-icon with image-rendering: pixelated, while browser tab favicons continue using the official D1X/D2X PNG/ICO icons.",
+        "node scratch/verify_wasm_headless.mjs passes cleanly for both D1 and D2 (including HTTP 200 + GIF89a verification for both launch icons)."
+      ],
+      "verification_commands": [
+        "node scratch/verify_wasm_headless.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Well-scoped binary sprite extraction (PPIG/RLE -> GIF89a) and HTML/CSS wiring."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
       "id": "P4-01",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
       "title": "Datagram net_transport Abstraction & Emscripten Binary WebSocket Client Transport",
@@ -121,7 +155,7 @@
       "id": "P4-04",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
       "title": "Build Browser Web Shell: Server Browser, Shareware IDBFS Loader, On-Demand Map Downloader & Vote HUD",
-      "description": "Create the player-facing web application (`web/` embedded/served by `dxx-gateway`) wrapping the D1X and D2X Emscripten WASM modules:\n1. Game Selector & Shareware Data Loader:\n   - Lets players choose Descent 1 (D1X) or Descent 2 (D2X).\n   - Automatically checks `IDBFS` `/data/` for required shareware files (`descent.hog`+`descent.pig` or `d2demo.hog`+`d2demo.ham`+`d2demo.pig`); if missing, provides a 1-click download/cache flow with progress bar & SHA-256 verification from configurable gateway/CDN shareware URLs.\n2. Web Server Browser:\n   - Polls `GET /api/servers`, measures RTT via `GET /api/ping`, supports search/filter by game (D1/D2), mode, players, and displays current map + player roster.\n   - Clicking 'Join' boots/connects the WASM engine via `dxx_web_connect_server`.\n3. Seamless On-Demand Map Downloader (`EM_ASYNC_JS` bridge `dxx_web_download_mission`):\n   - Triggered automatically on initial join or mid-game `upid::change_mission` whenever a mission slug/SHA-256 is missing from `/home/web/.d{1,2}x-rebirth/missions/`.\n   - Fetches `/api/missions/{slug}/manifest.json` + files, verifies SHA-256 via `crypto.subtle.digest`, writes to Emscripten FS, syncs `IDBFS`, shows a non-jarring progress overlay, and hands control back to C++ for instant live PhysicsFS mount (no page reload!).\n4. Interactive Map Vote & Notification Overlay:\n   - Receives `upid::vote_state` events pushed from WASM -> JS to display clickable 1..6 map vote cards with live tally bars and countdown timer (sending `upid::vote_cast` back into WASM), plus server notice toasts and callsign/smoothing settings.\n5. Dynamically set the browser tab favicon and page title using the official D1X (d1x-rebirth.png/.ico) or D2X (d2x-rebirth.png/.ico) icon whenever switching or launching a D1X/D2X game.\n6. Keep gameplay 100% free of floating HTML corner buttons (Fullscreen/Reset belong diegetically inside the in-game Escape & Options menus), and present a clean pre-launch prompt offering \"Start Game Fullscreen (Recommended)\" vs \"Start Game Windowed\" with the concise note explaining that Fullscreen enables full browser keyboard capture (including Ctrl+W, Alt+F1-F11, and short-tap Esc). Also clearly note on the opening launch screen that ` (backtick / ~) is reserved as the browser-safe alternative to Esc for opening/closing the in-game menu. Style the pre-launch Fullscreen/Windowed buttons authentically like Descent menus (no background/border, real Descent bitmap font from HOG or metallic-silver CSS fallback transitioning to Descent's yellow-orange fade on hover/focus).",
+      "description": "Create the player-facing web application (`web/` embedded/served by `dxx-gateway`) wrapping the D1X and D2X Emscripten WASM modules:\n1. Game Selector & Shareware Data Loader:\n   - Lets players choose Descent 1 (D1X) or Descent 2 (D2X).\n   - Automatically checks `IDBFS` `/data/` for required shareware files (`descent.hog`+`descent.pig` or `d2demo.hog`+`d2demo.ham`+`d2demo.pig`); if missing, provides a 1-click download/cache flow with progress bar & SHA-256 verification from configurable gateway/CDN shareware URLs.\n2. Web Server Browser:\n   - Polls `GET /api/servers`, measures RTT via `GET /api/ping`, supports search/filter by game (D1/D2), mode, players, and displays current map + player roster.\n   - Clicking 'Join' boots/connects the WASM engine via `dxx_web_connect_server`.\n3. Seamless On-Demand Map Downloader (`EM_ASYNC_JS` bridge `dxx_web_download_mission`):\n   - Triggered automatically on initial join or mid-game `upid::change_mission` whenever a mission slug/SHA-256 is missing from `/home/web/.d{1,2}x-rebirth/missions/`.\n   - Fetches `/api/missions/{slug}/manifest.json` + files, verifies SHA-256 via `crypto.subtle.digest`, writes to Emscripten FS, syncs `IDBFS`, shows a non-jarring progress overlay, and hands control back to C++ for instant live PhysicsFS mount (no page reload!).\n4. Interactive Map Vote & Notification Overlay:\n   - Receives `upid::vote_state` events pushed from WASM -> JS to display clickable 1..6 map vote cards with live tally bars and countdown timer (sending `upid::vote_cast` back into WASM), plus server notice toasts and callsign/smoothing settings.\n5. Dynamically set the browser tab favicon and page title using the official D1X (d1x-rebirth.png/.ico) or D2X (d2x-rebirth.png/.ico) icon whenever switching or launching a D1X/D2X game.\n6. Keep gameplay 100% free of floating HTML corner buttons (Fullscreen/Reset belong diegetically inside the in-game Escape & Options menus), and present a clean pre-launch prompt offering \"Start Game Fullscreen (Recommended)\" vs \"Start Game Windowed\" with the concise note explaining that Fullscreen enables full browser keyboard capture (including Ctrl+W, Alt+F1-F11, and short-tap Esc). Also clearly note on the opening launch screen that ` (backtick / ~) is reserved as the browser-safe alternative to Esc for opening/closing the in-game menu. Style the pre-launch Fullscreen/Windowed buttons authentically like Descent menus (no background/border, real Descent bitmap font from HOG or metallic-silver CSS fallback transitioning to Descent's yellow-orange fade on hover/focus). Use the animated rotating Mega Missile (d1-mega-missile.gif) and Earthshaker Missile (d2-earthshaker.gif) GIFs as the D1X/D2X launch screen icons.",
       "depends_on": [
         "P3-04",
         "P4-02"

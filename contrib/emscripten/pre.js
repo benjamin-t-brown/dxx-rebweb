@@ -419,7 +419,23 @@ const dxxRecordEscapeKeydown = (function () {
 			return true;
 		return /^F([1-9]|10|11)$/.test(e.key);
 	}
+	/* Plain F11 toggles JS fullscreen (keeps Keyboard Lock) instead of
+	 * Chrome's native fullscreen; modified F11 is left alone.
+	 */
+	Module.dxxHandleF11 = function (event) {
+		if (event.key !== 'F11' && event.code !== 'F11')
+			return false;
+		if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
+			return false;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		if (event.type === 'keydown' && !event.repeat)
+			Module.dxxSetFullscreen(!document.fullscreenElement);
+		return true;
+	};
 	function onKey(event) {
+		if (Module.dxxHandleF11(event))
+			return;
 		const canvas = getCanvas();
 		if (!canvas)
 			return;

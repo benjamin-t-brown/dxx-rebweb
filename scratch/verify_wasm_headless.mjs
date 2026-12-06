@@ -484,6 +484,25 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		await sendAltCombo('Enter', 'Enter', 13);
 		assert('fullscreen_keyboard_unlock', await ev('window.__dxxStub.kbdUnlocks >= 1'), 'Alt+Enter exits fullscreen and unlocks keys');
 
+		// 3b. Plain F11 toggles JS fullscreen (default prevented); Shift+F11 does not.
+		const f11 = async (init = {}) => ev(`(() => {
+			const t = document.getElementById('canvas');
+			const e = new KeyboardEvent('keydown', Object.assign({ key: 'F11', code: 'F11', bubbles: true, cancelable: true }, ${JSON.stringify(init)}));
+			t.dispatchEvent(e);
+			t.dispatchEvent(new KeyboardEvent('keyup', Object.assign({ key: 'F11', code: 'F11', bubbles: true, cancelable: true }, ${JSON.stringify(init)})));
+			return { prevented: e.defaultPrevented, fs: document.fullscreenElement?.id || null, locks: window.__dxxStub.kbdLocks.slice() };
+		})()`);
+		await ev(`document.getElementById('canvas').focus()`);
+		const f11On = await f11();
+		const f11Last = f11On.locks.filter(l => l && l.length).pop() || [];
+		assert('f11_enters_js_fullscreen', f11On.prevented && f11On.fs === 'viewport' && f11Last.includes('Escape') && f11Last.includes('KeyW') && !f11Last.includes('F12'), JSON.stringify(f11On));
+		const f11Shift = await f11({ shiftKey: true });
+		assert('shift_f11_does_not_toggle', f11Shift.fs === 'viewport', JSON.stringify(f11Shift));
+		const f11Off = await f11();
+		assert('f11_exits_js_fullscreen', f11Off.prevented && f11Off.fs === null, JSON.stringify(f11Off));
+		const f11Shift2 = await f11({ shiftKey: true });
+		assert('shift_f11_does_not_enter_fullscreen', f11Shift2.fs === null, JSON.stringify(f11Shift2));
+
 		// 4. Verify denied capture leaves the real cursor visible, then Tab
 		// opens/closes Automap and returns to an unlocked visible cursor.
 		if (!noGrab) {
@@ -901,7 +920,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 				booted: !!document.querySelector('script[src$="-rebirth.js"]'),
 			};
 		})()`);
-		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/i.test(gate.note) && /Alt\+F1-F11/i.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Fullscreen' && gate.windowedText === 'Start Windowed' && /Ctrl\+W/i.test(gate.note) && /Alt\+F1-F11/i.test(gate.note) && /Press F11 to enter fullscreen or select it from the in-game menu\./.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
 		assert('launch_note_reserves_backtick', /`\/~/.test(gate.note) && /reserved/i.test(gate.note) && /ESC/i.test(gate.note), gate.note);
 		const btnStyle = await ev(`['launch-fullscreen', 'launch-windowed'].map(id => {
 			const cs = getComputedStyle(document.getElementById(id));
@@ -914,6 +933,18 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 		const fontState = await ev(`({ loaded: window.dxxLaunchFont, canvases: document.querySelectorAll('#launch button canvas').length, text: document.getElementById('launch-fullscreen').textContent })`);
 		assert('launch_descent_font_loaded', fontState.loaded === true && fontState.canvases === 4 && fontState.text === 'Start Fullscreen', JSON.stringify(fontState));
 		assert('launch_gate_waits_for_click', !gate.booted && !gate.devToggleVisible && !gate.oldButtons, JSON.stringify(gate));
+		// Plain F11 on the launch screen toggles JS fullscreen before WASM boots.
+		const launchF11 = init => ev(`(() => {
+			const e = new KeyboardEvent('keydown', Object.assign({ key: 'F11', code: 'F11', bubbles: true, cancelable: true }, ${JSON.stringify(init)}));
+			document.body.dispatchEvent(e);
+			return { prevented: e.defaultPrevented, fs: document.fullscreenElement?.id || null };
+		})()`);
+		const lf1 = await launchF11({});
+		assert('launch_f11_enters_fullscreen', lf1.prevented && lf1.fs === 'viewport', JSON.stringify(lf1));
+		const lf2 = await launchF11({ shiftKey: true });
+		assert('launch_shift_f11_ignored', !lf2.prevented && lf2.fs === 'viewport', JSON.stringify(lf2));
+		const lf3 = await launchF11({});
+		assert('launch_f11_exits_fullscreen', lf3.prevented && lf3.fs === null, JSON.stringify(lf3));
 		await ev(`document.getElementById('launch-fullscreen').click()`);
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
 		const after = await ev(`({
