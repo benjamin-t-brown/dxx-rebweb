@@ -4,40 +4,6 @@
   "notes": "Future phases (Phases 2-5) held in backlog until promoted into queue.json.",
   "tasks": [
     {
-      "id": "P3-14",
-      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
-      "title": "Extract Rotating Mega Missile & Earthshaker Missile GIFs and Use as D1X/D2X Launch Screen Icons",
-      "description": "Create animated rotating GIFs of the Mega Missile (for D1X) and Earthshaker Missile (for D2X) from the local retail D2 data at C:\\Games\\d2x-rebirth and display them as the opening launch-screen icons in contrib/emscripten/dev.html (keeping the existing D1X/D2X PNG/ICO assets as browser tab favicons):\n1. Create a clean, reproducible extraction script (contrib/emscripten/extract_launch_gifs.py) that reads C:\\Games\\d2x-rebirth\\GROUPA.PIG (D2 PPIG v2 format, handling BM_FLAG_RLE / BM_FLAG_RLE_BIG decompression per similar/main/piggy.cpp & common/2d/rle.cpp, transparent index 255) and palette groupa.256 from C:\\Games\\d2x-rebirth\\DESCENT2.HOG (768 bytes of 6-bit RGB -> 8-bit via v*4+(v>>4)):\n   - Extract all 15 animation frames of \"mmissile\" (Mega Missile) -> contrib/emscripten/assets/d1-mega-missile.gif\n   - Extract all 15 animation frames of \"erthshkr\" (Earthshaker Missile) -> contrib/emscripten/assets/d2-earthshaker.gif\n   - Encode looping transparent animated GIFs (e.g., via Pillow if installed or pure-Python GIF89a LZW writer, ~60-80ms per frame matching Descent's ~15fps vclip rotation speed, disposal=2 so transparent frames never smear over each other!).\n2. Update contrib/emscripten/dev.html:\n   - Use assets/d1-mega-missile.gif (for ?game=d1) and assets/d2-earthshaker.gif (for ?game=d2) on #launch-icon with crisp `image-rendering: pixelated` sizing (e.g., 128x128 or crisp 2x integer scale matching the 64x64 sprites).\n   - Keep the official D1X/D2X PNG & ICO assets as the browser tab favicons (<link id=\"favicon-png\"> / <link id=\"favicon-ico\">).\n3. Update scratch/verify_wasm_headless.mjs:\n   - Add .gif MIME type (image/gif) to the local static test server.\n   - Verify #launch-icon resolves to d1-mega-missile.gif (for d1) and d2-earthshaker.gif (for d2) with HTTP 200, valid GIF89a header, naturalWidth > 0, and non-empty rendered dimensions, while keeping favicon checks passing.",
-      "depends_on": [
-        "P3-13"
-      ],
-      "target_files": [
-        "contrib/emscripten/extract_launch_gifs.py",
-        "contrib/emscripten/assets/d1-mega-missile.gif",
-        "contrib/emscripten/assets/d2-earthshaker.gif",
-        "contrib/emscripten/dev.html",
-        "scratch/verify_wasm_headless.mjs"
-      ],
-      "acceptance_criteria": [
-        "contrib/emscripten/assets/d1-mega-missile.gif and contrib/emscripten/assets/d2-earthshaker.gif are valid multi-frame looping transparent GIF89a animations extracted cleanly from mmissile (15 frames) and erthshkr (15 frames) in GROUPA.PIG with correct groupa.256 colors and no RLE corruption or frame-smearing.",
-        "dev.html?game=d1 displays d1-mega-missile.gif and dev.html?game=d2 displays d2-earthshaker.gif as #launch-icon with image-rendering: pixelated, while browser tab favicons continue using the official D1X/D2X PNG/ICO icons.",
-        "node scratch/verify_wasm_headless.mjs passes cleanly for both D1 and D2 (including HTTP 200 + GIF89a verification for both launch icons)."
-      ],
-      "verification_commands": [
-        "node scratch/verify_wasm_headless.mjs"
-      ],
-      "model_recommendations": {
-        "implementor": "competent",
-        "reviewer": "competent",
-        "rationale": "Well-scoped binary sprite extraction (PPIG/RLE -> GIF89a) and HTML/CSS wiring."
-      },
-      "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "blocked_reason": null,
-      "history": []
-    },
-    {
       "id": "P4-01",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
       "title": "Datagram net_transport Abstraction & Emscripten Binary WebSocket Client Transport",
@@ -267,7 +233,7 @@
       "id": "P5-03",
       "phase": "Phase 5: WebRTC DataChannels, Hardened Linux Docker & Verification",
       "title": "End-to-End Security Fuzzing, Flood Resilience & Smoothing Verification Suite",
-      "description": "Build repeatable automated verification harnesses covering security, stability, and multiplayer smoothness:\n1. Malformed-packet fuzz harness (`common/unittest/net_fuzz.cpp` or libFuzzer target) feeding random/mutated byte sequences into all outer `upid` and inner `multiplayer_command_t` parsers, verifying zero crashes/ASan/UBSan findings.\n2. Automated integration test script (`tests/e2e_server_test.py`) that:\n   - Starts `dxx-dedicated` + `dxx-gateway`, verifies `/api/servers`, `/api/missions`, SHA-256 download verification, and path-traversal rejection.\n   - Exercises Web Admin auth, kick, ban (verifying blocked reconnect), and `switch_map`.\n   - Exercises map voting (`/rtv`, `/vote`, intermission transition) and verifies zero deadlock.\n   - Sends a synthetic UDP/WS packet flood and verifies legitimate queries/clients remain responsive.\n3. Smoothing benchmark test verifying `RemoteShipSmoother` RMS error and jerk reduction under 30\u201360 ms jitter and 3% packet loss compared to raw snapping.",
+      "description": "Build repeatable automated verification harnesses covering security, stability, and multiplayer smoothness:\n1. Malformed-packet fuzz harness (`common/unittest/net_fuzz.cpp` or libFuzzer target) feeding random/mutated byte sequences into all outer `upid` and inner `multiplayer_command_t` parsers, verifying zero crashes/ASan/UBSan findings.\n2. Automated integration test script (`tests/e2e_server_test.py`) that:\n   - Starts `dxx-dedicated` + `dxx-gateway`, verifies `/api/servers`, `/api/missions`, SHA-256 download verification, and path-traversal rejection.\n   - Exercises Web Admin auth, kick, ban (verifying blocked reconnect), and `switch_map`.\n   - Exercises map voting (`/rtv`, `/vote`, intermission transition) and verifies zero deadlock.\n   - Sends a synthetic UDP/WS packet flood and verifies legitimate queries/clients remain responsive.\n3. Smoothing benchmark test verifying `RemoteShipSmoother` RMS error and jerk reduction under 30–60 ms jitter and 3% packet loss compared to raw snapping.",
       "depends_on": [
         "P5-02"
       ],
