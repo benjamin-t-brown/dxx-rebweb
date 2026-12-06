@@ -7,3 +7,8 @@ import "embed"
 //
 //go:embed admin
 var Admin embed.FS
+
+// Play is the player-facing browser shell (index.html, shell.js, ...).
+//
+//go:embed play
+var Play embed.FS

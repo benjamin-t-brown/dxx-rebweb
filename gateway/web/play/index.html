@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D1X-Rebirth</title>
+<link id="favicon-png" rel="icon" type="image/png" href="/assets/d1x-rebirth.png">
+<link id="favicon-ico" rel="alternate icon" type="image/x-icon" href="/assets/d1x-rebirth.ico">
+<link rel="stylesheet" href="/shell.css">
+</head>
+<body>
+<div id="viewport">
+	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
+	<div id="vote" hidden></div>
+	<div id="toasts"></div>
+	<div id="mission-overlay" hidden>
+		<div id="mission-text"></div>
+		<div class="bar"><div id="mission-fill"></div></div>
+	</div>
+</div>
+
+<div id="launch">
+	<div id="launch-main">
+		<div id="game-tabs" role="tablist">
+			<button type="button" role="tab" data-game="d1" class="game-tab">Descent 1</button>
+			<button type="button" role="tab" data-game="d2" class="game-tab">Descent 2</button>
+		</div>
+		<img id="launch-icon" alt="">
+		<h1 id="launch-title">D1X-Rebirth</h1>
+
+		<div id="data-panel">
+			<div id="data-status">Checking game data...</div>
+			<button type="button" id="data-download" hidden>Download free shareware data</button>
+			<div class="bar" id="data-bar" hidden><div id="data-fill"></div></div>
+			<div id="data-detail"></div>
+		</div>
+
+		<div id="settings">
+			<label>Callsign <input id="s-callsign" maxlength="8" autocomplete="off" spellcheck="false"></label>
+			<label>Smoothing <select id="s-smooth"><option value="0">Off</option><option value="30">Low</option><option value="60">Default</option><option value="120">High</option></select></label>
+		</div>
+
+		<button id="launch-fullscreen" type="button"><span class="lbl">Start Fullscreen</span></button>
+		<button id="launch-windowed" type="button"><span class="lbl">Start Windowed</span></button>
+		<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>The ` (backtick / ~) key is reserved as the browser-safe alternative to Esc for opening and closing the in-game menu.</p>
+	</div>
+
+	<div id="servers">
+		<h2>Server Browser</h2>
+		<div id="server-filters">
+			<input id="f-text" type="search" placeholder="Search servers, maps, players" aria-label="Search">
+			<select id="f-game" aria-label="Game"><option value="">All games</option><option value="d1">Descent 1</option><option value="d2">Descent 2</option></select>
+			<select id="f-mode" aria-label="Mode"><option value="">Any mode</option></select>
+			<select id="f-players" aria-label="Players">
+				<option value="">Any players</option><option value="nonempty">Has players</option>
+				<option value="open">Has open slots</option><option value="empty">Empty</option>
+			</select>
+			<label class="fs-join"><input id="join-fullscreen" type="checkbox"> Fullscreen</label>
+		</div>
+		<table id="server-table">
+			<thead><tr><th>Server</th><th>Game</th><th>Mode</th><th>Map</th><th>Players</th><th>RTT</th><th></th></tr></thead>
+			<tbody id="server-body"></tbody>
+		</table>
+		<div id="server-status"></div>
+	</div>
+</div>
+
+<script src="/missions.js"></script>
+<script src="/shareware.js"></script>
+<script src="/vote.js"></script>
+<script src="/browser.js"></script>
+<script src="/font.js"></script>
+<script src="/shell.js"></script>
+</body>
+</html>

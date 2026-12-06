@@ -41,6 +41,9 @@
 #include "net_transport.h"
 #include "sha256.h"
 #include "mapvote.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #if DXX_DEDICATED
 #include "admin_rpc.h"
 #endif
@@ -101,6 +104,11 @@
 #define UDP_REQ_ID "D1XR" // ID string for a request packet
 #elif DXX_BUILD_DESCENT == 2
 #define UDP_REQ_ID "D2XR" // ID string for a request packet
+#endif
+
+#ifdef __EMSCRIPTEN__
+/* Tells the browser shell's vote overlay that the vote is over. */
+extern "C" void dxx_web_close_vote_overlay();
 #endif
 
 namespace dcx {
@@ -1870,6 +1878,9 @@ void net_udp_init()
 	UDP_MData = {};
 	UDP_pending_mission.reset();
 	UDP_vote_state.reset();
+#ifdef __EMSCRIPTEN__
+	dxx_web_close_vote_overlay();
+#endif
 	net_udp_clear_delayed_pdata();
 	net_udp_noloss_init_mdata_queue();
 	UDP_sequence_request_packet UDP_Seq{GetMyNetRanking(), InterfaceUniqueState.PilotName, 0};
@@ -1888,6 +1899,9 @@ void net_udp_close()
 	net_udp_clear_delayed_pdata();
 	UDP_pending_mission.reset();
 	UDP_vote_state.reset();
+#ifdef __EMSCRIPTEN__
+	dxx_web_close_vote_overlay();
+#endif
 	UDP_Transport.reset();
 #ifdef _WIN32
 	WSACleanup();
@@ -3637,6 +3651,115 @@ const char *dedicated_mission_name(const char *const slug)
 	return slug;
 }
 
+#ifdef __EMSCRIPTEN__
+/* Bridges to the browser shell (web/play/shell.js through Module.dxx*).  The
+ * shell downloads, SHA-256 verifies and writes missions below
+ * /home/web/.d{1,2}x-rebirth/missions/, which PhysicsFS reads live, so a
+ * downloaded mission is mountable immediately.
+ */
+
+/* Blocking download, used on initial join where the game is in a menu.
+ * Returns 1 if the mission is now present.
+ */
+EM_ASYNC_JS(int, dxx_web_download_mission, (const char *slug, const char *sha256_hex), {
+	if (!Module.dxxDownloadMission)
+		return 0;
+	return (await Module.dxxDownloadMission(UTF8ToString(slug), UTF8ToString(sha256_hex))) ? 1 : 0;
+});
+
+/* Non-blocking variant used mid-game so the network keeps being serviced.
+ * Starts the download on the first call.  Returns 0 while in progress, 1 when
+ * done, 2 on failure.
+ */
+EM_JS(int, dxx_web_mission_poll, (const char *slug, const char *sha256_hex), {
+	return Module.dxxPollMission ? Module.dxxPollMission(UTF8ToString(slug), UTF8ToString(sha256_hex)) : 2;
+});
+
+EM_JS(void, dxx_web_vote_state, (const char *json), {
+	if (Module.dxxOnVoteState)
+		Module.dxxOnVoteState(JSON.parse(UTF8ToString(json)));
+});
+
+EM_JS(void, dxx_web_server_notice, (int severity, const char *text), {
+	if (Module.dxxOnServerNotice)
+		Module.dxxOnServerNotice(severity, UTF8ToString(text));
+});
+
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_vote_cast(const int option_index)
+{
+	if (option_index >= 0 && option_index < 255)
+		net_udp_send_vote_cast(static_cast<uint8_t>(option_index));
+}
+
+namespace {
+
+std::string web_sha256_hex(const std::array<uint8_t, MISSION_HASH_SIZE> &sha256)
+{
+	std::string out;
+	if (sha256 == std::array<uint8_t, MISSION_HASH_SIZE>{})
+		return out;
+	for (const auto b : sha256)
+	{
+		char hex[3];
+		std::snprintf(hex, sizeof(hex), "%02x", b);
+		out += hex;
+	}
+	return out;
+}
+
+void web_json_escape(std::string &out, const std::string_view text)
+{
+	for (const char c : text)
+	{
+		if (c == '"' || c == '\\')
+		{
+			out += '\\';
+			out += c;
+		}
+		else if (static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) < 0x7f)
+			out += c;
+	}
+}
+
+/* Tell the shell about the current vote; nullptr means the vote is over. */
+void web_publish_vote_state(const udp_packet::vote_state_packet *const packet)
+{
+	std::string json{"{\"phase\":"};
+	if (!packet)
+		json += "-1,\"seconds\":0,\"my_vote\":255,\"options\":[]}";
+	else
+	{
+		json += std::to_string(static_cast<unsigned>(packet->phase));
+		json += ",\"seconds\":" + std::to_string(packet->seconds_remaining);
+		json += ",\"my_vote\":" + std::to_string(packet->my_vote);
+		json += ",\"options\":[";
+		bool first = true;
+		for (const auto &o : packet->options)
+		{
+			if (!first)
+				json += ',';
+			first = false;
+			json += "{\"slug\":\"";
+			web_json_escape(json, o.slug);
+			json += "\",\"title\":\"";
+			web_json_escape(json, o.title);
+			json += "\",\"level\":" + std::to_string(o.levelnum) + ",\"votes\":" + std::to_string(o.vote_count) + "}";
+		}
+		json += "]}";
+	}
+	dxx_web_vote_state(json.c_str());
+}
+
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
+extern "C" void dxx_web_close_vote_overlay()
+{
+	web_publish_vote_state(nullptr);
+}
+#endif
+
 static void net_udp_process_change_mission(const std::span<const uint8_t> buf, const _sockaddr &sender_addr)
 {
 	if (!net_udp_sender_is_host(sender_addr))
@@ -3655,7 +3778,12 @@ static void net_udp_process_vote_state(const std::span<const uint8_t> buf, const
 	if (!net_udp_sender_is_host(sender_addr))
 		return;
 	if (auto packet = udp_packet::read_vote_state(buf))
+	{
 		UDP_vote_state = std::move(packet);
+#ifdef __EMSCRIPTEN__
+		web_publish_vote_state(&*UDP_vote_state);
+#endif
+	}
 }
 
 constexpr bool dedicated_udp_is_match_player(const player_connection_status status)
@@ -3694,6 +3822,9 @@ static void net_udp_process_server_notice(const std::span<const uint8_t> buf, co
 		return;
 	if (packet->severity != udp_packet::notice_severity::info)
 		con_printf(CON_URGENT, "Server: %s", packet->text.c_str());
+#ifdef __EMSCRIPTEN__
+	dxx_web_server_notice(static_cast<int>(packet->severity), packet->text.c_str());
+#endif
 	HUD_init_message(HM_MULTI, "%s", packet->text.c_str());
 }
 
@@ -3734,7 +3865,7 @@ bool mission_file_exists(const char *const slug)
 	return false;
 }
 
-mission_availability default_ensure_mission_available(const std::string_view slug, const std::array<uint8_t, MISSION_HASH_SIZE> &)
+mission_availability default_ensure_mission_available(const std::string_view slug, const std::array<uint8_t, MISSION_HASH_SIZE> &sha256)
 {
 	const std::string name{dedicated_mission_name(std::string{slug}.c_str())};
 	if (Current_mission && !d_stricmp(name.c_str(), &*Current_mission->filename))
@@ -3743,7 +3874,21 @@ mission_availability default_ensure_mission_available(const std::string_view slu
 	if (!d_stricmp(name.c_str(), D1_MISSION_FILENAME))
 		return mission_availability::available;
 #endif
-	return mission_file_exists(name.c_str()) ? mission_availability::available : mission_availability::unavailable;
+	if (mission_file_exists(name.c_str()))
+		return mission_availability::available;
+#ifdef __EMSCRIPTEN__
+	/* Not on disk: have the browser shell fetch it from the gateway. */
+	switch (dxx_web_mission_poll(name.c_str(), web_sha256_hex(sha256).c_str()))
+	{
+		case 0:
+			return mission_availability::pending;
+		case 1:
+			return mission_file_exists(name.c_str()) ? mission_availability::available : mission_availability::unavailable;
+		default:
+			break;
+	}
+#endif
+	return mission_availability::unavailable;
 }
 
 }
@@ -3846,6 +3991,9 @@ void net_udp_send_vote_state(const udp_packet::vote_state_packet &packet)
 	if (!multi_i_am_master() || !UDP_Transport.active())
 		return;
 	UDP_vote_state = packet;
+#ifdef __EMSCRIPTEN__
+	web_publish_vote_state(&*UDP_vote_state);
+#endif
 	std::array<uint8_t, udp_packet::vote_state_max_size> buf;
 	for (unsigned i = 1; i < MAX_PLAYERS; ++i)
 	{
@@ -5756,6 +5904,13 @@ int net_udp_do_join_game()
 		mission_entry_predicate mission_predicate;
 		mission_predicate.filesystem_name = multi_has_dedicated_host(Netgame)
 			? dedicated_mission_name(Netgame.mission_name) : static_cast<const char *>(Netgame.mission_name);
+#ifdef __EMSCRIPTEN__
+		/* Fetch a missing server mission before looking it up; the menu may block. */
+		if (multi_has_dedicated_host(Netgame) && *mission_predicate.filesystem_name && !mission_file_exists(mission_predicate.filesystem_name))
+			/* Netgame carries no mission SHA-256 (only the name), so the
+			 * manifest's per-file SHA-256 digests are the integrity check. */
+			dxx_web_download_mission(mission_predicate.filesystem_name, "");
+#endif
 #if DXX_BUILD_DESCENT == 2
 		/* FIXME: This should be set to true and the version set
 		 * accordingly.  However, currently the host does not provide
@@ -7568,6 +7723,9 @@ void dedicated_udp_announce_level()
 void dedicated_udp_reset_votes()
 {
 	UDP_vote_state.reset();
+#ifdef __EMSCRIPTEN__
+	dxx_web_close_vote_overlay();
+#endif
 	UDP_vote_choice.fill(udp_packet::vote_no_selection);
 }
 

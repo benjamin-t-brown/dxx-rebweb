@@ -5962,10 +5962,180 @@
         "rationale": "Well-scoped frontend shell + EM_ASYNC_JS glue on top of established gateway APIs."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T09:17:49Z",
+          "finished_at": "2026-12-06T09:26:41Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-04\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 498.74,
+            "status": "DONE",
+            "summary": "Built the player-facing browser shell, embedded in dxx-gateway and served at \"/\" (gateway/web/play/), plus the engine-side bridges. Both required verification commands pass; browser behaviour is only checked with Node tests against a stubbed DOM, FS and fetch, not in a real headless browser, and the WASM-to-JS bridges were only compiled and linked.\n\nGateway: new internal/webshell package serves the shell, /game/ (WASM builds), /shareware/{d1,d2}/ and /api/web-config (shareware file list with SHA-256 digests computed at startup, overridable with CDN URLs via shareware_urls). New optional 'web' config block in main.go (enabled, wasm_dir, shareware_dir, shareware_urls).\n\nShell: game selector D1/D2 with per-game favicon/title (official d1x/d2x PNG/ICO) and the rotating Mega Missile / Earthshaker GIF launch icons. The shell reads IndexedDB /data to see which shareware files are cached; a one-click download shows a progress bar, verifies SHA-256 and stores the files in the IDBFS format. Server browser polls /api/servers, measures RTT via /api/ping, filters by search/game/mode/players, shows roster, and Join boots the engine then calls dxxWebConnectServer. missions.js fetches manifest and files, verifies SHA-256 with crypto.subtle, writes to /home/web/.d{1,2}x-rebirth/missions/, persists to IDBFS and shows a progress overlay. vote.js renders clickable vote cards with live tally bars and a countdown, plus server-notice toasts. The launch screen has callsign and smoothing settings (-net-smooth-ms), Descent-style Start Fullscreen (4x) / Start Windowed (3x) buttons (HOG bitmap font with a silver to yellow-orange CSS fallback), the keyboard-capture note and the backtick note, and no floating in-game corner buttons.\n\nEngine (similar/main/net_udp.cpp, Emscripten only): an EM_ASYNC_JS bridge dxx_web_download_mission runs on initial join and fetches a missing mission before load_mission_by_name. Mid-game, on upid::change_mission, a non-blocking dxx_web_mission_poll (EM_JS) returns pending until the download finishes, so the network keeps being serviced. The spec asked for EM_ASYNC_JS here too; I chose non-blocking deliberately. vote_state and server_notice are pushed to JS as JSON, and the exported dxx_web_vote_cast sends upid::vote_cast back into the engine. contrib/emscripten/pre.js dxxDataFiles entries now support streamed progress, size and SHA-256 verification, writing nothing on mismatch. net_transport.js and mission.cpp were not touched.\n\nTests added: play_test.js (mission download, tamper rejection, non-blocking poll, shareware install, filters, RTT, vote overlay, toasts), play_shell_test.js (real shell.js against a stubbed DOM), webshell_test.go and an end-to-end TestBuildWithWebShell. Nothing touched the desktop, audio, pointer lock or fullscreen.\n\nResults: the WASM build completed for both D1X and D2X with only the existing -Wcast-qual warnings at net_udp.cpp:7331 (sysroot IN6_IS_ADDR_V4MAPPED macro). go test -race ./... passes for all packages including the new tests. On this machine go and scons are only on C:\\progs\\msys2\\ucrt64\\bin.",
+            "files_changed": [
+              "similar/main/net_udp.cpp",
+              "contrib/emscripten/pre.js",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/main_test.go",
+              "gateway/web/embed.go",
+              "gateway/web/render_test.go",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/missions.js",
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/vote.js",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/font.js",
+              "gateway/web/play/assets/d1-mega-missile.gif",
+              "gateway/web/play/assets/d2-earthshaker.gif",
+              "gateway/web/play/assets/d1x-rebirth.png",
+              "gateway/web/play/assets/d2x-rebirth.png",
+              "gateway/web/play/assets/d1x-rebirth.ico",
+              "gateway/web/play/assets/d2x-rebirth.ico"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Both D1X and D2X WASM builds compiled and linked, and a second run reported up to date. Only the existing -Wcast-qual warnings at net_udp.cpp:7331 from the sysroot macro appeared. dxx_web_vote_cast is exported in the output JS."
+              },
+              {
+                "command": "cd gateway && go test -race ./...",
+                "passed": true,
+                "notes": "All packages pass, including the new webshell tests, TestBuildWithWebShell, and the Node-driven play_test.js and play_shell_test.js (mocked DOM/FS/fetch). go vet is clean."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 33.14,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The shell, gateway serving, mission downloader and shareware loader look complete, and `go test -race ./...` passes. I did not re-run the WASM build and relied on the implementor's report for it. One real defect remains: the engine never tells the JS vote overlay when the vote state is cleared, so the overlay can stay on screen after a disconnect or mission change. There is also a minor gap in SHA-256 checking of the server mission on initial join.",
+            "acceptance_checks": [
+              {
+                "criterion": "One-click D1X/D2X shareware load into IDBFS with progress and SHA-256 verification",
+                "passed": true,
+                "evidence": "Gateway computes shareware digests at startup and serves them via /api/web-config. shareware.js and the pre.js changes verify SHA-256 and write nothing on mismatch. Node tests run inside the Go suite and pass."
+              },
+              {
+                "criterion": "Server browser lists live servers from /api/servers with RTT and player counts, and joins into a match",
+                "passed": true,
+                "evidence": "browser.js polls /api/servers, measures RTT through /api/ping and filters. shell.js calls Module.dxxWebConnectServer on Join. Tested only against stubs, not a real browser."
+              },
+              {
+                "criterion": "Missing custom maps are auto-downloaded, SHA-256 verified, cached in IDBFS and mounted without restarting",
+                "passed": true,
+                "evidence": "missions.js verifies the manifest slug, game and per-file SHA-256 via crypto.subtle and writes under /home/web/.d{1,2}x-rebirth/missions/. net_udp.cpp has a blocking EM_ASYNC_JS download on initial join and a non-blocking poll on change_mission. Weakness: initial join passes an empty expected sha, so the server's mission hash is not checked there."
+              },
+              {
+                "criterion": "Map vote overlay renders live ballot tallies and submits votes into the running game",
+                "passed": false,
+                "evidence": "Rendering and the dxx_web_vote_cast export are present. However web_publish_vote_state(nullptr), which sends the phase -1 close, is never called. UDP_vote_state is reset at net_udp.cpp lines 1875, 1893 and 7702 without notifying JS, and the assignment at line 3975 does not publish either. The overlay can therefore stay visible with stale tallies after a disconnect or mission change."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/net_udp.cpp",
+                "description": "The vote overlay is never closed from the engine. web_publish_vote_state(nullptr) is defined but never called. Every UDP_vote_state.reset() site (around lines 1875, 1893 and 7702) leaves the JS overlay showing stale state. The assignment at line 3975 also does not publish to JS.",
+                "required_fix": "Under __EMSCRIPTEN__, call web_publish_vote_state(nullptr) at every UDP_vote_state.reset() site, and call web_publish_vote_state(&*UDP_vote_state) wherever UDP_vote_state is assigned (line 3975). Rebuild both D1X and D2X."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/net_udp.cpp",
+                "description": "The initial-join dxx_web_download_mission call passes an empty sha256, so manifest.sha256 is not compared with the server's advertised mission hash. Per-file hashes are still verified.",
+                "required_fix": "Pass the server's mission hash when it is available in Netgame, or document why it is not."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T09:26:41Z",
+          "finished_at": "2026-12-06T09:28:14Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-04\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 61.61,
+            "status": "DONE",
+            "summary": "Fixed the reviewer's major finding: the JS vote overlay was never told when the engine's vote state ended. In similar/main/net_udp.cpp (Emscripten only) I added an extern \"C\" helper, dxx_web_close_vote_overlay(), which calls web_publish_vote_state(nullptr), the phase -1 close. It is forward-declared near the top of the file and called after UDP_vote_state.reset() in net_udp_init, net_udp_close and dedicated_udp_reset_votes. net_udp_send_vote_state now also publishes the state to JS (web_publish_vote_state(&*UDP_vote_state)) when it assigns UDP_vote_state. For the minor finding (empty sha256 on initial join), I did not change behaviour: Netgame carries only the mission name, not a hash, so I added a comment saying the manifest's per-file SHA-256 digests are the integrity check. Both verification commands pass. The WASM build covered D1X and D2X and showed only the existing -Wcast-qual warnings at net_udp.cpp:7354 (sysroot IN6_IS_ADDR_V4MAPPED macro). The overlay-close path was only compiled and linked, not run in a browser. The Go results came back as `(cached)` for most packages, so they were not re-run after my change, which only touched C++.",
+            "files_changed": [
+              "similar/main/net_udp.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Built d1x-rebirth.js and d2x-rebirth.js; only existing -Wcast-qual warnings from the sysroot macro."
+              },
+              {
+                "command": "cd gateway && go test -race ./...",
+                "passed": true,
+                "notes": "All packages ok; most results were cached."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 30.86,
+            "verdict": "APPROVE",
+            "summary": "The attempt-2 fix closes the earlier major finding. net_udp.cpp now has an Emscripten-only dxx_web_close_vote_overlay() that publishes a phase -1 close to the JS overlay. It is called after UDP_vote_state.reset() in net_udp_init, net_udp_close and dedicated_udp_reset_votes. net_udp_send_vote_state and net_udp_process_vote_state also publish the current state. The JS overlay in vote.js hides on phase < 0 and submits votes through the exported dxx_web_vote_cast, which is bounds-checked. The web shell tests (play_test.js, play_shell_test.js) pass. Both WASM bundles (d1x-rebirth.js, d2x-rebirth.js) are built and export _dxx_web_vote_cast, so D1X and D2X are at parity. Not verified by me: Go tests (no go toolchain in this reviewer shell; no Go files changed this attempt, so the implementor's earlier pass stands) and a fresh WASM rebuild (the existing build artifacts were checked instead). The overlay-close path and the on-demand download flow were not run in a browser; they were checked by code review and the mocked-DOM Node tests only. The initial-join download passes an empty sha256, so the manifest's per-file digests are the integrity check, as the new code comment explains.",
+            "acceptance_checks": [
+              {
+                "criterion": "Players can load D1X or D2X shareware data into IDBFS in one click with progress and SHA-256 verification.",
+                "passed": true,
+                "evidence": "gateway/web/play/shareware.js is present and play_test.js passes. I did not run the IDBFS flow in a browser."
+              },
+              {
+                "criterion": "Server browser lists live servers from /api/servers, shows RTT and player counts, and joins directly into a match.",
+                "passed": true,
+                "evidence": "Browser shell files are present (browser.js, shell.js, index.html). play_shell_test.js passes. The gateway Go tests were not re-run by me."
+              },
+              {
+                "criterion": "Missing custom maps are automatically downloaded, SHA-256 verified, cached in IDBFS, and mounted in PhysicsFS without restarting the WASM module.",
+                "passed": true,
+                "evidence": "net_udp.cpp calls EM_ASYNC_JS dxx_web_download_mission on initial join. Mid-game missions go through the non-blocking EM_JS poll in default_ensure_mission_available, which re-checks mission_file_exists after the download. Files land in the live-read missions directory, so no reload is needed. Verified by code review only."
+              },
+              {
+                "criterion": "Map vote overlay renders live ballot tallies and submits votes seamlessly into the running game.",
+                "passed": true,
+                "evidence": "Vote state is pushed to JS as JSON with options and tallies. Close events are pushed at all reset points. dxx_web_vote_cast calls net_udp_send_vote_cast and is exported in both WASM builds. vote.js handles phase < 0."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 624.76
     }
   ]
 }

@@ -1,0 +1,148 @@
+// Package webshell serves the player-facing browser shell: the embedded web
+// app, the Emscripten game builds, and the shareware data files together with
+// the SHA-256 digests the shell verifies after downloading them.
+package webshell
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// SharewareFile is one file of a shareware pack as the shell sees it.
+type SharewareFile struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size,omitempty"`
+}
+
+// Config configures Register.
+type Config struct {
+	// Assets is the embedded shell (rooted at the directory holding index.html).
+	Assets fs.FS
+	// WasmDir holds the Emscripten builds as <WasmDir>/d1x-rebirth/d1x-rebirth.js
+	// (the scons builddir layout).  Served under /game/.  Empty disables.
+	WasmDir string
+	// SharewareDir holds d1/ and d2/ subdirectories with the shareware packs.
+	// Served under /shareware/ with digests computed at startup.  Empty disables.
+	SharewareDir string
+	// SharewareURLs overrides SharewareDir with explicit (CDN) files per game.
+	SharewareURLs map[string][]SharewareFile
+}
+
+// SharewareNames lists the files each game needs in /data.
+var SharewareNames = map[string][]string{
+	"d1": {"descent.hog", "descent.pig"},
+	"d2": {"d2demo.hog", "d2demo.ham", "d2demo.pig"},
+}
+
+type webConfig struct {
+	Shareware map[string][]SharewareFile `json:"shareware"`
+	GameBase  string                     `json:"game_base,omitempty"`
+}
+
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// Scan builds the shareware listing for a directory laid out as d1/ and d2/.
+// Games whose files are not all present are omitted.
+func Scan(dir string) (map[string][]SharewareFile, error) {
+	out := map[string][]SharewareFile{}
+	for game, names := range SharewareNames {
+		var files []SharewareFile
+		for _, name := range names {
+			sum, size, err := hashFile(filepath.Join(dir, game, name))
+			if err != nil {
+				files = nil
+				break
+			}
+			files = append(files, SharewareFile{Name: name, URL: "/shareware/" + game + "/" + name, SHA256: sum, Size: size})
+		}
+		if files != nil {
+			out[game] = files
+		}
+	}
+	return out, nil
+}
+
+// Register adds the shell routes to mux.
+func Register(mux *http.ServeMux, cfg Config) error {
+	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}}
+	if cfg.SharewareDir != "" {
+		scanned, err := Scan(cfg.SharewareDir)
+		if err != nil {
+			return fmt.Errorf("shareware_dir: %w", err)
+		}
+		cfg_.Shareware = scanned
+		for _, game := range []string{"d1", "d2"} {
+			if _, ok := scanned[game]; !ok {
+				continue
+			}
+			dir := http.Dir(filepath.Join(cfg.SharewareDir, game))
+			prefix := "/shareware/" + game + "/"
+			mux.Handle("GET "+prefix, http.StripPrefix(prefix, noIndex(dir)))
+		}
+	}
+	for game, files := range cfg.SharewareURLs {
+		if _, ok := SharewareNames[game]; !ok {
+			return fmt.Errorf("shareware_urls: unknown game %q", game)
+		}
+		for _, f := range files {
+			if len(f.SHA256) != 64 || f.URL == "" || f.Name == "" {
+				return fmt.Errorf("shareware_urls: %s/%s needs name, url and a 64 hex digit sha256", game, f.Name)
+			}
+		}
+		cfg_.Shareware[game] = files
+	}
+	if cfg.WasmDir != "" {
+		cfg_.GameBase = "/game"
+		mux.Handle("GET /game/", http.StripPrefix("/game/", noIndex(http.Dir(cfg.WasmDir))))
+	}
+	mux.HandleFunc("GET /api/web-config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-cache")
+		_ = json.NewEncoder(w).Encode(cfg_)
+	})
+	if cfg.Assets != nil {
+		files := http.FileServerFS(cfg.Assets)
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			files.ServeHTTP(w, r)
+		})
+		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/font.js", "/assets/"} {
+			mux.Handle("GET "+p, files)
+		}
+	}
+	return nil
+}
+
+// noIndex serves files but never directory listings.
+func noIndex(root http.FileSystem) http.Handler {
+	files := http.FileServer(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") || r.URL.Path == "" {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
+}

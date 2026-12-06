@@ -98,3 +98,28 @@ func TestLoadConfigStrict(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+// The browser shell is served at "/" next to the API, with the staged
+// shareware packs listed (and hashed) in /api/web-config.
+func TestBuildWithWebShell(t *testing.T) {
+	h, _, err := build(fileConfig{
+		MissionsDir: t.TempDir(),
+		Web:         &webConfig{Enabled: true, SharewareDir: filepath.Join("..", "..", "..", "shareware-data")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(h)
+	defer s.Close()
+	for path, want := range map[string]string{"/": "Start Fullscreen", "/shell.js": "DxxShareware", "/api/web-config": "shareware"} {
+		resp, err := http.Get(s.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(body), want) {
+			t.Errorf("%s: status %d, missing %q", path, resp.StatusCode, want)
+		}
+	}
+}

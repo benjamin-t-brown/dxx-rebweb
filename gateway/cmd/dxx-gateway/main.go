@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,8 @@ import (
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
+	"github.com/dxx-rebirth/dxx-gateway/internal/webshell"
+	"github.com/dxx-rebirth/dxx-gateway/web"
 )
 
 // fileConfig is the JSON configuration file.
@@ -39,6 +42,8 @@ import (
 //	            "password_hash_env": "DXX_ADMIN_PASSWORD_HASH",
 //	            "api_token_env": "DXX_ADMIN_API_TOKEN",
 //	            "audit_log": "/var/log/dxx/admin-audit.jsonl", "secure_cookies": true},
+//	  "web": {"wasm_dir": "build-wasm", "shareware_dir": "shareware-data",
+//	          "shareware_urls": {"d1": [{"name":"descent.hog","url":"https://cdn.example/descent.hog","sha256":"..."}]}},
 //	  "servers": [{"id":"d2-1","game":"d2x","name":"D2 FFA","shareware":true,
 //	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock"}]
 //	}
@@ -46,6 +51,7 @@ import (
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
 type fileConfig struct {
 	Admin             *adminConfig            `json:"admin,omitempty"`
+	Web               *webConfig              `json:"web,omitempty"`
 	Listen            string                  `json:"listen"`
 	MissionsDir       string                  `json:"missions_dir"`
 	MaxMissionBytes   int64                   `json:"max_mission_file_bytes"`
@@ -73,6 +79,17 @@ type adminConfig struct {
 	APITokenEnv     string `json:"api_token_env"`
 	AuditLog        string `json:"audit_log"`
 	SecureCookies   bool   `json:"secure_cookies"`
+}
+
+// webConfig enables the player-facing browser shell at "/".  wasm_dir is the
+// scons builddir holding d1x-rebirth/d1x-rebirth.js and d2x-rebirth/...;
+// shareware_dir holds d1/ and d2/ shareware packs that the shell offers as a
+// one-click download; shareware_urls replaces them with CDN files.
+type webConfig struct {
+	Enabled       bool                                `json:"enabled"`
+	WasmDir       string                              `json:"wasm_dir"`
+	SharewareDir  string                              `json:"shareware_dir"`
+	SharewareURLs map[string][]webshell.SharewareFile `json:"shareware_urls"`
 }
 
 func loadConfig(path string) (fileConfig, error) {
@@ -249,6 +266,19 @@ func buildApp(cfg fileConfig) (*app, error) {
 	reg.Register(mux)
 	br := bridge.New(bc, targets)
 	br.Register(mux)
+
+	if cfg.Web != nil && cfg.Web.Enabled {
+		assets, err := fs.Sub(web.Play, "play")
+		if err != nil {
+			return nil, err
+		}
+		if err := webshell.Register(mux, webshell.Config{
+			Assets: assets, WasmDir: cfg.Web.WasmDir,
+			SharewareDir: cfg.Web.SharewareDir, SharewareURLs: cfg.Web.SharewareURLs,
+		}); err != nil {
+			return nil, fmt.Errorf("web shell: %w", err)
+		}
+	}
 
 	out := &app{public: mux, reg: reg}
 	if cfg.Admin != nil && cfg.Admin.Enabled {

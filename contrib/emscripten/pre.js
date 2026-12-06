@@ -22,23 +22,72 @@
 Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/data', '/home/web'];
 
 /*
- * Optional list of {url, path} entries set by the embedding page.  Each entry
- * whose path is not already present in the (just loaded) filesystem is
- * downloaded and stored, then persisted.  This is how the free shareware data
- * reaches /data on the first visit; later visits find it in IndexedDB.
+ * Optional list of {url, path, sha256?, size?} entries set by the embedding
+ * page.  Each entry whose path is not already present in the (just loaded)
+ * filesystem is downloaded and stored, then persisted.  This is how the free
+ * shareware data reaches /data on the first visit; later visits find it in
+ * IndexedDB.  When sha256 is given the download is verified with
+ * crypto.subtle.digest and rejected (nothing is written) on a mismatch.
+ * Module.dxxOnDataProgress({path, received, total, index, count}) reports
+ * progress and Module.dxxOnDataError(error) a failure.
  */
+async function dxxDownloadVerified(f, progress) {
+	const response = await fetch(f.url);
+	if (!response.ok)
+		throw new Error('HTTP ' + response.status + ' fetching ' + f.url);
+	const total = Number(response.headers.get('content-length')) || f.size || 0;
+	const chunks = [];
+	let received = 0;
+	if (response.body && response.body.getReader) {
+		const reader = response.body.getReader();
+		for (;;) {
+			const {done, value} = await reader.read();
+			if (done)
+				break;
+			chunks.push(value);
+			received += value.length;
+			progress(received, total);
+		}
+	} else {
+		const whole = new Uint8Array(await response.arrayBuffer());
+		chunks.push(whole);
+		received = whole.length;
+		progress(received, received);
+	}
+	const bytes = new Uint8Array(received);
+	let off = 0;
+	for (const c of chunks) {
+		bytes.set(c, off);
+		off += c.length;
+	}
+	if (f.size && bytes.length !== f.size)
+		throw new Error('size mismatch for ' + f.path + ': got ' + bytes.length + ', expected ' + f.size);
+	if (f.sha256) {
+		if (typeof crypto === 'undefined' || !crypto.subtle)
+			throw new Error('crypto.subtle is unavailable (secure context required) to verify ' + f.path);
+		const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+		const hex = Array.from(digest, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+		if (hex !== f.sha256.toLowerCase())
+			throw new Error('SHA-256 mismatch for ' + f.path);
+	}
+	return bytes;
+}
+
 async function dxxFetchMissingData() {
 	const files = Module.dxxDataFiles || [];
 	let fetched = false;
+	let index = 0;
 	for (const f of files) {
+		++index;
 		if (FS.analyzePath(f.path).exists)
 			continue;
 		if (Module.setStatus)
 			Module.setStatus('Downloading ' + f.url);
-		const response = await fetch(f.url);
-		if (!response.ok)
-			throw new Error('HTTP ' + response.status + ' fetching ' + f.url);
-		FS.writeFile(f.path, new Uint8Array(await response.arrayBuffer()));
+		const bytes = await dxxDownloadVerified(f, function (received, total) {
+			if (Module.dxxOnDataProgress)
+				Module.dxxOnDataProgress({path: f.path, received: received, total: total, index: index, count: files.length});
+		});
+		FS.writeFile(f.path, bytes);
 		fetched = true;
 	}
 	if (fetched && Module.dxxPersistFS)
@@ -66,6 +115,8 @@ Module.preRun.push(function () {
 		Module.dxxIDBFSLoaded = true;
 		dxxFetchMissingData().catch(function (e) {
 			console.error('Loading game data failed:', e);
+			if (Module.dxxOnDataError)
+				Module.dxxOnDataError(e);
 		}).then(function () {
 			removeRunDependency(dependency);
 		});
