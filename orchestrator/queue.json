@@ -4394,6 +4394,116 @@
         }
       ],
       "total_duration_sec": 117.53
+    },
+    {
+      "id": "P3-10",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Fix Resize Crosshair/Cockpit Layout, Instant Esc Menu, Seamless Tab Automap Pointer Lock & beforeunload Audio Mute (D1X & D2X)",
+      "description": "Fix four browser smoke-test polish bugs across both D1X and D2X:\n1. Mute/Suspend WebAudio during beforeunload modal dialog (contrib/emscripten/pre.js):\n   - Root cause: When beforeunload triggers the browser \"Leave site?\" modal in windowed mode (e.g., accidental Ctrl+W), the main JS thread freezes while WebAudio AudioContexts keep playing/looping the last buffer, causing audio glitching.\n   - Add Module.dxxSuspendAudio() to suspend all tracked AudioContexts (including Module.SDL2.audioContext) and call it inside beforeunload before showing the leave-site prompt.\n   - Automatically resume audio when the user stays on the page (via a short setTimeout scheduled inside beforeunload that only runs after \"Cancel\", plus focus / visibilitychange / existing user-input listeners).\n2. Fix resize-while-paused smushing cockpit/crosshair to the bottom (similar/main/inferno.cpp, similar/main/menu.cpp, similar/main/automap.cpp):\n   - Root cause: In similar/main/inferno.cpp (event_type::window_resize) and similar/main/menu.cpp (screen_resolution_menu::apply_resolution), game_init_render_sub_buffers(*grd_curcanv, 0, 0, w, h) is called unconditionally AFTER init_cockpit(), clobbering Screen_3d_window from the cockpit-mode height (e.g., (SHEIGHT*2)/3 in full_cockpit or SHEIGHT*2/2.6 in status_bar) to full height (0, 0, w, h) and shifting the 3D view & crosshair down toward the bottom until Game_wind regains focus on Esc and calls reset_cockpit().\n   - Fix: Only call game_init_render_sub_buffers(*grd_curcanv, 0, 0, w, h) when !Game_wind (else branch). When Game_wind is active during resize (e.g., resizing to a narrow 600x1000 viewport while in the Escape pause menu), update Game_wind canvas dimensions if stale, run init_cockpit(), init_gauges(), and reset_cockpit() so the 3D viewport, cockpit, HUD, and shooting crosshair re-layout immediately during resize without waiting for Esc resume. Also ensure resizing while Automap is open updates both screen mode and automap subcanvas cleanly.\n3. Eliminate ~150-200ms Escape menu open delay (contrib/emscripten/pre.js):\n   - Root cause: pre.js currently waits escapeGracePeriodMs (200ms) in setTimeout before firing Module._dxx_web_pointer_lock_fallback_escape() on unexpected pointer-lock unlock, causing a noticeable lag when pressing Esc in windowed mode (where Chrome swallows keydown Escape to exit pointer lock).\n   - Fix: On unexpected locked->unlocked transition while dxxPointerLockWanted (when no keydown Escape was just recorded), fire Module._dxx_web_pointer_lock_fallback_escape() IMMEDIATELY (0ms delay) and record the fallback timestamp; suppress any trailing duplicate browser keydown Escape from that same physical press within a short dedup window (e.g., ~50ms / before a fresh keyup Escape) while still allowing a subsequent Esc press to resume gameplay cleanly and preventing any double-Escape.\n4. Seamless Tab Automap toggle without showing cursor / dropping pointer lock (contrib/emscripten/pre.js, similar/main/automap.cpp, common/arch/sdl/event.cpp):\n   - Root cause: Pressing Tab transitions Game_wind (window_deactivated -> event_toggle_focus(0) -> synchronous document.exitPointerLock()) to automap (window_activated -> event_toggle_focus(1)), and closing Automap via Tab does the reverse. Calling document.exitPointerLock() synchronously during that same-turn handoff drops pointer lock and reveals the cursor even though the destination window immediately requests pointer lock again.\n   - Fix: Defer document.exitPointerLock() in Module.dxxSetPointerLockWanted(false) (e.g., via queueMicrotask / Promise.resolve().then) and only exit pointer lock if dxxPointerLockWanted is still false when the microtask runs. That way Tab seamlessly toggles Automap on/off while keeping pointer lock held and cursor hidden; opening a menu (newmenu, which leaves dxxPointerLockWanted=false) still immediately releases pointer lock and shows the cursor; and pressing Esc during Automap closes Automap (and releases pointer lock/shows cursor in windowed mode as expected).\n5. Update scratch/verify_wasm_headless.mjs to verify all four fixes silently in headless Chrome for both D1X and D2X (keeping all existing security/pointer-lock/F12/Alt+F2/Alt+F3 checks passing).",
+      "depends_on": [
+        "P3-07"
+      ],
+      "target_files": [
+        "contrib/emscripten/pre.js",
+        "similar/main/inferno.cpp",
+        "similar/main/menu.cpp",
+        "similar/main/automap.cpp",
+        "common/arch/sdl/event.cpp",
+        "scratch/verify_wasm_headless.mjs"
+      ],
+      "acceptance_criteria": [
+        "beforeunload suspends tracked WebAudio AudioContexts before showing the confirmation prompt and cleanly resumes audio if the user stays on the page.",
+        "Resizing the browser window while paused in the Escape menu (including narrow portrait sizes like 600x1000) immediately preserves proper cockpit/3D viewport/crosshair positioning without clobbering Screen_3d_window or requiring Esc resume to fix.",
+        "Pressing Esc while pointer-locked opens the Escape pause menu immediately without a ~150-200ms timer lag, while still preventing double-Escape in both keydown-first and unlock-first browsers.",
+        "Pressing Tab to toggle Automap on and off during pointer-locked gameplay keeps pointer lock active and the cursor hidden without requiring a re-click, while pressing Esc during Automap exits Automap (and unlocks/shows cursor in windowed mode).",
+        "Emscripten WASM, native Windows SDL2, dedicated=1, Boost.Test check, and silent headless Chrome verification (verify_wasm_headless.mjs) all pass cleanly for both D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "node scratch/verify_wasm_headless.mjs",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Cross-layer JS/WASM pointer-lock/Escape timing state machine plus C++ cockpit/render sub-buffer resize handling."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-08",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Add Auto (Original 4:3 Aspect Ratio) Resolution Mode to Prevent Menu/Cockpit Stretching",
+      "description": "Add an Auto (Original 4:3) resolution mode alongside Auto (Fill Window) so players on widescreen/ultrawide displays can auto-scale to fill the window height without stretching 4:3 menus, briefings, or cockpits (applies to both D1X and D2X):\n1. Config (common/main/config.h, similar/main/config.cpp):\n   - Add a persisted setting (e.g., AutoResolutionMode enum/uint8_t or AutoResolutionKeepAspect bool serialized in descent.cfg) supporting:\n     - Off (fixed preset or custom WxH)\n     - Auto (Fill Window) — current default, fills full viewport WxH with square pixels\n     - Auto (Original 4:3) — computes the largest 4:3 rectangle that fits inside the current viewport/fullscreen dimensions (w = min(vw, floor(vh * 4 / 3)), h = min(vh, floor(vw * 3 / 4)), clamped >= 320x200), sets AspectY=4 / AspectX=3, and centers the canvas cleanly with black pillarboxes/letterboxes.\n2. Viewport & Resize Handling (similar/arch/ogl/gr.cpp, similar/main/inferno.cpp, contrib/emscripten/pre.js):\n   - When Auto (Original 4:3) is active, startup, live browser window resize, and fullscreen enter/exit all compute the largest fitted 4:3 mode and size the canvas cleanly centered inside #viewport without stretching CSS width/height to 100% of a wider viewport.\n3. In-Game Menu (similar/main/menu.cpp):\n   - Add 'Auto (Original 4:3)' radio option directly under 'Auto (Fill Window)' in Options -> Graphics Options -> Screen Resolution, applying immediately on close and saving to descent.cfg (IDBFS).\n4. Verify both D1X and D2X (Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check) compile cleanly and have no regressions.",
+      "depends_on": [
+        "P3-10"
+      ],
+      "target_files": [
+        "common/main/config.h",
+        "similar/main/config.cpp",
+        "similar/arch/ogl/gr.cpp",
+        "similar/main/inferno.cpp",
+        "similar/main/menu.cpp",
+        "contrib/emscripten/pre.js"
+      ],
+      "acceptance_criteria": [
+        "Screen Resolution menu on Emscripten offers both Auto (Fill Window) and Auto (Original 4:3) alongside fixed presets and custom values, and persists the selection across reloads.",
+        "In Auto (Original 4:3) mode, startup, window resize, and fullscreen toggle fit the largest 4:3 canvas centered inside the viewport (AspectY=4, AspectX=3) with zero horizontal/vertical stretching of menus or cockpit.",
+        "Auto (Fill Window) and fixed preset/custom modes continue working as before.",
+        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all succeed cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Well-scoped addition to the existing AutoResolution/viewport resize path and Screen Resolution menu."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P3-09",
+      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
+      "title": "Use Official D1X & D2X Icons as Favicons on Emscripten HTML Pages",
+      "description": "Set proper game-specific favicons and page titles on the Emscripten HTML pages using the official D1X and D2X icon assets already in the repository:\n- Official source assets:\n  - D1X: d1x-rebirth/d1x-rebirth.png (and similar/arch/win32/d1x-rebirth.ico)\n  - D2X: d2x-rebirth/d2x-rebirth.png (and similar/arch/win32/d2x-rebirth.ico)\n1. In contrib/emscripten/dev.html:\n   - Dynamically set <link rel=\"icon\" type=\"image/png\"> (and fallback .ico) based on the active ?game=d1|d2 parameter (defaulting to D1X when omitted) so the browser tab displays the official D1X icon for Descent 1 and the official D2X icon for Descent 2, and update document.title accordingly (\"D1X-Rebirth\" vs \"D2X-Rebirth\").\n   - Ensure the icon URLs resolve reliably from repo root (e.g. /d1x-rebirth/d1x-rebirth.png and /d2x-rebirth/d2x-rebirth.png, or staged under contrib/emscripten/assets/) with zero 404s.\n2. Verify in silent headless Chrome (or static HTTP check) that both ?game=d1 and ?game=d2 resolve their respective favicon URLs with HTTP 200 and valid image bytes.\n3. Make Fullscreen clearly visible as the recommended/preferred way to play on dev.html (e.g., clear \"Fullscreen (Recommended)\" button label/tooltip and a concise windowed-mode hint explaining that Fullscreen enables full keyboard capture including Ctrl+W and short-tap Esc).",
+      "depends_on": [
+        "P3-08"
+      ],
+      "target_files": [
+        "contrib/emscripten/dev.html",
+        "contrib/emscripten/"
+      ],
+      "acceptance_criteria": [
+        "dev.html?game=d1 sets the page favicon to the official D1X icon (d1x-rebirth.png / .ico) and updates the document title for D1X.",
+        "dev.html?game=d2 sets the page favicon to the official D2X icon (d2x-rebirth.png / .ico) and updates the document title for D2X.",
+        "Both favicon URLs return HTTP 200 with valid image bytes when served from the repo root (zero 404s in browser console)."
+      ],
+      "verification_commands": [
+        "node scratch/verify_wasm_headless.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Small, well-scoped web asset and HTML metadata task."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

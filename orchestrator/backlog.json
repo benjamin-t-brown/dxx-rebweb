@@ -4,75 +4,6 @@
   "notes": "Future phases (Phases 2-5) held in backlog until promoted into queue.json.",
   "tasks": [
     {
-      "id": "P3-08",
-      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
-      "title": "Add Auto (Original 4:3 Aspect Ratio) Resolution Mode to Prevent Menu/Cockpit Stretching",
-      "description": "Add an Auto (Original 4:3) resolution mode alongside Auto (Fill Window) so players on widescreen/ultrawide displays can auto-scale to fill the window height without stretching 4:3 menus, briefings, or cockpits (applies to both D1X and D2X):\n1. Config (common/main/config.h, similar/main/config.cpp):\n   - Add a persisted setting (e.g., AutoResolutionMode enum/uint8_t or AutoResolutionKeepAspect bool serialized in descent.cfg) supporting:\n     - Off (fixed preset or custom WxH)\n     - Auto (Fill Window) \u2014 current default, fills full viewport WxH with square pixels\n     - Auto (Original 4:3) \u2014 computes the largest 4:3 rectangle that fits inside the current viewport/fullscreen dimensions (w = min(vw, floor(vh * 4 / 3)), h = min(vh, floor(vw * 3 / 4)), clamped >= 320x200), sets AspectY=4 / AspectX=3, and centers the canvas cleanly with black pillarboxes/letterboxes.\n2. Viewport & Resize Handling (similar/arch/ogl/gr.cpp, similar/main/inferno.cpp, contrib/emscripten/pre.js):\n   - When Auto (Original 4:3) is active, startup, live browser window resize, and fullscreen enter/exit all compute the largest fitted 4:3 mode and size the canvas cleanly centered inside #viewport without stretching CSS width/height to 100% of a wider viewport.\n3. In-Game Menu (similar/main/menu.cpp):\n   - Add 'Auto (Original 4:3)' radio option directly under 'Auto (Fill Window)' in Options -> Graphics Options -> Screen Resolution, applying immediately on close and saving to descent.cfg (IDBFS).\n4. Verify both D1X and D2X (Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check) compile cleanly and have no regressions.",
-      "depends_on": [
-        "P3-07"
-      ],
-      "target_files": [
-        "common/main/config.h",
-        "similar/main/config.cpp",
-        "similar/arch/ogl/gr.cpp",
-        "similar/main/inferno.cpp",
-        "similar/main/menu.cpp",
-        "contrib/emscripten/pre.js"
-      ],
-      "acceptance_criteria": [
-        "Screen Resolution menu on Emscripten offers both Auto (Fill Window) and Auto (Original 4:3) alongside fixed presets and custom values, and persists the selection across reloads.",
-        "In Auto (Original 4:3) mode, startup, window resize, and fullscreen toggle fit the largest 4:3 canvas centered inside the viewport (AspectY=4, AspectX=3) with zero horizontal/vertical stretching of menus or cockpit.",
-        "Auto (Fill Window) and fixed preset/custom modes continue working as before.",
-        "Emscripten WASM, native Windows SDL2, dedicated=1, and Boost.Test check builds all succeed cleanly."
-      ],
-      "verification_commands": [
-        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
-        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
-        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
-      ],
-      "model_recommendations": {
-        "implementor": "competent",
-        "reviewer": "competent",
-        "rationale": "Well-scoped addition to the existing AutoResolution/viewport resize path and Screen Resolution menu."
-      },
-      "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "blocked_reason": null,
-      "history": []
-    },
-    {
-      "id": "P3-09",
-      "phase": "Phase 3: Emscripten Web Port (D1X & D2X)",
-      "title": "Use Official D1X & D2X Icons as Favicons on Emscripten HTML Pages",
-      "description": "Set proper game-specific favicons and page titles on the Emscripten HTML pages using the official D1X and D2X icon assets already in the repository:\n- Official source assets:\n  - D1X: d1x-rebirth/d1x-rebirth.png (and similar/arch/win32/d1x-rebirth.ico)\n  - D2X: d2x-rebirth/d2x-rebirth.png (and similar/arch/win32/d2x-rebirth.ico)\n1. In contrib/emscripten/dev.html:\n   - Dynamically set <link rel=\"icon\" type=\"image/png\"> (and fallback .ico) based on the active ?game=d1|d2 parameter (defaulting to D1X when omitted) so the browser tab displays the official D1X icon for Descent 1 and the official D2X icon for Descent 2, and update document.title accordingly (\"D1X-Rebirth\" vs \"D2X-Rebirth\").\n   - Ensure the icon URLs resolve reliably from repo root (e.g. /d1x-rebirth/d1x-rebirth.png and /d2x-rebirth/d2x-rebirth.png, or staged under contrib/emscripten/assets/) with zero 404s.\n2. Verify in silent headless Chrome (or static HTTP check) that both ?game=d1 and ?game=d2 resolve their respective favicon URLs with HTTP 200 and valid image bytes.",
-      "depends_on": [
-        "P3-08"
-      ],
-      "target_files": [
-        "contrib/emscripten/dev.html",
-        "contrib/emscripten/"
-      ],
-      "acceptance_criteria": [
-        "dev.html?game=d1 sets the page favicon to the official D1X icon (d1x-rebirth.png / .ico) and updates the document title for D1X.",
-        "dev.html?game=d2 sets the page favicon to the official D2X icon (d2x-rebirth.png / .ico) and updates the document title for D2X.",
-        "Both favicon URLs return HTTP 200 with valid image bytes when served from the repo root (zero 404s in browser console)."
-      ],
-      "verification_commands": [
-        "node scratch/verify_wasm_headless.mjs"
-      ],
-      "model_recommendations": {
-        "implementor": "competent",
-        "reviewer": "competent",
-        "rationale": "Small, well-scoped web asset and HTML metadata task."
-      },
-      "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "blocked_reason": null,
-      "history": []
-    },
-    {
       "id": "P4-01",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
       "title": "Datagram net_transport Abstraction & Emscripten Binary WebSocket Client Transport",
@@ -190,7 +121,7 @@
       "id": "P4-04",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
       "title": "Build Browser Web Shell: Server Browser, Shareware IDBFS Loader, On-Demand Map Downloader & Vote HUD",
-      "description": "Create the player-facing web application (`web/` embedded/served by `dxx-gateway`) wrapping the D1X and D2X Emscripten WASM modules:\n1. Game Selector & Shareware Data Loader:\n   - Lets players choose Descent 1 (D1X) or Descent 2 (D2X).\n   - Automatically checks `IDBFS` `/data/` for required shareware files (`descent.hog`+`descent.pig` or `d2demo.hog`+`d2demo.ham`+`d2demo.pig`); if missing, provides a 1-click download/cache flow with progress bar & SHA-256 verification from configurable gateway/CDN shareware URLs.\n2. Web Server Browser:\n   - Polls `GET /api/servers`, measures RTT via `GET /api/ping`, supports search/filter by game (D1/D2), mode, players, and displays current map + player roster.\n   - Clicking 'Join' boots/connects the WASM engine via `dxx_web_connect_server`.\n3. Seamless On-Demand Map Downloader (`EM_ASYNC_JS` bridge `dxx_web_download_mission`):\n   - Triggered automatically on initial join or mid-game `upid::change_mission` whenever a mission slug/SHA-256 is missing from `/home/web/.d{1,2}x-rebirth/missions/`.\n   - Fetches `/api/missions/{slug}/manifest.json` + files, verifies SHA-256 via `crypto.subtle.digest`, writes to Emscripten FS, syncs `IDBFS`, shows a non-jarring progress overlay, and hands control back to C++ for instant live PhysicsFS mount (no page reload!).\n4. Interactive Map Vote & Notification Overlay:\n   - Receives `upid::vote_state` events pushed from WASM -> JS to display clickable 1..6 map vote cards with live tally bars and countdown timer (sending `upid::vote_cast` back into WASM), plus server notice toasts and callsign/smoothing settings.\n5. Dynamically set the browser tab favicon and page title using the official D1X (d1x-rebirth.png/.ico) or D2X (d2x-rebirth.png/.ico) icon whenever switching or launching a D1X/D2X game.",
+      "description": "Create the player-facing web application (`web/` embedded/served by `dxx-gateway`) wrapping the D1X and D2X Emscripten WASM modules:\n1. Game Selector & Shareware Data Loader:\n   - Lets players choose Descent 1 (D1X) or Descent 2 (D2X).\n   - Automatically checks `IDBFS` `/data/` for required shareware files (`descent.hog`+`descent.pig` or `d2demo.hog`+`d2demo.ham`+`d2demo.pig`); if missing, provides a 1-click download/cache flow with progress bar & SHA-256 verification from configurable gateway/CDN shareware URLs.\n2. Web Server Browser:\n   - Polls `GET /api/servers`, measures RTT via `GET /api/ping`, supports search/filter by game (D1/D2), mode, players, and displays current map + player roster.\n   - Clicking 'Join' boots/connects the WASM engine via `dxx_web_connect_server`.\n3. Seamless On-Demand Map Downloader (`EM_ASYNC_JS` bridge `dxx_web_download_mission`):\n   - Triggered automatically on initial join or mid-game `upid::change_mission` whenever a mission slug/SHA-256 is missing from `/home/web/.d{1,2}x-rebirth/missions/`.\n   - Fetches `/api/missions/{slug}/manifest.json` + files, verifies SHA-256 via `crypto.subtle.digest`, writes to Emscripten FS, syncs `IDBFS`, shows a non-jarring progress overlay, and hands control back to C++ for instant live PhysicsFS mount (no page reload!).\n4. Interactive Map Vote & Notification Overlay:\n   - Receives `upid::vote_state` events pushed from WASM -> JS to display clickable 1..6 map vote cards with live tally bars and countdown timer (sending `upid::vote_cast` back into WASM), plus server notice toasts and callsign/smoothing settings.\n5. Dynamically set the browser tab favicon and page title using the official D1X (d1x-rebirth.png/.ico) or D2X (d2x-rebirth.png/.ico) icon whenever switching or launching a D1X/D2X game.\n6. Make Fullscreen clearly the preferred/recommended way to play in the Web Shell: prominent \"Play Fullscreen\" action/toggle explaining that Fullscreen enables full keyboard capture (including Ctrl+W and short-tap Esc without browser prompts), plus a clear, unobtrusive hint when playing in windowed mode.",
       "depends_on": [
         "P3-04",
         "P4-02"
@@ -302,7 +233,7 @@
       "id": "P5-03",
       "phase": "Phase 5: WebRTC DataChannels, Hardened Linux Docker & Verification",
       "title": "End-to-End Security Fuzzing, Flood Resilience & Smoothing Verification Suite",
-      "description": "Build repeatable automated verification harnesses covering security, stability, and multiplayer smoothness:\n1. Malformed-packet fuzz harness (`common/unittest/net_fuzz.cpp` or libFuzzer target) feeding random/mutated byte sequences into all outer `upid` and inner `multiplayer_command_t` parsers, verifying zero crashes/ASan/UBSan findings.\n2. Automated integration test script (`tests/e2e_server_test.py`) that:\n   - Starts `dxx-dedicated` + `dxx-gateway`, verifies `/api/servers`, `/api/missions`, SHA-256 download verification, and path-traversal rejection.\n   - Exercises Web Admin auth, kick, ban (verifying blocked reconnect), and `switch_map`.\n   - Exercises map voting (`/rtv`, `/vote`, intermission transition) and verifies zero deadlock.\n   - Sends a synthetic UDP/WS packet flood and verifies legitimate queries/clients remain responsive.\n3. Smoothing benchmark test verifying `RemoteShipSmoother` RMS error and jerk reduction under 30\u201360 ms jitter and 3% packet loss compared to raw snapping.",
+      "description": "Build repeatable automated verification harnesses covering security, stability, and multiplayer smoothness:\n1. Malformed-packet fuzz harness (`common/unittest/net_fuzz.cpp` or libFuzzer target) feeding random/mutated byte sequences into all outer `upid` and inner `multiplayer_command_t` parsers, verifying zero crashes/ASan/UBSan findings.\n2. Automated integration test script (`tests/e2e_server_test.py`) that:\n   - Starts `dxx-dedicated` + `dxx-gateway`, verifies `/api/servers`, `/api/missions`, SHA-256 download verification, and path-traversal rejection.\n   - Exercises Web Admin auth, kick, ban (verifying blocked reconnect), and `switch_map`.\n   - Exercises map voting (`/rtv`, `/vote`, intermission transition) and verifies zero deadlock.\n   - Sends a synthetic UDP/WS packet flood and verifies legitimate queries/clients remain responsive.\n3. Smoothing benchmark test verifying `RemoteShipSmoother` RMS error and jerk reduction under 30–60 ms jitter and 3% packet loss compared to raw snapping.",
       "depends_on": [
         "P5-02"
       ],
