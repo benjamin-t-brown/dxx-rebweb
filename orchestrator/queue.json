@@ -6738,6 +6738,145 @@
         }
       ],
       "total_duration_sec": 929.92
+    },
+    {
+      "id": "P4-09",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Fix Dedicated Anarchy Kill Counting, 5s Max Multiplayer Auto-Respawn, 10-Char HUD Names & 2-20 Char Callsigns (D1X & D2X)",
+      "description": "Fix four live-play multiplayer bugs/limits across D1X and D2X:\n1. Dedicated server Anarchy kill count not incrementing (root cause in `similar/main/net_udp.cpp`):\n   - In `dispatch_table::send_data_direct()` (`similar/main/net_udp.cpp:6703-6707`), the guard `vcplayerptr(pnum)->connected != player_connection_status::playing` silently drops every direct client->host packet when slot 0 has `connected == player_connection_status::dedicated_host` — including `MULTI_KILL_CLIENT` sent by `multi_send_kill()`! Accept `player_connection_status::dedicated_host` when `pnum == 0 && !multi_i_am_master()` (or via a helper `multi_slot_accepts_mdata(pnum)`).\n   - In `net_udp_noloss_check_queue()` (`similar/main/net_udp.cpp:6501`), the same `connected != player_connection_status::playing` check immediately marks reliable packets to slot 0 (`dedicated_host`) as ACKed, disabling Packet Loss Prevention retransmission and host-timeout detection for client->dedicated-host traffic! Fix that guard too, and audit all other `connected ==/!= player_connection_status::playing` checks in `net_udp.cpp` and `multi.cpp` for `dedicated_host` slot 0.\n   - Verify the full kill path (`MULTI_KILL_CLIENT` -> host `multi_do_kill_client` -> broadcast `MULTI_KILL_HOST` -> `multi_do_kill_host` -> `multi_compute_kill`) increments `net_kills_total` and `KillGoalCount` on killer, victim, and dedicated server.\n2. Force maximum 5-second multiplayer auto-respawn (`similar/main/object.cpp` `dead_player_frame`, lines ~1574-1688):\n   - Players can still press a key/button to respawn early once `Player_dead_state == player_dead_state::exploded`, but in multiplayer (`+(Game_mode & GM_MULTI)`), once `Player_dead_state == player_dead_state::exploded` and `time_dead >= F1_0 * 5` (5 seconds maximum unspawned time from death, while `Endlevel_sequence == endlevel_sequence::off`), automatically trigger respawn (`GameViewUniqueState.Death_sequence_aborted = 1` + `game_flush_respawn_inputs(Controls)` / resetting `time_dead = 0` on respawn) so dead players cannot stay unspawned indefinitely. Leave singleplayer death behavior unchanged.\n3. HUD left/right kill-list name width (`similar/main/gauges.cpp` `hud_show_kill_list`, lines ~3503-3656):\n   - Currently when `Netgame.KillGoal || Netgame.PlayTimeAllowed.count()`, `x1` shrinks from `fspacx(43)` to `fspacx(25)`, leaving only ~22 logical pixels (~4 characters) before truncating names.\n   - Widen the left and right name columns in `hud_show_kill_list()` (moving `x1` right on the left side and `bmw_x0_cockpit` left on the right side, keeping ping/score spacing clean without overlapping) so up to **10 characters** of each player's callsign display cleanly even when KillGoal/PlayTimeAllowed is active.\n4. Raise callsign max length from 8 to 20 characters (while preserving binary compatibility for classic savegames/highscores):\n   - Update `CALLSIGN_LEN` from `8` to `20` in `common/main/player-callsign.h` and `common/main/fwd-player.h`.\n   - Keep classic singleplayer savegames (`similar/main/state.cpp`) and high-score files (`similar/main/scores.cpp`) binary-compatible by using an explicit `LEGACY_CALLSIGN_LEN = 8` (`9`-byte field) for their on-disk binary records.\n   - Update hardcoded `\"%.8s\"` pilot/stat filename formatting in `similar/main/inferno.cpp`, `similar/main/menu.cpp`, and `similar/main/playsave.cpp` to use `CALLSIGN_LEN` (e.g., `\"%.*s\"` with `CALLSIGN_LEN`) and ensure pilot creation/selection supports up to 20 chars cleanly.\n   - Verify `UPID_MAX_SIZE` accommodates 9 players x 21-byte callsigns in `game_info` and `sync` packets, and update any unit tests assuming `CALLSIGN_LEN == 8`.\n5. Verification & tests:\n   - Add Boost.Test coverage for: (a) `dedicated_host` slot-0 direct send / PLP acceptance & Anarchy kill computation, (b) 5-second max multiplayer auto-respawn threshold helper, (c) 20-character callsigns round-tripping through Protocol v17 / `read_callsign` / `copy_pilot_name` without truncation at 8.\n   - Verify all builds (WASM, native SDL2, dedicated, Boost.Test check), Go gateway race tests, and `node scratch/verify_web_join.mjs` pass cleanly for D1X and D2X.",
+      "depends_on": [
+        "P4-08"
+      ],
+      "target_files": [
+        "common/main/player-callsign.h",
+        "common/main/fwd-player.h",
+        "common/main/multi.h",
+        "similar/main/net_udp.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/object.cpp",
+        "similar/main/gauges.cpp",
+        "similar/main/inferno.cpp",
+        "similar/main/menu.cpp",
+        "similar/main/playsave.cpp",
+        "similar/main/state.cpp",
+        "similar/main/scores.cpp",
+        "common/unittest/"
+      ],
+      "acceptance_criteria": [
+        "send_data_direct and net_udp_noloss_check_queue treat slot 0 with dedicated_host status as a valid host peer so MULTI_KILL_CLIENT and reliable client->host packets are never dropped or prematurely ACKed.",
+        "Anarchy player-vs-player kills increment net_kills_total and KillGoalCount on both clients and the dedicated server for D1X and D2X.",
+        "In multiplayer, dead players can still press a key to respawn after explosion, and are automatically respawned after at most 5 seconds dead (singleplayer unchanged).",
+        "HUD kill list displays up to 10 characters of player callsigns cleanly on both left and right sides even when KillGoal or PlayTimeAllowed is active.",
+        "CALLSIGN_LEN is 20 across engine, pilot filenames, Protocol v17 packets, and admin RPC, while binary savegames (state.cpp) and high scores (scores.cpp) remain compatible.",
+        "WASM, dedicated=1, native SDL2, Boost.Test check, Go race tests, and verify_web_join.mjs all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "cd gateway && go test -race -count=1 ./...",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Touches core net_udp reliable/direct packet delivery, kill computation, HUD layout, and CALLSIGN_LEN ABI/savegame compatibility across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P4-10",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Server Browser Visual Overhaul: Descent Bitmap-Font Buttons & Title, VT323 16px Default Font, 2-20 Callsign Validation & Fixed-Size Scrollable Settings Modal",
+      "description": "Polish the Browser Web Shell (`gateway/web/play/`) to match the user's visual & UX specifications:\n1. Descent bitmap-font buttons and title (`gateway/web/play/index.html`, `shell.js`, `shell.css`, `font.js`):\n   - Replace the orange-outlined rectangular button style across the Server Browser and modals with authentic Descent bitmap-font buttons rendered via `DxxFont.renderFont` (`font2-1.fnt` metallic-silver idle -> `font2-2.fnt` orange-to-yellow fade on hover, focus-visible, OR selected `aria-selected=\"true\"`!), keeping the CSS metallic-silver-to-orange-yellow gradient `.lbl` fallback while fonts load.\n   - Apply this to: the top-bar Descent 1 / Descent 2 tabs (keep their rotating missile GIF icons next to the Descent-font label, highlighting selected tab in the orange-to-yellow fade!), `Settings`, `Singleplayer`, `Download free shareware data`, table `Join` buttons, Settings modal tabs (`Graphics`, `Audio`, `Controls & Mouse`, `Network`), `Reset to Defaults`, and Singleplayer `Start Fullscreen` / `Start Windowed`.\n   - Render the `D1X-Rebirth` / `D2X-Rebirth` title (`#launch-title`) in the Descent bitmap font as well (re-rendering whenever switching between Descent 1 and Descent 2).\n   - Size each button's bitmap font scale appropriately for its slot (e.g., scale 2 for top-bar/tabs/Join/Reset, scale 2.5-3 for `#launch-title`, keeping scale 4/3 for Singleplayer `Start Fullscreen` / `Start Windowed`) and remove the legacy orange-border box chrome on bitmap buttons.\n2. VT323 default font at 16px (`gateway/web/play/assets/`, `shell.css`, `index.html`):\n   - Vendor the SIL OFL **VT323** font (`VT323-Regular.woff2` or `.ttf` from Google Fonts / official VT323 release) into `gateway/web/play/assets/` and load it via `@font-face` in `shell.css` (so it works offline and under strict `'self'` CSP, with `'VT323', monospace` fallback).\n   - Set the default UI font across `html, body`, inputs, selects, table text, modals, and notes to `'VT323', monospace` at **`16px`** base font size (scaling headings/badges/controls proportionally so everything is crisp and legible at 16px+).\n3. Callsign validation (`> 1` and `<= 20`, i.e. 2 to 20 characters):\n   - Update `#s-callsign` and `#set-callsign` `maxlength=\"20\"` (with wider input width, e.g. `18ch`-`20ch`), update `callsign()` and `pilotName()` in `shell.js` to allow up to 20 characters, and enforce length `>= 2 && <= 20` (after trimming/sanitizing) before joining a server — showing a clear inline validation message and preventing Join if callsign is empty or only 1 character (while defaulting a fresh visitor cleanly or prompting clearly if invalid).\n4. Fixed-size Settings modal with inner scrolling (`gateway/web/play/index.html`, `shell.css`):\n   - Give `.set-box` a fixed width and height (e.g., `width: min(680px, 100%); height: min(560px, 90vh); display: flex; flex-direction: column; overflow: hidden;`) with the title + tab bar fixed at the top and the tab panes inside a dedicated scrollable container (`.set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; }`) so switching between Graphics, Audio, Controls & Mouse, and Network NEVER resizes or shifts the modal.\n5. Tests:\n   - Update/add Node tests in `gateway/web/play_shell_test.js` covering: 2..20 callsign validation (rejecting 0 and 1 char, accepting 2..20 chars), Descent bitmap-font rendering helper on buttons & `#launch-title` (including selected `aria-selected=\"true\"` state and dynamic `Join` rows), VT323 `@font-face` + 16px base CSS, and fixed-size `.set-box` with `.set-body` scroll container.\n   - Run Go race tests (`go test -race ./...`), Node shell tests, and `node scratch/verify_web_join.mjs`.",
+      "depends_on": [
+        "P4-09"
+      ],
+      "target_files": [
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/font.js",
+        "gateway/web/play/assets/",
+        "gateway/web/play_shell_test.js",
+        "gateway/internal/webshell/webshell_test.go",
+        "scratch/verify_web_join.mjs"
+      ],
+      "acceptance_criteria": [
+        "All Server Browser and modal buttons (Descent 1/2 tabs, Settings, Singleplayer, Join, Download, Settings tabs, Reset, Start Fullscreen/Windowed) and the D1X/D2X-Rebirth title render in the Descent bitmap font, highlighting in the orange-to-yellow fade on hover/focus/selected without orange-outlined button boxes.",
+        "Non-Descent UI text uses vendored VT323 (with monospace fallback) at 16px default font size, served cleanly from /assets/.",
+        "Callsign inputs and join flow enforce length >= 2 and <= 20 characters (rejecting < 2 with clear user feedback and allowing up to 20 characters cleanly into the engine).",
+        "Settings modal has fixed outer dimensions with an inner scrollable pane container so switching tabs never causes layout jumping.",
+        "Go race tests, Node shell tests (play_test.js, play_shell_test.js, render_test.js), and live headless verify_web_join.mjs all pass for D1X and D2X."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Front-end typography, bitmap font integration across dynamic buttons, callsign validation, and fixed modal layout."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P4-11",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Server Join Passwords & Player-Created On-Demand Dedicated Game Rooms (D1X & D2X)",
+      "description": "Add optional per-server join passwords and player-created on-demand dedicated server rooms to `dxx-gateway` and the Browser Server Browser:\n1. Server Join Passwords (`gateway/internal/registry/`, `gateway/internal/bridge/`, `gateway/internal/admin/`, `gateway/cmd/dxx-gateway/`, `gateway/web/play/`):\n   - Add optional `JoinPassword` (and/or `JoinPasswordEnv`) on `registry.ServerConfig` and runtime server entries (NEVER serialize the password in `GET /api/servers` or logs; only expose `\"password_required\": bool` on `registry.Server`).\n   - Add a `POST /api/servers/{id}/auth` endpoint accepting `{\"password\": \"...\"}`:\n     - Verifies the password using constant-time comparison (`crypto/subtle.ConstantTimeCompare` over SHA-256 digests) with per-IP rate limiting (e.g. 10 attempts/min per IP).\n     - On success, mints a cryptographically random, single-use, server-scoped join token (30s TTL) and returns `{\"token\": \"...\"}`.\n     - On failure, returns `401 Unauthorized`.\n   - Update `bridge.Handler` (`/ws/game/{server_id}`): when the target server requires a join password, require a valid, unconsumed, server-scoped `?token=...` query parameter (consuming it on WebSocket upgrade; reject missing/invalid/expired tokens with `403 Forbidden`). Never place plaintext passwords in URLs.\n   - Add live join-password management in Web Admin (`/admin/`): show password status per server and allow admins to set or clear a server's join password (`POST /admin/api/servers/{id}/password` with CSRF + audit logging).\n   - In Browser Shell (`gateway/web/play/`): show a lock indicator on password-protected servers in `#server-table`; clicking `Join` opens a clean Password modal (VT323 16px + Descent bitmap-font buttons) that posts to `/api/servers/{id}/auth` and on success launches fullscreen into `/ws/game/{id}?token=...` (or displays an inline error on wrong password without booting WASM).\n2. Player-Created On-Demand Dedicated Game Rooms (`gateway/internal/rooms/`, `gateway/internal/registry/`, `gateway/internal/bridge/`, `gateway/internal/webshell/`, `gateway/cmd/dxx-gateway/`, `gateway/web/play/`, `scratch/run_smoke_stack.py`):\n   - Make `registry.Registry` and `bridge.Handler` support thread-safe dynamic `AddServer` / `RemoveServer` (and live password updates) so dynamically spawned rooms immediately appear in `GET /api/servers`, route through `/ws/game/{id}`, and are manageable in `/admin/`.\n   - Create `gateway/internal/rooms/` managing on-demand `d1x-dedicated` / `d2x-dedicated` subprocesses when configured via an optional `rooms` block in `dxx-gateway` JSON config (`enabled`, `max_rooms` default 8, `max_rooms_per_ip` default 2, `idle_timeout_sec` default 120, `startup_grace_sec` default 60, `d1x_bin`, `d2x_bin`, `d1_data_dir`, `d2_data_dir`, `missions_dir`, `work_dir`).\n   - Expose `POST /api/rooms` (per-IP rate-limited, strict input validation, zero shell execution — exec binary directly with `-config <generated-json>`):\n     - Accepts `{game: \"d1\"|\"d2\", name, mode, mission?, max_players (2..8), kill_goal (0..100), time_limit (0..60), password?}`.\n     - Validates game (`d1`/`d2`), sanitized server name (2..32 printable ASCII chars), allowlisted mode (`anarchy`, `team_anarchy`, `coop`, plus `capture_flag`/`hoard` for D2), optional mission slug (allowlisted from configured missions catalog, or default campaign when empty), bounds on players/kill_goal/time_limit, and optional password (0..64 chars).\n     - Allocates ephemeral loopback ports / Unix sockets for RPC, gateway IPC, and UDP, writes a clean temporary `server.json` in `work_dir`, starts `d{1,2}x-dedicated`, waits until RPC `status` responds ready (~5-8s timeout), registers it in `registry` & `bridge` (with join password if set), and returns `{id, name, game, ws_url, password_required, token}` (pre-issuing a single-use `token` if passworded so the creator jumps straight into their room without re-entering the password).\n     - Background reaper goroutine automatically terminates and cleans up rooms that stay at 0 players past `startup_grace_sec` / `idle_timeout_sec`, and terminates all spawned rooms cleanly on gateway shutdown (`ctx.Done()`).\n   - Expose `rooms_enabled: bool` (and available modes/missions per game) in `GET /api/web-config`.\n   - In Browser Shell (`gateway/web/play/`): show a Descent bitmap-font **Create Game** button when `rooms_enabled` is true; clicking opens a fixed-style **Create Game** modal (VT323 16px, Descent-font buttons) for Server Name, Mode, Max Players, Kill Goal, Time Limit, and Optional Join Password. Submitting validates callsign (2..20 chars), calls `POST /api/rooms`, and immediately boots fullscreen into the new room.\n   - Update `scratch/run_smoke_stack.py` to configure `rooms` in its generated gateway config so local smoke tests support creating D1 and D2 rooms out of the box.\n3. Tests:\n   - Go race tests (`go test -race -count=1 ./...`) covering: join-password auth (valid/invalid/rate-limit/single-use token consumption/replay rejection/missing token 403/admin password update), dynamic `AddServer`/`RemoveServer`, and `rooms` manager validation/cap enforcement/spawn/reap/shutdown (using a fast fake/mock server process in Go unit tests).\n   - Node shell tests (`gateway/web/play_shell_test.js`) covering lock badge, Password modal auth -> tokenized WS join, wrong-password inline error, and Create Game modal -> `POST /api/rooms` -> join.\n   - Live headless verification (`node scratch/verify_web_join.mjs`) passes cleanly for D1X and D2X.",
+      "depends_on": [
+        "P4-10"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/",
+        "gateway/internal/registry/",
+        "gateway/internal/bridge/",
+        "gateway/internal/admin/",
+        "gateway/internal/webshell/",
+        "gateway/cmd/dxx-gateway/",
+        "gateway/web/admin/",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js",
+        "scratch/run_smoke_stack.py",
+        "scratch/verify_web_join.mjs"
+      ],
+      "acceptance_criteria": [
+        "Password-protected servers advertise password_required:true (never leaking the password), require a single-use token from POST /api/servers/{id}/auth on /ws/game/{id} (rejecting missing/replayed/invalid tokens with 403), and prompt for the password cleanly in the Server Browser.",
+        "Web Admin (/admin/) displays password status and allows setting/clearing a server's join password with CSRF + audit logging.",
+        "POST /api/rooms validates all parameters, enforces max_rooms and max_rooms_per_ip caps, spawns a real d1x-dedicated or d2x-dedicated room, registers it live in the server browser & bridge, returns a join token if passworded, and reaps idle/empty rooms and cleans up on shutdown.",
+        "Browser Shell displays a Descent-font Create Game button & modal when rooms_enabled is true and boots straight into the created room on submit.",
+        "scratch/run_smoke_stack.py enables rooms so Create Game & Join Passwords work out of the box locally.",
+        "Go race tests, Node shell tests, and live headless verify_web_join.mjs all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway",
+        "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Combines password auth tokens, brute-force rate limiting, dynamic subprocess room orchestration, idle reaping, admin controls, and browser modals."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
