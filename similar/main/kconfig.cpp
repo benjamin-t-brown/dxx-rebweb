@@ -87,8 +87,8 @@ joyaxis_text_t joyaxis_text;
 constexpr char mouseaxis_text[][8] = { "L/R", "F/B", "WHEEL" };
 constexpr char mousebutton_text[][8] = { "LEFT", "RIGHT", "MID", "M4", "M5", "M6", "M7", "M8", "M9", "M10","M11","M12","M13","M14","M15","M16" };
 
-const std::array<uint8_t, 19> system_keys{{
-	KEY_ESC, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12, KEY_MINUS, KEY_EQUAL, KEY_PRINT_SCREEN,
+const std::array<uint8_t, 20> system_keys{{
+	KEY_ESC, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12, KEY_MINUS, KEY_EQUAL, KEY_PRINT_SCREEN, KEY_LAPOSTRO,
 	// KEY_*LOCK should always be last since we wanna skip these if -nostickykeys
 	KEY_CAPSLOCK, KEY_SCROLLOCK, KEY_NUMLOCK
 }};
@@ -1183,7 +1183,7 @@ static window_event_result kconfig_key_command(kc_menu &menu, const d_event &eve
 	auto k = event_key_get(event);
 
 	// when changing, process no keys instead of ESC
-	if (menu.changing && (k != -2 && k != KEY_ESC))
+	if (menu.changing && (k != -2 && k != KEY_ESC && k != KEY_LAPOSTRO && k != (KEY_SHIFTED + KEY_LAPOSTRO)))
 		return window_event_result::ignored;
 	switch (k)
 	{
@@ -1217,6 +1217,8 @@ static window_event_result kconfig_key_command(kc_menu &menu, const d_event &eve
 			kconfig_start_changing(menu);
 			return window_event_result::handled;
 		case KEY_ESC:
+		case KEY_LAPOSTRO:
+		case KEY_SHIFTED + KEY_LAPOSTRO:
 			if (menu.changing)
 				menu.changing = 0;
 			else

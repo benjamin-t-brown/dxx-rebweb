@@ -1120,6 +1120,8 @@ static window_event_result automap_key_command(const d_event &event, automap &am
 		}
 #endif
 		case KEY_ESC:
+		case KEY_LAPOSTRO:
+		case KEY_SHIFTED + KEY_LAPOSTRO:
 			if (am.leave_mode == 0)
 			{
 				return window_event_result::close;

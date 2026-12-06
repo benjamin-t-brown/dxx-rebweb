@@ -1201,6 +1201,12 @@ static window_event_result newmenu_key_command(const d_event &event, newmenu *co
 			}
 			break;
 
+		case KEY_LAPOSTRO:
+		case KEY_SHIFTED + KEY_LAPOSTRO:
+			// Allow typing ` and ~ into text fields
+			if (menu->citem > -1 && (citem.type == nm_type::input || (citem.type == nm_type::input_menu && citem.imenu().group == 1)))
+				break;
+			[[fallthrough]];
 		case KEY_ESC:
 			if (menu->citem > -1 && citem.type == nm_type::input_menu && citem.imenu().group == 1)
 			{
@@ -1929,6 +1935,8 @@ static window_event_result listbox_key_command(const d_event &event, listbox *lb
 			lb->citem -= lb->items_on_screen;
 			break;
 		case KEY_ESC:
+		case KEY_LAPOSTRO:
+		case KEY_SHIFTED + KEY_LAPOSTRO:
 			if (lb->allow_abort_flag) {
 				lb->citem = -1;
 				return window_event_result::close;

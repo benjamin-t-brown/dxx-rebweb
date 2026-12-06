@@ -342,6 +342,8 @@ window_event_result kmatrix_window::event_handler(const d_event &event)
 			switch( k )
 			{
 				case KEY_ESC:
+				case KEY_LAPOSTRO:
+				case KEY_SHIFTED + KEY_LAPOSTRO:
 					{
 						using items_type = std::array<newmenu_item, 2>;
 						struct abort_game_menu : items_type, passive_newmenu

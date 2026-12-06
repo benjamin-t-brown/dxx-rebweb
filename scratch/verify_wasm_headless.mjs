@@ -767,6 +767,25 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		const afterMenuResume = await ev('({ wanted: !!Module.dxxPointerLockWanted, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
 		assert('escape_menu_resume', !pausedBeforeResume.wanted && afterMenuResume.wanted === !noGrab && afterMenuResume.active && !afterMenuResume.fatal, JSON.stringify({ pausedBeforeResume, afterMenuResume }));
 
+		// 4c'. Backtick (`) is reserved as a browser-safe alternative to Esc: it opens
+		// the Game Menu, closes it again (resuming play), and exits the Automap.
+		await sendKey('Backquote', '`', 192);
+		await wait(250);
+		const backquoteMenuOpen = await ev('({ wanted: !!Module.dxxPointerLockWanted, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
+		await sendKey('Backquote', '`', 192);
+		await wait(300);
+		const backquoteMenuClosed = await ev('({ wanted: !!Module.dxxPointerLockWanted, active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
+		assert('backquote_opens_and_closes_menu', !backquoteMenuOpen.wanted && backquoteMenuOpen.active && !backquoteMenuOpen.fatal
+			&& backquoteMenuClosed.wanted === !noGrab && backquoteMenuClosed.active && !backquoteMenuClosed.fatal, JSON.stringify({ backquoteMenuOpen, backquoteMenuClosed }));
+		await sendKey('Tab', 'Tab', 9);
+		await wait(250);
+		const automapBeforeBackquote = await screenshotDigest();
+		await sendKey('Backquote', '`', 192);
+		await wait(350);
+		const automapAfterBackquote = await screenshotDigest();
+		const backquoteAutomapState = await ev('({ active: !!Module.dxxGameplayActive, fatal: window.dxxFatal || null })');
+		assert('backquote_exits_automap', backquoteAutomapState.active && !backquoteAutomapState.fatal && automapAfterBackquote !== automapBeforeBackquote, JSON.stringify({ backquoteAutomapState, changed: automapAfterBackquote !== automapBeforeBackquote }));
+
 		const escapeMenuToggleFullscreen = async () => {
 			await sendKey('Escape', 'Escape', 27);
 			await wait(250);
@@ -883,6 +902,17 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 			};
 		})()`);
 		assert('launch_gate_renders', gate.launch && gate.fullscreenText === 'Start Game Fullscreen (Recommended)' && gate.windowedText === 'Start Game Windowed' && /Ctrl\+W/.test(gate.note) && /Alt\+Enter/.test(gate.note) && gate.icon && gate.title.startsWith(game === 'd2' ? 'D2X' : 'D1X'), JSON.stringify(gate));
+		assert('launch_note_reserves_backtick', /`/.test(gate.note) && /reserved/i.test(gate.note) && /Esc/.test(gate.note), gate.note);
+		const btnStyle = await ev(`['launch-fullscreen', 'launch-windowed'].map(id => {
+			const cs = getComputedStyle(document.getElementById(id));
+			return { id, bg: cs.backgroundColor, bgImage: cs.backgroundImage, border: cs.borderTopStyle, borderWidth: cs.borderTopWidth };
+		})`);
+		assert('launch_buttons_borderless_transparent', btnStyle.every(b => (b.bg === 'rgba(0, 0, 0, 0)' || b.bg === 'transparent') && b.bgImage === 'none' && (b.border === 'none' || b.borderWidth === '0px')), JSON.stringify(btnStyle));
+		// The Descent bitmap font is read from the shareware HOG; once it loads the
+		// accessible label text must stay intact.
+		await waitUntil(() => ev('window.dxxLaunchFont !== undefined'), 20_000);
+		const fontState = await ev(`({ loaded: window.dxxLaunchFont, canvases: document.querySelectorAll('#launch button canvas').length, text: document.getElementById('launch-fullscreen').textContent })`);
+		assert('launch_descent_font_loaded', fontState.loaded === true && fontState.canvases === 4 && fontState.text === 'Start Game Fullscreen (Recommended)', JSON.stringify(fontState));
 		assert('launch_gate_waits_for_click', !gate.booted && !gate.devToggleVisible && !gate.oldButtons, JSON.stringify(gate));
 		await ev(`document.getElementById('launch-fullscreen').click()`);
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);

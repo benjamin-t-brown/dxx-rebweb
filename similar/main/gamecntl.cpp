@@ -477,6 +477,8 @@ window_event_result pause_window::event_handler(const d_event &event)
 				case 0:
 					break;
 				case KEY_ESC:
+				case KEY_LAPOSTRO:
+				case KEY_SHIFTED + KEY_LAPOSTRO:
 					return window_event_result::close;
 				case KEY_F1:
 					show_help();
@@ -566,6 +568,8 @@ static window_event_result HandleEndlevelKey(int key)
 			return window_event_result::handled;
 
 		case KEY_ESC:
+		case KEY_LAPOSTRO:
+		case KEY_SHIFTED + KEY_LAPOSTRO:
 			last_drawn_cockpit = cockpit_mode_t{UINT8_MAX};
 			return stop_endlevel_sequence();
 	}
@@ -815,6 +819,8 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 		switch (key)
 		{
 			case KEY_ESC:
+			case KEY_LAPOSTRO:
+			case KEY_SHIFTED + KEY_LAPOSTRO:
 			{
 				const bool allow_saveload{!(Game_mode & GM_MULTI) || (+(Game_mode & GM_MULTI_COOP) && Player_num == 0)};
 #ifdef __EMSCRIPTEN__

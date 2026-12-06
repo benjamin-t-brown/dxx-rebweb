@@ -1822,6 +1822,8 @@ window_event_result briefing::event_handler(const d_event &event)
 					break;
 #endif
 				case KEY_ESC:
+				case KEY_LAPOSTRO:
+				case KEY_SHIFTED + KEY_LAPOSTRO:
 					return window_event_result::close;
 				case KEY_SPACEBAR:
 				case KEY_ENTER:
