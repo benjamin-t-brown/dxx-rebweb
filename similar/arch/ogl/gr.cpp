@@ -124,6 +124,12 @@ void gr_set_square_aspect(const unsigned w, const unsigned h)
 {
 	if (!w || !h)
 		return;
+	if (CGameCfg.AutoResolution && CGameCfg.AutoResolutionKeepAspect)
+	{
+		CGameCfg.AspectY = 4;
+		CGameCfg.AspectX = 3;
+		return;
+	}
 	const unsigned g = std::gcd(w, h);
 	unsigned ay = w / g;
 	unsigned ax = h / g;
@@ -149,17 +155,30 @@ screen_mode gr_get_web_viewport_mode()
 			? Module.dxxGetViewportHeight()
 			: ((typeof window !== 'undefined' && window.innerHeight) ? Math.floor(window.innerHeight) : 768);
 	});
-	const uint16_t w = static_cast<uint16_t>(std::clamp(vw, 320, 4096));
-	const uint16_t h = static_cast<uint16_t>(std::clamp(vh, 200, 4096));
-	return screen_mode{uint16_t{w}, uint16_t{h}};
+	return gr_fit_web_mode(static_cast<unsigned>(std::max(vw, 0)), static_cast<unsigned>(std::max(vh, 0)));
 }
 
-static void gr_sync_web_canvas(const int w, const int h, const bool auto_fill)
+screen_mode gr_fit_web_mode(const unsigned vw, const unsigned vh)
+{
+	unsigned w = std::clamp(vw, 320u, 4096u);
+	unsigned h = std::clamp(vh, 200u, 4096u);
+	if (CGameCfg.AutoResolution && CGameCfg.AutoResolutionKeepAspect)
+	{
+		/* Largest 4:3 rectangle that fits inside the viewport. */
+		const unsigned fw = std::min(w, h * 4u / 3u);
+		const unsigned fh = std::min(h, w * 3u / 4u);
+		w = std::clamp(fw, 320u, 4096u);
+		h = std::clamp(fh, 200u, 4096u);
+	}
+	return screen_mode{static_cast<uint16_t>(w), static_cast<uint16_t>(h)};
+}
+
+static void gr_sync_web_canvas(const int w, const int h, const int auto_mode)
 {
 	EM_ASM({
 		if (typeof Module !== 'undefined' && Module.dxxApplyCanvasSize)
-			Module.dxxApplyCanvasSize($0, $1, !!$2);
-	}, w, h, auto_fill ? 1 : 0);
+			Module.dxxApplyCanvasSize($0, $1, $2);
+	}, w, h, auto_mode);
 }
 #endif
 
@@ -453,7 +472,7 @@ static int ogl_init_window(int w, int h)
 	const auto SDLWindow{g_pRebirthSDLMainWindow};
 #ifdef __EMSCRIPTEN__
 	SDL_SetWindowSize(SDLWindow, w, h);
-	dsx::gr_sync_web_canvas(w, h, CGameCfg.AutoResolution);
+	dsx::gr_sync_web_canvas(w, h, CGameCfg.AutoResolution ? (CGameCfg.AutoResolutionKeepAspect ? 2 : 1) : 0);
 #else
 	if (!(SDL_GetWindowFlags(SDLWindow) & SDL_WINDOW_FULLSCREEN))
 		SDL_SetWindowSize(SDLWindow, w, h);

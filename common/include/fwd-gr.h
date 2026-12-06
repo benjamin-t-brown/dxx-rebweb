@@ -144,6 +144,7 @@ namespace dsx {
 int gr_set_mode(screen_mode mode);
 void gr_set_mode_from_window_size();
 #ifdef __EMSCRIPTEN__
+screen_mode gr_fit_web_mode(unsigned vw, unsigned vh);
 screen_mode gr_get_web_viewport_mode();
 void gr_set_square_aspect(unsigned w, unsigned h);
 #endif

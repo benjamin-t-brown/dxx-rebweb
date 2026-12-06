@@ -69,6 +69,7 @@ struct CCfg : prohibit_void_ptr<>
 	bool Grabinput;
 	bool WindowMode;
 	bool AutoResolution;
+	bool AutoResolutionKeepAspect;
 	opengl_texture_filter TexFilt;
 	bool TexAnisotropy;
 	bool Multisample;

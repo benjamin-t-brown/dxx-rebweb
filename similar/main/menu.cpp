@@ -1229,7 +1229,9 @@ struct screen_resolution_menu_items
 		screen_mode(1920, 1080),
 	}};
 	static constexpr std::size_t web_auto_index = 0;
-	static constexpr std::size_t maximum_preset_modes = 1 + web_presets.size();
+	static constexpr std::size_t web_auto_43_index = 1;
+	static constexpr std::size_t web_preset_base = 2;
+	static constexpr std::size_t maximum_preset_modes = web_preset_base + web_presets.size();
 	std::array<std::array<char, 12>, web_presets.size()> restext;
 	static constexpr ni_index convert_fixed_field_to_ni(fixed_field_index i)
 	{
@@ -1270,10 +1272,14 @@ screen_resolution_menu_items::screen_resolution_menu_items()
 	/* Leave a blank line for visual separation */
 	nm_set_item_text(m[convert_fixed_field_to_ni(fixed_field_index::opt_blank_custom_values)], "");
 #elif defined(__EMSCRIPTEN__)
-	const bool auto_checked = CGameCfg.AutoResolution;
+	const bool auto_checked = CGameCfg.AutoResolution && !CGameCfg.AutoResolutionKeepAspect;
+	const bool auto_43_checked = CGameCfg.AutoResolution && CGameCfg.AutoResolutionKeepAspect;
 	if (auto_checked)
 		citem = 0;
+	else if (auto_43_checked)
+		citem = 1;
 	nm_set_item_radio(m[static_cast<ni_index>(web_auto_index)], "Auto (Fill Window)", auto_checked, grp_resolution);
+	nm_set_item_radio(m[static_cast<ni_index>(web_auto_43_index)], "Auto (Original 4:3)", auto_43_checked, grp_resolution);
 	for (std::size_t idx = 0; idx != web_presets.size(); ++idx)
 	{
 		const auto mode = web_presets[idx];
@@ -1282,8 +1288,8 @@ screen_resolution_menu_items::screen_resolution_menu_items()
 		snprintf(restext[idx].data(), restext[idx].size(), "%ix%i", sm_w, sm_h);
 		const bool checked = (citem == -1 && Game_screen_mode == mode);
 		if (checked)
-			citem = static_cast<int>(1 + idx);
-		nm_set_item_radio(m[static_cast<ni_index>(1 + idx)], restext[idx].data(), checked, grp_resolution);
+			citem = static_cast<int>(web_preset_base + idx);
+		nm_set_item_radio(m[static_cast<ni_index>(web_preset_base + idx)], restext[idx].data(), checked, grp_resolution);
 	}
 	nm_set_item_text(m[convert_fixed_field_to_ni(fixed_field_index::opt_blank_custom_values)], "");
 #endif
@@ -1390,6 +1396,16 @@ void screen_resolution_menu::check_apply_preset_resolution() const
 	if (m[static_cast<ni_index>(web_auto_index)].value)
 	{
 		CGameCfg.AutoResolution = true;
+		CGameCfg.AutoResolutionKeepAspect = false;
+		const auto vmode = gr_get_web_viewport_mode();
+		gr_set_square_aspect(SM_W(vmode), SM_H(vmode));
+		apply_resolution(vmode);
+		return;
+	}
+	if (m[static_cast<ni_index>(web_auto_43_index)].value)
+	{
+		CGameCfg.AutoResolution = true;
+		CGameCfg.AutoResolutionKeepAspect = true;
 		const auto vmode = gr_get_web_viewport_mode();
 		gr_set_square_aspect(SM_W(vmode), SM_H(vmode));
 		apply_resolution(vmode);
@@ -1397,7 +1413,7 @@ void screen_resolution_menu::check_apply_preset_resolution() const
 	}
 	for (std::size_t idx = 0; idx != web_presets.size(); ++idx)
 	{
-		if (m[static_cast<ni_index>(1 + idx)].value)
+		if (m[static_cast<ni_index>(web_preset_base + idx)].value)
 		{
 			CGameCfg.AutoResolution = false;
 			const auto requested_mode = web_presets[idx];

@@ -324,9 +324,9 @@ window_event_result standard_handler(const d_event &event)
 			if (!CGameCfg.AutoResolution || !grd_curscreen)
 				return window_event_result::handled;
 			const auto &we = static_cast<const d_window_size_event &>(event);
-			const auto w = static_cast<uint16_t>(std::clamp<int>(we.width, 320, 4096));
-			const auto h = static_cast<uint16_t>(std::clamp<int>(we.height, 200, 4096));
-			const screen_mode new_mode{uint16_t{w}, uint16_t{h}};
+			const screen_mode new_mode{gr_fit_web_mode(static_cast<unsigned>(std::max(we.width, 0)), static_cast<unsigned>(std::max(we.height, 0)))};
+			const auto w = SM_W(new_mode);
+			const auto h = SM_H(new_mode);
 			if (new_mode != Game_screen_mode || SWIDTH != w || SHEIGHT != h)
 			{
 				gr_set_square_aspect(w, h);

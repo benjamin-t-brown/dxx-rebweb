@@ -681,7 +681,23 @@ const dxxRecordEscapeKeydown = (function () {
 			c.width = w;
 		if (c.height !== h)
 			c.height = h;
-		if (autoFill) {
+		/* autoFill: 0 = fixed size, 1 = fill viewport, 2 = largest 4:3 fit,
+		 * centered inside the viewport with letterbox/pillarbox bars. */
+		const vp = getViewportEl();
+		if (vp && vp.style) {
+			if (autoFill === 2) {
+				vp.style.display = 'flex';
+				vp.style.alignItems = 'center';
+				vp.style.justifyContent = 'center';
+				vp.style.background = '#000';
+			} else {
+				vp.style.display = '';
+				vp.style.alignItems = '';
+				vp.style.justifyContent = '';
+			}
+		}
+		c.style.margin = (autoFill === 2) ? 'auto' : '';
+		if (autoFill === 1) {
 			c.style.width = '100%';
 			c.style.height = '100%';
 		} else {
@@ -689,7 +705,7 @@ const dxxRecordEscapeKeydown = (function () {
 			c.style.height = h + 'px';
 		}
 		if (Module.dxxOnResolutionChange)
-			Module.dxxOnResolutionChange(w, h, !!autoFill);
+			Module.dxxOnResolutionChange(w, h, autoFill === 1 || autoFill === 2);
 	};
 
 	Module.dxxSetFullscreen = function (enable) {
