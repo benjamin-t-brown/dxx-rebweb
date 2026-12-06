@@ -2980,9 +2980,9 @@
         "rationale": "Asyncify + Emscripten C++ exception ABI interaction, async pointer-lock state machine, and browser Keyboard Lock/beforeunload edge cases."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "blocked_reason": null,
+      "status": "blocked",
+      "attempts": 1,
+      "blocked_reason": "Implementor blocked (attempt 1): The required silent headless in-game Chrome checks for Alt+F3, Alt+F2, and Tab Automap in both WASM games were not run. Consequently, their runtime behavior and the specified pointer-lock/fullscreen stubbing during those tests remain unverified.",
       "history": [
         {
           "attempt": 1,
@@ -3080,9 +3080,65 @@
           "timestamp": "2026-12-06T02:25:29Z",
           "note": "Use ephemeral port 0 (Node http.createServer().listen(0, '127.0.0.1') and Chrome --remote-debugging-port=0) instead of hardcoded ports like 8765/9230 — Windows Docker/Hyper-V reserves excluded port ranges causing WinError 10013. Put a 60s hard timeout on any headless Chrome script so it cannot hang. All P3-05 code edits are already in the working tree.",
           "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T02:25:41Z",
+          "finished_at": "2026-12-06T02:28:07Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P3-05\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "openai/gpt-6-luna#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 145.79,
+            "status": "BLOCKED",
+            "summary": "The existing browser-input, cursor, pointer-lock, exception, and empty-save changes build successfully for WASM and native Windows, and the Boost.Test checks pass. Mocked-DOM checks passed for keyboard shortcuts, F12, text fields, fullscreen keyboard lock/unlock, and beforeunload. In-game headless Chrome verification of Alt+F3, Alt+F2, and Tab Automap was not completed, so acceptance is not fully verified.",
+            "files_changed": [
+              "SConstruct",
+              "common/arch/sdl/event.cpp",
+              "common/arch/sdl/mouse.cpp",
+              "common/include/fwd-event.h",
+              "contrib/emscripten/dev.html",
+              "contrib/emscripten/pre.js",
+              "similar/arch/sdl/init.cpp",
+              "similar/main/game.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WASM builds completed with Asyncify and C++ exception catching enabled."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Native Windows Boost.Test checks completed with no test errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native Windows build command completed; SCons reported targets up to date."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 dedicated=1 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Dedicated configuration completed; SCons reported targets up to date."
+              },
+              {
+                "command": "node -e \"mocked-DOM assertions against contrib/emscripten/pre.js\"",
+                "passed": true,
+                "notes": "Verified shortcut prevention, F12 exemption, text-input behavior, required fullscreen lock codes excluding F12, lock/unlock, and beforeunload behavior."
+              }
+            ],
+            "blocked_reason": "The required silent headless in-game Chrome checks for Alt+F3, Alt+F2, and Tab Automap in both WASM games were not run. Consequently, their runtime behavior and the specified pointer-lock/fullscreen stubbing during those tests remain unverified.",
+            "error": null
+          },
+          "reviewer": null
         }
       ],
-      "total_duration_sec": 4041.37
+      "total_duration_sec": 4187.17
     },
     {
       "id": "P3-06",
