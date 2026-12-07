@@ -87,9 +87,9 @@ const pwModal = html.slice(at('id="password-modal"'), at('id="create-modal"'));
 for (const id of ['pw-form', 'pw-input', 'pw-error', 'pw-submit', 'pw-server'])
 	assert.ok(pwModal.includes('id="' + id + '"'), 'password modal has #' + id);
 const cgModal = html.slice(at('id="create-modal"'), at('<script src="/missions.js">'));
-for (const id of ['create-form', 'cg-name', 'cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-error', 'cg-submit'])
+for (const id of ['create-form', 'cg-name', 'cg-mission', 'cg-level-row', 'cg-level', 'cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-error', 'cg-submit'])
 	assert.ok(cgModal.includes('id="' + id + '"'), 'create modal has #' + id);
-for (const label of ['Server Name', 'Mode', 'Max Players', 'Kill Goal', 'Time Limit', 'Optional Join Password'])
+for (const label of ['Server Name', 'Map / Mission', 'Starting Level', 'Mode', 'Max Players', 'Kill Goal', 'Time Limit', 'Optional Join Password'])
 	assert.ok(cgModal.includes(label), 'Create Game asks for ' + label);
 assert.ok(/\.lock\s*\{/.test(css) && /\.lock::before/.test(css), 'padlock drawn in CSS');
 

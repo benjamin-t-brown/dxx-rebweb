@@ -93,9 +93,24 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		Method string          `json:"method"`
 	}
 	_ = json.Unmarshal(line, &req)
+	if req.Method == "status" {
+		if _, err := os.Stat(filepath.Join(dir, "stall_status")); err == nil {
+			// Simulate a sibling room whose RPC is unhealthy. The caller's
+			// per-room deadline should not delay other rooms' cleanup.
+			time.Sleep(5 * time.Second)
+		}
+	}
 	players := 0
 	if b, err := os.ReadFile(filepath.Join(dir, "players")); err == nil {
 		players, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	occupancyPlayers := players
+	if b, err := os.ReadFile(filepath.Join(dir, "occupancy_players")); err == nil {
+		occupancyPlayers, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	everOccupied := false
+	if b, err := os.ReadFile(filepath.Join(dir, "ever_occupied")); err == nil {
+		everOccupied = strings.TrimSpace(string(b)) == "true"
 	}
 	res := "null"
 	switch req.Method {
@@ -105,7 +120,7 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 			mission = missions[0]
 		}
 		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": "waiting_for_players",
-			"mission": mission, "title": mission, "level": 1, "players": players, "max_players": maxPlayers}
+			"mission": mission, "title": mission, "level": 1, "players": players, "occupancy_players": occupancyPlayers, "ever_occupied": everOccupied, "max_players": maxPlayers}
 		b, _ := json.Marshal(st)
 		res = string(b)
 	case "players":
@@ -136,8 +151,10 @@ type harness struct {
 
 func testMissions() []*missions.Mission {
 	return []*missions.Mission{
-		{Slug: "adak", Title: "Adak", Game: "d2"},
-		{Slug: "holesky1", Title: "Holesky", Game: "d1"},
+		{Slug: "adak", Title: "Adak", Game: "d2", LevelCount: 4},
+		{Slug: "holesky1", Title: "Holesky", Game: "d1", LevelCount: 1},
+		{Slug: "d1sw", Title: "D1 Shareware Map", Game: "d1", LevelCount: 1, SharewareCompatible: true},
+		{Slug: "d2sw", Title: "D2 Shareware Map", Game: "d2", LevelCount: 1, SharewareCompatible: true},
 	}
 }
 
@@ -230,7 +247,7 @@ func TestCreateStartsRegistersAndIssuesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks := map[string]any{"game_name": "Lab Arena", "mode": "cooperative", "data_mode": "retail",
-		"max_players": 4.0, "kill_goal": 15.0, "playtime_seconds": 600.0}
+		"max_players": 4.0, "kill_goal": 15.0, "playtime_seconds": 600.0, "start_level": 1.0}
 	for k, want := range checks {
 		if sc[k] != want {
 			t.Errorf("server.json %s = %v, want %v", k, sc[k], want)
@@ -328,16 +345,220 @@ func TestOptionsDescribeModesAndMissions(t *testing.T) {
 	if strings.Join(d2.Modes, ",") != "anarchy,capture_flag,coop,hoard,team_anarchy" {
 		t.Fatalf("d2 modes %v", d2.Modes)
 	}
-	if len(d1.Missions) != 0 || len(d2.Missions) != 0 {
-		t.Fatalf("shareware games offer community missions: d1=%v d2=%v", d1.Missions, d2.Missions)
+	if len(d1.Missions) != 1 || d1.Missions[0].Slug != "d1sw" || len(d2.Missions) != 1 || d2.Missions[0].Slug != "d2sw" {
+		t.Fatalf("shareware compatible missions not offered: d1=%v d2=%v", d1.Missions, d2.Missions)
 	}
 	if _, err := h.m.validate(func() Request { r := sampleRequest(); r.Mission = "adak"; return r }()); err == nil {
-		t.Fatal("shareware game accepted a community mission")
+		t.Fatal("shareware game accepted a retail-only community mission")
 	}
 
 	retail := newHarness(t, Config{D1Retail: true, D2Retail: true}, nil).m.Options()
-	if len(retail["d1"].Missions) != 1 || retail["d1"].Missions[0].Slug != "holesky1" || len(retail["d2"].Missions) != 1 || retail["d2"].Missions[0].Slug != "adak" {
+	if len(retail["d1"].Missions) != 2 || retail["d1"].Missions[1].Slug != "holesky1" || len(retail["d2"].Missions) != 2 || retail["d2"].Missions[0].Slug != "adak" {
 		t.Fatalf("retail missions d1=%v d2=%v", retail["d1"].Missions, retail["d2"].Missions)
+	}
+}
+
+func TestOptionsReportBuiltInAndMissionLevels(t *testing.T) {
+	cases := []struct {
+		cfg    Config
+		game   string
+		want   string
+		levels int
+	}{
+		{Config{}, "d1", "Built-in Campaign", 7},
+		{Config{D1Retail: true}, "d1", "Built-in Campaign", 27},
+		{Config{}, "d2", "Built-in Campaign", 3},
+		{Config{D2Retail: true}, "d2", "Built-in Campaign", 24},
+	}
+	for _, tc := range cases {
+		g := newHarness(t, tc.cfg, nil).m.Options()[tc.game]
+		if g.DefaultMission != tc.want || g.DefaultLevels != tc.levels {
+			t.Errorf("%s retail=%v: default %q/%d, want %q/%d", tc.game, tc.cfg.D1Retail || tc.cfg.D2Retail, g.DefaultMission, g.DefaultLevels, tc.want, tc.levels)
+		}
+	}
+	retail := newHarness(t, Config{D2Retail: true}, nil).m.Options()["d2"]
+	if len(retail.Missions) != 2 || retail.Missions[0].Slug != "adak" || retail.Missions[0].Levels != 4 {
+		t.Fatalf("adak levels missing: %+v", retail.Missions)
+	}
+}
+
+func TestLevelValidatedAgainstMissionAndBuiltIn(t *testing.T) {
+	retail := newHarness(t, Config{D2Retail: true}, nil)
+	shareware := newHarness(t, Config{}, nil)
+	adak := sampleRequest()
+	adak.Mission = "adak"
+	withLevel := func(r Request, n int) Request { r.Level = &n; return r }
+	cases := []struct {
+		name string
+		h    *harness
+		req  Request
+		want int // starting level, or 0 when refused
+	}{
+		{"mission default level", retail, adak, 1},
+		{"mission explicit first", retail, withLevel(adak, 1), 1},
+		{"mission last level", retail, withLevel(adak, 4), 4},
+		{"mission past last level", retail, withLevel(adak, 5), 0},
+		{"mission negative level", retail, withLevel(adak, -1), 0},
+		{"mission zero level", retail, withLevel(adak, 0), 0},
+		{"built-in default level", retail, sampleRequest(), 1},
+		{"built-in last level", retail, withLevel(sampleRequest(), 24), 24},
+		{"built-in past last level", retail, withLevel(sampleRequest(), 25), 0},
+		{"shareware built-in last level", shareware, withLevel(sampleRequest(), 3), 3},
+		{"shareware built-in past last level", shareware, withLevel(sampleRequest(), 4), 0},
+	}
+	for _, tc := range cases {
+		v, err := tc.h.m.validate(tc.req)
+		if tc.want == 0 {
+			requireStatus(t, err, http.StatusBadRequest)
+			continue
+		}
+		if err != nil || v.level != tc.want {
+			t.Errorf("%s: level %d err %v, want %d", tc.name, v.level, err, tc.want)
+		}
+	}
+}
+
+func TestStartLevelWrittenToServerJSON(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, nil)
+	req := sampleRequest()
+	req.Mission = "adak"
+	level := 3
+	req.Level = &level
+	resp, err := h.m.Create(t.Context(), "198.51.100.13", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, resp.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc struct {
+		StartLevel  int      `json:"start_level"`
+		MissionPool []string `json:"mission_pool"`
+	}
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if sc.StartLevel != 3 || len(sc.MissionPool) != 1 || sc.MissionPool[0] != "adak" {
+		t.Fatalf("server.json start_level %d pool %v", sc.StartLevel, sc.MissionPool)
+	}
+}
+
+func TestEmptiedRoomReapedPromptly(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.14", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	players := filepath.Join(h.work, resp.ID, "players")
+	if err := os.WriteFile(players, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.m.reapOnce(now)
+	if err := os.WriteFile(players, []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.m.reapOnce(now.Add(500 * time.Millisecond))
+	if _, ok := h.m.rooms[resp.ID]; ok || len(h.reg.Servers()) != 0 {
+		t.Fatal("emptied room was not removed on the first empty poll")
+	}
+}
+
+func TestReaperPollsRoomsConcurrently(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 60}, nil)
+	fast, err := h.m.Create(t.Context(), "198.51.100.18", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow, err := h.m.Create(t.Context(), "198.51.100.19", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastDir := filepath.Join(h.work, fast.ID)
+	if err := os.WriteFile(filepath.Join(fastDir, "players"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.m.reapOnce(time.Now()) // latch prior occupancy
+	if err := os.WriteFile(filepath.Join(fastDir, "players"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.work, slow.ID, "stall_status"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		h.m.reapOnce(time.Now())
+		close(done)
+	}()
+	waitUntil(t, "healthy sibling room removed while another status RPC stalls", func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		_, ok := h.m.rooms[fast.ID]
+		return !ok
+	})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reaper did not finish after the stalled room RPC deadline")
+	}
+	h.m.mu.Lock()
+	_, slowStillPresent := h.m.rooms[slow.ID]
+	h.m.mu.Unlock()
+	if !slowStillPresent {
+		t.Fatal("slow room should remain registered")
+	}
+}
+
+func TestRoomReaperUsesEngineOccupancyAcrossHandoffs(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 60, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.16", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	// Match status excludes waiting players during a level sync. The dedicated
+	// occupancy counter must keep the room registered through that handoff.
+	if err := os.WriteFile(filepath.Join(dir, "players"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "occupancy_players"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.m.reapOnce(now)
+	h.m.reapOnce(now.Add(3 * time.Second))
+	if _, ok := h.m.rooms[resp.ID]; !ok {
+		t.Fatal("room removed while engine reports a connected waiting player")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "occupancy_players"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.m.reapOnce(now.Add(4 * time.Second))
+	if _, ok := h.m.rooms[resp.ID]; ok {
+		t.Fatal("room remained after the engine reported no connected players")
+	}
+}
+
+func TestJoinAndDepartureBetweenReaperPollsEndsStartupGrace(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 60, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.15", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	// The engine observed a successful join and latched it, but no player is
+	// present by the time the gateway's first poll runs.
+	if err := os.WriteFile(filepath.Join(dir, "ever_occupied"), []byte("true"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "players"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.m.reapOnce(now)
+	if _, ok := h.m.rooms[resp.ID]; ok {
+		t.Fatal("room stayed registered under startup grace after a completed join")
 	}
 }
 
@@ -415,12 +636,8 @@ func TestOccupiedRoomReapedAfterIdleTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.m.reapOnce(now.Add(500 * time.Millisecond))
-	if _, ok := h.m.rooms[resp.ID]; !ok {
-		t.Fatal("room reaped before its idle timeout")
-	}
-	h.m.reapOnce(now.Add(3 * time.Second))
 	if _, ok := h.m.rooms[resp.ID]; ok {
-		t.Fatal("idle room not reaped")
+		t.Fatal("occupied room not reaped on first authoritative empty poll")
 	}
 }
 
@@ -542,6 +759,9 @@ func TestHTTPCreateEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" || out.Token == "" || out.Game != "d1x" || !out.PasswordRequired {
 		t.Fatalf("response: %s", rec.Body)
 	}
+	if rec := post(`{"game":"d1","name":"Zero Level","mode":"team_anarchy","mission":"holesky1","level":0,"max_players":3}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("explicit level 0 should be rejected: %d %s", rec.Code, rec.Body)
+	}
 	if rec := post(`{"game":"d1","name":"x","mode":"anarchy","max_players":2,"bogus":true}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: %d", rec.Code)
 	}
@@ -610,5 +830,39 @@ func TestNewClearsStaleRoomDirectories(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Fatal("unrelated directory was removed")
+	}
+}
+
+func TestAnarchyOnlyMissionRefusedInCoopBeforeSpawn(t *testing.T) {
+	spawned := 0
+	h := newHarness(t, Config{D2Retail: true}, func(d *Deps) {
+		d.Missions = func() []*missions.Mission {
+			return append(testMissions(), &missions.Mission{Slug: "brawl", Title: "Brawl", Game: "d2", LevelCount: 2, AnarchyOnly: true})
+		}
+		d.Command = func(name string, args ...string) *exec.Cmd {
+			spawned++
+			return fakeCommand("serve")(name, args...)
+		}
+	})
+	opts := h.m.Options()["d2"]
+	flagged := false
+	for _, mo := range opts.Missions {
+		if mo.Slug == "brawl" {
+			flagged = mo.AnarchyOnly
+		}
+	}
+	if !flagged {
+		t.Fatalf("anarchy-only mission not advertised as such: %+v", opts.Missions)
+	}
+	req := sampleRequest()
+	req.Mission, req.Mode = "brawl", "coop"
+	_, err := h.m.Create(t.Context(), "198.51.100.40", req)
+	requireStatus(t, err, http.StatusBadRequest)
+	if spawned != 0 || len(h.reg.Servers()) != 0 {
+		t.Fatalf("refused Cooperative request started %d processes and %d rooms", spawned, len(h.reg.Servers()))
+	}
+	req.Mode = "anarchy"
+	if _, err := h.m.validate(req); err != nil {
+		t.Fatalf("anarchy-only mission refused in Anarchy: %v", err)
 	}
 }

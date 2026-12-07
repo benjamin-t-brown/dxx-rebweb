@@ -332,6 +332,12 @@ void show_titles(void)
 	}
 	ensure_title_song();
 #elif DXX_BUILD_DESCENT == 2
+	if (CGameArg.SysNoTitles)
+	{
+		songs_play_song(song_number::title, 1);
+		return;
+	}
+
 	int song_playing{0};
 
 #define MOVIE_REQUIRED 1	//(!is_D2_OEM && !is_SHAREWARE && !is_MAC_SHARE)	// causes segfault

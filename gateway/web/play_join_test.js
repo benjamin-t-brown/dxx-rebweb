@@ -61,8 +61,8 @@ function makeShell(cfg, pathname, data, search) {
 	const stub = {fullscreen: 0, exits: 0, kbdLocks: 0, kbdUnlocks: 0};
 	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}})};
 	const SERVERS = [
-		{id: 'open', name: 'Open Arena', game: 'd2x', mode: 'Anarchy', online: true, ws_url: '/ws/game/open', players: 0, max_players: 8, player_list: []},
-		{id: 'vault', name: 'Vault', game: 'd2x', mode: 'Anarchy', online: true, ws_url: '/ws/game/vault', players: 1, max_players: 8, password_required: true, player_list: []},
+		{id: 'open', name: 'Open Arena', game: 'd2x', mode: 'Anarchy', online: true, shareware: false, ws_url: '/ws/game/open', players: 0, max_players: 8, player_list: []},
+		{id: 'vault', name: 'Vault', game: 'd2x', mode: 'Anarchy', online: true, shareware: true, ws_url: '/ws/game/vault', players: 1, max_players: 8, password_required: true, player_list: []},
 	];
 	const reply = (r) => ({ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body});
 	const sandbox = {
@@ -120,8 +120,9 @@ const joinButton = (shell, name) => rowFor(shell, name).children[5].children[0];
 const hasLock = (td) => td.children.some((c) => c.classes.has('lock'));
 
 const ROOMS = {
-	d1: {modes: ['anarchy', 'coop', 'team_anarchy'], missions: []},
-	d2: {modes: ['anarchy', 'capture_flag', 'coop', 'hoard', 'team_anarchy'], missions: [{slug: 'adak', title: 'Adak'}]},
+	d1: {modes: ['anarchy', 'coop', 'team_anarchy'], browser_retail: true, default_mission: 'Built-in Campaign', default_levels: 7, missions: []},
+	d2: {modes: ['anarchy', 'capture_flag', 'coop', 'hoard', 'team_anarchy'], browser_retail: true, default_mission: 'Built-in Campaign', default_levels: 24,
+		missions: [{slug: 'adak', title: 'Adak', levels: 4}, {slug: 'stadium', title: 'Stadium', levels: 1}]},
 };
 const MIB_J = 1048576;
 // Retail files for both games, as a browser holds them after a .zip install: the data gate passes for each.
@@ -198,6 +199,9 @@ async function createScenarios() {
 	await new Promise((r) => setTimeout(r, 20));
 
 	assert.strictEqual(el('btn-create').hidden, false, 'Create Game shown when rooms are enabled');
+	const openRow = rowFor(shell, 'Open Arena');
+	assert.ok(openRow.children[0].children.some((c) => c.text === 'Retail'), 'server browser shows when retail data is required');
+	assert.ok(rowFor(shell, 'Vault').children[0].children.some((c) => c.text === 'Shareware'), 'server browser identifies shareware servers');
 	el('btn-create').listeners.click();
 	assert.strictEqual(el('create-modal').hidden, false, 'Create Game modal opens');
 	const modes = el('cg-mode').options.map((o) => o.value);
@@ -232,13 +236,141 @@ async function createScenarios() {
 	await wait();
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.strictEqual(post.method, 'POST');
-	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame'});
+	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame'});
 	assert.strictEqual(scripts.length, 1, 'boots into the new room');
 	assert.strictEqual(el('cg-password').value, '', 'the room password is cleared from the form');
 	const joined = [];
 	sandbox.Module.dxxWebConnectServer = (u) => { joined.push(u); return true; };
 	sandbox.Module.postRun[0]();
 	assert.deepStrictEqual(joined, ['wss://play.test/ws/game/room-ab12cd34?token=room-tok']);
+}
+
+async function sharewareRoomCreateIsBlocked() {
+	const rooms = {d2: Object.assign({}, ROOMS.d2, {browser_retail: false})};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms}));
+	const {el, net, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	el('btn-create').listeners.click();
+	assert.strictEqual(el('create-modal').hidden, true, 'retail-only browser cannot create on a shareware-backed deployment');
+	assert.strictEqual(el('data-modal').hidden, false, 'shareware deployment explains the retail requirement');
+	assert.ok(/requires retail game data/.test(el('data-detail').text));
+	assert.strictEqual(net.filter((c) => c.url === '/api/rooms').length, 0, 'shareware-backed Create Game does not submit');
+}
+
+// Create Game's Map / Mission picker: the built-in campaign first, then each catalog mission.  Starting Level follows the
+// chosen mission's level count (hidden for a one-level mission), and {mission, level} reach POST /api/rooms.
+async function missionPickerScenarios() {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+	const {el, net, scripts, replies, store, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	const levelValues = () => el('cg-level').options.map((o) => o.value);
+	const pickMission = (slug) => { el('cg-mission').value = slug; el('cg-mission').listeners.change(); };
+
+	el('btn-create').listeners.click();
+	assert.deepStrictEqual(el('cg-mission').options.map((o) => [o.text, o.value]),
+		[['Built-in Campaign', ''], ['Adak', 'adak'], ['Stadium', 'stadium']], 'the built-in campaign leads the catalog missions');
+	assert.strictEqual(el('cg-mission').value, '', 'the built-in campaign is chosen by default');
+	assert.strictEqual(levelValues().length, 24, 'the built-in Descent 2 campaign has 24 levels');
+	assert.strictEqual(el('cg-level').options[0].text, 'Level 1', 'levels are labelled');
+	assert.strictEqual(el('cg-level-row').hidden, false, 'a multi-level campaign shows Starting Level');
+
+	pickMission('adak');
+	assert.deepStrictEqual(levelValues(), ['1', '2', '3', '4'], 'Adak offers levels 1 to 4');
+	assert.strictEqual(el('cg-level').options[3].text, 'Level 4');
+	assert.strictEqual(el('cg-level-row').hidden, false);
+
+	pickMission('stadium');
+	assert.deepStrictEqual(levelValues(), ['1'], 'a one-level mission offers only level 1');
+	assert.strictEqual(el('cg-level').value, '1');
+	assert.strictEqual(el('cg-level-row').hidden, true, 'a one-level mission hides Starting Level');
+
+	// Submit Adak at level 3: the body carries the slug and the level.
+	pickMission('adak');
+	el('cg-level').value = '3';
+	store.set('dxx.callsign', 'Ace');
+	el('cg-name').value = 'Lab Arena';
+	el('cg-mode').value = 'anarchy';
+	replies.rooms = () => ({status: 200, body: {id: 'room-m1', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-m1', password_required: false}});
+	await el('create-form').listeners.submit({preventDefault() {}});
+	await wait();
+	const post = net.filter((c) => c.url === '/api/rooms').pop();
+	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'anarchy', mission: 'adak', level: 3,
+		max_players: 8, kill_goal: 20, time_limit: 0, password: ''}, 'the mission and starting level are sent');
+	assert.strictEqual(scripts.length, 1, 'boots into the room at the chosen level');
+
+	// The built-in campaign at its last level: an empty mission and level 24.
+	const builtin = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+	await builtin.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	builtin.el('btn-create').listeners.click();
+	builtin.store.set('dxx.callsign', 'Ace');
+	builtin.el('cg-name').value = 'Campaign Run';
+	builtin.el('cg-mode').value = 'coop';
+	builtin.el('cg-level').value = '24';
+	builtin.replies.rooms = () => ({status: 200, body: {id: 'room-c24', name: 'Campaign Run', game: 'd2x', ws_url: '/ws/game/room-c24', password_required: false}});
+	await builtin.el('create-form').listeners.submit({preventDefault() {}});
+	await builtin.settle();
+	const campaign = builtin.net.filter((c) => c.url === '/api/rooms').pop();
+	assert.strictEqual(campaign.body.mission, '', 'the built-in campaign sends an empty mission');
+	assert.strictEqual(campaign.body.level, 24, 'and its last level');
+
+	// Switching to a different game refreshes the picker from that game's options.
+	shell.sandbox.DxxShell.closeModals();
+	shell.sandbox.DxxShell.setGame('d1');
+	await wait();
+	el('btn-create').listeners.click();
+	assert.deepStrictEqual(el('cg-mission').options.map((o) => o.value), [''], 'D1 has no catalog missions here');
+	assert.strictEqual(levelValues().length, 7, 'D1 shareware built-in campaign has 7 levels');
+
+	// Empty catalogs have historically serialized as null. The built-in campaign must still open and submit.
+	const empty = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: {d2: {
+		modes: ['anarchy'], browser_retail: true, default_mission: 'Built-in Campaign', default_levels: 3, missions: null,
+	}}}));
+	await empty.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	empty.el('btn-create').listeners.click();
+	assert.deepStrictEqual(empty.el('cg-mission').options.map((o) => [o.text, o.value]), [['Built-in Campaign', '']], 'null catalog leaves the campaign selectable');
+	empty.el('cg-name').value = 'Empty Catalog';
+	empty.el('cg-mode').value = 'anarchy';
+	empty.replies.rooms = () => ({status: 200, body: {id: 'room-empty', name: 'Empty Catalog', game: 'd2x', ws_url: '/ws/game/room-empty'}});
+	await empty.el('create-form').listeners.submit({preventDefault() {}});
+	await empty.settle();
+	const emptyPost = empty.net.filter((c) => c.url === '/api/rooms').pop();
+	assert.strictEqual(emptyPost.body.mission, '', 'empty catalog submits the built-in campaign');
+	assert.strictEqual(emptyPost.body.level, 1, 'empty catalog defaults to level 1');
+}
+
+// An anarchy-only mission disables Cooperative in the Mode picker. A Cooperative choice falls back to Anarchy,
+// and a normal mission enables it again.
+async function anarchyOnlyModeScenario() {
+	const rooms = {d2: Object.assign({}, ROOMS.d2, {missions: [{slug: 'brawl', title: 'Brawl', levels: 2, anarchy_only: true}, {slug: 'adak', title: 'Adak', levels: 4}]})};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms}));
+	const {el, net, replies, store, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	const coopOption = () => el('cg-mode').options.find((o) => o.value === 'coop');
+	const pickMission = (slug) => { el('cg-mission').value = slug; el('cg-mission').listeners.change(); };
+
+	el('btn-create').listeners.click();
+	assert.strictEqual(coopOption().disabled, false, 'Cooperative is open for the built-in campaign');
+	el('cg-mode').value = 'coop';
+	pickMission('brawl');
+	assert.strictEqual(coopOption().disabled, true, 'an anarchy-only mission disables Cooperative');
+	assert.strictEqual(el('cg-mode').value, 'anarchy', 'a Cooperative choice falls back to Anarchy');
+	pickMission('adak');
+	assert.strictEqual(coopOption().disabled, false, 'a normal mission enables Cooperative again');
+
+	pickMission('brawl');
+	store.set('dxx.callsign', 'Ace');
+	el('cg-name').value = 'Brawl Pit';
+	replies.rooms = () => ({status: 200, body: {id: 'room-b1', name: 'Brawl Pit', game: 'd2x', ws_url: '/ws/game/room-b1', password_required: false}});
+	await el('create-form').listeners.submit({preventDefault() {}});
+	await wait();
+	const post = net.filter((c) => c.url === '/api/rooms').pop();
+	assert.strictEqual(post.body.mission, 'brawl', 'the anarchy-only mission is sent');
+	assert.strictEqual(post.body.mode, 'anarchy', 'and never in Cooperative');
 }
 
 async function createFailureScenario() {
@@ -567,6 +699,9 @@ async function switchedGameScenarios() {
 async function run() {
 	await passwordScenarios();
 	await createScenarios();
+	await sharewareRoomCreateIsBlocked();
+	await missionPickerScenarios();
+	await anarchyOnlyModeScenario();
 	await createFailureScenario();
 	await delayedAnswerScenarios();
 	await switchedGameScenarios();

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -71,6 +72,7 @@ struct server_config
 	unsigned playtime = 0;
 	unsigned kill_goal = 0;
 	unsigned intermission = 3;
+	unsigned start_level = 1;
 	unsigned vote_time = 20;
 	::dcx::mapvote::config mapvote;
 	uint16_t udp_port = UDP_PORT_DEFAULT;
@@ -178,6 +180,7 @@ server_config read_config(const std::string &path)
 	config.playtime = unsigned_value("playtime_seconds", config.playtime, 0, std::numeric_limits<fix>::max() / F1_0);
 	config.kill_goal = unsigned_value("kill_goal", config.kill_goal, 0, std::numeric_limits<int16_t>::max());
 	config.intermission = unsigned_value("intermission_seconds", config.intermission, 1, 120);
+	config.start_level = unsigned_value("start_level", config.start_level, 1, std::numeric_limits<int16_t>::max());
 	// "vote_seconds" is the former name of intermission_vote_sec.
 	config.vote_time = unsigned_value("vote_seconds", config.vote_time, 0, 120);
 	config.vote_time = unsigned_value("intermission_vote_sec", config.vote_time, 0, 120);
@@ -398,6 +401,7 @@ std::vector<rotation_level> scan_rotation(server_config &config, const descent_h
 		}
 		const auto &mission = *Current_mission;
 		std::string slug = &*mission.filename;
+		std::transform(slug.begin(), slug.end(), slug.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
 #if DXX_BUILD_DESCENT == 1
 		if (slug.empty())
 			slug = "descent";
@@ -474,6 +478,21 @@ bool kill_goal_reached(const unsigned goal)
 	if (title.empty())
 		title = level.slug.substr(0, udp_packet::vote_title_max_length);
 	return {level.slug, std::move(title), level.level};
+}
+
+/* The first rotation entry of the first mission in the pool, at start_level. */
+std::size_t starting_rotation_index(const std::vector<rotation_level> &rotation, const unsigned start_level)
+{
+	const auto &first = rotation.front();
+	for (std::size_t i = 0; i < rotation.size(); ++i)
+		if (rotation[i].slug == first.slug && std::cmp_equal(rotation[i].level, start_level))
+			return i;
+	int last = 0;
+	for (const auto &level : rotation)
+		if (level.slug == first.slug)
+			last = level.level;
+	throw std::runtime_error("start_level " + std::to_string(start_level) + " is not a playable level of mission " +
+		first.slug + " (levels 1.." + std::to_string(last) + ")");
 }
 
 std::size_t rotation_index_for(const std::vector<rotation_level> &rotation, const ::dcx::mapvote::map_entry &map)
@@ -565,6 +584,8 @@ public:
 		o.set("title", level.title);
 		o.set("level", level.level);
 		o.set("players", dedicated_udp_match_player_count());
+		o.set("occupancy_players", dedicated_udp_occupancy_player_count());
+		o.set("ever_occupied", dedicated_udp_match_ever_occupied());
 		o.set("max_players", config.max_players);
 		o.set("udp_port", config.udp_port);
 		o.set("uptime_sec", static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(clock::now() - started).count()));
@@ -817,11 +838,11 @@ private:
 	}
 };
 
-void run_matches(server_config &config, const std::vector<rotation_level> &rotation, const admin_socket &admin, match_controller &control)
+void run_matches(server_config &config, const std::vector<rotation_level> &rotation, const std::size_t start_index, const admin_socket &admin, match_controller &control)
 {
 	auto state = dedicated_match_state::loading_mission;
 	std::size_t current = 0;
-	std::size_t next = 0;
+	std::size_t next = start_index;
 	auto last_frame = clock::now();
 	auto last_announcement = last_frame;
 	auto intermission_end = last_frame;
@@ -1053,6 +1074,7 @@ int run_dedicated_server(char *base_hog)
 		const auto rotation = scan_rotation(config, base_size);
 		if (stop_requested)
 			return EXIT_SUCCESS;
+		const auto start_index = starting_rotation_index(rotation, config.start_level);
 		const admin_socket admin(config.admin_socket);
 		dedicated_mapvote_configure(config.mapvote, make_vote_pool(rotation),
 			static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1093,7 +1115,7 @@ int run_dedicated_server(char *base_hog)
 			~admin_cleanup() { dedicated_admin_stop(); }
 		} admin_guard;
 
-		run_matches(config, rotation, admin, control);
+		run_matches(config, rotation, start_index, admin, control);
 		std::puts("Dedicated server shutting down");
 		return EXIT_SUCCESS;
 	}

@@ -455,9 +455,10 @@ struct UDP_sequence_syncplayer_packet
 	netplayer_info::player_rank rank;
 	callsign_t callsign;
 	struct _sockaddr udp_addr{};
+	net_transport::peer_id peer{net_transport::invalid_peer};
 	UDP_sequence_syncplayer_packet() = default;
-	UDP_sequence_syncplayer_packet(const int8_t player_num, const netplayer_info::player_rank rank, const callsign_t &callsign, const struct _sockaddr &peer_addr) :
-		player_num(player_num), rank(rank), callsign(callsign), udp_addr(peer_addr)
+	UDP_sequence_syncplayer_packet(const int8_t player_num, const netplayer_info::player_rank rank, const callsign_t &callsign, const struct _sockaddr &peer_addr, const net_transport::peer_id peer) :
+		player_num(player_num), rank(rank), callsign(callsign), udp_addr(peer_addr), peer(peer)
 	{
 	}
 };
@@ -468,6 +469,7 @@ static void net_udp_close();
 static void net_udp_listen();
 }
 namespace dsx {
+static bool dedicated_match_had_player;
 namespace multi {
 namespace udp {
 const dispatch_table dispatch{};
@@ -832,6 +834,10 @@ enum transport_slot : unsigned
 	slot_web,
 	slot_count,
 };
+
+static transport_slot UDP_CurrentReceiveSlot{slot_udp_game};
+static net_transport::peer_id UDP_CurrentReceivePeer{net_transport::invalid_peer};
+static net_transport::peer_id dedicated_gateway_player[MAX_PLAYERS]{};
 
 static_assert(slot_count == net_transport::transport_mux::max_slots);
 
@@ -1198,10 +1204,37 @@ static int udp_open_socket(const transport_slot slot, int port)
 // Returns the datagram size, or a negative value when there is no datagram.
 static ssize_t udp_receive_packet(const transport_slot slot, const socket_data_buffer msg, _sockaddr &sender_addr)
 {
+	/* A browser session close is authoritative: remove its engine player now
+	 * instead of waiting for the normal UDP packet timeout. */
+	while (const auto closed = UDP_Transport.mux.take_disconnected_peer(slot))
+	{
+		for (unsigned player = 0; slot == slot_gateway && player != N_players; ++player)
+			if (dedicated_gateway_player[player] == *closed && vmplayerptr(player)->connected != player_connection_status::disconnected)
+			{
+				multi_disconnect_player(player);
+				dedicated_gateway_player[player] = net_transport::invalid_peer;
+				break;
+			}
+		/* Object sync can still be pending before its player slot is visible
+		 * to the normal disconnect loop.  Cancel that sync as well so a closed
+		 * gateway session cannot be registered after the close event is gone.
+		 */
+		if (slot == slot_gateway && net_transport::disconnected_peer_matches_sync(UDP_sync_player.peer, *closed,
+			Network_send_objects || VerifyPlayerJoined != -1))
+		{
+			const auto player = UDP_sync_player.player_num;
+			net_udp_cancel_resync();
+			if (player > 0 && player < N_players &&
+				vmplayerptr(player)->connected != player_connection_status::disconnected)
+				multi_disconnect_player(player);
+			UDP_sync_player = {};
+		}
+	}
 	net_transport::peer_id peer{net_transport::invalid_peer};
 	const auto msglen = UDP_Transport.mux.recv_packet(slot, peer, msg);
 	if (msglen < 0)
 		return -1;
+	UDP_CurrentReceivePeer = peer;
 	const auto address = UDP_Transport.mux.address_of(peer);
 	if (!address || !from_peer_address(*address, sender_addr))
 		return -1;
@@ -2057,6 +2090,7 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 
 	if (!udp_packet::valid_player(pnum, Netgame.max_numplayers) || pnum == 0 || pnum == Player_num || pnum > N_players)
 		return;
+	dedicated_match_had_player = true;
 	
 	if (Newdemo_state == ND_STATE_RECORDING) {
 		int new_player;
@@ -2069,6 +2103,7 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 	}
 
 	auto &plr = *vmplayerptr(pnum);
+	::dcx::dedicated_gateway_player[pnum] = UDP_sync_player.peer;
 	plr.callsign = their.callsign;
 	Netgame.players[pnum].callsign = their.callsign;
 	Netgame.players[pnum].protocol.udp.addr = peer_addr;
@@ -2257,7 +2292,7 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 
 	// Send updated Objects data to the new/returning player
 
-	UDP_sync_player = UDP_sequence_syncplayer_packet(player_num, their.rank, their.callsign, udp_addr);
+	UDP_sync_player = UDP_sequence_syncplayer_packet(player_num, their.rank, their.callsign, udp_addr, UDP_CurrentReceivePeer);
 	Network_send_objects = 1;
 	Network_send_objnum = -1;
 	Netgame.players[player_num].LastPacketTime = timer_query();
@@ -2910,6 +2945,8 @@ static void net_udp_add_player(const UDP_sequence_request_packet &p, const struc
 	}
 
 	Netgame.players[N_players].callsign = p.callsign;
+	dedicated_match_had_player = true;
+	::dcx::dedicated_gateway_player[N_players] = ::dcx::UDP_CurrentReceivePeer;
 	Netgame.players[N_players].protocol.udp.addr = udp_addr;
 	Netgame.players[N_players].rank = p.rank;
 	Netgame.players[N_players].connected = player_connection_status::playing;
@@ -6159,6 +6196,7 @@ void net_udp_listen()
 				continue;
 			}
 			received = true;
+			UDP_CurrentReceiveSlot = static_cast<transport_slot>(i);
 			--remaining;
 			if (size)
 				net_udp_process_packet(LevelSharedRobotInfoState, std::span{packet}.first(size), sender_addr);
@@ -7742,6 +7780,18 @@ bool dedicated_udp_join_in_progress()
 unsigned dedicated_udp_match_player_count()
 {
 	return std::ranges::count_if(partial_const_range(Players, 1u, N_players), dedicated_udp_is_match_player, &player::connected);
+}
+
+unsigned dedicated_udp_occupancy_player_count()
+{
+	return std::ranges::count_if(partial_const_range(Players, 1u, N_players), [](const auto status) {
+		return status != player_connection_status::disconnected;
+	}, &player::connected);
+}
+
+bool dedicated_udp_match_ever_occupied()
+{
+	return dedicated_match_had_player;
 }
 
 bool dedicated_udp_all_players_finished()

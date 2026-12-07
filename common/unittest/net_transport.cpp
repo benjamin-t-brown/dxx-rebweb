@@ -31,6 +31,16 @@
 
 using namespace dcx::net_transport;
 
+BOOST_AUTO_TEST_CASE(gateway_close_matches_peer_during_pending_sync)
+{
+	constexpr peer_id joining_peer{make_peer_id(1, 7)};
+	constexpr peer_id unrelated_peer{make_peer_id(1, 8)};
+	BOOST_CHECK(disconnected_peer_matches_sync(joining_peer, joining_peer, true));
+	BOOST_CHECK(!disconnected_peer_matches_sync(joining_peer, unrelated_peer, true));
+	BOOST_CHECK(!disconnected_peer_matches_sync(joining_peer, joining_peer, false));
+	BOOST_CHECK(!disconnected_peer_matches_sync(invalid_peer, invalid_peer, true));
+}
+
 namespace {
 
 peer_address v4(const uint8_t a, const uint8_t b, const uint8_t c, const uint8_t d, const uint16_t port)
@@ -701,6 +711,7 @@ BOOST_AUTO_TEST_CASE(gateway_ipc_transport_attributes_clients)
 	BOOST_CHECK_EQUAL(n, 1);
 	BOOST_CHECK_NE(from, alice_peer);
 	BOOST_CHECK(*t->address_of(from) == bob);
+	const auto bob_peer = from;
 
 	/* A reply is framed with the session id of its destination. */
 	BOOST_CHECK_EQUAL(t->send_packet(alice_peer, bytes({0xee, 0xff})), 2);
@@ -735,6 +746,34 @@ BOOST_AUTO_TEST_CASE(gateway_ipc_transport_attributes_clients)
 		t->recv_packet(from, buf);
 		return t->find_peer(alice) == invalid_peer;
 	}));
+	const auto closed_alice = t->take_disconnected_peer();
+	BOOST_REQUIRE(closed_alice);
+	BOOST_CHECK(*closed_alice == alice_peer);
+
+	/* A close queued immediately before a replacement session must retain the
+	 * old peer identity even when the peer registry reuses its table slot. */
+	const auto old_session_frames = encode(ipc_frame_type::open, 4, alice, {});
+	send_all(gateway, old_session_frames);
+	BOOST_REQUIRE(wait_for([&] {
+		t->recv_packet(from, buf);
+		return t->find_peer(alice) != invalid_peer;
+	}));
+	const auto old_peer = t->find_peer(alice);
+	const auto close_and_replace = [&] {
+		std::vector<uint8_t> frames;
+		for (const auto &f : {encode(ipc_frame_type::close, 4, alice, {}),
+			encode(ipc_frame_type::open, 5, alice, {}), encode(ipc_frame_type::data, 5, alice, hello)})
+			frames.insert(frames.end(), f.begin(), f.end());
+		send_all(gateway, frames);
+	};
+	close_and_replace();
+	BOOST_REQUIRE(wait_for([&] { return (n = t->recv_packet(from, buf)) >= 0; }));
+	const auto replacement_peer = from;
+	BOOST_CHECK_NE(replacement_peer, old_peer);
+	const auto replacement_close = t->take_disconnected_peer();
+	BOOST_REQUIRE(replacement_close);
+	BOOST_CHECK(*replacement_close == old_peer);
+	BOOST_CHECK_EQUAL(t->send_packet(replacement_peer, hello), 2);
 
 	/* A corrupt stream drops the gateway and all its sessions. */
 	const std::array<uint8_t, 8> garbage{{0xff, 0xff, 1, 2, 3, 4, 5, 6}};
@@ -743,6 +782,12 @@ BOOST_AUTO_TEST_CASE(gateway_ipc_transport_attributes_clients)
 		t->recv_packet(from, buf);
 		return t->find_peer(bob) == invalid_peer;
 	}));
+	const auto closed_replacement = t->take_disconnected_peer();
+	const auto closed_bob = t->take_disconnected_peer();
+	BOOST_REQUIRE(closed_replacement);
+	BOOST_REQUIRE(closed_bob);
+	BOOST_CHECK(*closed_replacement == replacement_peer);
+	BOOST_CHECK(*closed_bob == bob_peer);
 	BOOST_CHECK_LT(t->send_packet(alice_peer, hello), 0);
 	close_test_socket(gateway);
 

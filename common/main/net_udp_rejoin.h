@@ -35,15 +35,23 @@ struct level_limits
 		flags >= 0 && std::cmp_less(flags, 1u << submodels);
 }
 
-[[nodiscard]] inline bool valid_clip(const vclip_info_rw &wire, const std::span<const vclip> clips)
+[[nodiscard]] inline bool valid_clip(vclip_info_rw &wire, const std::span<const vclip> clips)
 {
 	const auto index = INTEL_INT(wire.vclip_num);
 	if (index < 0 || std::cmp_greater_equal(index, clips.size()))
 		return false;
 	const auto &clip = clips[index];
+	if (wire.framenum < 0 || !std::cmp_less(wire.framenum, clip.num_frames) || clip.num_frames > clip.frames.size())
+		return false;
+	// The host serializes the animation's elapsed frame time, which can exceed
+	// the clip's per-frame duration. Bound it to a valid frame duration instead
+	// of rejecting the whole object packet (notably on D2 campaign level 24).
 	const auto time = INTEL_INT(wire.frametime);
-	return wire.framenum >= 0 && std::cmp_less(wire.framenum, clip.num_frames) &&
-		clip.num_frames <= clip.frames.size() && time >= 0 && time <= clip.frame_time;
+	if (time < 0)
+		return false;
+	if (time > clip.frame_time)
+		wire.frametime = INTEL_INT(clip.frame_time);
+	return true;
 }
 
 [[nodiscard]] inline bool decode_object(const std::span<const uint8_t> payload, const level_limits &limits, object_rw &wire)

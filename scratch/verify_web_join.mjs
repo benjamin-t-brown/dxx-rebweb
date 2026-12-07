@@ -265,6 +265,9 @@ async function main() {
 
 		const serverCfg = (g, name) => ({
 			game_name: name, mode: 'anarchy', data_mode: 'retail', max_players: 8, pps: 20,
+			// Exercise the D2 campaign's final regular level during the browser
+			// object-sync join regression (the map has a large object set).
+			start_level: g === 'd2' ? 24 : 1,
 			playtime_seconds: 600, kill_goal: 20, intermission_seconds: 20, intermission_vote_sec: 15,
 			udp_port: cfgs[g].udp, admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
 			admin_password: 'verify-web-join', state_dir: path.join(tmp, 'state-' + g),
@@ -366,7 +369,7 @@ async function main() {
 				await ev(`DxxShell.closeModals(); true`);
 				await ev(`localStorage.setItem('dxx.callsign', ${JSON.stringify(callsign)}); document.getElementById('s-callsign').value = ${JSON.stringify(callsign)}; true`);
 
-				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[0].textContent === '${g.toUpperCase()} E2E')?.querySelector('button.join')`;
+				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.dataset.serverId === '${id}' || r.querySelector('[data-server-id="${id}"]'))?.querySelector('button.join')`;
 				await waitUntil(() => ev(`(() => { const b = ${joinBtn}; return !!b && !b.disabled; })()`), 20_000, 200, 'Join button');
 				check('join_fullscreen_default_on', await ev(`document.getElementById('join-fullscreen').checked`), 'Join Fullscreen checkbox is on by default');
 				// Change two settings through the Settings modal controls; the engine must apply them on boot.

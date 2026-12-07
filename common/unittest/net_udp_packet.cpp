@@ -248,6 +248,10 @@ BOOST_AUTO_TEST_CASE(rejoin_decoder_checks_render_variants_and_reconstructs_host
 	wire.render_type = underlying_value(render_type::RT_POWERUP);
 	wire.rtype.vclip_info.framenum = 1;
 	BOOST_TEST(decode());
+	wire.rtype.vclip_info.frametime = INTEL_INT(3 * F1_0);
+	BOOST_TEST(decode());
+	BOOST_TEST(INTEL_INT(decoded.rtype.vclip_info.frametime) == F1_0);
+	wire.rtype.vclip_info.frametime = 0;
 	wire.rtype.vclip_info.framenum = 2;
 	BOOST_TEST(!decode());
 	wire.rtype.vclip_info.framenum = 0;

@@ -34,6 +34,7 @@
 #include "dxxsconf.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <string>
@@ -161,7 +162,7 @@ public:
 	{
 		if (m_connection == invalid_native_socket)
 			return -1;
-		const auto e = m_sessions.get(peer_index(peer));
+		const auto e = m_sessions.get(session_index(peer));
 		if (!e)
 			return -1;
 		std::array<uint8_t, ipc_max_frame_size> frame;
@@ -208,7 +209,11 @@ public:
 					break;
 				case ipc_frame_type::close:
 					if (const auto index = m_sessions.find_session(frame->session_id))
+					{
+						m_closed_peers.push_back(compose_session(index));
+						m_peer_tokens[index] = 0;
 						m_sessions.remove(index);
+					}
 					break;
 				case ipc_frame_type::data:
 				{
@@ -218,7 +223,7 @@ public:
 					if (!index || frame->payload.size() > out_buf.size())
 						break;
 					std::ranges::copy(frame->payload, out_buf.begin());
-					out_peer = compose(index);
+					out_peer = compose_session(index);
 					return static_cast<std::ptrdiff_t>(frame->payload.size());
 				}
 			}
@@ -247,13 +252,21 @@ public:
 	}
 	std::optional<peer_address> address_of(const peer_id peer) const override
 	{
-		if (const auto e = m_sessions.get(peer_index(peer)))
+		if (const auto e = m_sessions.get(session_index(peer)))
 			return e->address;
 		return std::nullopt;
 	}
 	peer_id find_peer(const peer_address &address) const override
 	{
-		return compose(m_sessions.find(address));
+		return compose_session(m_sessions.find(address));
+	}
+	std::optional<peer_id> take_disconnected_peer() override
+	{
+		if (m_closed_peers.empty())
+			return std::nullopt;
+		auto peer = m_closed_peers.front();
+		m_closed_peers.erase(m_closed_peers.begin());
+		return peer;
 	}
 private:
 	static native_socket listen_loopback(const uint16_t port)
@@ -338,6 +351,12 @@ private:
 	{
 		if (m_connection != invalid_native_socket)
 			close_native_socket(std::exchange(m_connection, invalid_native_socket));
+		for (uint32_t index = 1; index <= max_sessions; ++index)
+			if (m_sessions.get(index))
+			{
+				m_closed_peers.push_back(compose_session(index));
+				m_peer_tokens[index] = 0;
+			}
 		m_sessions.clear();
 		m_deframer.reset();
 		m_output.clear();
@@ -384,12 +403,42 @@ private:
 		 */
 		if (m_sessions.find(frame.client))
 			return 0;
-		return m_sessions.add(frame.client, frame.session_id);
+		const auto index = m_sessions.add(frame.client, frame.session_id);
+		if (index)
+			m_peer_tokens[index] = allocate_peer_token();
+		return index;
+	}
+	uint32_t allocate_peer_token()
+	{
+		// The token is carried in peer_id and must remain distinct from queued
+		// close events even when peer_registry reuses a table slot.
+		for (uint32_t tries = 0; tries != peer_index_mask; ++tries)
+		{
+			m_next_peer_token = (m_next_peer_token % peer_index_mask) + 1;
+			if (std::ranges::find(m_peer_tokens, m_next_peer_token) == m_peer_tokens.end())
+				return m_next_peer_token;
+		}
+		return 0;
+	}
+	uint32_t session_index(const peer_id peer) const
+	{
+		const auto token = peer_index(peer);
+		for (uint32_t index = 1; index <= max_sessions; ++index)
+			if (m_peer_tokens[index] == token && token)
+				return index;
+		return 0;
+	}
+	peer_id compose_session(const uint32_t index) const
+	{
+		return index && m_peer_tokens[index] ? make_peer_id(slot(), m_peer_tokens[index]) : invalid_peer;
 	}
 	gateway_ipc_endpoint m_endpoint;
 	native_socket m_listener{invalid_native_socket};
 	native_socket m_connection{invalid_native_socket};
 	peer_registry m_sessions;
+	std::array<uint32_t, max_sessions + 1> m_peer_tokens{};
+	uint32_t m_next_peer_token{};
+	std::vector<peer_id> m_closed_peers;
 	ipc_deframer m_deframer;
 	std::vector<uint8_t> m_output;
 };

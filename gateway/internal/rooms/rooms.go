@@ -79,24 +79,34 @@ type Deps struct {
 	ReadyTimeout time.Duration
 }
 
-// GameOptions is what a player may choose for one game.
+// GameOptions is what a player may choose for one game.  The built-in campaign
+// is not in Missions: it is DefaultMission, with DefaultLevels levels, and a
+// room request without a mission plays it.
 type GameOptions struct {
-	Modes    []string        `json:"modes"`
-	Missions []MissionOption `json:"missions"`
+	Modes          []string        `json:"modes"`
+	BrowserRetail  bool            `json:"browser_retail"`
+	DefaultMission string          `json:"default_mission"`
+	DefaultLevels  int             `json:"default_levels"`
+	Missions       []MissionOption `json:"missions"`
 }
 
 // MissionOption is one catalog mission offered in the Create Game form.
 type MissionOption struct {
-	Slug  string `json:"slug"`
-	Title string `json:"title"`
+	Slug   string `json:"slug"`
+	Title  string `json:"title"`
+	Levels int    `json:"levels"`
+	// AnarchyOnly missions cannot be played in Cooperative games.
+	AnarchyOnly bool `json:"anarchy_only,omitempty"`
 }
 
-// Request is the body of POST /api/rooms.
+// Request is the body of POST /api/rooms.  Level is the starting level, 1 to
+// the mission's level count; 0 or omitted starts at level 1.
 type Request struct {
 	Game       string `json:"game"`
 	Name       string `json:"name"`
 	Mode       string `json:"mode"`
 	Mission    string `json:"mission,omitempty"`
+	Level      *int   `json:"level,omitempty"`
 	MaxPlayers int    `json:"max_players"`
 	KillGoal   int    `json:"kill_goal"`
 	TimeLimit  int    `json:"time_limit"`
@@ -140,10 +150,9 @@ func invalid(format string, args ...any) *Error {
 const (
 	defaultMaxRooms  = 8
 	defaultMaxPerIP  = 2
-	defaultIdle      = 120 * time.Second
 	defaultGrace     = 60 * time.Second
 	defaultReady     = 8 * time.Second
-	defaultReap      = 5 * time.Second
+	defaultReap      = 1 * time.Second
 	createsPerMinute = 6
 	engineNameMax    = 24 // the engine's NETGAME_NAME_LEN minus its terminator
 	minPlayers       = 2
@@ -173,6 +182,25 @@ type game struct {
 	bin    string
 	data   string
 	retail bool
+	levels int // the built-in campaign's level count
+}
+
+// builtinMission is the title of the built-in campaign in Create Game.
+const builtinMission = "Built-in Campaign"
+
+// builtinLevels is the level count of a game's built-in campaign on the data
+// set it runs with.
+func builtinLevels(game string, retail bool) int {
+	switch {
+	case game == "d1" && retail:
+		return 27
+	case game == "d1":
+		return 7
+	case retail:
+		return 24
+	default:
+		return 3
+	}
 }
 
 // room is one running dedicated server.  Fields below mu are guarded by
@@ -192,7 +220,6 @@ type room struct {
 	logFile    *os.File
 	registered bool
 	occupied   bool
-	lastSeen   time.Time // last time players were observed (occupied rooms)
 }
 
 // Manager owns the spawned rooms.
@@ -203,7 +230,6 @@ type Manager struct {
 	modes map[string]map[string]string
 	ready time.Duration
 	reap  time.Duration
-	idle  time.Duration
 	grace time.Duration
 
 	limiter  *joinauth.Limiter
@@ -242,17 +268,16 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 		modes:    modeTable,
 		ready:    pick(deps.ReadyTimeout, defaultReady),
 		reap:     pick(deps.ReapEvery, defaultReap),
-		idle:     seconds(cfg.IdleTimeoutSec, defaultIdle),
 		grace:    seconds(cfg.StartupGraceSec, defaultGrace),
 		limiter:  joinauth.NewLimiter(createsPerMinute, time.Minute, deps.Now),
 		missions: map[string]*missions.Mission{},
 		rooms:    map[string]*room{},
 	}
 	if cfg.D1XBin != "" && cfg.D1DataDir != "" {
-		m.games["d1"] = game{key: "d1x", bin: cfg.D1XBin, data: cfg.D1DataDir, retail: cfg.D1Retail}
+		m.games["d1"] = game{key: "d1x", bin: cfg.D1XBin, data: cfg.D1DataDir, retail: cfg.D1Retail, levels: builtinLevels("d1", cfg.D1Retail)}
 	}
 	if cfg.D2XBin != "" && cfg.D2DataDir != "" {
-		m.games["d2"] = game{key: "d2x", bin: cfg.D2XBin, data: cfg.D2DataDir, retail: cfg.D2Retail}
+		m.games["d2"] = game{key: "d2x", bin: cfg.D2XBin, data: cfg.D2DataDir, retail: cfg.D2Retail, levels: builtinLevels("d2", cfg.D2Retail)}
 	}
 	if len(m.games) == 0 {
 		return nil, errors.New("rooms: enabled but no game has both a binary and a data directory")
@@ -265,11 +290,11 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 			return nil, fmt.Errorf("rooms: %s data dir %s is not a directory", g, gm.data)
 		}
 	}
-	// Community missions need retail data: the shareware packs refuse them, so
-	// a shareware game offers only its built-in campaign.
+	// Shareware missions are filtered below by the level formats that the
+	// engine can load with its shareware data.
 	if deps.Missions != nil {
 		for _, mi := range deps.Missions() {
-			if gm, ok := m.games[mi.Game]; ok && gm.retail {
+			if gm, ok := m.games[mi.Game]; ok && (gm.retail || sharewareMission(mi)) {
 				m.missions[mi.Slug] = mi
 			}
 		}
@@ -324,13 +349,13 @@ func (m *Manager) Options() map[string]GameOptions {
 			modes = append(modes, api)
 		}
 		sort.Strings(modes)
-		var missions []MissionOption
+		missions := make([]MissionOption, 0)
 		for _, mi := range m.sortedMissions() {
 			if mi.Game == g {
-				missions = append(missions, MissionOption{Slug: mi.Slug, Title: mi.Title})
+				missions = append(missions, MissionOption{Slug: mi.Slug, Title: mi.Title, Levels: mi.LevelCount, AnarchyOnly: mi.AnarchyOnly})
 			}
 		}
-		out[g] = GameOptions{Modes: modes, Missions: missions}
+		out[g] = GameOptions{Modes: modes, BrowserRetail: m.games[g].retail, DefaultMission: builtinMission, DefaultLevels: m.games[g].levels, Missions: missions}
 	}
 	return out
 }
@@ -478,6 +503,7 @@ type validated struct {
 	name       string
 	mode       string // engine name
 	mission    string
+	level      int // starting level, 1 to the mission's level count
 	maxPlayers int
 	killGoal   int
 	timeLimit  int
@@ -508,6 +534,7 @@ func (m *Manager) validate(req Request) (validated, error) {
 		return v, invalid("unsupported mode for %s", v.game)
 	}
 	v.mode = mode
+	levels := m.games[v.game].levels
 	if req.Mission != "" {
 		if !missions.ValidSlug(req.Mission) {
 			return v, invalid("mission must be a valid mission slug")
@@ -516,7 +543,20 @@ func (m *Manager) validate(req Request) (validated, error) {
 		if !ok || mi.Game != v.game {
 			return v, invalid("unknown mission for %s", v.game)
 		}
+		// Refused here, before a dedicated server is started: the engine only
+		// reports this as a generic start failure.
+		if mi.AnarchyOnly && v.mode == "cooperative" {
+			return v, invalid("that mission can only be played in Anarchy, not Cooperative")
+		}
 		v.mission = req.Mission
+		levels = mi.LevelCount
+	}
+	v.level = 1
+	if req.Level != nil {
+		v.level = *req.Level
+	}
+	if v.level < 1 || v.level > levels {
+		return v, invalid("level must be 1 to %d for this mission", levels)
 	}
 	if req.MaxPlayers < minPlayers || req.MaxPlayers > maxPlayers {
 		return v, invalid("max_players must be %d to %d", minPlayers, maxPlayers)
@@ -532,6 +572,12 @@ func (m *Manager) validate(req Request) (validated, error) {
 	}
 	v.maxPlayers, v.killGoal, v.timeLimit, v.password = req.MaxPlayers, req.KillGoal, req.TimeLimit, req.Password
 	return v, nil
+}
+
+// sharewareMission accepts the single-level community missions whose regular
+// level format is supported by the corresponding shareware engine.
+func sharewareMission(mi *missions.Mission) bool {
+	return mi != nil && mi.SharewareCompatible
 }
 
 // reserve claims a room slot for ip.  It fails when shutting down, when the
@@ -602,6 +648,7 @@ type serverConfig struct {
 	AdminPass    string   `json:"admin_password"`
 	StateDir     string   `json:"state_dir"`
 	MissionPool  []string `json:"mission_pool,omitempty"`
+	StartLevel   int      `json:"start_level"`
 }
 
 // spawn writes the room's files, starts the process and waits until its RPC
@@ -637,7 +684,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		GameName: engineName(v.name), Mode: v.mode, DataMode: dataMode,
 		MaxPlayers: v.maxPlayers, PPS: 20, PlaytimeSec: v.timeLimit * 60, KillGoal: v.killGoal,
 		Intermission: 20, VoteSec: 15, UDPPort: udpPort, RPCPort: rpcPort, IPCPort: ipcPort,
-		AdminPass: pass, StateDir: state,
+		AdminPass: pass, StateDir: state, StartLevel: v.level,
 	}
 	if v.mission != "" {
 		sc.MissionPool = []string{v.mission}
@@ -824,50 +871,68 @@ func (m *Manager) reapOnce(now time.Time) {
 		list = append(list, target{r, r.rpc})
 	}
 	m.mu.Unlock()
+	// A slow or unavailable room must not serialize status checks for healthy
+	// siblings. Each RPC already has its own deadline; run and reap each room
+	// independently so a sibling can be removed as soon as its poll completes.
+	var wg sync.WaitGroup
 	for _, t := range list {
-		r := t.r
-		select {
-		case <-r.exited:
-			m.remove(r)
-			continue
-		default:
-		}
-		players, err := m.players(t.rpc)
-		if err != nil {
-			continue
-		}
-		m.mu.Lock()
-		if players > 0 {
-			r.occupied = true
-			r.lastSeen = now
-		}
-		expired := false
-		if players == 0 {
-			if r.occupied {
-				expired = now.Sub(r.lastSeen) > m.idle
-			} else {
-				expired = now.Sub(r.started) > m.grace
-			}
-		}
+		t := t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.reapTarget(now, t.r, t.rpc)
+		}()
+	}
+	wg.Wait()
+}
+
+func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
+	select {
+	case <-r.exited:
+		m.remove(r)
+		return
+	default:
+	}
+	players, everOccupied, err := m.players(ep)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	if m.rooms[r.id] != r {
 		m.mu.Unlock()
-		if expired {
-			log.Printf("rooms: reaping empty room %s", r.id)
-			m.remove(r)
-		}
+		return
+	}
+	if players > 0 {
+		r.occupied = true
+	} else if everOccupied && !r.occupied {
+		// The engine latches successful joins so a player who joins and
+		// leaves between gateway polls still ends startup grace.
+		r.occupied = true
+	}
+	expired := players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
+	m.mu.Unlock()
+	if expired {
+		log.Printf("rooms: reaping empty room %s", r.id)
+		m.remove(r)
 	}
 }
 
 // players asks a room's RPC how many players it has.
-func (m *Manager) players(ep rpcclient.Endpoint) (int, error) {
+func (m *Manager) players(ep rpcclient.Endpoint) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var st struct {
-		Players int `json:"players"`
+		Players      int  `json:"players"`
+		Occupancy    *int `json:"occupancy_players"`
+		EverOccupied bool `json:"ever_occupied"`
 	}
 	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return st.Players, nil
+	if st.Occupancy != nil {
+		return *st.Occupancy, st.EverOccupied, nil
+	}
+	return st.Players, st.EverOccupied, nil
 }
 
 func freeTCPPort() (int, error) {

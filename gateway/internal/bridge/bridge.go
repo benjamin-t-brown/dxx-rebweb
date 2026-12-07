@@ -147,6 +147,17 @@ func (b *Bridge) Register(mux *http.ServeMux) {
 // Connections returns the number of open WebSocket sessions.
 func (b *Bridge) Connections() int { return int(b.total.Load()) }
 
+// ServerConnections reports the live WebSocket sessions for one server.
+func (b *Bridge) ServerConnections(id string) int {
+	l := b.link(id)
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.sessions)
+}
+
 func (b *Bridge) originAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {

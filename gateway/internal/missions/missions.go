@@ -7,7 +7,9 @@
 package missions
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,10 +30,20 @@ const (
 	// MaxDescriptorSize caps the .msn/.mn2 text file.
 	MaxDescriptorSize int64 = 64 << 10
 	hogMagic                = "DHF"
+	// maxLevelsPerMission is the engine's MAX_LEVELS_PER_MISSION.
+	maxLevelsPerMission = 127
 )
 
 // slugRe is the strict mission slug: lowercase, digits, '_' and '-'.
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// builtinSlugs are the campaign names the engine resolves before it looks in
+// the mission folder: "descent" (D1), "d2" and "d2demo" (D2). A community
+// mission with one of these slugs would silently play the campaign instead.
+var builtinSlugs = map[string]bool{"descent": true, "d2": true, "d2demo": true}
+
+// cSpace is the set the engine's C isspace() treats as white space.
+const cSpace = " \t\n\v\f\r"
 
 // ValidSlug reports whether s is an acceptable mission slug.
 func ValidSlug(s string) bool { return slugRe.MatchString(s) }
@@ -52,6 +65,15 @@ type Mission struct {
 	Title string `json:"title"`
 	// Game is "d1" for .msn missions and "d2" for .mn2 missions.
 	Game string `json:"game"`
+	// LevelCount is the descriptor's num_levels: the regular levels a player
+	// may start at, 1 to LevelCount.
+	LevelCount int `json:"level_count"`
+	// SharewareCompatible indicates every regular level is in a shareware
+	// loadable format (.sdl for D1, .sl2 for D2).
+	SharewareCompatible bool `json:"shareware_compatible,omitempty"`
+	// AnarchyOnly marks a descriptor whose second line is "type = anarchy".
+	// The engine refuses such a mission in Cooperative games.
+	AnarchyOnly bool `json:"anarchy_only,omitempty"`
 	// SHA256 identifies the mission data (the .hog hash).
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
@@ -109,6 +131,10 @@ func Scan(dir string, opts Options) (*Catalog, error) {
 			skip(name, "invalid mission slug")
 			continue
 		}
+		if builtinSlugs[base] {
+			skip(name, "slug is reserved for a built-in campaign")
+			continue
+		}
 		if _, dup := c.missions[base]; dup {
 			skip(name, "duplicate slug")
 			continue
@@ -118,26 +144,41 @@ func Scan(dir string, opts Options) (*Catalog, error) {
 			skip(name, "missing .hog")
 			continue
 		}
-		desc, title, err := scanFile(root, name, MaxDescriptorSize, "")
+		desc, info, err := scanFile(root, name, MaxDescriptorSize, "")
 		if err != nil {
 			skip(name, err.Error())
 			continue
 		}
-		hog, _, err := scanFile(root, hogName, opts.MaxFileSize, hogMagic)
+		// The engine drops a descriptor whose first record is not a name line.
+		if !engineNameLine(info.firstLine, ext == ".mn2") {
+			skip(name, "descriptor does not begin with a name line")
+			continue
+		}
+		if info.levels == 0 {
+			skip(name, "missing or invalid num_levels")
+			continue
+		}
+		hog, hogInfo, err := scanFile(root, hogName, opts.MaxFileSize, hogMagic)
 		if err != nil {
 			skip(hogName, err.Error())
 			continue
-		}
-		if title == "" {
-			title = base
 		}
 		game := "d1"
 		if ext == ".mn2" {
 			game = "d2"
 		}
+		if !validDeclaredLevels(info.levelNames, hogInfo.hogEntries, info.levels) {
+			skip(name, fmt.Sprintf("declared regular levels are missing, malformed, or exceed engine filename limits (found %d of %d)", len(info.levelNames), info.levels))
+			continue
+		}
+		title := info.title
+		if title == "" {
+			title = base
+		}
 		desc.URL = fileURL(base, name)
 		hog.URL = fileURL(base, hogName)
-		m := &Mission{Slug: base, Title: title, Game: game, SHA256: hog.SHA256, Size: desc.Size + hog.Size, Files: []File{*desc, *hog}}
+		sharewareCompatible := hogHasSharewareLevels(info.levelNames, hogInfo.hogEntries, game, info.levels)
+		m := &Mission{Slug: base, Title: title, Game: game, LevelCount: info.levels, SharewareCompatible: sharewareCompatible, AnarchyOnly: info.anarchyOnly, SHA256: hog.SHA256, Size: desc.Size + hog.Size, Files: []File{*desc, *hog}}
 		c.missions[base] = m
 		c.order = append(c.order, m)
 	}
@@ -145,72 +186,240 @@ func Scan(dir string, opts Options) (*Catalog, error) {
 	return c, nil
 }
 
+// Descriptors name each regular level explicitly. The engine stores level
+// names in d_fname (12 bytes plus NUL), and the level file must be present in
+// the mission HOG under that name.
+func validDeclaredLevels(levelNames []string, hogEntries []hogEntry, levels int) bool {
+	if levels < 1 || len(levelNames) != levels {
+		return false
+	}
+	entries := make(map[string][]byte, len(hogEntries))
+	for _, entry := range hogEntries {
+		if len(entry.name) > 12 {
+			continue
+		}
+		entries[strings.ToLower(entry.name)] = entry.data
+	}
+	for _, name := range levelNames {
+		if len(name) > 12 || filepath.Base(name) != name {
+			return false
+		}
+		data, ok := entries[strings.ToLower(name)]
+		if !ok || !validLevelHeader(data) {
+			return false
+		}
+	}
+	return true
+}
+
+// hogHasSharewareLevels checks the HOG directory for one supported regular
+// level file per descriptor level. The dedicated engine performs full level
+// header/data validation before loading it.
+func hogHasSharewareLevels(levelNames []string, hogEntries []hogEntry, game string, levels int) bool {
+	if len(levelNames) != levels {
+		return false
+	}
+	ext := ".sdl"
+	if game == "d2" {
+		ext = ".sl2"
+	}
+	entries := make(map[string][]byte, len(hogEntries))
+	for _, name := range hogEntries {
+		entries[strings.ToLower(name.name)] = name.data
+	}
+	for _, name := range levelNames {
+		if strings.ToLower(filepath.Ext(name)) != ext {
+			return false
+		}
+		data, ok := entries[strings.ToLower(name)]
+		if !ok || !sharewareLevelHeader(data, game) {
+			return false
+		}
+	}
+	return true
+}
+
+// sharewareLevelHeader mirrors the dedicated engine's shareware checks for
+// PC data: LVLP signature, bounded mine/game offsets, version, and palette.
+func sharewareLevelHeader(data []byte, game string) bool {
+	if !validLevelHeader(data) {
+		return false
+	}
+	version := binary.LittleEndian.Uint32(data[4:8])
+	if game == "d1" {
+		return version == 1
+	}
+	if version != 5 {
+		return false
+	}
+	// D2 shareware levels use the GROUPA palette supplied by d2demo.pig. The
+	// engine reads the name as a PHYSFSX_fgets record and requires the read to
+	// finish before the mine data begins.
+	palette, consumed, ok := engineRecord(data[16:])
+	mine := binary.LittleEndian.Uint32(data[8:12])
+	return ok && uint64(16+consumed) <= uint64(mine) && strings.EqualFold(string(palette), "groupa.256")
+}
+
+// validLevelHeader performs the checks the dedicated server applies to every
+// regular level before it is offered: a PLVL header in a file longer than 20
+// bytes, with the mine and game offsets inside the file. This also rejects
+// empty or truncated HOG entries for retail missions.
+func validLevelHeader(data []byte) bool {
+	if len(data) <= 20 || binary.LittleEndian.Uint32(data[0:4]) != 0x504c564c {
+		return false
+	}
+	version := binary.LittleEndian.Uint32(data[4:8])
+	mine := binary.LittleEndian.Uint32(data[8:12])
+	gameOffset := binary.LittleEndian.Uint32(data[12:16])
+	return version >= 1 && version <= 8 && mine >= 16 && gameOffset > mine && uint64(gameOffset) < uint64(len(data))
+}
+
 func fileURL(slug, name string) string { return "/api/missions/" + slug + "/files/" + name }
 
+// descriptor is what a .msn/.mn2 text file contributes to the catalog.
+type descriptor struct {
+	title       string
+	firstLine   string // the first record, which must be the name line
+	levels      int    // 0 when absent, invalid or overridden to zero
+	levelNames  []string
+	anarchyOnly bool
+	hogEntries  []hogEntry
+}
+
+type hogEntry struct {
+	name string
+	data []byte
+}
+
 // scanFile validates and hashes one regular file below root.  If magic is
-// non-empty the file must begin with it.  The returned title comes from a
-// "name = ..." line (descriptor files only).
-func scanFile(root, name string, maxSize int64, magic string) (*File, string, error) {
+// non-empty the file must begin with it.  The descriptor is read from a
+// text file (magic empty): its "name = ..." and "num_levels = ..." lines.
+func scanFile(root, name string, maxSize int64, magic string) (*File, descriptor, error) {
 	path := filepath.Join(root, name)
 	li, err := os.Lstat(path)
 	if err != nil {
-		return nil, "", err
+		return nil, descriptor{}, err
 	}
 	if !li.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("not a regular file (symlink or special)")
+		return nil, descriptor{}, fmt.Errorf("not a regular file (symlink or special)")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "", err
+		return nil, descriptor{}, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, "", err
+		return nil, descriptor{}, err
 	}
 	if !os.SameFile(li, fi) || !fi.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("file changed during scan")
+		return nil, descriptor{}, fmt.Errorf("file changed during scan")
 	}
 	if fi.Size() > maxSize {
-		return nil, "", fmt.Errorf("file too large (%d > %d)", fi.Size(), maxSize)
+		return nil, descriptor{}, fmt.Errorf("file too large (%d > %d)", fi.Size(), maxSize)
 	}
 	if fi.Size() == 0 {
-		return nil, "", fmt.Errorf("empty file")
+		return nil, descriptor{}, fmt.Errorf("empty file")
 	}
 	h := sha256.New()
-	var title string
+	var info descriptor
 	// Read at most maxSize+1 bytes so a growing file cannot exceed the cap.
 	r := io.LimitReader(f, maxSize+1)
 	var n int64
 	if magic != "" {
 		head := make([]byte, len(magic))
 		if _, err := io.ReadFull(r, head); err != nil || string(head) != magic {
-			return nil, "", fmt.Errorf("bad %s magic", magic)
+			return nil, descriptor{}, fmt.Errorf("bad %s magic", magic)
 		}
 		h.Write(head)
-		n = int64(len(head))
-		m, err := io.Copy(h, r)
+		data, err := io.ReadAll(r)
 		if err != nil {
-			return nil, "", err
+			return nil, descriptor{}, err
 		}
-		n += m
+		h.Write(data)
+		n = int64(len(head) + len(data))
+		info.hogEntries, err = parseHOGEntries(append(head, data...))
+		if err != nil {
+			return nil, descriptor{}, err
+		}
 	} else {
 		data, err := io.ReadAll(r)
 		if err != nil {
-			return nil, "", err
+			return nil, descriptor{}, err
 		}
 		h.Write(data)
 		n = int64(len(data))
-		for _, line := range strings.Split(string(data), "\n") {
-			if title = parseTitle(line); title != "" {
-				break
+		lines := engineLines(data)
+		if len(lines) > 0 {
+			info.firstLine = lines[0]
+		}
+		// next is the first record not yet consumed as a level name by an earlier
+		// declaration: the engine reads those records as names, not directives.
+		next := 0
+		for i, line := range lines {
+			if i < next {
+				continue
+			}
+			if info.title == "" {
+				info.title = parseTitle(line)
+			}
+			if i == 1 {
+				info.anarchyOnly = isAnarchyTypeLine(line)
+			}
+			if count, declared := parseLevelDirective(line); declared {
+				// The engine accepts a later valid declaration as an override.
+				// Its level names immediately follow that declaration, so keep
+				// the matching list together with the count. A blank or indented
+				// record names no level, which ends the list.
+				levelNames := make([]string, 0, count)
+				read := 0
+				for read < count && i+read+1 < len(lines) {
+					// d_fname copies up to the first white space; comments on a
+					// level line therefore do not become part of the engine filename.
+					name := lines[i+read+1]
+					read++
+					if end := strings.IndexAny(name, cSpace); end >= 0 {
+						name = name[:end]
+					}
+					if name == "" || strings.ContainsAny(name, "/\\") || filepath.Base(name) != name {
+						break
+					}
+					levelNames = append(levelNames, name)
+				}
+				info.levels = count
+				info.levelNames = levelNames
+				next = i + 1 + read
 			}
 		}
 	}
 	if n > maxSize || n != fi.Size() {
-		return nil, "", fmt.Errorf("file size changed during scan")
+		return nil, descriptor{}, fmt.Errorf("file size changed during scan")
 	}
-	return &File{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), path: path, modTime: fi.ModTime()}, title, nil
+	return &File{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), path: path, modTime: fi.ModTime()}, info, nil
+}
+
+func parseHOGEntries(b []byte) ([]hogEntry, error) {
+	var entries []hogEntry
+	for at := 3; at < len(b); {
+		if at+17 > len(b) {
+			return nil, fmt.Errorf("truncated HOG directory")
+		}
+		rawName := b[at : at+13]
+		if nul := bytes.IndexByte(rawName, 0); nul >= 0 {
+			rawName = rawName[:nul]
+		}
+		name := string(rawName)
+		size := binary.LittleEndian.Uint32(b[at+13 : at+17])
+		at += 17
+		remaining := uint64(len(b) - at)
+		if uint64(size) > remaining {
+			return nil, fmt.Errorf("truncated HOG entry")
+		}
+		end := at + int(size) // safe after the remaining-length comparison
+		entries = append(entries, hogEntry{name: name, data: b[at:end]})
+		at = end
+	}
+	return entries, nil
 }
 
 func parseTitle(line string) string {
@@ -225,6 +434,123 @@ func parseTitle(line string) string {
 		}
 	}
 	return b.String()
+}
+
+// parseLevelCount reads a "num_levels = N" line.  It returns 0 for any other
+// line and for a count outside the engine's 1..maxLevelsPerMission.
+func parseLevelCount(line string) int {
+	n, _ := parseLevelDirective(line)
+	return n
+}
+
+// parseLevelDirective reports a num_levels directive the way the engine's
+// mission loader reads one. The key must start the record (a case-insensitive
+// prefix; leading white space disqualifies it). The value follows the first
+// '='. It is a decimal count that may carry a sign, followed only by white
+// space or a ';' comment. A value that is only a comment is a zero count.
+// Every accepted declaration replaces the previous one, so a final zero makes
+// the mission unusable. The result is (count, true) for an accepted directive
+// and (0, false) for a line the engine ignores.
+func parseLevelDirective(line string) (int, bool) {
+	if !hasPrefixFold(line, "num_levels") {
+		return 0, false
+	}
+	_, v, ok := strings.Cut(line, "=")
+	if !ok {
+		return 0, false
+	}
+	v = strings.TrimLeft(v, cSpace)
+	if v == "" {
+		return 0, false
+	}
+	// strtoul() accepts an optional sign before the digits. Without digits it
+	// converts nothing, and the engine then reads the value's first character.
+	s := v
+	negative := s[0] == '-'
+	if s[0] == '+' || s[0] == '-' {
+		s = s[1:]
+	}
+	digits := s[:len(s)-len(strings.TrimLeft(s, "0123456789"))]
+	if digits == "" {
+		return 0, v[0] == ';'
+	}
+	if rest := strings.TrimLeft(s[len(digits):], cSpace); rest != "" && rest[0] != ';' {
+		return 0, false
+	}
+	// Atoi fails on overflow, which strtoul reports as an out-of-range value.
+	n, err := strconv.Atoi(digits)
+	if err != nil || n > maxLevelsPerMission {
+		return 0, false
+	}
+	// A negative value wraps to a huge unsigned number, except -0.
+	if negative && n != 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// engineRecord returns the first record of b as the engine's PHYSFSX_fgets
+// reads it, and how many bytes that consumed. LF, NUL and CR end a record, and
+// a CR directly followed by LF is one terminator. ok is false when no
+// terminator is present.
+func engineRecord(b []byte) (record []byte, consumed int, ok bool) {
+	i := bytes.IndexAny(b, "\r\n\x00")
+	if i < 0 {
+		return nil, 0, false
+	}
+	consumed = i + 1
+	if b[i] == '\r' && consumed < len(b) && b[consumed] == '\n' {
+		consumed++
+	}
+	return b[:i], consumed, true
+}
+
+// engineLines splits a descriptor into the records the engine would read, in
+// order. A final record without a terminator is included.
+func engineLines(data []byte) []string {
+	var lines []string
+	for len(data) > 0 {
+		record, consumed, ok := engineRecord(data)
+		if !ok {
+			return append(lines, string(data))
+		}
+		lines = append(lines, string(record))
+		data = data[consumed:]
+	}
+	return lines
+}
+
+// hasPrefixFold reports whether s starts with prefix, ignoring ASCII case, as
+// the engine's istok() does.
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// engineNameLine reports whether the engine accepts line as the descriptor's
+// first record: a name directive with a value after '='. Only .mn2 missions
+// may also use the extended xname, zname and !name keys.
+func engineNameLine(line string, mn2 bool) bool {
+	keys := []string{"name"}
+	if mn2 {
+		keys = append(keys, "xname", "zname", "!name")
+	}
+	for _, key := range keys {
+		if hasPrefixFold(line, key) {
+			_, v, ok := strings.Cut(line, "=")
+			return ok && strings.TrimLeft(v, cSpace) != ""
+		}
+	}
+	return false
+}
+
+// isAnarchyTypeLine reports whether a descriptor's second record is the
+// "type = anarchy" directive that makes a mission Anarchy-only.
+func isAnarchyTypeLine(line string) bool {
+	if !hasPrefixFold(line, "type") {
+		return false
+	}
+	_, v, ok := strings.Cut(line, "=")
+	return ok && hasPrefixFold(strings.TrimLeft(v, cSpace), "anarchy")
 }
 
 // List returns all missions sorted by slug.

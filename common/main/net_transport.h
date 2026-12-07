@@ -107,6 +107,14 @@ constexpr peer_address map_to_ipv6(const peer_address &a)
  */
 using peer_id = uint32_t;
 constexpr peer_id invalid_peer{0};
+
+/* A transport close may arrive before a joining peer has a registered player
+ * slot.  Keep the in-flight sync peer eligible for the same close handling.
+ */
+constexpr bool disconnected_peer_matches_sync(const peer_id sync_peer, const peer_id closed_peer, const bool sync_active)
+{
+	return sync_active && sync_peer != invalid_peer && sync_peer == closed_peer;
+}
 constexpr unsigned peer_slot_shift{28};
 constexpr peer_id peer_index_mask{(peer_id{1} << peer_slot_shift) - 1};
 
@@ -309,6 +317,8 @@ public:
 	 */
 	[[nodiscard]]
 	virtual peer_id find_peer(const peer_address &address) const = 0;
+	/* Session transports may report peers that closed asynchronously. */
+	virtual std::optional<peer_id> take_disconnected_peer() { return std::nullopt; }
 	void set_slot(const unsigned slot)
 	{
 		m_slot = slot;
@@ -401,6 +411,11 @@ public:
 		if (const auto t = get(peer_slot(peer)); t && peer != invalid_peer)
 			return t->address_of(peer);
 		return std::nullopt;
+	}
+	std::optional<peer_id> take_disconnected_peer(const unsigned slot) const
+	{
+		const auto t = get(slot);
+		return t ? t->take_disconnected_peer() : std::nullopt;
 	}
 	/* Fill `out` with the poll descriptors of the open backends and return
 	 * the number written.

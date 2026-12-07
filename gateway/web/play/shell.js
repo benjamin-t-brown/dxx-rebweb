@@ -415,11 +415,20 @@
 		for (const s of list) {
 			const tr = document.createElement('tr');
 			tr.className = 'server';
+			tr.setAttribute('data-server-id', s.id);
 			const cells = [s.name, s.mode || '-',
 				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
 			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
 				td.textContent = c;
+				if (i === 0) {
+					const edition = document.createElement('span');
+					edition.className = 'server-edition ' + (s.shareware ? 'server-shareware' : 'server-retail');
+					edition.textContent = s.shareware ? 'Shareware' : 'Retail';
+					edition.title = s.shareware ? 'Uses shareware game data' : 'Uses retail game data';
+					edition.setAttribute('aria-label', edition.title);
+					td.appendChild(edition);
+				}
 				if (i === 0 && s.password_required)
 					td.appendChild(lockIcon());
 				tr.appendChild(td);
@@ -781,7 +790,37 @@
 	const ROOM_PLAYERS = [2, 3, 4, 5, 6, 7, 8];
 
 	function roomOptions() {
-		return (webConfig.rooms && webConfig.rooms[game]) || {modes: [], missions: []};
+		const opts = (webConfig.rooms && webConfig.rooms[game]) || {};
+		return Object.assign({modes: [], missions: [], default_levels: 1}, opts, {missions: Array.isArray(opts.missions) ? opts.missions : []});
+	}
+
+	// The Map / Mission choice: the built-in campaign is the empty value, and the others are catalog slugs.
+	function selectedMission() {
+		const opts = roomOptions();
+		const slug = $('cg-mission').value;
+		const found = opts.missions.find(function (m) { return m.slug === slug; });
+		return slug ? (found || {levels: 1}) : {levels: opts.default_levels || 1};
+	}
+
+	// Starting Level runs 1 to the chosen mission's levels; a one-level mission hides the picker.
+	function updateLevels() {
+		const levels = Math.max(1, selectedMission().levels | 0);
+		fillSelect($('cg-level'), Array.from({length: levels}, function (_, i) { return ['Level ' + (i + 1), String(i + 1)]; }));
+		$('cg-level').value = '1';
+		$('cg-level-row').hidden = levels <= 1;
+	}
+
+	// An anarchy-only mission cannot run Cooperative: that option is disabled, and a
+	// Cooperative choice falls back to Anarchy.
+	function updateModes() {
+		const select = $('cg-mode');
+		const coop = Array.from(select.options).find(function (o) { return o.value === 'coop'; });
+		if (!coop)
+			return;
+		const anarchyOnly = !!selectedMission().anarchy_only;
+		coop.disabled = anarchyOnly;
+		if (anarchyOnly && select.value === 'coop')
+			select.value = 'anarchy';
 	}
 
 	// Create Game is offered only when the gateway lists rooms for this game.
@@ -797,6 +836,10 @@
 	}
 
 	function openCreate() {
+		if (!roomOptions().browser_retail) {
+			openDataModal('This game server uses shareware data. The browser shell requires retail game data and cannot join a shareware-backed server.');
+			return;
+		}
 		withCurrentData(function () {
 			if (!hasCallsign())
 				promptCallsign();
@@ -807,7 +850,11 @@
 
 	function showCreateForm() {
 		const opts = roomOptions();
+		fillSelect($('cg-mission'), [[opts.default_mission || 'Built-in Campaign', '']].concat(opts.missions.map(function (m) { return [m.title, m.slug]; })));
+		$('cg-mission').value = '';
+		updateLevels();
 		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
+		updateModes();
 		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
 		$('cg-players').value = '8';
 		$('cg-name').value = '';
@@ -841,7 +888,8 @@
 		}
 		// The game this room is for: the answer boots only while it is still the selected game.
 		const reqGame = game;
-		const req = {game: reqGame, name: name, mode: $('cg-mode').value, max_players: Number($('cg-players').value),
+		const req = {game: reqGame, name: name, mode: $('cg-mode').value, mission: $('cg-mission').value, level: Number($('cg-level').value),
+			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value};
 		gestureSetup(launchFullscreen());
 		$('cg-submit').disabled = true;
@@ -1063,6 +1111,7 @@
 	$('data-clear-yes').addEventListener('click', clearGame);
 	$('data-clear-all-yes').addEventListener('click', clearEverything);
 	$('btn-create').addEventListener('click', openCreate);
+	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
 	$('create-form').addEventListener('submit', submitCreate);
 	$('cs-ok').addEventListener('click', function () { closeModals(); $('s-callsign').focus(); });
 	$('pw-form').addEventListener('submit', submitPassword);

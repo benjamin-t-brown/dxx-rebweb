@@ -51,6 +51,9 @@ body.capture-wanted #capture-hint { display: block; }
 .badge-retail { border-color: #8d8; color: #8d8; }
 .badge-shareware { border-color: #db4; color: #db4; }
 .badge-missing { border-color: #f66; color: #f88; }
+.server-edition { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid #555; color: #bbb; font-size: 11px; white-space: nowrap; vertical-align: 1px; }
+.server-shareware { border-color: #db4; color: #db4; }
+.server-retail { border-color: #8d8; color: #8d8; }
 .bar { height: 10px; background: #222; border: 1px solid #444; min-width: 120px; flex: 1 1 120px; }
 .bar[hidden] { display: none; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
@@ -133,6 +136,7 @@ body.sp-page #callsign-field, body.sp-page #settings-row { display: none; }
 .cs-box { width: min(420px, 100%); }
 .cs-box p { margin: 0 0 6px; color: #ddd; }
 .pw-box label, .cg-box label { display: block; margin: 8px 0; }
+.cg-box label[hidden] { display: none; }
 .pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
 .pw-box p { margin: 0 0 6px; color: #ddd; }
 #launch .modal-box h2[data-bitmap] { text-transform: uppercase; letter-spacing: 0.04em; }

@@ -236,7 +236,6 @@ def main() -> int:
             "enabled": True,
             "max_rooms": 8,
             "max_rooms_per_ip": 2,
-            "idle_timeout_sec": 120,
             "startup_grace_sec": 60,
             "d1x_bin": str(d1_exe),
             "d2x_bin": str(d2_exe),
