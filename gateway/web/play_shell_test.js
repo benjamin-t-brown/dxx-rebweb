@@ -1,7 +1,8 @@
 // Loads the real shell.js against a stubbed DOM and checks the multiplayer-first
 // layout, the separate Singleplayer launcher, the out-of-game Settings &
 // Controls modal (persistence, click-to-rebind, reset), favicon/title per game,
-// no floating buttons, join wiring into dxx_web_connect_server and the
+// Descent bitmap labels, the VT323 UI face, the fixed-size Settings modal, the
+// 2-20 character callsign rule, join wiring into dxx_web_connect_server and the
 // Module.dxxWebSettings payload handed to the engine.  Nothing touches a real
 // window, audio device, pointer lock or fullscreen.
 'use strict';
@@ -52,28 +53,124 @@ assert.ok(!/position:\s*fixed[^}]*bottom/.test(css.split('#launch')[0] + ''), 'n
 assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js));
 assert.ok(/d1-mega-missile\.gif/.test(html) && /d2-earthshaker\.gif/.test(html), 'tabs carry the animated missile icons');
 
+// ---- callsign fields accept up to 20 characters ----
+for (const id of ['s-callsign', 'set-callsign'])
+	assert.ok(new RegExp('id="' + id + '"[^>]*maxlength="20"').test(html), '#' + id + ' has maxlength 20');
+assert.ok(/id="s-callsign-msg"/.test(topbar) && /id="set-callsign-msg"/.test(setm), 'inline callsign messages in the top bar and Network tab');
+
+// ---- Descent bitmap controls: where each lives, its label, its font scale ----
+const BITMAP_CONTROLS = [
+	{attr: 'data-game="d1"', label: 'Descent 1', scale: '2'},
+	{attr: 'data-game="d2"', label: 'Descent 2', scale: '2'},
+	{attr: 'id="launch-title"', label: 'D1X-Rebirth', scale: '3'},
+	{attr: 'id="btn-settings"', label: 'Settings', scale: '2'},
+	{attr: 'id="btn-singleplayer"', label: 'Singleplayer', scale: '2'},
+	{attr: 'id="data-download"', label: 'Download free shareware data', scale: '2'},
+	{attr: 'id="launch-fullscreen"', label: 'Start Fullscreen', scale: '4'},
+	{attr: 'id="launch-windowed"', label: 'Start Windowed', scale: '3'},
+	{attr: 'data-tab="graphics"', label: 'Graphics', scale: '2'},
+	{attr: 'data-tab="audio"', label: 'Audio', scale: '2'},
+	{attr: 'data-tab="controls"', label: 'Controls &amp; Mouse', scale: '2'},
+	{attr: 'data-tab="network"', label: 'Network', scale: '2'},
+	{attr: 'id="keys-reset"', label: 'Reset to Defaults', scale: '2'},
+];
+for (const c of BITMAP_CONTROLS) {
+	const i = at(c.attr);
+	const open = html.slice(html.lastIndexOf('<', i), html.indexOf('>', i) + 1);
+	assert.ok(open.includes('data-bitmap="' + c.scale + '"'), c.attr + ' carries data-bitmap=' + c.scale + ': ' + open);
+	assert.ok(html.slice(i, i + 300).includes(c.label + '<'), c.attr + ' is labelled ' + c.label);
+}
+
+// ---- CSS: VT323 default face at 16px, fixed-size Settings modal, bitmap states ----
+assert.ok(/@font-face\s*\{[^}]*font-family:\s*'VT323'[^}]*url\('\/assets\/VT323-Regular\.ttf'\)\s*format\('truetype'\)/.test(css), 'VT323 @font-face from /assets');
+assert.ok(fs.existsSync(path.join(__dirname, 'play', 'assets', 'VT323-Regular.ttf')), 'VT323 font vendored');
+assert.ok(/SIL Open Font License/.test(read('assets/VT323-OFL.txt')), 'VT323 license vendored');
+// The declarations of the rule whose selector is exactly `selector` (comments before it are skipped).
+const ruleFor = (selector) => {
+	const chunk = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === selector);
+	assert.ok(chunk, 'CSS rule for ' + selector);
+	return chunk.split('{')[1];
+};
+assert.ok(/html,\s*body\s*\{[^}]*font:\s*16px[^;]*'VT323',\s*monospace/.test(css), 'html, body use VT323 16px');
+assert.ok(!/\b13px\b/.test(css), 'no legacy 13px UI font left');
+const setBox = ruleFor('.set-box');
+for (const decl of ['width: min(680px, 100%)', 'height: min(560px, 90vh)', 'display: flex', 'flex-direction: column', 'overflow: hidden'])
+	assert.ok(setBox.includes(decl), '.set-box declares ' + decl);
+const setBody = ruleFor('.set-body');
+for (const decl of ['flex: 1 1 auto', 'overflow-y: auto', 'min-height: 0'])
+	assert.ok(setBody.includes(decl), '.set-body declares ' + decl);
+// Title and tabs stay fixed at the top of the modal; the panes scroll inside .set-body.
+const divInner = (s, start) => {
+	const re = /<(\/?)div\b[^>]*>/g;
+	re.lastIndex = start;
+	let depth = 0, m;
+	while ((m = re.exec(s))) {
+		depth += m[1] ? -1 : 1;
+		if (depth === 0)
+			return s.slice(start, m.index + m[0].length);
+	}
+	throw new Error('unbalanced div at ' + start);
+};
+const setBodyStart = html.lastIndexOf('<', html.indexOf('class="set-body"'));
+assert.ok(html.indexOf('id="settings-tabs"') < setBodyStart, 'tab bar sits above the scroll container');
+const bodyHtml = divInner(html, setBodyStart);
+for (const tab of ['graphics', 'audio', 'controls', 'network'])
+	assert.ok(bodyHtml.includes('id="tab-' + tab + '"'), 'tab pane ' + tab + ' scrolls inside .set-body');
+const bitmapRules = css.split('}').filter((r) => r.includes('data-bitmap'));
+assert.ok(bitmapRules.length > 0 && bitmapRules.every((r) => !r.includes('1px solid #ffb020')), 'bitmap buttons have no orange box chrome');
+assert.ok(css.split('}').some((r) => r.includes('canvas.hot') && r.includes('aria-selected="true"') && /opacity:\s*1\b/.test(r)), 'selected tabs show the hot canvas');
+assert.ok(css.split('}').some((r) => r.includes('canvas.hot') && r.includes(':hover') && /opacity:\s*1\b/.test(r)), 'hover shows the hot canvas');
+
 // ---- DOM stub ----
 class El {
 	constructor(id) {
-		this.id = id; this.style = {}; this.dataset = {}; this.children = []; this.listeners = {}; this.value = '';
-		this.hidden = false; this.href = ''; this.src = ''; this.checked = false; this.options = []; this.className = ''; this.text = '';
+		this.id = id; this.style = {}; this.dataset = {}; this.children = []; this.parent = null; this.listeners = {};
+		this.value = ''; this.hidden = false; this.href = ''; this.src = ''; this.checked = false; this.options = []; this.text = '';
 		this.classes = new Set(); this.attrs = {};
 		const self = this;
 		this.classList = {add: (c) => self.classes.add(c), remove: (c) => self.classes.delete(c),
 			toggle: (c, on) => { if (on === undefined ? !self.classes.has(c) : on) self.classes.add(c); else self.classes.delete(c); }, contains: (c) => self.classes.has(c)};
+		this.className = '';
 	}
+	get className() { return [...this.classes].join(' '); }
+	set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
 	get textContent() { return this.text; }
-	set textContent(v) { this.text = String(v); if (v === '') this.children = []; }
+	set textContent(v) { this.text = String(v); for (const c of this.children) c.parent = null; this.children = []; }
 	addEventListener(n, f) { this.listeners[n] = f; }
 	setAttribute(k, v) { this.attrs[k] = v; }
-	appendChild(c) { this.children.push(c); return c; }
-	append(...cs) { cs.forEach((c) => this.children.push(c)); }
+	adopt(c) { c.parent = this; this.children.push(c); return c; }
+	appendChild(c) { return this.adopt(c); }
+	append(...cs) { cs.forEach((c) => this.adopt(c)); }
 	add(o) { this.options.push(o); }
-	remove(i) { if (typeof i === 'number') this.options.splice(i, 1); }
-	focus() {}
-	querySelector() { return el('lbl'); }
-	querySelectorAll() { return []; }
+	remove(i) {
+		if (typeof i === 'number') {
+			this.options.splice(i, 1);
+			return;
+		}
+		if (this.parent) {
+			this.parent.children = this.parent.children.filter((c) => c !== this);
+			this.parent = null;
+		}
+	}
+	focus() { calls.push('focus:' + this.id); }
+	querySelector(sel) { return descendants(this).find((c) => matches(c, sel)) || null; }
+	querySelectorAll(sel) { return descendants(this).filter((c) => matches(c, sel)); }
 }
+// Selector support: only the forms shell.js uses ([data-bitmap], .class).
+const matches = (node, sel) => {
+	if (sel === '[data-bitmap]')
+		return node.dataset.bitmap !== undefined;
+	if (sel.startsWith('.'))
+		return node.classes.has(sel.slice(1));
+	return false;
+};
+const descendants = (node, out = []) => {
+	for (const c of node.children) {
+		out.push(c);
+		descendants(c, out);
+	}
+	return out;
+};
 const elements = {};
 function el(id) { return elements[id] || (elements[id] = new El(id)); }
 const mkTab = (cls, key, val) => { const t = new El(cls + val); t.dataset[key] = val; return t; };
@@ -82,6 +179,18 @@ const lists = {
 	'.set-tab': ['graphics', 'audio', 'controls', 'network'].map((t) => mkTab('set-tab-', 'tab', t)),
 	'.modal-close': ['singleplayer-modal', 'settings-modal'].map((m) => mkTab('close-', 'close', m)),
 };
+const allRoots = () => [...Object.values(elements), ...Object.values(lists).flat()];
+const queryAll = (roots, sel) => {
+	const found = new Set();
+	for (const r of roots) {
+		if (matches(r, sel))
+			found.add(r);
+		for (const d of descendants(r))
+			if (matches(d, sel))
+				found.add(d);
+	}
+	return [...found];
+};
 const calls = [];
 const mk = (g, names) => names.map((n) => ({name: n, url: '/shareware/' + g + '/' + n, sha256: 'a'.repeat(64), size: 1}));
 const SW = {shareware: {d1: mk('d1', ['descent.hog', 'descent.pig']), d2: mk('d2', ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])}, game_base: '/game'};
@@ -89,26 +198,67 @@ const storeMap = new Map();
 const docListeners = {};
 const doc = {
 	title: '', getElementById: el, createElement: (t) => Object.assign(new El('new-' + Math.random()), {tag: t}),
-	querySelectorAll: (sel) => lists[sel] || [], addEventListener: (n, f) => { docListeners[n] = f; },
+	querySelectorAll: (sel) => (lists[sel] ? lists[sel] : queryAll(allRoots(), sel)), addEventListener: (n, f) => { docListeners[n] = f; },
 	body: Object.assign(el('body'), {classList: {add: (c) => calls.push('body+' + c), remove() {}, toggle() {}}}),
 };
+// Fonts: the real parser is for browsers; here the HOG yields two tagged fonts
+// and renderFont records what it was asked to paint.  failHog simulates a missing HOG.
+let failHog = false;
 const sandbox = {
 	document: doc, console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
 		reload: () => calls.push('reload'), assign: (u) => calls.push('assign:' + u)},
 	localStorage: {getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => storeMap.set(k, String(v))},
 	crypto: require('crypto').webcrypto, indexedDB: undefined,
-	fetch: async (u) => ({ok: true, json: async () => (u === '/api/web-config' ? SW : {servers: [
-		{id: 's', name: 'X', game: 'd2x', mode: 'Anarchy', online: true, ws_url: '/ws/game/s', players: 1, max_players: 8, player_list: []},
-		{id: 't', name: 'Y', game: 'd1x', mode: 'Team', online: true, ws_url: '/ws/game/t', players: 2, max_players: 8, player_list: []}]})}),
+	fetch: async (u) => {
+		if (u.startsWith('/shareware/'))
+			return {ok: true, arrayBuffer: async () => new ArrayBuffer(8)};
+		return {ok: true, json: async () => (u === '/api/web-config' ? SW : {servers: [
+			{id: 's', name: 'X', game: 'd2x', mode: 'Anarchy', online: true, ws_url: '/ws/game/s', players: 1, max_players: 8, player_list: []},
+			{id: 't', name: 'Y', game: 'd1x', mode: 'Team', online: true, ws_url: '/ws/game/t', players: 2, max_players: 8, player_list: []}]})};
+	},
 	Option: function (a, b) { return {text: a, value: b}; },
 };
 sandbox.window = sandbox;
 sandbox.window.fetch = sandbox.fetch;
 sandbox.addEventListener = () => {};
 vm.createContext(sandbox);
-for (const f of ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'font.js', 'shell.js'])
+const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'font.js'];
+for (const f of SHELL_FILES)
 	vm.runInContext(read(f), sandbox, {filename: f});
+sandbox.DxxFont.parseHog = (buf) => { if (failHog) throw new Error('bad hog'); return {'font2-1.fnt': 'SILVER', 'font2-2.fnt': 'ORANGE'}; };
+sandbox.DxxFont.parseFont = (raw) => ({raw});
+sandbox.DxxFont.renderFont = (font, text, scale) => Object.assign(new El('canvas'), {tag: 'canvas', font, label: text, scale});
+
+// Mark the static bitmap controls the way index.html does.
+const controlEl = (c) => {
+	const game = /data-game="(\w+)"/.exec(c.attr), tab = /data-tab="(\w+)"/.exec(c.attr), id = /id="([^"]+)"/.exec(c.attr);
+	if (game) return lists['.game-tab'].find((t) => t.dataset.game === game[1]);
+	if (tab) return lists['.set-tab'].find((t) => t.dataset.tab === tab[1]);
+	return el(id[1]);
+};
+for (const c of BITMAP_CONTROLS) {
+	const e = controlEl(c);
+	e.dataset.bitmap = c.scale;
+	e.textContent = c.label.replace('&amp;', '&');
+}
+const bitmapLabel = (c) => c.label.replace('&amp;', '&');
+const settle = () => new Promise((r) => setTimeout(r, 5));
+const assertPainted = (e, text, scale, why) => {
+	const wraps = e.querySelectorAll('.bm');
+	assert.strictEqual(wraps.length, 1, why + ': one bitmap label');
+	const [idle, hot] = wraps[0].children;
+	assert.ok(idle.classes.has('idle') && hot.classes.has('hot'), why + ': idle and hot canvases');
+	assert.strictEqual(idle.font.raw, 'SILVER', why + ': idle uses font2-1 (metallic silver)');
+	assert.strictEqual(hot.font.raw, 'ORANGE', why + ': hot uses font2-2 (orange to yellow)');
+	assert.strictEqual(idle.scale, Number(scale), why + ': font scale');
+	assert.strictEqual(idle.label, text, why + ': rendered text');
+	assert.ok(e.classes.has('bitmap'), why + ': marked bitmap');
+};
+const assertFallback = (e, why) => {
+	assert.strictEqual(e.querySelectorAll('.bm').length, 0, why + ': no bitmap while fonts are unavailable');
+	assert.ok(!e.classes.has('bitmap'), why + ': CSS label fallback');
+};
 
 const keyButton = (action) => {
 	const b = el('key-body').children.map((tr) => tr.children[1].children[0]).find((x) => x.dataset.action === action);
@@ -121,6 +271,15 @@ const press = (code) => {
 	return ev;
 };
 const saved = () => JSON.parse(storeMap.get('dxx.settings'));
+// Join button of the row for a server name in the server table.
+const joinOf = (name) => {
+	const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
+	assert.ok(row, 'server row ' + name);
+	return row.children[5].children[0];
+};
+
+// Loads the shell in the order index.html does; the boot script runs last.
+vm.runInContext(read('shell.js'), sandbox, {filename: 'shell.js'});
 
 setImmediate(async () => {
 	await new Promise((r) => setTimeout(r, 50));
@@ -130,12 +289,42 @@ setImmediate(async () => {
 	assert.strictEqual(el('launch-icon').src, '/assets/d2-earthshaker.gif');
 	assert.strictEqual(el('game-badge').text, 'D2X shareware');
 	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'true');
+
+	// Descent bitmap labels paint once the HOG's font2 pair has loaded.
+	for (const c of BITMAP_CONTROLS) {
+		if (c.attr === 'id="launch-title"')
+			continue;
+		assertPainted(controlEl(c), bitmapLabel(c), c.scale, c.label);
+	}
+	assert.strictEqual(el('launch-title').text, 'D2X-Rebirth', 'title follows the game');
+	assertPainted(el('launch-title'), 'D2X-Rebirth', '3', 'title');
+	assertPainted(joinOf('X'), 'Join', '2', 'dynamic Join row for D2');
+
+	// Missing HOG: D1's fonts cannot be read yet, so labels keep the CSS fallback until a retry succeeds.
+	failHog = true;
 	sandbox.DxxShell.setGame('d1');
+	await settle();
+	assertFallback(el('launch-title'), 'title while D1 fonts are missing');
+	assertFallback(el('btn-settings'), 'Settings while D1 fonts are missing');
+	failHog = false;
+	sandbox.DxxShell.setGame('d2');
+	assertPainted(el('btn-settings'), 'Settings', '2', 'D2 fonts were cached');
+	sandbox.DxxShell.setGame('d1');
+	await settle();
+	assertPainted(el('btn-settings'), 'Settings', '2', 'D1 fonts load on retry');
+	assertPainted(el('launch-title'), 'D1X-Rebirth', '3', 'title after retry');
+
+	sandbox.DxxShell.setGame('d1');
+	await settle();
 	assert.strictEqual(doc.title, 'D1X-Rebirth');
 	assert.strictEqual(el('favicon-png').href, '/assets/d1x-rebirth.png');
 	assert.strictEqual(el('favicon-ico').href, '/assets/d1x-rebirth.ico');
 	assert.strictEqual(el('launch-icon').src, '/assets/d1-mega-missile.gif');
 	assert.strictEqual(el('game-badge').text, 'D1X shareware');
+	assertPainted(el('launch-title'), 'D1X-Rebirth', '3', 'title re-rendered for D1');
+	assert.strictEqual(lists['.game-tab'][0].attrs['aria-selected'], 'true', 'D1 tab selected');
+	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'false');
+
 	// Modals: separate Singleplayer avenue and Settings; only one open at a time.
 	el('btn-singleplayer').listeners.click();
 	assert.strictEqual(el('singleplayer-modal').hidden, false);
@@ -187,8 +376,26 @@ setImmediate(async () => {
 	el('set-callsign').value = 'Bob';
 	el('set-callsign').listeners.input();
 	assert.strictEqual(el('s-callsign').value, 'Bob');
+	assert.strictEqual(el('s-callsign-msg').text, '', 'a valid callsign shows no message');
 	el('set-callsign').value = '';
 	el('set-callsign').listeners.input();
+	assert.strictEqual(el('set-callsign-msg').text, 'Enter a callsign of 2 to 20 characters.', 'cleared callsign is flagged inline');
+	assert.strictEqual(el('s-callsign-msg').text, el('set-callsign-msg').text, 'both fields show the same message');
+	el('set-callsign').value = 'Bob';
+	el('set-callsign').listeners.input();
+
+	// Callsign rule: 2 to 20 characters once trimmed; 0 and 1 are rejected.
+	const check = sandbox.DxxShell.checkCallsign;
+	assert.strictEqual(check('').ok, false, 'empty is rejected');
+	assert.strictEqual(check('   ').ok, false, 'blank is rejected');
+	assert.strictEqual(check('A').ok, false, 'one character is rejected');
+	assert.ok(/you have 1/.test(check('A').message), 'one character message');
+	assert.strictEqual(check('AB').ok, true, 'two characters are accepted');
+	assert.strictEqual(check(' AB ').ok, true, 'trimmed before counting');
+	assert.strictEqual(check('a'.repeat(20)).ok, true, 'twenty characters are accepted');
+	assert.strictEqual(check('a'.repeat(21)).ok, false, 'twenty-one characters are rejected');
+	assert.ok(/you have 21/.test(check('a'.repeat(21)).message));
+	assert.strictEqual(check(' A').ok, false, 'one character after trimming is rejected');
 
 	// Click-to-rebind: D1 has no Afterburner row; reserved keys are refused.
 	assert.ok(!el('key-body').children.some((tr) => tr.children[1].children[0].dataset.action === 'afterburner'));
@@ -241,6 +448,19 @@ setImmediate(async () => {
 	const scripts = [];
 	doc.body.appendChild = (s) => scripts.push(s);
 	sandbox.Module = undefined;
+
+	// Join is gated on the callsign: a stored 1-character name is refused before
+	// fullscreen is requested, and the message lands inline.
+	storeMap.set('dxx.callsign', 'A');
+	calls.length = 0;
+	sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
+	assert.strictEqual(scripts.length, 0, 'a 1-character callsign does not join');
+	assert.strictEqual(fullscreenRequests, 0, 'no fullscreen request for a refused join');
+	assert.strictEqual(keyboardLocks, 0);
+	assert.ok(/you have 1/.test(el('s-callsign-msg').text), 'inline message: ' + el('s-callsign-msg').text);
+	assert.ok(calls.includes('focus:s-callsign'), 'focus moves to the callsign field');
+	// A fresh visitor (nothing stored) joins as "pilot".  This is the one join that boots the engine in this sandbox.
+	storeMap.delete('dxx.callsign');
 	sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
 	assert.strictEqual(fullscreenRequests, 1, 'Join requests fullscreen inside the click');
 	assert.strictEqual(keyboardLocks, 1, 'Join requests keyboard lock inside the click');
@@ -299,12 +519,16 @@ setImmediate(async () => {
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
 	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);
+	assertPainted(joinOf('Y'), 'Join', '2', 'Join row after the tab switch');
 	sandbox.DxxShell.setGame('d2');
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'X', 'D2 tab shows only D2 servers');
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Anarchy']);
-	// Callsigns are normalized the way the engine names the .plr file.
+
+	// Callsigns are normalized the way the engine names the .plr file; up to 20 characters.
 	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'Ace Pilot!' : null);
-	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilo');
+	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilot_');
+	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'abcdefghijklmnopqrstuvwxyz' : null);
+	assert.strictEqual(sandbox.DxxShell.pilotName(), 'abcdefghijklmnopqrst', 'pilot names keep 20 characters');
 	console.log('play_shell_test.js ok');
 	process.exit(0);
 });

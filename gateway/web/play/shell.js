@@ -93,7 +93,6 @@
 		}
 		const total = files.reduce(function (n, f) { return n + (f.size || 0); }, 0);
 		status.textContent = 'Free shareware data needed' + (total ? ' (' + fmtBytes(total) + ')' : '') + '.';
-		button.textContent = 'Download free shareware data';
 		button.hidden = installing;
 	}
 
@@ -125,40 +124,62 @@
 		await refreshData();
 	}
 
-	/* ---- Descent bitmap font buttons ---- */
+	/* ---- Descent bitmap labels ---- */
 
-	let fontGame = '';
+	// Parsed launch fonts per game, read from the shareware HOG (nothing
+	// copyrighted is checked in).  font2-1 is the metallic-silver idle label,
+	// font2-2 the orange-to-yellow hot one.
+	const bitmapFonts = {};
+	const bitmapLoading = {};
+
+	// Paints every [data-bitmap] element (its attribute is the font scale) with the
+	// current game's fonts.  Until they load, the CSS label fallback stays visible.
+	function paintBitmaps(root) {
+		const fonts = bitmapFonts[game];
+		for (const el of (root || document).querySelectorAll('[data-bitmap]')) {
+			const old = el.querySelector('.bm');
+			if (old)
+				old.remove();
+			el.classList.toggle('bitmap', !!fonts);
+			if (!fonts)
+				continue;
+			const text = el.textContent;
+			const scale = Number(el.dataset.bitmap);
+			const wrap = document.createElement('span');
+			wrap.className = 'bm';
+			const idle = DxxFont.renderFont(fonts.idle, text, scale);
+			const hot = DxxFont.renderFont(fonts.hot, text, scale);
+			idle.className = 'idle';
+			hot.className = 'hot';
+			idle.setAttribute('aria-hidden', 'true');
+			hot.setAttribute('aria-hidden', 'true');
+			wrap.append(idle, hot);
+			el.append(wrap);
+		}
+	}
+
 	function loadFonts() {
-		const files = webConfig.shareware[game];
-		const hogName = game === 'd2' ? 'd2demo.hog' : 'descent.hog';
+		const g = game;
+		const files = webConfig.shareware[g];
+		const hogName = g === 'd2' ? 'd2demo.hog' : 'descent.hog';
 		const entry = files && files.find(function (f) { return f.name === hogName; });
-		if (!entry || fontGame === game)
+		if (bitmapFonts[g] || bitmapLoading[g] || !entry) {
+			paintBitmaps();
 			return;
-		fontGame = game;
+		}
+		bitmapLoading[g] = true;
 		fetch(entry.url).then(function (r) {
 			if (!r.ok)
 				throw new Error('HTTP ' + r.status);
 			return r.arrayBuffer();
 		}).then(function (buf) {
 			const hog = DxxFont.parseHog(buf);
-			const idle = DxxFont.parseFont(hog['font2-1.fnt']);
-			const hot = DxxFont.parseFont(hog['font2-2.fnt']);
-			for (const btn of document.querySelectorAll('#launch-fullscreen, #launch-windowed')) {
-				for (const old of btn.querySelectorAll('canvas'))
-					old.remove();
-				const text = btn.querySelector('.lbl').textContent;
-				const scale = btn.id === 'launch-windowed' ? 3 : 4;
-				const a = DxxFont.renderFont(idle, text, scale), b = DxxFont.renderFont(hot, text, scale);
-				a.className = 'idle';
-				b.className = 'hot';
-				a.setAttribute('aria-hidden', 'true');
-				b.setAttribute('aria-hidden', 'true');
-				btn.append(a, b);
-				btn.classList.add('bitmap');
-			}
+			bitmapFonts[g] = {idle: DxxFont.parseFont(hog['font2-1.fnt']), hot: DxxFont.parseFont(hog['font2-2.fnt'])};
 		}).catch(function (e) {
-			fontGame = '';
 			console.log('launch font unavailable: ' + e);
+		}).then(function () {
+			delete bitmapLoading[g];
+			paintBitmaps();
 		});
 	}
 
@@ -213,6 +234,7 @@
 			const join = document.createElement('button');
 			join.type = 'button';
 			join.className = 'join';
+			join.dataset.bitmap = '2';
 			join.textContent = 'Join';
 			join.disabled = !s.online;
 			join.addEventListener('click', function (e) {
@@ -240,6 +262,7 @@
 				body.appendChild(rr);
 			}
 		}
+		paintBitmaps(body);
 		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown'
 			+ (rtt !== null ? ' - gateway RTT ' + rtt + ' ms' : '');
 	}
@@ -296,14 +319,39 @@
 
 	/* ---- engine boot ---- */
 
+	const CALLSIGN_MIN = 2, CALLSIGN_MAX = 20;
+
 	function callsign() {
-		return (store.getItem('dxx.callsign') || '').replace(/[^\x20-\x7e]/g, '').slice(0, 8);
+		return (store.getItem('dxx.callsign') || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, CALLSIGN_MAX);
+	}
+
+	// A callsign is 2 to 20 printable characters once trimmed.  Returns the
+	// message shown inline when it is not.
+	function checkCallsign(raw) {
+		const name = String(raw || '').replace(/[^\x20-\x7e]/g, '').trim();
+		if (!name.length)
+			return {ok: false, message: 'Enter a callsign of 2 to 20 characters.'};
+		if (name.length < CALLSIGN_MIN || name.length > CALLSIGN_MAX)
+			return {ok: false, message: 'Callsign must be 2 to 20 characters (you have ' + name.length + ').'};
+		return {ok: true, message: ''};
 	}
 
 	// The engine names the pilot file after the callsign: lower-case, only
-	// a-z 0-9 _ -, at most 8 characters.  Mirror that so both sides agree.
+	// a-z 0-9 _ -, at most 20 characters.  Mirror that so both sides agree.
 	function pilotName() {
-		return callsign().toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 8) || 'pilot';
+		return callsign().toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, CALLSIGN_MAX) || 'pilot';
+	}
+
+	function showCallsignMessage(message) {
+		$('s-callsign-msg').textContent = message;
+		$('set-callsign-msg').textContent = message;
+	}
+
+	// The message reflects what is stored.  A visitor who has never entered a
+	// callsign has no stored value, so nothing is flagged and they join as "pilot".
+	function updateCallsignMessage() {
+		const raw = store.getItem('dxx.callsign');
+		showCallsignMessage(raw === null ? '' : checkCallsign(raw).message);
 	}
 
 	function showMissionProgress(info) {
@@ -423,6 +471,13 @@
 	}
 
 	function joinServer(s) {
+		// Validate before anything else so a rejected join never requests fullscreen.
+		updateCallsignMessage();
+		const stored = store.getItem('dxx.callsign');
+		if (stored !== null && !checkCallsign(stored).ok) {
+			$('s-callsign').focus();
+			return;
+		}
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
 		start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
@@ -458,6 +513,7 @@
 		store.setItem('dxx.callsign', v);
 		$('s-callsign').value = v;
 		$('set-callsign').value = v;
+		updateCallsignMessage();
 	}
 
 	const KEY_HINT = 'Click a key, then press the new key. Esc cancels. ` / ~ and F12 are reserved.';
@@ -624,13 +680,14 @@
 	$('join-fullscreen').checked = launchFullscreen();
 	$('join-fullscreen').addEventListener('change', function () { setLaunchFullscreen($('join-fullscreen').checked); });
 	$('s-callsign').value = callsign();
+	updateCallsignMessage();
 	$('s-callsign').addEventListener('input', function () { setCallsign($('s-callsign').value); });
 	setupSettings();
 	canvas.addEventListener('click', function () { canvas.focus(); });
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData,
-		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey,
+		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;
 

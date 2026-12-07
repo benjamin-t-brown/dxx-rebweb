@@ -1,7 +1,15 @@
+/* VT323 (SIL OFL, assets/VT323-OFL.txt) is the UI face at 16px, served from /assets so it works offline. */
+@font-face {
+	font-family: 'VT323';
+	src: url('/assets/VT323-Regular.ttf') format('truetype');
+	font-display: swap;
+}
+
 html, body {
 	margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-	background: #000; color: #ccc; font: 13px monospace;
+	background: #000; color: #ccc; font: 16px/1.25 'VT323', monospace;
 }
+input, select, textarea, button { font: inherit; }
 #viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
 canvas { display: block; background: #000; outline: none; max-width: 100%; max-height: 100%; }
 #capture-hint {
@@ -19,62 +27,71 @@ body.capture-wanted #capture-hint { display: block; }
 #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 8px 16px; border-bottom: 1px solid #333; background: #0a0a0a; }
 #brand { display: flex; align-items: center; gap: 8px; }
 #launch-icon { width: auto; height: auto; max-height: 40px; image-rendering: pixelated; }
-#launch-title { font: bold 20px monospace; color: #fff; }
-.badge { padding: 1px 6px; border: 1px solid #ffb020; color: #ffb020; font-size: 11px; text-transform: uppercase; }
+#launch-title { font-size: 28px; line-height: 1; }
+.badge { padding: 1px 6px; border: 1px solid #ffb020; color: #ffb020; font-size: 14px; text-transform: uppercase; }
 #game-tabs { display: flex; gap: 6px; }
-.game-tab { display: flex; align-items: center; gap: 6px; background: #111; color: #aaa; border: 1px solid #444; padding: 3px 10px; font: 13px monospace; cursor: pointer; }
-.game-tab[aria-selected="true"] { color: #ffb020; border-color: #ffb020; }
+.game-tab { display: flex; align-items: center; gap: 6px; }
 .tab-icon { height: 22px; width: auto; image-rendering: pixelated; }
 #data-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 220px; min-width: 0; }
 #data-panel.needs-data { flex-basis: 100%; order: 10; padding: 8px; border: 1px solid #ffb020; background: #1a1206; }
 #data-status { color: #9cf; }
 #data-status.ok { color: #8d8; }
 #data-status.err, #data-detail.err { color: #f88; }
-#data-download, #server-body button.join, .top-btn, #keys-reset {
-	background: #1a1a1a; color: #ffb020; border: 1px solid #ffb020; padding: 4px 12px; font: 13px monospace; cursor: pointer;
-}
 .bar { height: 10px; background: #222; border: 1px solid #444; min-width: 120px; flex: 1 1 120px; }
 .bar[hidden] { display: none; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
 #data-detail { color: #999; }
-#callsign-field { color: #aaa; display: flex; align-items: center; gap: 6px; }
-#launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: 13px monospace; }
-#s-callsign, #set-callsign { width: 9ch; }
+#callsign-field { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; color: #aaa; }
+#launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: inherit; }
+#s-callsign, #set-callsign { width: 20ch; }
+.field-msg { color: #f88; }
+.field-msg:empty { display: none; }
 #footer-note { padding: 8px 16px; color: #8a8; border-top: 1px solid #222; text-align: center; }
 
-/* Descent-style menu buttons: no chrome, metallic silver fading to yellow-orange. */
-#launch #launch-fullscreen, #launch #launch-windowed {
-	min-width: 0; max-width: 100%; background: none; border: none; padding: 10px 18px; margin: 0; cursor: pointer;
-	font: bold 44px/1.2 "Arial Narrow", "Helvetica Neue", Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; color: #c8ccd4;
+/* Descent bitmap labels.  Any element with data-bitmap="<scale>" keeps its label
+   text for screen readers and the metallic fallback.  Once shell.js paints the
+   font2 bitmaps, the label takes no space and the canvases show instead: font2-1
+   (metallic silver) idles, and the font2-2 (orange to yellow) canvas crossfades in
+   on hover, keyboard focus, or aria-selected="true". */
+#launch [data-bitmap] {
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%);
+	-webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+	filter: drop-shadow(0 2px 1px #000);
 }
-#launch #launch-windowed { font-size: 32px; }
-#launch .top-btn:focus, #launch #launch-fullscreen:focus, #launch #launch-windowed:focus { outline: none; }
-#launch .top-btn:focus-visible { outline: 1px solid #fff; }
-#launch button .lbl {
-	display: inline-block; background: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%);
-	-webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
-	filter: drop-shadow(0 2px 1px #000); transition: filter 0.25s;
+#launch button[data-bitmap] {
+	position: relative; margin: 0; padding: 2px 6px; border: none; background-color: transparent; cursor: pointer;
+	font-size: 16px; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.04em;
 }
-#launch button:hover .lbl, #launch button:focus-visible .lbl { background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%); }
-#launch button canvas { display: none; image-rendering: pixelated; margin: 0 auto; max-width: 95vw; object-fit: contain; }
-#launch button.bitmap canvas.idle { display: block; }
-#launch button.bitmap:hover canvas.idle, #launch button.bitmap:focus-visible canvas.idle { display: none; }
-#launch button.bitmap:hover canvas.hot, #launch button.bitmap:focus-visible canvas.hot { display: block; }
-#launch button.bitmap .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; filter: none; }
-#launch button.bitmap { position: relative; }
+#launch button[data-bitmap]:enabled:hover, #launch button[data-bitmap]:enabled:focus-visible, #launch button[data-bitmap][aria-selected="true"] {
+	background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%);
+}
+#launch button[data-bitmap]:disabled { cursor: default; opacity: 0.45; }
+#launch button[data-bitmap]:focus { outline: none; }
+#launch button[data-bitmap]:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
+/* !important: the scale-specific font sizes above must not reveal the hidden label text. */
+#launch [data-bitmap].bitmap { background: none; filter: none; font-size: 0 !important; }
+.bm { position: relative; display: inline-block; vertical-align: middle; line-height: 0; }
+.bm canvas { display: block; image-rendering: pixelated; background: none; max-width: none; max-height: none; }
+.bm canvas.hot { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.25s; }
+#launch button[data-bitmap].bitmap:enabled:hover canvas.hot,
+#launch button[data-bitmap].bitmap:enabled:focus-visible canvas.hot,
+#launch button[data-bitmap].bitmap[aria-selected="true"] canvas.hot { opacity: 1; }
+#launch .sp-box button[data-bitmap] { font-size: 40px; padding: 10px 18px; letter-spacing: 0.08em; }
+#launch .sp-box #launch-windowed { font-size: 32px; }
 #launch-note { max-width: 38em; margin: 6px 24px 0; color: #9c9; line-height: 1.5; text-align: center; }
 
 /* Modals (Singleplayer, Settings & Controls) */
 .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.82); padding: 16px; box-sizing: border-box; }
 .modal[hidden] { display: none; }
 .modal-box { position: relative; max-height: 100%; overflow: auto; background: #0b0b0b; border: 1px solid #555; padding: 16px 22px; box-sizing: border-box; }
-.modal-box h2 { margin: 0 0 10px; color: #fff; font: bold 18px monospace; }
-.modal-close { position: absolute; right: 8px; top: 4px; background: none; border: none; color: #aaa; font: 22px monospace; cursor: pointer; }
+.modal-box h2 { margin: 0 0 10px; color: #fff; font-size: 24px; font-weight: normal; }
+.modal-close { position: absolute; right: 8px; top: 4px; background: none; border: none; color: #aaa; font-size: 24px; cursor: pointer; }
 .sp-box { display: flex; flex-direction: column; align-items: center; }
-.set-box { width: min(640px, 100%); }
-#settings-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
-.set-tab { background: #111; color: #aaa; border: 1px solid #444; padding: 4px 12px; font: 13px monospace; cursor: pointer; }
-.set-tab[aria-selected="true"] { color: #ffb020; border-color: #ffb020; }
+/* Fixed outer size: switching tabs only swaps the scrolling .set-body, never the modal. */
+.set-box { width: min(680px, 100%); height: min(560px, 90vh); display: flex; flex-direction: column; overflow: hidden; }
+.set-box > h2, #settings-tabs { flex: 0 0 auto; }
+#settings-tabs { display: flex; gap: 6px 16px; margin-bottom: 10px; flex-wrap: wrap; }
+.set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-right: 4px; }
 .set-pane { display: none; flex-direction: column; gap: 10px; color: #bbb; }
 .set-pane.active { display: flex; }
 .set-pane label { display: flex; align-items: center; gap: 8px; }
@@ -82,14 +99,14 @@ body.capture-wanted #capture-hint { display: block; }
 #key-table { border-collapse: collapse; width: 100%; }
 #key-table th { text-align: left; color: #ffb020; border-bottom: 1px solid #555; padding: 3px 4px; }
 #key-table td { padding: 2px 4px; border-bottom: 1px solid #1c1c1c; }
-#key-body button { min-width: 11ch; background: #151515; color: #ddd; border: 1px solid #444; padding: 2px 8px; font: 13px monospace; cursor: pointer; }
+#key-body button { min-width: 11ch; background: #151515; color: #ddd; border: 1px solid #444; padding: 2px 8px; cursor: pointer; }
 #key-body button.listening { border-color: #ffb020; color: #ffb020; }
 #key-hint { color: #888; }
 #keys-reset { align-self: flex-start; }
 
 /* Server browser */
 #servers { flex: 1 1 auto; width: 100%; max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
-#servers h2 { margin: 0 0 8px; color: #fff; font: bold 18px monospace; }
+#servers h2 { margin: 0 0 8px; color: #fff; font-size: 24px; font-weight: normal; }
 #server-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #f-text { flex: 1 1 180px; }
 .fs-join { color: #aaa; display: flex; align-items: center; gap: 4px; }
@@ -106,7 +123,7 @@ body.capture-wanted #capture-hint { display: block; }
 #vote { position: absolute; right: 12px; top: 12px; z-index: 12; width: 280px; background: rgba(0, 0, 0, 0.78); border: 1px solid #ffb020; padding: 8px; }
 #vote[hidden], #mission-overlay[hidden] { display: none; }
 .vote-head { color: #ffb020; font-weight: bold; margin-bottom: 6px; }
-.vote-card { display: grid; grid-template-columns: 1fr 34px; grid-template-areas: "t c" "b b"; width: 100%; margin: 4px 0; padding: 4px 6px; background: #151515; color: #ddd; border: 1px solid #444; font: 12px monospace; text-align: left; cursor: pointer; }
+.vote-card { display: grid; grid-template-columns: 1fr 34px; grid-template-areas: "t c" "b b"; width: 100%; margin: 4px 0; padding: 4px 6px; background: #151515; color: #ddd; border: 1px solid #444; text-align: left; cursor: pointer; }
 .vote-card:disabled { cursor: default; opacity: 0.8; }
 .vote-card.mine { border-color: #ffaa18; background: #241a08; }
 .vote-title { grid-area: t; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

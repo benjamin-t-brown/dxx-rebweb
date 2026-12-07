@@ -7353,14 +7353,184 @@
       ],
       "model_recommendations": {
         "implementor": "smart",
-        "reviewer": "competent",
+        "reviewer": "smart",
         "rationale": "Front-end typography, bitmap font integration across dynamic buttons, callsign validation, and fixed modal layout."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-06T23:54:50Z",
+          "finished_at": "2026-12-06T23:54:53Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-10\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 3.07,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-06T23:54:53Z",
+          "finished_at": "2026-12-06T23:54:56Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-10\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.75,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-06T23:54:56Z",
+          "finished_at": "2026-12-06T23:54:59Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-10\\attempt_3",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 2.63,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-06T23:55:14Z",
+          "note": "Codex hit usage limit (resets 6:29 PM) immediately on P4-10 start; unblocked for next runner.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T00:00:47Z",
+          "finished_at": "2026-12-07T00:15:11Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-10\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 753.16,
+            "status": "DONE",
+            "summary": "P4-10 implemented in the web shell (gateway/web/play). Descent bitmap labels: every button (Descent 1/2 tabs with GIFs, Settings, Singleplayer, Download, table Join rows, the four Settings tabs, Reset to Defaults, Start Fullscreen/Windowed) and the #launch-title are painted from font2-1 (idle) and font2-2 (hot) via DxxFont.renderFont, scales 2/3/4/3. The hot canvas crossfades in on hover, focus-visible and aria-selected=\"true\". Title re-paints on every game switch. Until the HOG loads, the CSS metallic-to-orange gradient fallback shows. Orange box chrome removed from bitmap buttons. VT323 is vendored (copied from build/staged-fonts) with its OFL text, loaded via @font-face from /assets/, and set as the default face at 16px with headings and badges scaled. Callsign inputs use maxlength 20 and width 20ch; callsign()/pilotName() allow 20 characters (engine CALLSIGN_LEN is 20). checkCallsign() rejects 0 and 1 character (and >20), with an inline message in the top bar and the Network tab; Join is blocked before any fullscreen request. Settings modal is 680x560 with a flex column, fixed title and tabs, and a scrolling .set-body. Choices: (1) a visitor who never entered a callsign (nothing stored) joins as \"pilot\", because verify_web_join and the existing test rely on that; anything stored, including a cleared field, must be 2-20 characters. (2) The .lbl span was dropped: the gradient fallback is applied to the element's own text, and .bitmap hides that text with font-size:0 !important. Verification: go test -race -count=1 ./... passes (all packages, including new TestPlayServesVT323, which checks the TTF is served from /assets). play_test.js, play_shell_test.js and render_test.js pass. node scratch/verify_web_join.mjs passed for d1 and d2 (full join, gameplay, fire, quit; ALL WEB JOIN CHECKS PASSED); it ran before a final CRLF-only restore, and the content is unchanged since. Headless silent screenshots and measurements: the Settings box stays 680x560 at the same position on all four tabs; the Controls pane scrolls internally; VT323 loaded; 13 bitmap controls painted. Note: a scratch dxx-gateway I started for the screenshots (127.0.0.1:18410, config in %TEMP%\\p410shot) is still running. An attempt to stop it was denied by the permission classifier, so it needs manual shutdown.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/assets/VT323-Regular.ttf",
+              "gateway/web/play/assets/VT323-OFL.txt",
+              "gateway/web/play_shell_test.js",
+              "gateway/internal/webshell/webshell_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including webshell TestPlayServesVT323 (VT323 TTF, OFL text and shell.css reference served from /assets/)."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Covers 0/1/2/20/21 callsign rules, bitmap paint on buttons, #launch-title and dynamic Join rows (aria-selected state via CSS), missing-HOG fallback and retry, VT323 @font-face and 16px base, fixed .set-box with .set-body scroll container, and join gating."
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "render_test ok"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "Live headless run with d1 and d2 dedicated servers and gateway: join, fullscreen/keyboard-lock requested in click, gameplay active, firing, quit to browser. ALL WEB JOIN CHECKS PASSED. Run before a CRLF-only line-ending restore; content unchanged since."
+              },
+              {
+                "command": "Headless silent screenshot/measure script (temp dir, CDP, pointer-lock and fullscreen stubbed, --mute-audio)",
+                "passed": true,
+                "notes": "Settings .set-box 680x560 at a constant position on all four tabs; controls pane scrolls (815 vs 422 px); VT323 loaded; 13 bitmap controls painted; screenshots reviewed and look correct."
+              },
+              {
+                "command": "gofmt -l gateway/internal/webshell gateway/web",
+                "passed": false,
+                "notes": "Lists webshell.go only, and only because the working copy is CRLF (whole-file diff). Pre-existing and untouched by this change; left as-is."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 111.12,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff for index.html, shell.css, shell.js, the tests and the vendored font, and ran all three verification commands myself. Go race tests, the three Node shell tests and the live headless verify_web_join.mjs for D1X and D2X all pass. That script runs with --no-grab, --mute-audio, stubbed pointer-lock and fullscreen, and SDL dummy drivers. I did not take screenshots, so the hover/selected fade and the fixed-size modal are checked from the CSS and the Node tests rather than a rendered page. No defects found.",
+            "acceptance_checks": [
+              {
+                "criterion": "All Server Browser and modal buttons and the D1X/D2X-Rebirth title render in the Descent bitmap font, with the orange-to-yellow fade on hover/focus/selected and no orange-outlined boxes",
+                "passed": true,
+                "evidence": "Every listed button now carries data-bitmap in index.html: tabs, Settings, Singleplayer, Download, Settings tabs, Reset, Start Fullscreen/Windowed. #launch-title carries data-bitmap=\"3\". Join rows get data-bitmap=\"2\" in renderServers. paintBitmaps() paints font2-1 (idle) and font2-2 (hot) canvases through DxxFont.renderFont. CSS crossfades .hot to opacity 1 on :hover, :focus-visible and [aria-selected=\"true\"]. The orange border chrome is removed from the bitmap buttons. The CSS gradient fallback shows until the fonts load. setGame() resets the title text and then calls loadFonts(), which calls paintBitmaps() to re-render the title. Scales are 2 for tabs/Join/Reset, 3 for the title, and 4/3 for Start Fullscreen/Windowed. The Node shell test covers these."
+              },
+              {
+                "criterion": "Non-Descent UI text uses vendored VT323 with a monospace fallback at 16px, served from /assets/",
+                "passed": true,
+                "evidence": "shell.css has an @font-face for VT323 pointing at /assets/VT323-Regular.ttf, and html, body uses `font: 16px/1.25 'VT323', monospace`. Inputs, selects and buttons use font: inherit. The TTF and OFL files are byte-identical to build/staged-fonts (cmp). The new Go test TestPlayServesVT323 passes and checks that they are served."
+              },
+              {
+                "criterion": "Callsign inputs and join flow enforce length >= 2 and <= 20",
+                "passed": true,
+                "evidence": "Both #s-callsign and #set-callsign have maxlength=\"20\" and width 20ch. callsign() and pilotName() cap at 20, which matches the engine's CALLSIGN_LEN of 20. checkCallsign() rejects 0, 1 and >20 characters with an inline message in the top bar and the Network tab. joinServer() validates first and returns before any fullscreen request. A visitor who never stored a callsign joins as 'pilot' (documented choice; verify_web_join depends on it). A stored empty or 1-character callsign blocks the join. Tests cover 0/1/2/20/21."
+              },
+              {
+                "criterion": "Settings modal has fixed outer dimensions with an inner scrollable pane so switching tabs never causes layout jumping",
+                "passed": true,
+                "evidence": ".set-box is width min(680px,100%), height min(560px,90vh), flex column, overflow hidden. The h2 and tab bar are flex 0 0 auto. All four panes sit inside .set-body (flex 1 1 auto, overflow-y auto, min-height 0). This is asserted in play_shell_test.js. I confirmed it from the CSS and tests; I did not render the modal."
+              },
+              {
+                "criterion": "Go race tests, Node shell tests (play_test.js, play_shell_test.js, render_test.js) and live headless verify_web_join.mjs pass for D1X and D2X",
+                "passed": true,
+                "evidence": "`go test -race -count=1 ./...` passes for all packages. play_test.js, play_shell_test.js and render_test.js print ok. verify_web_join.mjs printed 'ALL WEB JOIN CHECKS PASSED' with all checks passing for both d1 and d2, including no_game_filter_or_column and quit_reloads_to_server_browser."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 873.08
     },
     {
       "id": "P4-11",
@@ -7401,7 +7571,7 @@
       ],
       "model_recommendations": {
         "implementor": "smart",
-        "reviewer": "competent",
+        "reviewer": "smart",
         "rationale": "Combines password auth tokens, brute-force rate limiting, dynamic subprocess room orchestration, idle reaping, admin controls, and browser modals."
       },
       "max_attempts": 3,

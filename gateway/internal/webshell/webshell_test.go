@@ -1,15 +1,21 @@
 package webshell
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/dxx-rebirth/dxx-gateway/web"
 )
 
 func TestRegister(t *testing.T) {
@@ -67,5 +73,47 @@ func TestRegisterRejectsBadURLs(t *testing.T) {
 	err := Register(http.NewServeMux(), Config{SharewareURLs: map[string][]SharewareFile{"d1": {{Name: "descent.hog", URL: "https://cdn/x", SHA256: "abc"}}}})
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+// The embedded shell serves the vendored VT323 UI face from /assets/ (no CDN,
+// so it works offline and under a strict self-only policy).
+func TestPlayServesVT323(t *testing.T) {
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+
+	get := func(path string) []byte {
+		t.Helper()
+		r, err := http.Get(s.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: got %d want 200", path, r.StatusCode)
+		}
+		return body
+	}
+	font := get("/assets/VT323-Regular.ttf")
+	if !bytes.HasPrefix(font, []byte{0x00, 0x01, 0x00, 0x00}) {
+		t.Fatal("VT323-Regular.ttf is not a TrueType font")
+	}
+	if !strings.Contains(strings.ToUpper(string(get("/assets/VT323-OFL.txt"))), "SIL OPEN FONT LICENSE") {
+		t.Fatal("VT323 license is not served alongside the font")
+	}
+	if !strings.Contains(string(get("/shell.css")), "url('/assets/VT323-Regular.ttf')") {
+		t.Fatal("shell.css does not load the vendored VT323 face from /assets/")
 	}
 }
