@@ -12262,10 +12262,277 @@
         "rationale": "Anti-cheat heuristics in 6DOF fixed-point physics (trichording, afterburner, blast knockback, latency tolerance) require careful tuning to avoid false positives."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 3,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T22:47:07Z",
+          "finished_at": "2026-12-07T23:16:42Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P6-01\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1644.15,
+            "status": "DONE",
+            "summary": "Implemented layered server-side anti-cheat for D1X and D2X. Added common/main/net_anticheat.h: deterministic, game-independent heuristics for movement (speed clamp, teleport rejection, out-of-mine/wall-clip via an injected geometry view), per-weapon token-bucket fire-rate limiting, shadow weapon inventory (spawn grants, pickups, drops, inventory reports), shadow hitreg/god-mode auditing with post-death grace, and a decaying warn/kick strike tracker. Added similar/main/net_anticheat.cpp: per-player runtime state, FVI/find_point_seg level adapter (with corner-graze tolerance using FVI segment lists), structured alerts to stderr and the dedicated admin event log, and auto-kick handling. Wired net_udp.cpp (pdata validation/clamping before relay, fire-rate/ownership checks in mdata routing, respawn resets), multi.cpp (pickup/drop/death/inventory/death-report hooks), collide.cpp (server-simulated weapon/player intersections for god-mode auditing), dedicated.cpp (anticheat config block, rules() exposure, set_rules patch support, startup configuration), and admin_rpc.cpp (anticheat_score per player). Added common/unittest/net_anticheat.cpp with 17 D1X / 18 D2X Boost.Test cases covering trichording, afterburner, blast knockback, duplicate/reordered packets, respawns, wall clips, teleports, speed clamps, rapid fire, unowned weapons, god-mode windows and strike decay. Both required builds pass with no warnings or test failures.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/net_anticheat.h",
+              "similar/main/net_anticheat.cpp",
+              "common/unittest/net_anticheat.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/collide.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/admin_rpc.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built d1x-dedicated.exe and d2x-dedicated.exe successfully with zero warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test modules passed with zero warnings; test-net-anticheat-d1x ran 17 cases and test-net-anticheat-d2x ran 18 cases, both reporting No errors detected."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 12 build-dedicated/d2x-rebirth/d2x-dedicated.exe -hogdir C:/Games/d2x-rebirth -add-missions-dir shareware-data/missions/d2 -server-config <temp-anticheat-config>",
+                "passed": true,
+                "notes": "Silent headless live smoke: anticheat config parsed (\"Anti-cheat: enabled (warn)\"), mission loaded, dedicated server reached WaitingForPlayers on UDP without crashes."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy build-dedicated/d1x-rebirth/d1x-dedicated.exe -hogdir shareware-data/d1 -server-config <temp-d1-anticheat-config> -norun",
+                "passed": true,
+                "notes": "D1X dedicated loaded data and parsed the anti-cheat configuration successfully (exit 0)."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 130.55,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The design is sound. The pure heuristics header is deterministic and has Boost.Test coverage for D1X and D2X, and the config, admin RPC and admin-log plumbing are present. A code review of the wiring finds three defects that stop the first acceptance criterion from being met. (1) Legitimate players are blocked from firing their starting concussion missiles, because the shadow inventory never grants them. (2) Wall-clip detection can effectively never trigger on real traffic. (3) Teleport and speed mitigation is weak. I did not complete a rebuild or test run. The prebuilt test-net-anticheat-d1x/d2x.exe binaries exist, but running them from my shell printed no output, so I have no independent pass/fail evidence from this review. I am relying on the implementor's reported results.",
+            "acceptance_checks": [
+              {
+                "criterion": "Server detects and mitigates impossible speed, wall-clipping, unprompted teleport, rapid-fire, and unowned-weapon cheats without false positives on legit trichording, afterburner, splash knockback, or respawns.",
+                "passed": false,
+                "evidence": "False positive: every player spawns with 2+NDL-Difficulty concussion missiles (init_player_stats_new_ship and init_ammo_and_energy in similar/main/gameseq.cpp). respawned() in similar/main/net_anticheat.cpp sets only primary weapons, laser level, quad and vulcan ammo, and never sets snapshot.secondary. observe_inventory() deliberately never adds a secondary weapon the shadow lacks. So a legit concussion shot before the first concussion pickup is flagged unowned_weapon and dropped by net_udp_route_mdata (enforce defaults to true). Wall-clip: movement_tracker::check_geometry reports wall_clip only when consecutive samples are more than wall_clip_margin (8 units) apart. Real noclip at normal speed moves a few units per pdata sample, so it never exceeds the margin. check_position also requires two consecutive suspicious samples, but observe() moves the previous sample past the wall after the first one, so the second sample's line-of-sight check is clean and the counter resets. Out-of-mine detection does work from the second sample onward. Teleport/speed: a rejected teleport is stored as the new previous sample, so the next packet from the new location is accepted and the teleport succeeds after dropping one packet. The speed envelope is 300 u/s plus a 40 u/s margin, which is very generous, and a clamp still advances the player at 300 u/s. Rapid-fire mitigation, via a token bucket with capacity 2, is functional."
+              },
+              {
+                "criterion": "Shadow hitreg / invulnerability anomaly events are surfaced cleanly in admin logs with configurable warn/kick thresholds.",
+                "passed": true,
+                "evidence": "emit_alert writes a structured line to stderr and to dedicated_admin_event(\"anticheat\", ...). The anticheat block in dedicated.cpp is parsed from the server config, exposed in rules(), patchable through set_rules with validation, and applied via runtime::configure. Per-player anticheat_score is added to admin_rpc. The warn/kick thresholds, decay and auto_kick are configurable. Auto-kick is off by default. observe_hit is fed from collide_player_and_weapon on the master."
+              },
+              {
+                "criterion": "Boost.Test suite covers all anti-cheat heuristics for both D1X and D2X with zero regressions.",
+                "passed": false,
+                "evidence": "common/unittest/net_anticheat.cpp is registered for D1X and D2X in SConstruct and covers the speed clamp, teleport, stalled-connection resync, respawn reset, rapid fire, shadow inventory, god-mode windows and strike decay. The wall-clip test uses a stub geometry and a 50-unit jump, so it never exercises the real-traffic case above. No test checks that the spawn-granted inventory includes starting concussion missiles, or that firing them is allowed, so the false positive goes undetected. Test binaries exist but I did not obtain a passing run myself."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/net_anticheat.cpp",
+                "description": "respawned() builds the spawn shadow inventory without the starting concussion missiles. Every player spawns with 2+NDL-Difficulty of them, and observe_inventory never adds a missing secondary weapon. Legit concussion fire before a concussion pickup is therefore reported as unowned_weapon and dropped (enforce defaults to true). It also accrues strikes that reach kick when auto_kick is on. This is a direct false positive on ordinary gameplay.",
+                "required_fix": "Grant concussion in the respawn snapshot (snapshot.secondary.set(concussion), with ammo matching the spawn count), or seed the secondary set from the player's actual spawn ammo. Alternatively, allow any secondary weapon with ammo > 0 in the last inventory report, or never gate concussion. Add a unit test in common/unittest/net_anticheat.cpp that mirrors the runtime spawn path and confirms concussion fire is allowed after a respawn."
+              },
+              {
+                "severity": "major",
+                "file": "common/main/net_anticheat.h",
+                "description": "Wall-clip detection is effectively non-functional. check_geometry returns wall_clip only if the path between consecutive samples is longer than wall_clip_margin (8 u), which a noclip player at normal speed never exceeds. check_position additionally requires two consecutive suspicious samples, yet movement_tracker::observe advances the previous sample to the post-wall position, so the next line-of-sight check is clean and geometry_suspect resets. The unit test passes only because it uses a 50-unit jump.",
+                "required_fix": "Judge clipping by whether the traversed path is blocked and the endpoint lies outside the FVI segment list, independent of the sample distance. Do not use the segment-to-segment distance as a gate. Keep the last known-good in-mine position as the reference while a violation is pending, rather than advancing it to the clipped sample, and act after N violations within a window. Add a test that simulates a short-stride noclip crossing across multiple samples."
+              },
+              {
+                "severity": "major",
+                "file": "common/main/net_anticheat.h",
+                "description": "Teleport and speed mitigation is weak. A rejected teleport sample is stored as the new previous sample, so the very next packet from the destination is accepted and the teleport succeeds after one dropped packet. Speed-hack detection only triggers above 340 u/s, so common speed hacks go undetected. The clamp lets the client keep advancing at 300 u/s.",
+                "required_fix": "On teleport, keep the previous accepted sample (do not adopt the rejected one) and keep rejecting or clamping until a legitimate resync condition (a respawn, a server-driven teleport, or a bounded stall resync). Tighten the speed envelope to the real max ship speed plus afterburner and blast margins, or make the envelope reflect the actual physics limits. Document the chosen values and cover them with tests."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/multi.cpp",
+                "description": "Pickups are recorded from any client's MULTI_REMOVE_OBJECT of a powerup object, without checking that the player could have reached it. A client can therefore grant itself weapons by sending remove-object messages for powerups it did not touch.",
+                "required_fix": "Where feasible, require the powerup's position to be near the player's last accepted position before crediting the pickup to the shadow inventory."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T23:16:42Z",
+          "finished_at": "2026-12-07T23:36:47Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P6-01\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1046.07,
+            "status": "DONE",
+            "summary": "Addressed all four reviewer findings on top of the layered anti-cheat work. (1) Spawn inventory: added `spawn_inventory`/`build_spawn_inventory()` in `net_anticheat.h`; `respawned()` now seeds the shadow with the map's grants plus the mandatory `2 + NDL - Difficulty` starting concussion missiles, so legitimate first concussion shots are authorized. (2) Wall clip: replaced the distance-gated check with a geometry/anchor design that keeps the last good in-mine sample while a violation is pending, uses FVI line-of-sight plus a portal-distance probe (`segments_connected`) to accept ordinary corner rounding, and rejects after `wall_clip_samples` (default 2) short-stride violations within `wall_clip_window`. Short 3-unit noclip strides now trigger. (3) Teleport/speed: rejected teleport samples are no longer adopted (`previous` is retained), so the destination is rejected on subsequent packets; a bounded `resync_after` (3s) prevents permanent lockout. Speed is now tiered: a tighter sustained envelope (200 + 20 u/s, covering afterburner/trichording) with a 1.5s blast-knockback tolerance, an immediate hard cap at 450 u/s, and teleport classification for >200-unit jumps or >1000 u/s; clamped players are held to the sustained envelope rather than 300 u/s. Stalled connections still resync but a stalled packet can no longer smuggle an out-of-range teleport. (4) Pickup proximity: `observe_pickup()` now requires the server's player position to be within 192 units of the powerup, and `multi_do_remobj` ignores unreachable removals. Also added a 15s sliding window to the god-mode damage auditor so long lives with shield pickups cannot accumulate a false positive, and episode-based alerting so one violation produces one strike/alert instead of one per rejected packet. Verification: both required builds pass; test-net-anticheat-d1x (27 cases) and -d2x (28 cases) pass when run directly; the Emscripten WASM build also compiles the new glue.",
+            "files_changed": [
+              "common/main/net_anticheat.h",
+              "common/unittest/net_anticheat.cpp",
+              "similar/main/net_anticheat.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/collide.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/admin_rpc.cpp",
+              "SConstruct"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built with no warnings or errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test targets passed; test-net-anticheat-d1x 27 cases and test-net-anticheat-d2x 28 cases, no errors."
+              },
+              {
+                "command": "./build-tests/common/test-net-anticheat-d1x.exe && ./build-tests/common/test-net-anticheat-d2x.exe",
+                "passed": true,
+                "notes": "Direct runs: 27/27 and 28/28 test cases, '*** No errors detected', exit 0."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "WASM D1X/D2X builds compile the anti-cheat glue cleanly."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 158.6,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both verification commands pass: the dedicated build is up to date with no errors, and the check target finishes with 'No errors detected', including test-net-anticheat-d1x and -d2x. The anti-cheat layers are in place. They cover movement (speed tiers, teleport rejection with bounded resync, FVI plus portal-distance wall-clip detection), per-weapon token-bucket fire-rate limits, a spawn-seeded shadow inventory, a god-mode hit auditor, and a decaying strike tracker with warn/kick thresholds. Alerts go through dedicated_admin_event, the admin RPC exposes anticheat_score, and thresholds are configurable from JSON and the admin RPC. However, the shadow inventory has a concrete defect in D2: flash-missile pickups are credited to the wrong weapon. It also cannot recover from a missed pickup. Both produce false-positive unowned_weapon rejections on legitimate play, which the acceptance criteria forbid, and no test catches either.",
+            "acceptance_checks": [
+              {
+                "criterion": "Server detects and mitigates impossible speed, wall-clipping, unprompted teleport, rapid-fire, and unowned-weapon cheats without false positives on legit trichording, afterburner, splash knockback, or respawns.",
+                "passed": false,
+                "evidence": "Detection and mitigation exist for each cheat class (movement_tracker, fire_rate_guard, shadow_inventory, wired in net_udp.cpp). Afterburner, knockback and respawn handling look sound and are unit tested, and trichording uses independent per-weapon buckets. The unowned-weapon check, however, false-positives on legitimate D2 play. shadow_inventory::grant() maps POW_SMISSILE1_1 and POW_SMISSILE1_4 to secondary_weapon_index::smart_mine. Those powerups are the flash missile (weapon.cpp:241 maps Secondary_weapon_to_powerup[flash] to POW_SMISSILE1_1). A D2 player who picks up flash missiles is never credited with flash, so MULTI_FIRE for flash is dropped as unowned_weapon and accrues strikes, which can reach a kick if auto_kick is on. The same bug wrongly grants smart_mine. Separately, the shadow only gains weapons from server-observed remove-object pickups, and observe_inventory() deliberately never grants weapons from client reports. Two clients racing for one powerup, or any pickup the server misses, leaves a permanent mismatch until the player's next death. Every legitimate shot of that weapon is rejected in the meantime."
+              },
+              {
+                "criterion": "Shadow hitreg / invulnerability anomaly events are surfaced cleanly in admin logs with configurable warn/kick thresholds.",
+                "passed": true,
+                "evidence": "collide_player_and_weapon feeds observe_hit() on the master, and hitreg_auditor uses a 15 s sliding damage window that is cleared by death reports. Alerts go through dedicated_admin_event(\"anticheat\", ...) with the score and a warn/kick suffix. The admin RPC player list exposes anticheat_score. dedicated.cpp reads and validates an 'anticheat' config object (warn_threshold, kick_threshold, decay_seconds, hit_damage_threshold, auto_kick, enforce, etc.) and applies it live through the admin config RPC."
+              },
+              {
+                "criterion": "Boost.Test suite covers all anti-cheat heuristics for both D1X and D2X with zero regressions.",
+                "passed": false,
+                "evidence": "The scons check target completes with 'No errors detected' and exit=0, and test-net-anticheat-d1x/d2x are registered in SConstruct. The suite has 27/28 cases covering speed, teleport, noclip, corner rounding, fire rate, spawn grants, god mode and strikes. Its D2 weapon test (d2_weapons_are_tracked) only exercises primary weapons plus the earthshaker, so the flash-missile mapping error and the missed-pickup desync go untested. The suite also has no case for smart_mine or flash pickups, so it does not yet cover all inventory heuristics for D2."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "common/main/net_anticheat.h",
+                "description": "shadow_inventory::grant() maps POW_SMISSILE1_1 and POW_SMISSILE1_4 to secondary_weapon_index::smart_mine. In D2 these powerups are the flash missile (Secondary_weapon_to_powerup maps flash to POW_SMISSILE1_1). POW_SMART_MINE is the smart mine. A legitimate D2 flash-missile pickup therefore never authorizes flash, so every flash shot is rejected as unowned_weapon. The same mapping wrongly credits smart_mine.",
+                "required_fix": "Map POW_SMISSILE1_1 and POW_SMISSILE1_4 to secondary_weapon_index::flash (1 and 4 ammo), and keep POW_SMART_MINE mapped to smart_mine. Derive the mapping from Secondary_weapon_to_powerup or cover every powerup/secondary pair with a test. Add D2 test cases for flash, smart mine, guided, mercury and earthshaker pickups followed by authorization, and for the previously wrong cross-grant."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/net_anticheat.cpp",
+                "description": "The shadow inventory is the only authority for weapon ownership and can only gain weapons from MULTI_REMOVE_OBJECT pickups the server accepts. observe_inventory() never lets a client report add a weapon. Any legitimate pickup the server misses is never recovered until the next respawn, and every shot of that weapon is rejected and counted as a strike. Examples: two clients grabbing the same powerup, where the second removal arrives after the object is gone and multi_do_remobj returns early; the pickup_reach rejection; or the server's player copy lagging or clamped. This contradicts the 'no false positives on legitimate play' requirement.",
+                "required_fix": "Add a recovery path for unowned-weapon decisions. For example, treat a client-announced weapon as provisionally owned if the server saw a recent pickup attempt or a powerup removal near that player, or when MULTI_PLAYER_INV reports it and no remove-object contradiction exists. Alternatively, only enforce unowned_weapon (drop shots) after the mismatch has persisted across a confirming inventory report, and log it without dropping shots otherwise. Add a unit test for the racing-pickup scenario."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T23:36:47Z",
+          "finished_at": "2026-12-07T23:44:30Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P6-01\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 353.39,
+            "status": "DONE",
+            "summary": "Fixed all remaining review findings on the anti-cheat layer. Corrected the D2 shadow-inventory powerup mapping so POW_SMISSILE1_1/POW_SMISSILE1_4 grant flash (1/4 ammo) instead of smart_mine, while POW_SMART_MINE still grants smart_mine. Added a missed-pickup recovery path: shadow_inventory now tracks specific pending pickups (pickups rejected because the server's player copy lagged) and bounded unidentified pickups (the losing half of a two-client powerup race), authorizes those weapons provisionally while logging an inventory_mismatch audit event instead of an unowned_weapon strike, and adopts corroborated inventory reports. Uncorroborated inventory claims remain audit-only and cannot self-grant weapons. multi_do_remobj now records ambiguous removals, and observe_pickup uses a 2x reach recovery window before hard rejection. Added D2 tests covering flash/smart-mine/guided/mercury/earthshaker mappings and the former cross-grant, plus tests for specific and unidentified missed pickups, corroborated vs. uncorroborated inventory reports, and token consumption. Both required verification commands pass with no warnings; anti-cheat suites run 31 D1X and 34 D2X cases with no errors.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/net_anticheat.h",
+              "common/unittest/net_anticheat.cpp",
+              "similar/main/net_anticheat.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/collide.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/admin_rpc.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated servers built and linked cleanly with no warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Build completed with 'No errors detected'. test-net-anticheat-d1x ran 31 cases and test-net-anticheat-d2x ran 34 cases, both passing, alongside all other registered runtime tests."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 109.72,
+            "verdict": "APPROVE",
+            "summary": "Both verification commands pass: the dedicated D1X and D2X servers build and link cleanly, and the `check` target ends with 'No errors detected'. test-net-anticheat-d1x ran 31 cases and test-net-anticheat-d2x ran 34 cases, all passing. Last round's findings are fixed. The D2 powerup map now sends POW_SMISSILE1_1/4 to flash and POW_SMART_MINE to smart_mine, with tests. Missed or raced pickups are handled by a bounded recovery path (pending pickups, unidentified-pickup tokens, a 2x-reach window), which logs an inventory_mismatch audit event rather than an unowned_weapon strike. Uncorroborated inventory claims stay audit-only and cannot self-grant weapons. The heuristics are pure and unit-tested in common/main/net_anticheat.h. The glue in similar/main/net_anticheat.cpp is wired into the pdata relay path (clamp/reject before relaying), the mdata fire route, powerup pickup/drop/removal, death, respawn and level-ready, plus a collide.cpp server-side hit hook. Warn/kick thresholds, auto_kick and the rest are configurable via the dedicated config and the admin RPC, and `anticheat_score` appears in the player list. Not verified end-to-end against a live game: the runtime wiring (find_vector_intersection and find_point_seg geometry, collide hook) compiles for both games but is covered only by build and logic unit tests, not live-client tests. Minor, non-blocking notes: ammo tracking is ownership-only rather than a full ammo/energy shadow, and a zero-weight inventory_mismatch report on a player already above the kick threshold can re-issue a kick action.",
+            "acceptance_checks": [
+              {
+                "criterion": "Server detects and mitigates impossible speed, wall-clipping, unprompted teleport, rapid-fire, and unowned-weapon cheats without false positives on legit trichording, afterburner, splash knockback, or respawns.",
+                "passed": true,
+                "evidence": "movement_tracker in net_anticheat.h clamps sustained or instantaneous overspeed, rejects teleports (bounded resync), flags out-of-mine and wall-clip via find_point_seg / FVI with a portal-neighbourhood corner exemption, and resets on respawn. net_udp_process_pdata_now rejects or clamps before relaying, and rewrites the relayed wire packet when clamped. net_udp_route_mdata drops MULTI_FIRE/FIRE_TRACK/FIRE_BOMB on rate-limit or unowned-weapon failure. Per-weapon token buckets are independent (trichording), the sustained limit has 200+20 u/s headroom for afterburner, and a 450 u/s hard cap with a 1.5 s tolerance covers blast knockback. Tests legitimate_movement_is_not_flagged, weapon_buckets_are_independent, respawn_clears_position_history, rounding_a_corner_is_not_wall_clipping, sustained_speed_hack_is_clamped, unprompted_teleport_is_rejected_and_not_adopted, short_stride_noclip_through_a_wall_is_detected, rapid_fire_burst_is_rejected and unowned_weapon_fire_is_not_authorized all pass."
+              },
+              {
+                "criterion": "Shadow hitreg / invulnerability anomaly events are surfaced cleanly in admin logs with configurable warn/kick thresholds.",
+                "passed": true,
+                "evidence": "collide_player_and_weapon calls observe_hit on the master, skipping invulnerable victims and self-hits. hitreg_auditor accumulates expected direct damage per 15 s window, cleared on death or respawn with a post-death grace period. Alerts go through emit_alert to stderr and dedicated_admin_event('anticheat', ...). The dedicated.cpp diff (+100 lines) adds a validated `anticheat` config object and admin RPC get/set (enabled, enforce, auto_kick, thresholds, decay, hit_damage_threshold and others), with warn/kick escalation via strike_tracker and optional kick_player. admin_rpc.cpp exposes per-player anticheat_score. Tests god_mode_is_detected_across_lethal_hits, damage_spread_beyond_the_window_is_not_god_mode, death_report_clears_the_audit_window, post_death_ghost_hits_are_ignored and strikes_escalate_and_decay pass."
+              },
+              {
+                "criterion": "Boost.Test suite covers all anti-cheat heuristics for both D1X and D2X with zero regressions.",
+                "passed": true,
+                "evidence": "SConstruct registers test-net-anticheat-d1x (31 cases) and test-net-anticheat-d2x (34 cases, including the D2-only weapon and secondary-mapping tests). I ran the full `check` target: every registered runtime test reports 'No errors detected' and the build had no warnings or errors. The dedicated build is up to date for both D1X and D2X."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 3443.12
     },
     {
       "id": "P6-02",

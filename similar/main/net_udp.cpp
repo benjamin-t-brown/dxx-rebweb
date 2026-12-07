@@ -11,6 +11,7 @@
  */
 
 #include "dxxsconf.h"
+#include <algorithm>
 #include <chrono>
 #include <random>
 #include <ranges>
@@ -50,6 +51,7 @@
 #include "admin_rpc.h"
 #endif
 #include "multi_authorize.h"
+#include "net_anticheat.h"
 #include "game.h"
 #include "gauges.h"
 #include "multi.h"
@@ -6278,6 +6280,7 @@ void net_udp_noloss_clear_mdata_trace(ubyte player_num)
 {
 	con_printf(CON_VERBOSE, "P#%u: Clearing trace list for %i",Player_num, player_num);
 	multi_reset_position_sequence(player_num);
+	::dcx::anticheat::runtime::respawned(player_num);
 	for (auto &packet : std::span{UDP_mdata_queue}.first(UDP_mdata_queue_highest))
 		packet.player_ack[player_num] = 1;
 	UDP_plp_ingress[player_num] = {};
@@ -6431,6 +6434,47 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 			return;
 		if (from_client && !authorize_client_command(*command, origin, allowed, granted_level, Game_mode, can_score))
 			continue;
+		/* Weapon fire is additionally checked against the server's shadow
+		 * inventory and per-weapon refire intervals.  Only the authoritative
+		 * server does this.
+		 */
+		if (from_client && multi_i_am_master())
+		{
+			using ::dcx::anticheat::runtime::check_primary_fire;
+			using ::dcx::anticheat::runtime::check_secondary_fire;
+			const auto type = command->type;
+			if (type == multiplayer_command_t::MULTI_FIRE || type == multiplayer_command_t::MULTI_FIRE_TRACK || type == multiplayer_command_t::MULTI_FIRE_BOMB)
+			{
+				const auto raw = command->bytes[2];
+				const auto now = static_cast<double>(timer_query()) / static_cast<double>(F1_0);
+				::dcx::anticheat::runtime::fire_result fire_result;
+				if (raw == FLARE_ADJUST)
+				{
+					/* Flares are not inventory items. */
+				}
+				else if (raw >= MISSILE_ADJUST)
+				{
+					const auto index = static_cast<unsigned>(raw - MISSILE_ADJUST);
+					if (index < MAX_SECONDARY_WEAPONS)
+					{
+						const auto weapon = static_cast<secondary_weapon_index>(index);
+						const auto wait = ::dcx::anticheat::fix_to_units(Weapon_info[Secondary_weapon_to_weapon_info[weapon]].fire_wait);
+						const auto interval = std::max(0.05, wait * ::dcx::anticheat::runtime::settings().fire_interval_scale);
+						fire_result = check_secondary_fire(origin, weapon, interval, now);
+					}
+				}
+				else if (raw < MAX_PRIMARY_WEAPONS)
+				{
+					const auto weapon = static_cast<primary_weapon_index>(raw);
+					const auto wait = ::dcx::anticheat::fix_to_units(Weapon_info[Primary_weapon_to_weapon_info[weapon]].fire_wait);
+					const auto interval = std::max(0.05, wait * ::dcx::anticheat::runtime::settings().fire_interval_scale);
+					fire_result = check_primary_fire(origin, weapon, interval, now);
+				}
+				if (!fire_result.allowed)
+					continue;
+			}
+		}
+
 #if DXX_BUILD_DESCENT == 2
 		// Only the host may resolve a final boss defeat.
 		if (from_client && command->type == multiplayer_command_t::MULTI_ROBOT_EXPLODE &&
@@ -6719,6 +6763,35 @@ void net_udp_process_pdata_now(const upid_rspan<upid::pdata> data, const _sockad
 	pd.sequence = packet->seq;
 	pd.sender_ms = packet->sender_ms;
 
+	/* Anti-cheat: only the authoritative server judges positions.  The check
+	 * runs before relaying so that a rejected or clamped position never
+	 * propagates to the other clients.
+	 */
+	std::span<const uint8_t> relay_data{data};
+	std::array<uint8_t, udp_packet::pdata_v2_size> clamped_wire;
+	if (multi_i_am_master())
+	{
+		const auto now = static_cast<double>(timer_query()) / static_cast<double>(F1_0);
+		const auto verdict = ::dcx::anticheat::runtime::check_position(playernum, ::dcx::anticheat::movement_sample{
+			.pos = pd.qpp.pos,
+			.vel = pd.qpp.vel,
+			.segment = segment,
+			.time = now,
+		});
+		if (verdict.reject)
+			return;
+		if (verdict.clamped)
+		{
+			pd.qpp.pos = verdict.pos;
+			pd.qpp.vel = verdict.vel;
+			auto wire = *packet;
+			wire.qpp.pos = verdict.pos;
+			wire.qpp.vel = verdict.vel;
+			udp_packet::write_pdata_v2(clamped_wire, wire);
+			relay_data = clamped_wire;
+		}
+	}
+
 	if (multi_i_am_master()) // I am host - must relay this packet to others!
 	{
 		const unsigned ppn = pd.Player_num;
@@ -6731,7 +6804,7 @@ void net_udp_process_pdata_now(const upid_rspan<upid::pdata> data, const _sockad
 					continue;
 				auto &iplr = *vcplayerptr(i);
 				if (iplr.connected != player_connection_status::disconnected && iplr.connected != player_connection_status::waiting)
-					dxx_sendto(data, Netgame.players[i].protocol.udp.addr);
+					dxx_sendto(relay_data, Netgame.players[i].protocol.udp.addr);
 			}
 		}
 	}
@@ -7522,6 +7595,10 @@ void dedicated_level_ready()
 	team_kills = {};
 	for (unsigned i = 0; i < NumNetPlayerPositions; ++i)
 		init_player_stats_game(i);
+	::dcx::anticheat::runtime::reset();
+	for (unsigned i = 1; i < MAX_PLAYERS; ++i)
+		if (vcplayerptr(i)->connected != player_connection_status::disconnected)
+			::dcx::anticheat::runtime::respawned(i);
 }
 
 bool dedicated_udp_join_in_progress()

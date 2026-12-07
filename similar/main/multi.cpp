@@ -24,6 +24,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
  */
 
 #include "dxxsconf.h"
+#include <algorithm>
 #include <bitset>
 #include <cstddef>
 #include <new>
@@ -44,6 +45,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "multi_authorize.h"
 #include "multi_command_decode.h"
 #include "multiinternal.h"
+#include "net_anticheat.h"
 #include "net_udp_v17.h"
 #include "dedicated.h"
 #include "net_smooth.h"
@@ -132,6 +134,32 @@ static void multi_add_lifetime_killed();
 #if !(!defined(RELEASE) && DXX_BUILD_DESCENT == 2)
 static void multi_add_lifetime_kills(int count);
 #endif
+
+/* Convert the inventory fields of a player object into the game-independent
+ * snapshot used by the anti-cheat shadow inventory.
+ */
+static ::dcx::anticheat::inventory_snapshot anticheat_snapshot_from_player_info(const player_info &info)
+{
+	::dcx::anticheat::inventory_snapshot snapshot{};
+	const auto flags = info.primary_weapon_flags;
+	for (unsigned i = 0; i < MAX_PRIMARY_WEAPONS; ++i)
+		if (flags & HAS_PRIMARY_FLAG(static_cast<primary_weapon_index>(i)))
+			snapshot.primary.set(i);
+	for (unsigned i = 0; i < MAX_SECONDARY_WEAPONS; ++i)
+	{
+		const auto ammo = info.secondary_ammo[static_cast<secondary_weapon_index>(i)];
+		if (ammo)
+			snapshot.secondary.set(i);
+		snapshot.ammo[i] = static_cast<uint8_t>(std::min<unsigned>(ammo, 255u));
+	}
+	snapshot.level = static_cast<laser_level>(info.laser_level);
+	if (snapshot.level > DXX_MAXIMUM_LASER_LEVEL)
+		snapshot.level = DXX_MAXIMUM_LASER_LEVEL;
+	snapshot.vulcan_ammo = info.vulcan_ammo;
+	snapshot.quad = +(info.powerup_flags & player_flag::quad_lasers);
+	snapshot.invulnerable = +(info.powerup_flags & player_flag::invulnerable);
+	return snapshot;
+}
 
 }
 
@@ -1801,6 +1829,7 @@ static void multi_do_reappear(const playernum_t pnum, const multiplayer_rspan<mu
 
 	multi_make_ghost_player(pnum);
 	create_player_appearance_effect(Vclip, obj);
+	::dcx::anticheat::runtime::respawned(pnum);
 }
 
 static void multi_do_player_deres(const d_robot_info_array &Robot_info, object_array &Objects, const playernum_t pnum, const multiplayer_rspan<multiplayer_command_t::MULTI_PLAYER_DERES> buf)
@@ -1857,6 +1886,11 @@ static void multi_do_player_deres(const d_robot_info_array &Robot_info, object_a
 
 	player_info.vulcan_ammo = GET_INTEL_SHORT(&buf[count]); count += 2;
 	player_info.powerup_flags = player_flags(GET_INTEL_INT(&buf[count]));    count += 4;
+	if (multi_i_am_master())
+	{
+		::dcx::anticheat::runtime::observe_death(pnum);
+		::dcx::anticheat::runtime::observe_inventory(pnum, anticheat_snapshot_from_player_info(player_info));
+	}
 
 	//      objp->phys_info.velocity = *reinterpret_cast<vms_vector *>(buf+16); // 12 bytes
 	//      objp->pos = *reinterpret_cast<vms_vector *>(buf+28);                // 12 bytes
@@ -1932,6 +1966,7 @@ static void multi_do_kill_client(object_array &Objects, const playernum_t pnum, 
 {
 	if (!multi_i_am_master())
 		return;
+	::dcx::anticheat::runtime::observe_death(pnum);
 	// I am host, I know what's going on so take this packet, add game_mode related info which might be necessary for kill computation and send it to everyone so they can compute their kills correctly
 	{
 		multi_command<multiplayer_command_t::MULTI_KILL_HOST> multibuf;
@@ -2018,7 +2053,7 @@ static void multi_do_escape(fvmobjptridx &vmobjptridx, const playernum_t pnum, [
 	multi_make_player_ghost(pnum);
 }
 
-static void multi_do_remobj(fvmobjptr &vmobjptr, const multiplayer_rspan<multiplayer_command_t::MULTI_REMOVE_OBJECT> buf)
+static void multi_do_remobj(fvmobjptr &vmobjptr, const playernum_t pnum, const multiplayer_rspan<multiplayer_command_t::MULTI_REMOVE_OBJECT> buf)
 {
 	// which object to remove
 	const objnum_t objnum{GET_INTEL_SHORT(&buf[1])};
@@ -2031,6 +2066,14 @@ static void multi_do_remobj(fvmobjptr &vmobjptr, const multiplayer_rspan<multipl
 	const auto local_objnum = objnum_remote_to_local(objnum, obj_owner); // translate to local objnum
 	if (local_objnum == object_none)
 	{
+		/* The referenced object is already gone.  This is the losing half of
+		 * a race for one powerup: the other client's removal won, so the
+		 * server can no longer learn what this player picked up.  Record the
+		 * ambiguous pickup so the weapon authorization can recover instead of
+		 * flagging every shot as unowned.
+		 */
+		if (multi_i_am_master() && pnum < MAX_PLAYERS)
+			::dcx::anticheat::runtime::note_unidentified_pickup(pnum);
 		return;
 	}
 
@@ -2038,6 +2081,22 @@ static void multi_do_remobj(fvmobjptr &vmobjptr, const multiplayer_rspan<multipl
 	if (obj.type != object_type::OBJ_POWERUP && obj.type != object_type::OBJ_HOSTAGE)
 	{
 		return;
+	}
+
+	/* The client that removed the object acquired it; record the pickup in
+	 * the server's shadow inventory before the object disappears.  A client
+	 * may only remove a powerup that the server's copy of its ship can
+	 * actually reach, otherwise a cheater could grant itself weapons (or
+	 * deny powerups to others) by naming arbitrary objects.
+	 */
+	if (obj.type == object_type::OBJ_POWERUP && multi_i_am_master() && pnum < MAX_PLAYERS)
+	{
+		const auto player_objnum = vcplayerptr(pnum)->objnum;
+		if (player_objnum == object_none)
+			return;
+		const auto &pobj = *vmobjptr(player_objnum);
+		if (!::dcx::anticheat::runtime::observe_pickup(pnum, get_powerup_id(obj), obj.pos, pobj.pos))
+			return;
 	}
 
 	if (Network_send_objects && multi::dispatch->objnum_is_past(local_objnum))
@@ -2058,6 +2117,7 @@ void multi_disconnect_player(const playernum_t pnum)
 		return;
 	if (vcplayerptr(pnum)->connected == player_connection_status::disconnected)
 		return;
+	::dcx::anticheat::runtime::player_left(pnum);
 
 	const auto was_playing = vcplayerptr(pnum)->connected == player_connection_status::playing;
 	if (was_playing)
@@ -2263,6 +2323,8 @@ static void multi_do_create_powerup(fvmsegptridx &vmsegptridx, const playernum_t
 	const uint8_t powerup_type{buf[count++]};
 	if (powerup_type >= MAX_POWERUP_TYPES || powerup_type >= N_powerup_types)
 		return;
+	if (multi_i_am_master())
+		::dcx::anticheat::runtime::observe_drop(pnum, powerup_type_t{powerup_type});
 	/* Casting the untrusted network input to segnum_t is safe here, since it
 	 * is immediately passed to `check_untrusted`, which validates that the
 	 * index is reasonable.
@@ -5281,6 +5343,8 @@ static void multi_do_player_inventory(const playernum_t pnum, const multiplayer_
 
 	player_info.vulcan_ammo = GET_INTEL_SHORT(&buf[count]); count += 2;
 	player_info.powerup_flags = player_flags(GET_INTEL_INT(&buf[count]));    count += 4;
+	if (multi_i_am_master())
+		::dcx::anticheat::runtime::observe_inventory(pnum, anticheat_snapshot_from_player_info(player_info));
 }
 
 /*
@@ -5831,7 +5895,7 @@ static void multi_process_data(const d_level_shared_robot_info_state &LevelShare
 							: std::nullopt);
 			break;
 		case multiplayer_command_t::MULTI_REMOVE_OBJECT:
-			multi_do_remobj(vmobjptr, multi_subspan_first<multiplayer_command_t::MULTI_REMOVE_OBJECT>(data));
+			multi_do_remobj(vmobjptr, pnum, multi_subspan_first<multiplayer_command_t::MULTI_REMOVE_OBJECT>(data));
 			break;
 		case multiplayer_command_t::MULTI_PLAYER_DERES:
 			multi_do_player_deres(LevelSharedRobotInfoState.Robot_info, Objects, pnum, multi_subspan_first<multiplayer_command_t::MULTI_PLAYER_DERES>(data));

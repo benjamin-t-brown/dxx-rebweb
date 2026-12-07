@@ -42,6 +42,7 @@
 #include "mission.h"
 #include "net_udp.h"
 #include "net_udp_v17.h"
+#include "net_anticheat.h"
 #include "palette.h"
 #include "physfsx.h"
 #include "player.h"
@@ -84,6 +85,7 @@ struct server_config
 	uint16_t gateway_ipc_port = 0;
 	std::string admin_password;
 	std::string state_dir;
+	::dcx::anticheat::server_settings anticheat;
 };
 
 std::optional<network_game_type> mode_from_name(const std::string_view mode)
@@ -203,6 +205,50 @@ server_config read_config(const std::string &path)
 	config.gateway_ipc_port = static_cast<uint16_t>(unsigned_value("gateway_ipc_port", 0, 0, UINT16_MAX));
 	config.admin_password = string_value("admin_password", {});
 	config.state_dir = string_value("state_dir", {});
+	if (root.isMember("anticheat"))
+	{
+		const auto &ac = root["anticheat"];
+		if (!ac.isObject())
+			throw std::runtime_error("anticheat must be an object");
+		const auto ac_bool = [&](const char *key, const bool fallback) {
+			if (!ac.isMember(key))
+				return fallback;
+			const auto &value = ac[key];
+			if (!value.isBool())
+				throw std::runtime_error(std::string("anticheat.") + key + " must be a boolean");
+			return value.asBool();
+		};
+		const auto ac_number = [&](const char *key, const double fallback, const double low, const double high) {
+			if (!ac.isMember(key))
+				return fallback;
+			const auto &value = ac[key];
+			if (!value.isNumeric() || value.asDouble() < low || value.asDouble() > high)
+				throw std::runtime_error(std::string("anticheat.") + key + " must be a number in " + std::to_string(low) + ".." + std::to_string(high));
+			return value.asDouble();
+		};
+		const auto ac_uint = [&](const char *key, const unsigned fallback, const unsigned high) {
+			if (!ac.isMember(key))
+				return fallback;
+			const auto &value = ac[key];
+			if (value.type() == Json::realValue || !value.isUInt() || value.asUInt() > high)
+				throw std::runtime_error(std::string("anticheat.") + key + " must be an integer in 0.." + std::to_string(high));
+			return value.asUInt();
+		};
+		auto &s = config.anticheat;
+		s.enabled = ac_bool("enabled", s.enabled);
+		s.enforce = ac_bool("enforce", s.enforce);
+		s.auto_kick = ac_bool("auto_kick", s.auto_kick);
+		s.movement.max_speed = ac_number("max_speed", s.movement.max_speed, 50.0, 5000.0);
+		s.movement.max_sample_gap = ac_number("max_sample_gap", s.movement.max_sample_gap, 0.1, 5.0);
+		s.movement.wall_clip_margin = ac_number("wall_clip_margin", s.movement.wall_clip_margin, 0.0, 100.0);
+		s.hitreg.damage_per_strike = ac_number("hit_damage_threshold", s.hitreg.damage_per_strike, 50.0, 100000.0);
+		s.fire_interval_scale = ac_number("fire_interval_scale", s.fire_interval_scale, 0.05, 2.0);
+		s.strikes.warn_threshold = ac_uint("warn_threshold", s.strikes.warn_threshold, 1000);
+		s.strikes.kick_threshold = ac_uint("kick_threshold", s.strikes.kick_threshold, 1000);
+		s.strikes.decay_seconds = ac_number("decay_seconds", s.strikes.decay_seconds, 1.0, 3600.0);
+		if (s.strikes.warn_threshold && s.strikes.kick_threshold && s.strikes.kick_threshold < s.strikes.warn_threshold)
+			throw std::runtime_error("anticheat.kick_threshold must be at least anticheat.warn_threshold");
+	}
 	if (root.isMember("mission_pool"))
 	{
 		const auto &pool = root["mission_pool"];
@@ -644,6 +690,19 @@ public:
 		o.set("rtv_threshold", mv.rtv_threshold);
 		o.set("early_lock_threshold", mv.early_lock_threshold);
 		o.set("allow_extend_current", mv.allow_extend_current);
+		auto ac = json_value::make_object();
+		ac.set("enabled", config.anticheat.enabled);
+		ac.set("enforce", config.anticheat.enforce);
+		ac.set("auto_kick", config.anticheat.auto_kick);
+		ac.set("max_speed", config.anticheat.movement.max_speed);
+		ac.set("max_sample_gap", config.anticheat.movement.max_sample_gap);
+		ac.set("wall_clip_margin", config.anticheat.movement.wall_clip_margin);
+		ac.set("hit_damage_threshold", config.anticheat.hitreg.damage_per_strike);
+		ac.set("fire_interval_scale", config.anticheat.fire_interval_scale);
+		ac.set("warn_threshold", config.anticheat.strikes.warn_threshold);
+		ac.set("kick_threshold", config.anticheat.strikes.kick_threshold);
+		ac.set("decay_seconds", config.anticheat.strikes.decay_seconds);
+		o.set("anticheat", std::move(ac));
 		return o;
 	}
 
@@ -785,8 +844,46 @@ public:
 				next.mapvote.early_lock_threshold = v.as_number();
 			else if (key == "allow_extend_current")
 				next.mapvote.allow_extend_current = v.as_bool();
+			else if (key == "anticheat")
+			{
+				if (!v.is_object())
+					return admin::result::fail("anticheat must be an object");
+				for (const auto &[name, av] : v.as_object())
+				{
+					const auto flag = [&](bool &target_value) {
+						if (!av.is_bool())
+							return false;
+						target_value = av.as_bool();
+						return true;
+					};
+					const auto number = [&](double &target_value, const double low, const double high) {
+						if (!av.is_number() || av.as_number() < low || av.as_number() > high)
+							return false;
+						target_value = av.as_number();
+						return true;
+					};
+					if (name == "enabled") { if (!flag(next.anticheat.enabled)) return admin::result::fail("anticheat.enabled must be a boolean"); }
+					else if (name == "enforce") { if (!flag(next.anticheat.enforce)) return admin::result::fail("anticheat.enforce must be a boolean"); }
+					else if (name == "auto_kick") { if (!flag(next.anticheat.auto_kick)) return admin::result::fail("anticheat.auto_kick must be a boolean"); }
+					else if (name == "max_speed") { if (!number(next.anticheat.movement.max_speed, 50.0, 5000.0)) return admin::result::fail("anticheat.max_speed must be in 50..5000"); }
+					else if (name == "max_sample_gap") { if (!number(next.anticheat.movement.max_sample_gap, 0.1, 5.0)) return admin::result::fail("anticheat.max_sample_gap must be in 0.1..5"); }
+					else if (name == "wall_clip_margin") { if (!number(next.anticheat.movement.wall_clip_margin, 0.0, 100.0)) return admin::result::fail("anticheat.wall_clip_margin must be in 0..100"); }
+					else if (name == "hit_damage_threshold") { if (!number(next.anticheat.hitreg.damage_per_strike, 50.0, 100000.0)) return admin::result::fail("anticheat.hit_damage_threshold must be in 50..100000"); }
+					else if (name == "fire_interval_scale") { if (!number(next.anticheat.fire_interval_scale, 0.05, 2.0)) return admin::result::fail("anticheat.fire_interval_scale must be in 0.05..2"); }
+					else if (name == "decay_seconds") { if (!number(next.anticheat.strikes.decay_seconds, 1.0, 3600.0)) return admin::result::fail("anticheat.decay_seconds must be in 1..3600"); }
+					else if (name == "warn_threshold" || name == "kick_threshold")
+					{
+						if (!av.is_integer() || av.as_integer() < 0 || av.as_integer() > 1000)
+							return admin::result::fail("anticheat thresholds must be integers in 0..1000");
+						(name == "warn_threshold" ? next.anticheat.strikes.warn_threshold : next.anticheat.strikes.kick_threshold) = static_cast<unsigned>(av.as_integer());
+					}
+					else
+						return admin::result::fail("unknown anticheat rule " + name);
+				}
+			}
 		}
 		config = std::move(next);
+		::dcx::anticheat::runtime::configure(config.anticheat);
 		Netgame.game_name.copy_if(config.name.c_str(), config.name.size() + 1);
 		Netgame.max_numplayers = config.max_players + 1;
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
@@ -1048,6 +1145,9 @@ int run_dedicated_server(char *base_hog)
 		const auto base_size = descent_hog_size{PHYSFSX_fsize(base_hog)};
 		if (config.shareware != matches_shareware(base_size))
 			throw std::runtime_error("data_mode does not match the installed base HOG");
+		::dcx::anticheat::runtime::configure(config.anticheat);
+		std::printf("Anti-cheat: %s%s\n", config.anticheat.enabled ? "enabled" : "disabled",
+			config.anticheat.enabled ? (config.anticheat.auto_kick ? " (auto-kick)" : " (warn)") : "");
 
 		load_text();
 		ReadConfigFile(CGameCfg, GameCfg);

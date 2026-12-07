@@ -20,6 +20,9 @@
 #include "d_levelstate.h"
 #include "dedicated.h"
 #include "multi.h"
+#if DXX_USE_UDP
+#include "net_anticheat.h"
+#endif
 #include "net_udp.h"
 #include "player.h"
 #include "strutil.h"
@@ -175,6 +178,11 @@ public:
 				o.set("team", value());
 			o.set("muted", muted_ips.contains(ip));
 			o.set("admin", chat && chat->authed(i, ip));
+#if DXX_USE_UDP
+			o.set("anticheat_score", ::dcx::anticheat::runtime::strikes(i));
+#else
+			o.set("anticheat_score", 0u);
+#endif
 			if (player.connected == player_connection_status::playing)
 			{
 				const auto &info = LevelUniqueObjectState.Objects.vcptr(player.objnum)->ctype.player_info;

@@ -5220,6 +5220,8 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-udp-authorization-d2x', ('common/unittest/net_udp_authorization.cpp',), descent=2),
 		RuntimeTest('test-net-udp-v17-d1x', ('common/unittest/net_udp_v17.cpp',), descent=1),
 		RuntimeTest('test-net-udp-v17-d2x', ('common/unittest/net_udp_v17.cpp',), descent=2),
+		RuntimeTest('test-net-anticheat-d1x', ('common/unittest/net_anticheat.cpp',), descent=1),
+		RuntimeTest('test-net-anticheat-d2x', ('common/unittest/net_anticheat.cpp',), descent=2),
 		RuntimeTest('test-net-smooth', ('common/unittest/net_smooth.cpp',)),
 		RuntimeTest('test-mapvote', ('common/unittest/mapvote.cpp',)),
 		RuntimeTest('test-admin-rpc', ('common/unittest/admin_rpc.cpp',)),
@@ -5821,6 +5823,7 @@ class DXXProgram(DXXCommon):
 		__get_objects_multiplayer=DXXCommon.create_lazy_object_states_getter((LazyObjectState(sources=(
 'similar/main/multi.cpp',
 'similar/main/multibot.cpp',
+'similar/main/net_anticheat.cpp',
 ),
 		transform_target=_apply_target_name,
 	),

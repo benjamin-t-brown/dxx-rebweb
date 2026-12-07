@@ -68,6 +68,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "multibot.h"
 #include "playsave.h"
 #include "piggy.h"
+#if DXX_USE_UDP
+#include "net_anticheat.h"
+#endif
 #include "text.h"
 #include "automap.h"
 #include "switch.h"
@@ -2299,6 +2302,28 @@ static void collide_player_and_weapon(const d_robot_info_array &Robot_info, cons
 	maybe_kill_weapon(weapon,playerobj);
 
 	bump_two_objects(Robot_info, playerobj, weapon, 0);	//no damage from bump
+
+#if DXX_USE_UDP
+	/* Shadow hit registration: on the authoritative server, remember that
+	 * this player should have taken a direct hit.  A client that never
+	 * reports the corresponding death is flagged as a god-mode anomaly.
+	 * `apply_damage_to_player` itself only changes the local player, so a
+	 * remote victim's death always arrives as a separate message.
+	 */
+	if (+(Game_mode & GM_NETWORK) && multi_i_am_master())
+	{
+		const auto victim = get_player_id(playerobj);
+		const auto parent = weapon->ctype.laser_info.parent_num;
+		if (victim < MAX_PLAYERS && victim != Player_num && parent != object_none && parent < Objects.get_count() &&
+			vcplayerptr(victim)->connected == player_connection_status::playing &&
+			!(playerobj->ctype.player_info.powerup_flags & player_flag::invulnerable))
+		{
+			const auto &shooter = *Objects.vcptr(parent);
+			if (shooter.type == object_type::OBJ_PLAYER && get_player_id(shooter) != victim)
+				::dcx::anticheat::runtime::observe_hit(victim, ::dcx::anticheat::fix_to_units(damage));
+		}
+	}
+#endif
 
 	if ( !Weapon_info[get_weapon_id(weapon)].damage_radius ) {
 		imobjptridx_t killer = object_none;
