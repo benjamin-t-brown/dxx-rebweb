@@ -298,6 +298,45 @@
       "history": []
     },
     {
+      "id": "P7-04",
+      "phase": "Phase 7: Web Client Cleanup & Automap Enhancements",
+      "title": "Server-Recorded Match Replays & In-Browser Replay Player (Follow-Cam, Free-Fly, Speed/Scrubbing & Demo Download, D1X & D2X)",
+      "description": "Add automatic server-side match replay recording and an in-browser Replay viewer built on top of `P7-03` Spectate Mode:\n1. Dedicated server replay recorder (`similar/main/dedicated.cpp`, `similar/main/newdemo.cpp` or dedicated binary replay stream):\n   - Record full-match multiplayer replays on `d1x-dedicated` / `d2x-dedicated` (capturing initial level/mission/SHA-256 + timestamped snapshots/events for all players, weapons, kills, doors, powerups, and chat) into a bounded, rotated replay directory with configurable retention (`max_replays`, `max_replay_mb`).\n   - Write compact replay metadata JSON (match ID, game, mission/level, mode, timestamp, duration, final scoreboard/players, replay size & SHA-256).\n2. Gateway Replay API (`gateway/internal/replays/`, `gateway/cmd/dxx-gateway/`):\n   - Expose `GET /api/replays` (paginated/filterable list of recent recorded matches) and `GET /api/replays/{id}` (safe, size-bounded download with `os.OpenRoot` confinement) plus Web Admin delete/retention controls.\n3. Browser & WASM Replay Player (`gateway/web/play/`, `similar/main/newdemo.cpp`, `similar/main/gamecntl.cpp`):\n   - Add a **Replays** tab/modal in the Browser Web Shell listing recent matches (with scores, map, date, duration, Watch button, and Download button) plus drag-and-drop playback of local replay files.\n   - Clicking **Watch** loads the replay into the WASM client with Follow-Cam (switch between any player's POV), Free-Fly camera, Automap, playback speed controls (`0.25x` / `0.5x` / `1x` / `2x` / `4x`), pause/resume, and timeline scrubbing / kill-event bookmarks.\n4. Tests:\n   - Boost.Test coverage for replay recording/decoding bounds & malformed replay rejection, Go race tests for `gateway/internal/replays/`, and Node shell tests for the Replays UI.",
+      "depends_on": [
+        "P7-03"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "similar/main/newdemo.cpp",
+        "similar/main/gamecntl.cpp",
+        "gateway/internal/replays/",
+        "gateway/cmd/dxx-gateway/",
+        "gateway/web/play/"
+      ],
+      "acceptance_criteria": [
+        "Dedicated servers record complete D1X and D2X multiplayer matches with bounded disk retention and structured match metadata.",
+        "Gateway serves replay listings and downloads safely via /api/replays.",
+        "Players can browse, download, or watch replays directly in the browser with player POV switching (Follow-Cam), Free-Fly camera, pause/speed controls, and timeline scrubbing.",
+        "Dedicated, WASM, Boost.Test, Go race tests, and Node tests all pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Full-match replay serialization, bounded server retention, timeline scrubbing, and spectator-camera playback across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
       "id": "P8-01",
       "phase": "Phase 8: Standalone Desktop App (Tauri / Electron)",
       "title": "Standalone Desktop App Wrapper (Tauri / Electron) for the Web Shell & Client",
