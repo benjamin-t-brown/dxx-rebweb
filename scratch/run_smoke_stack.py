@@ -7,7 +7,14 @@
 Usage:
   python scratch/run_smoke_stack.py
   python scratch/run_smoke_stack.py --port 8080 --admin-password admin
+  python scratch/run_smoke_stack.py --d2-retail "C:\\Games\\d2x-rebirth" --d1-retail "D:\\Games\\descent"
+  python scratch/run_smoke_stack.py --shareware-only   # ignore the auto-detected retail folder
+  python scratch/run_smoke_stack.py --include-movies   # also pack *.mvl movies into the test zips
   python scratch/run_smoke_stack.py --check   # boot, verify APIs, shut down
+
+Retail folders (--d1-retail, --d2-retail, or C:\\Games\\d2x-rebirth when it exists) are packed into
+build/smoke-stack/retail/<game>-retail.zip (ZIP_STORED, git-ignored) and served read-only at
+http://localhost:<port>/local-retail/<game>-retail.zip, pasteable into the browser's Game Data modal.
 """
 from __future__ import annotations
 
@@ -20,11 +27,63 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "orchestrator"))
 import run_queue as rq  # noqa: E402
+
+# The D2 retail folder used when --d2-retail is not given (only if it exists and --shareware-only is off).
+DEFAULT_D2_RETAIL = Path(r"C:\Games\d2x-rebirth")
+
+# Retail files per game, as the browser shell requires them (gateway/web/play/shareware.js).
+RETAIL_SPEC = {
+    "d1": {"required": ["descent.hog", "descent.pig"], "anyof": [], "optional": []},
+    "d2": {
+        "required": ["descent2.hog", "descent2.ham", "groupa.pig", "water.pig", "fire.pig", "ice.pig", "alien1.pig", "alien2.pig"],
+        "anyof": [["descent2.s22", "descent2.s11"]],
+        "optional": ["d2x.hog"],
+    },
+}
+
+
+def retail_missing(game: str, folder: Path) -> list[str]:
+    """Names of the retail files the game needs that folder lacks (case-insensitive)."""
+    names = {p.name.lower() for p in folder.iterdir() if p.is_file()} if folder.is_dir() else set()
+    spec = RETAIL_SPEC[game]
+    missing = [n for n in spec["required"] if n not in names]
+    missing += [" or ".join(group) for group in spec["anyof"] if not any(n in names for n in group)]
+    return missing
+
+
+def package_retail(game: str, folder: Path, dest_dir: Path, include_movies: bool) -> Path:
+    """Zip the game's retail files from folder into dest_dir/<game>-retail.zip (ZIP_STORED).
+
+    Movies (*.mvl) are left out unless include_movies is set.  The archive is rebuilt on every run, so a
+    changed source folder, movie option or file list is never served from a stale archive.  Names are
+    stored lower-case, which is how the browser installs them.
+    """
+    spec = RETAIL_SPEC[game]
+    lookup = {p.name.lower(): p for p in folder.iterdir() if p.is_file()}
+    wanted = list(spec["required"]) + list(spec["optional"])
+    for group in spec["anyof"]:
+        wanted += [n for n in group if n in lookup]  # both sound files when both are present
+    if include_movies:
+        wanted += sorted(n for n in lookup if n.endswith(".mvl"))
+    wanted = [n for n in wanted if n in lookup]
+    dest = dest_dir / f"{game}-retail.zip"
+    try:
+        shown = dest.relative_to(ROOT)
+    except ValueError:  # a destination outside the repository (verify_web_join.mjs packs into a temp dir)
+        shown = dest
+    print(f"Packaging {game.upper()} retail files ({len(wanted)} files) from {folder} into {shown} ...", flush=True)
+    tmp = dest.parent / (dest.name + ".tmp")
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as z:
+        for name in wanted:
+            z.write(lookup[name], arcname=name)
+    os.replace(tmp, dest)
+    return dest
 
 
 def stage_flat_missions(dest: Path) -> int:
@@ -68,8 +127,30 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8080, help="HTTP/WS listen port for dxx-gateway (default 8080)")
     ap.add_argument("--admin-password", default="descentadmin", help="Web Admin & /admin password (default: descentadmin)")
     ap.add_argument("--d2-retail", default="", help="Optional path to retail D2 data dir (e.g. C:\\Games\\d2x-rebirth) to host custom D2 maps")
+    ap.add_argument("--d1-retail", default="", help="Optional path to retail D1 data dir; packed for the browser Game Data modal only")
+    ap.add_argument("--shareware-only", action="store_true", help="Ignore the auto-detected C:\\Games\\d2x-rebirth retail folder")
+    ap.add_argument("--include-movies", action="store_true", help="Also pack the *.mvl movie files into the retail test zips (large)")
     ap.add_argument("--check", action="store_true", help="Boot, verify HTTP/API endpoints, then exit cleanly")
     args = ap.parse_args()
+
+    if args.shareware_only and (args.d1_retail or args.d2_retail):
+        sys.exit("--shareware-only conflicts with --d1-retail and --d2-retail")
+    d2_retail = Path(args.d2_retail) if args.d2_retail else None
+    if d2_retail is None and not args.shareware_only and DEFAULT_D2_RETAIL.is_dir():
+        if retail_missing("d2", DEFAULT_D2_RETAIL):
+            print(f"Note: {DEFAULT_D2_RETAIL} lacks D2 retail files; using shareware (pass --shareware-only to silence this).")
+        else:
+            d2_retail = DEFAULT_D2_RETAIL
+            print(f"Auto-detected D2 retail data at {DEFAULT_D2_RETAIL} (pass --shareware-only to ignore it).")
+    retail_sources: dict[str, Path] = {}
+    if args.d1_retail:
+        retail_sources["d1"] = Path(args.d1_retail)
+    if d2_retail:
+        retail_sources["d2"] = d2_retail
+    for game, folder in retail_sources.items():
+        missing = retail_missing(game, folder)
+        if missing:
+            sys.exit(f"{folder} is missing {game.upper()} retail files: {', '.join(missing)}")
 
     env = rq.prepare_child_env()
     # Keep smoke stack runtime artifacts under git-ignored build/smoke-stack/
@@ -81,6 +162,14 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
 
     stage_flat_missions(missions_dir)
+
+    # Retail zips for the browser's Game Data modal; only the zips packed this run are served.
+    retail_dir = run_dir / "retail"
+    retail_dir.mkdir(parents=True, exist_ok=True)
+    packed = {game: package_retail(game, folder, retail_dir, args.include_movies) for game, folder in retail_sources.items()}
+    for stale in retail_dir.glob("*-retail.zip"):
+        if stale not in packed.values():
+            stale.unlink()
 
     d1_exe = ROOT / "build-dedicated" / "d1x-rebirth" / "d1x-dedicated.exe"
     d2_exe = ROOT / "build-dedicated" / "d2x-rebirth" / "d2x-dedicated.exe"
@@ -108,7 +197,6 @@ def main() -> int:
         "admin_password": args.admin_password,
         "state_dir": str(state_d1),
     }
-    d2_retail = Path(args.d2_retail) if args.d2_retail else None
     d2_cfg = {
         "game_name": "D2X Local Anarchy",
         "mode": "anarchy",
@@ -177,6 +265,9 @@ def main() -> int:
             },
         ],
     }
+
+    if retail_sources:
+        gw_cfg["web"]["local_retail_dir"] = str(retail_dir)
 
     d1_cfg_path = run_dir / "d1x-server.json"
     d2_cfg_path = run_dir / "d2x-server.json"
@@ -256,6 +347,8 @@ def main() -> int:
         web_cfg = json.loads(urllib.request.urlopen(f"{base}/api/web-config", timeout=3).read())
         room_games = ", ".join(sorted(web_cfg.get("rooms", {}))) or "none"
         print(f"  Create Game rooms:  {'enabled (' + room_games + ')' if web_cfg.get('rooms_enabled') else 'disabled'}", flush=True)
+        for game in retail_sources:
+            print(f"  Local retail zip:   {base}/local-retail/{game}-retail.zip   (paste into the Game Data modal)", flush=True)
         print("  Live servers:", json.dumps(servers, indent=2), flush=True)
 
         if args.check:

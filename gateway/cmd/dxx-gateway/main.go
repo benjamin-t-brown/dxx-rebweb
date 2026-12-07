@@ -92,11 +92,14 @@ type adminConfig struct {
 // scons builddir holding d1x-rebirth/d1x-rebirth.js and d2x-rebirth/...;
 // shareware_dir holds d1/ and d2/ shareware packs that the shell offers as a
 // one-click download; shareware_urls replaces them with CDN files.
+// local_retail_dir (local testing only, empty in production) holds retail .zip
+// files served read-only under /local-retail/ for pasting into the Game Data modal.
 type webConfig struct {
-	Enabled       bool                                `json:"enabled"`
-	WasmDir       string                              `json:"wasm_dir"`
-	SharewareDir  string                              `json:"shareware_dir"`
-	SharewareURLs map[string][]webshell.SharewareFile `json:"shareware_urls"`
+	Enabled        bool                                `json:"enabled"`
+	WasmDir        string                              `json:"wasm_dir"`
+	SharewareDir   string                              `json:"shareware_dir"`
+	SharewareURLs  map[string][]webshell.SharewareFile `json:"shareware_urls"`
+	LocalRetailDir string                              `json:"local_retail_dir"`
 }
 
 func loadConfig(path string) (fileConfig, error) {
@@ -325,6 +328,7 @@ func buildApp(cfg fileConfig) (*app, error) {
 		wc := webshell.Config{
 			Assets: assets, WasmDir: cfg.Web.WasmDir,
 			SharewareDir: cfg.Web.SharewareDir, SharewareURLs: cfg.Web.SharewareURLs,
+			LocalRetailDir: cfg.Web.LocalRetailDir,
 		}
 		if out.rooms != nil {
 			wc.Rooms = out.rooms.Options()

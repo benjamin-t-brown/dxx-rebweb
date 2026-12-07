@@ -10,6 +10,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const {buildZip} = require('./zip_fixture.js');
+const {fileBytes} = require('./game_data_fixture.js');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
 const html = read('index.html');
@@ -23,7 +25,7 @@ const at = (needle) => {
 	return i;
 };
 const topbar = html.slice(at('id="topbar"'), at('id="servers"'));
-for (const id of ['game-tabs', 'data-panel', 'data-download', 's-callsign', 'btn-settings', 'mode-tabs'])
+for (const id of ['game-tabs', 'data-panel', 'game-badge', 'data-open', 's-callsign', 'btn-settings', 'mode-tabs'])
 	assert.ok(topbar.includes('id="' + id + '"'), 'top bar has #' + id);
 assert.ok(topbar.includes('data-game="d1"') && topbar.includes('data-game="d2"'), 'top bar has the D1/D2 game switcher');
 assert.ok(!topbar.includes('launch-fullscreen') && !topbar.includes('launch-windowed'), 'no giant launch buttons in the top bar');
@@ -69,7 +71,8 @@ assert.ok(setm.includes('Fullscreen (Recommended)') && setm.includes('Windowed')
 assert.ok(/<script src="\/settings\.js">/.test(html) && html.indexOf('/settings.js') < html.indexOf('/shell.js'), 'settings.js loads before shell.js');
 assert.ok(!/position:\s*fixed[^}]*bottom/.test(css.split('#launch')[0] + ''), 'no floating corner buttons');
 assert.ok(/<img class="tab-icon" data-game="d1" src="\/assets\/d1x-rebirth\.png"/.test(html) && /<img class="tab-icon" data-game="d2" src="\/assets\/d2x-rebirth\.png"/.test(html), 'tabs carry the D1X/D2X icons');
-for (const gone of ['launch-icon', 'launch-title', 'game-badge'])
+assert.ok(!topbar.includes('Download free shareware'), 'no prominent shareware download in the top bar');
+for (const gone of ['launch-icon', 'launch-title', 'data-download'])
 	assert.ok(!html.includes(gone) && !js.includes(gone), gone + ' removed');
 assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js), 'the Singleplayer heading is the per-game GIF');
 assert.ok(!html.includes('mega-missile') && !html.includes('earthshaker'), 'GIFs are chosen by shell.js, not hardcoded in the page');
@@ -90,6 +93,23 @@ for (const label of ['Server Name', 'Mode', 'Max Players', 'Kill Goal', 'Time Li
 	assert.ok(cgModal.includes(label), 'Create Game asks for ' + label);
 assert.ok(/\.lock\s*\{/.test(css) && /\.lock::before/.test(css), 'padlock drawn in CSS');
 
+// ---- Game Data modal: retail only (drop, browse or URL), Clear Game Data, nothing fetched until a source is chosen ----
+const dataModal = html.slice(at('id="data-modal"'), at('<script src="/missions.js">'));
+assert.ok(/id="data-modal" class="modal" hidden/.test(html), 'Game Data modal starts hidden');
+assert.ok(dataModal.includes('Game Data</h2>') && dataModal.includes('Load Retail Game Data (Recommended)'), 'retail section is the recommended primary');
+for (const id of ['data-dropzone', 'data-file', 'data-url-form', 'data-url', 'data-url-load', 'data-local', 'data-bar', 'data-detail',
+	'data-clear', 'data-clear-open', 'data-clear-confirm', 'data-clear-game', 'data-clear-yes', 'data-clear-all-yes', 'data-clear-no'])
+	assert.ok(dataModal.includes('id="' + id + '"'), 'Game Data modal has #' + id);
+assert.ok(/id="data-file"[^>]*type="file"|type="file"[^>]*id="data-file"/.test(dataModal) && /accept="\.zip/.test(dataModal), 'file picker takes .zip files');
+assert.ok(/id="data-url"[^>]*type="url"/.test(dataModal), 'the URL field is a url input');
+assert.ok(/id="data-clear-open"[^>]*\bhidden\b/.test(dataModal) && /id="data-clear-confirm"[^>]*\bhidden\b/.test(dataModal), 'Clear Game Data asks inline, starting hidden');
+assert.ok(!/shareware|demo|data-secondary/i.test(dataModal), 'the Game Data modal offers no shareware or demo download');
+assert.ok(/id="data-clear-top"[^>]*\bhidden\b/.test(html), 'the top bar Clear Data button starts hidden');
+assert.ok(!/VT323|font\.js/.test(html + css + js), 'no VT323 or font.js in the Game Data UI');
+assert.ok(html.indexOf('/zip.js') > 0 && html.indexOf('/zip.js') < html.indexOf('/shareware.js'), 'zip.js loads before shareware.js');
+assert.ok(!/installShareware|installPack|data-shareware/.test(js + html), 'the shell has no shareware install');
+assert.ok(!js.includes('installData') && !js.includes("'data-download'"), 'the old prominent download flow is gone');
+
 // ---- callsign fields accept up to 20 characters ----
 for (const id of ['s-callsign', 'set-callsign'])
 	assert.ok(new RegExp('id="' + id + '"[^>]*maxlength="20"').test(html), '#' + id + ' has maxlength 20');
@@ -102,7 +122,7 @@ const BITMAP_CONTROLS = [
 	{attr: 'id="btn-settings"', label: 'Settings', scale: '2'},
 	{attr: 'id="launch-fullscreen"', label: 'Start Fullscreen', scale: '4'},
 	{attr: 'id="launch-windowed"', label: 'Start Windowed', scale: '3'},
-	{attr: 'id="data-download"', label: 'Download free shareware data', scale: '2'},
+	{attr: 'id="data-open"', label: 'Game Data', scale: '2'},
 	{attr: 'data-tab="graphics"', label: 'Graphics', scale: '2'},
 	{attr: 'data-tab="audio"', label: 'Audio', scale: '2'},
 	{attr: 'data-tab="controls"', label: 'Controls &amp; Mouse', scale: '2'},
@@ -199,6 +219,8 @@ class El {
 	appendChild(c) { return this.adopt(c); }
 	append(...cs) { cs.forEach((c) => this.adopt(c)); }
 	add(o) { this.options.push(o); }
+	focus() {}
+	click() { this.clicks = (this.clicks || 0) + 1; }
 	remove(i) {
 		if (typeof i === 'number') {
 			this.options.splice(i, 1);
@@ -276,13 +298,22 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 sandbox.window.fetch = sandbox.fetch;
-sandbox.addEventListener = () => {};
+const winListeners = {};
+sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
 vm.createContext(sandbox);
-const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
+const SHELL_FILES = ['missions.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
 for (const f of SHELL_FILES)
 	vm.runInContext(read(f), sandbox, {filename: f});
-// The game data counts as downloaded; the join tests cover the missing-data gate.
-sandbox.DxxShareware.cachedFiles = async () => new Set([].concat(sandbox.DxxShareware.NAMES.d1, sandbox.DxxShareware.NAMES.d2));
+// What /data holds for the Game Data checks: a Map of lower-case names to byte lengths.  Shareware by default.
+const MIB = 1048576;
+const SHAREWARE_D1 = [['descent.hog', 2339773], ['descent.pig', 5092871]];
+const SHAREWARE_D2 = [['d2demo.hog', 2292566], ['d2demo.ham', 1961015], ['d2demo.pig', 2800295]];
+const RETAIL_D1 = [['descent.hog', 9 * MIB], ['descent.pig', 4 * MIB]];
+const RETAIL_D2 = ['descent2.hog', 'descent2.ham', 'groupa.pig', 'water.pig', 'fire.pig', 'ice.pig', 'alien1.pig', 'alien2.pig', 'descent2.s22']
+	.map((n) => [n, 4096]);
+const cacheState = {files: SHAREWARE_D1.concat(SHAREWARE_D2)};
+sandbox.DxxShareware.cachedFiles = async (idb, game) => new Map(cacheState.files.map(([n, size]) =>
+	[n, {size, problem: sandbox.DxxShareware.fileProblem(game, n, size, fileBytes(n, size))}]));
 // Mark the static bitmap controls the way index.html does.
 const controlEl = (c) => {
 	const game = /data-game="(\w+)"/.exec(c.attr), tab = /data-tab="(\w+)"/.exec(c.attr), id = /id="([^"]+)"/.exec(c.attr);
@@ -474,6 +505,7 @@ setImmediate(async () => {
 
 	// Launch mode preference drives Join; D2 shows Afterburner.
 	sandbox.DxxShell.setGame('d2');
+	await settle();
 	assert.strictEqual(keyButton('afterburner').text, 'ShiftLeft');
 	el('set-launch').value = 'windowed';
 	el('set-launch').listeners.input();
@@ -491,6 +523,9 @@ setImmediate(async () => {
 	doc.body.appendChild = (s) => scripts.push(s);
 	sandbox.Module = undefined;
 
+	// Join and boot need retail data cached (a demo-only cache opens Game Data instead, see below).
+	cacheState.files = RETAIL_D2;
+	await sandbox.DxxShell.refreshData();
 	// Join is gated on the callsign: a stored 1-character name is refused before
 	// fullscreen is requested, and the message lands inline.
 	storeMap.set('dxx.callsign', 'A');
@@ -577,6 +612,224 @@ setImmediate(async () => {
 	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilot_');
 	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'abcdefghijklmnopqrstuvwxyz' : null);
 	assert.strictEqual(sandbox.DxxShell.pilotName(), 'abcdefghijklmnopqrst', 'pilot names keep 20 characters');
+	// ---- Game Data: retail only.  Demo files read Retail Data Needed and open the modal; the badge follows retail ----
+	const badge = () => el('game-badge');
+	const setCache = async (files) => { cacheState.files = files; await sandbox.DxxShell.refreshData(); };
+	// Switching to D2 with only the demo cached opens Game Data on its own, with the reason.
+	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
+	sandbox.DxxShell.setGame('d2');
+	await settle();
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'the cached demo is not playable');
+	assert.ok(badge().classes.has('badge-shareware'));
+	assert.strictEqual(el('data-modal').hidden, false, 'stale demo files open Game Data');
+	assert.ok(el('data-intro').text.startsWith('Retail Data Needed'), el('data-intro').text);
+	assert.strictEqual(el('data-clear-open').hidden, false, 'Clear Game Data is offered for the demo files');
+	sandbox.DxxShell.closeModals();
+	await setCache(RETAIL_D2);
+	assert.strictEqual(badge().text, 'D2X Retail', 'retail files show as Retail');
+	assert.ok(badge().classes.has('badge-retail'));
+	assert.strictEqual(el('data-status').text, '', 'no status line once retail data is cached');
+	assert.strictEqual(el('data-clear-top').hidden, false, 'the top bar offers Clear Data once data is cached');
+	assert.strictEqual(el('data-modal').hidden, true, 'retail data does not open Game Data');
+	await setCache([]);
+	assert.strictEqual(badge().text, 'No Game Data');
+	assert.ok(badge().classes.has('badge-missing'));
+	assert.strictEqual(el('data-clear-top').hidden, true, 'nothing to clear once no data is cached');
+	assert.ok(/Retail game data is needed to play/.test(el('data-status').text), 'the status line asks for game data');
+
+	el('data-open').listeners.click();
+	assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens the modal');
+	assert.strictEqual(el('data-game-name').text, 'Descent 2');
+	assert.ok(el('data-required').text.includes('descent2.s22 or descent2.s11'), 'the required list names the sound-file alternatives');
+	assert.strictEqual(el('data-clear-open').hidden, true, 'nothing to clear in an empty cache');
+	// Esc is ignored once the engine has booted (an earlier test does that), so close through the shell.
+	sandbox.DxxShell.closeModals();
+	assert.strictEqual(el('data-modal').hidden, true, 'closing hides Game Data');
+
+	// Retail data from a pasted URL and from a dropped .zip.  Installing D2 retail clears the demo files.
+	const toAB = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+	const retailEntries = (names) => names.map((n, i) => ({name: 'Descent2 Retail/' + (i % 2 ? 'Data/' : '') + n.toUpperCase(), data: fileBytes(n, 64)}));
+	const D2_RETAIL_ZIP = buildZip(retailEntries(RETAIL_D2.map(([n]) => n)).concat([
+		{name: 'Descent2 Retail/readme.txt', data: 'hello'}, {name: 'Descent2 Retail/d2demo.hog', data: 'demo'}]));
+	const idb = {puts: [], deletes: []};
+	const fakeIdb = {open: () => {
+		const req = {};
+		setImmediate(() => {
+			req.result = {objectStoreNames: {contains: () => true}, close() {}, transaction() {
+				const tx = {objectStore: () => ({
+					put: (v, k) => idb.puts.push(k), delete: (k) => idb.deletes.push(k),
+					getAllKeys: () => { const r = {}; setImmediate(() => { r.result = ['/data/d2demo.hog', '/data/d2demo.ham', '/data/d2demo.pig', '/data/descent.hog']; if (r.onsuccess) r.onsuccess(); }); return r; },
+					indexNames: {contains: () => true}, createIndex() {},
+				})};
+				setImmediate(() => setImmediate(() => tx.oncomplete && tx.oncomplete()));
+				return tx;
+			}};
+			req.onsuccess();
+		});
+		return req;
+	}};
+	const origFetch = sandbox.fetch;
+	sandbox.fetch = async (u) => (u === 'https://cdn.test/d2-retail.zip'
+		? {ok: true, headers: {get: () => null}, arrayBuffer: async () => toAB(D2_RETAIL_ZIP)} : origFetch(u));
+	sandbox.indexedDB = fakeIdb;
+	el('data-open').listeners.click();
+	el('data-url').value = 'ftp://cdn.test/d2-retail.zip';
+	await sandbox.DxxShell.loadZipUrl();
+	assert.ok(el('data-detail').text.includes('http:// or https://'), 'only http(s) links are fetched: ' + el('data-detail').text);
+	assert.strictEqual(idb.puts.length, 0, 'nothing written for a refused link');
+
+	el('data-url').value = 'https://cdn.test/d2-retail.zip';
+	await sandbox.DxxShell.loadZipUrl();
+	assert.strictEqual(el('data-detail').text, 'Descent 2 retail data installed (9 files).', el('data-detail').text);
+	assert.strictEqual(el('data-detail').className, 'field-msg ok', 'success is shown in the modal');
+	assert.deepStrictEqual(idb.deletes, ['/data/d2demo.hog', '/data/d2demo.ham', '/data/d2demo.pig'], 'stale shareware demo files are removed');
+	assert.ok(idb.puts.includes('/data/descent2.hog') && idb.puts.includes('/data/descent2.s22'), 'retail files written as /data/<lowercase name>');
+	assert.ok(idb.puts.every((p) => p === p.toLowerCase() && p.startsWith('/data/')), 'every written path is lower-case under /data');
+	assert.ok(!idb.puts.some((p) => /readme|d2demo/.test(p)), 'other files in the zip are not written');
+	assert.strictEqual(el('data-bar').hidden, true, 'the progress bar is hidden when done');
+	assert.strictEqual(el('data-url').disabled, false, 'the URL field is usable again');
+
+	// An incomplete .zip (dropped) names every missing file and writes nothing.
+	const partial = buildZip(retailEntries(['descent2.hog', 'descent2.ham']));
+	const before = idb.puts.length;
+	el('data-dropzone').listeners.drop({preventDefault() {}, dataTransfer: {files: [{name: 'd2.zip', arrayBuffer: async () => toAB(partial)}]}});
+	await settle();
+	await settle();
+	assert.strictEqual(el('data-detail').text, 'This .zip is missing Descent 2 retail files: groupa.pig, water.pig, fire.pig, ice.pig, alien1.pig, alien2.pig, descent2.s22 or descent2.s11.', el('data-detail').text);
+	assert.strictEqual(el('data-detail').className, 'field-msg err');
+	assert.strictEqual(idb.puts.length, before, 'an incomplete zip writes nothing');
+	assert.strictEqual(idb.deletes.length, 3, 'and removes nothing');
+
+	// Browsing: the drop zone opens the file picker; a non-zip file is refused.
+	el('data-dropzone').listeners.click();
+	assert.strictEqual(el('data-file').clicks, 1, 'clicking the drop zone opens the file picker');
+	await sandbox.DxxShell.loadZipFile({name: 'notes.txt', arrayBuffer: async () => toAB(partial)});
+	assert.strictEqual(el('data-detail').text, 'Choose a .zip file of your Descent 2 game data.');
+	sandbox.fetch = origFetch;
+	sandbox.indexedDB = undefined;
+
+	// Clear Game Data: Clear Data (top bar) opens the modal at the confirmation; Keep it cancels; Delete removes
+	// the selected game's files only, and the badge refreshes to No Game Data.
+	{
+		cacheState.files = RETAIL_D2.concat(SHAREWARE_D1);
+		const clearIdb = {open: () => {
+			const req = {};
+			setImmediate(() => {
+				req.result = {objectStoreNames: {contains: () => true}, close() {}, transaction() {
+					// The transaction completes after its one request, as in a browser: deletes run inside that request.
+					const tx = {objectStore: () => ({
+						getAllKeys() {
+							const r = {};
+							setImmediate(() => {
+								r.result = cacheState.files.map(([n]) => '/data/' + n);
+								if (r.onsuccess) r.onsuccess();
+								setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); });
+							});
+							return r;
+						},
+						delete: (k) => { cacheState.files = cacheState.files.filter(([n]) => '/data/' + n !== k); },
+					})};
+					return tx;
+				}};
+				req.onsuccess();
+			});
+			return req;
+		}};
+		sandbox.indexedDB = clearIdb;
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		assert.strictEqual(badge().text, 'D2X Retail');
+		sandbox.DxxShell.closeModals();
+		el('data-clear-top').listeners.click();
+		assert.strictEqual(el('data-modal').hidden, false, 'Clear Data opens Game Data');
+		assert.strictEqual(el('data-clear-confirm').hidden, false, 'and asks before deleting');
+		assert.strictEqual(el('data-clear-game').text, 'Descent 2');
+		el('data-clear-no').listeners.click();
+		assert.strictEqual(el('data-clear-confirm').hidden, true, 'Keep it cancels');
+		assert.strictEqual(cacheState.files.length, RETAIL_D2.length + SHAREWARE_D1.length, 'nothing is deleted by cancelling');
+		el('data-clear-open').listeners.click();
+		el('data-clear-yes').listeners.click();
+		for (let i = 0; i < 10 && badge().text !== 'No Game Data'; i++)
+			await settle();
+		assert.strictEqual(cacheState.files.length, SHAREWARE_D1.length, 'only the Descent 2 files are removed');
+		assert.strictEqual(badge().text, 'No Game Data', 'the badge refreshes to No Game Data');
+		assert.strictEqual(el('data-detail').text, 'Descent 2 game data cleared from this browser (9 files removed).', el('data-detail').text);
+		assert.strictEqual(el('data-clear-confirm').hidden, true, 'the confirmation closes');
+		// Delete every game's data: the confirmation's second button removes everything under /data, movies and nested
+		// records included.
+		cacheState.files = RETAIL_D2.concat(SHAREWARE_D1, [['movies/intro.mvl', 16]]);
+		await setCache(cacheState.files);
+		el('data-clear-top').listeners.click();
+		el('data-clear-all-yes').listeners.click();
+		for (let i = 0; i < 10 && cacheState.files.length; i++)
+			await settle();
+		assert.strictEqual(cacheState.files.length, 0, 'every game and its movies are removed');
+		assert.strictEqual(el('data-detail').text, 'All game data cleared from this browser (12 files removed).', el('data-detail').text);
+		assert.strictEqual(badge().text, 'No Game Data');
+		sandbox.indexedDB = undefined;
+	}
+
+	// Descent 1: the size of descent.hog tells retail (over 4 MB) from the 2.34 MB shareware demo.
+	cacheState.files = [];
+	sandbox.DxxShell.setGame('d1');
+	await settle();
+	assert.strictEqual(badge().text, 'No Game Data', 'nothing cached for D1 yet');
+	await setCache(RETAIL_D1.concat(SHAREWARE_D2));
+	assert.strictEqual(badge().text, 'D1X Retail', 'a 9 MB descent.hog is retail');
+	await setCache(SHAREWARE_D1.concat(SHAREWARE_D2));
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'a 2.3 MB descent.hog is the shareware demo, not playable');
+	sandbox.DxxShell.setGame('d2');
+	await settle();
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'the badge follows the selected game');
+	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
+
+	// Partial or mixed demo data is stale too: it reads Retail Data Needed, opens Game Data and offers Clear Game Data.
+	cacheState.files = [['d2demo.pig', 2800295]];
+	sandbox.DxxShell.setGame('d2');
+	await settle();
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'one demo file is stale');
+	assert.strictEqual(el('data-modal').hidden, false, 'and opens Game Data');
+	assert.strictEqual(el('data-clear-open').hidden, false, 'Clear Game Data is offered');
+	sandbox.DxxShell.closeModals();
+	await setCache([['descent.hog', 9 * MIB], ['descent.pig', 5092871]]);
+	sandbox.DxxShell.setGame('d1');
+	await settle();
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'a retail descent.hog beside the shareware descent.pig is not retail');
+	await setCache([['descent.hog', 2339773]]);
+	assert.strictEqual(badge().text, 'Retail Data Needed', 'a shareware-sized descent.hog alone is stale');
+	sandbox.DxxShell.closeModals();
+	await setCache([]);
+
+	// The callsign checks above replaced localStorage.getItem; the shared store is read as in the browser again.
+	sandbox.localStorage.getItem = (k) => (storeMap.has(k) ? storeMap.get(k) : null);
+	// Two tabs share the cache.  Tab B clears it and moves the shared epoch on.  Tab A's badge is stale until it re-reads,
+	// and Start re-reads first, so it opens Game Data rather than launching the engine on cleared data.
+	sandbox.DxxShell.setGame('d2');
+	await setCache(RETAIL_D2);
+	assert.strictEqual(badge().text, 'D2X Retail');
+	sandbox.DxxShell.closeModals();
+	cacheState.files = [];
+	storeMap.set('dxx.dataEpoch', 'cleared-in-tab-b');
+	assert.strictEqual(badge().text, 'D2X Retail', 'tab A still shows its last read');
+	sandbox.DxxShell.start(false, '');
+	await settle();
+	assert.strictEqual(el('data-modal').hidden, false, 'Start re-reads the shared cache and opens Game Data');
+	assert.strictEqual(badge().text, 'No Game Data', 'and the badge follows the cleared cache');
+	sandbox.DxxShell.closeModals();
+	// Tab B installs retail again; its storage event reaches this tab, so the badge follows without a click.
+	cacheState.files = RETAIL_D2;
+	storeMap.set('dxx.dataEpoch', 'installed-in-tab-b');
+	winListeners.storage({key: 'dxx.dataEpoch'});
+	await settle();
+	assert.strictEqual(badge().text, 'D2X Retail', 'the storage event refreshes the badge');
+	cacheState.files = [];
+	storeMap.set('dxx.dataEpoch', 'cleared-again');
+	winListeners.storage({key: 'dxx.dataEpoch'});
+	await settle();
+	assert.strictEqual(badge().text, 'No Game Data', 'and a clear in another tab does too');
+	assert.strictEqual(el('data-modal').hidden, true, 'a storage event never opens Game Data by itself');
+	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
+
 	await require('./play_join_test.js').run();
 	console.log('play_shell_test.js ok');
 	process.exit(0);

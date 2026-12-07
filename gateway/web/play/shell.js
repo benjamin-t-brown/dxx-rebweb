@@ -1,6 +1,6 @@
 /*
  * Browser shell for the D1X / D2X Emscripten builds served by dxx-gateway:
- * multiplayer-first server browser, game selector, shareware data loader, a
+ * multiplayer-first server browser, game selector, retail game data loader, a
  * separate Singleplayer launcher, out-of-game Settings & Controls, on-demand
  * mission downloads, map vote overlay and server notices.  The engine is booted
  * only from a user click so fullscreen, keyboard lock and audio requests are
@@ -22,9 +22,22 @@
 
 	let game = query.get('game') === 'd2' || (!query.get('game') && store.getItem('dxx.game') === 'd2') ? 'd2' : 'd1';
 	let webConfig = {shareware: {}};
-	let cached = new Set();
-	// True once this game's data files are in IDBFS; Start, Join and Create Game need it.
+	// 'retail', 'shareware' (demo or stale files: retail data is still needed) or 'missing' for the selected
+	// game; null while it is being checked.
+	let cachedEdition = null;
+	// True once the selected game's retail data is cached; Start, Join and Create Game need it.
 	let dataReady = false;
+	// Whether the selected game's cache read has been applied.  Start, Join and Create Game queue in
+	// dataWaiters until it has, so a click is never judged on data that is still being checked.
+	let dataSettled = false;
+	let dataWaiters = [];
+	// The cached /data files for the selected game (see DxxShareware.cachedFiles): name -> {size, problem}, where
+	// problem says why the file is not usable retail data (null when it is).
+	let cachedSizes = new Map();
+	// Every install and clear, in any tab, moves this localStorage key on.  A tab that last read the cache at an
+	// older value re-reads it before it launches, since another tab may have cleared the shared data.
+	const DATA_EPOCH_KEY = 'dxx.dataEpoch';
+	let appliedEpoch = null;
 	let servers = [];
 	let rtt = null;
 	let booted = false;
@@ -79,77 +92,286 @@
 			tab.setAttribute('aria-selected', tab.dataset.game === g ? 'true' : 'false');
 		renderKeyTable();
 		dataReady = false;
-		updateGates();
-		refreshData();
+		dataSettled = false;
+		cachedEdition = null;
+		renderBadge();
+		refreshData().then(promptRetailIfStale);
 		renderServers();
 		updateCreateButton();
 	}
 
-	/* ---- shareware data (IDBFS /data) ---- */
+	/* ---- game data (IDBFS /data): retail .zip only ---- */
 
-	function dataFiles() {
-		return DxxShareware.dataFileList(game, webConfig);
-	}
+	const GAME_SHORT = {d1: 'D1X', d2: 'D2X'};
+	const GAME_NAME = {d1: 'Descent 1', d2: 'Descent 2'};
+	const RETAIL_NEEDED = 'Retail Data Needed';
 
-	// Start, Join and Create Game stay disabled until the current game's data is downloaded.
-	function updateGates() {
-		for (const id of ['launch-fullscreen', 'launch-windowed', 'btn-create'])
-			$(id).disabled = !dataReady;
-		renderServers();
-	}
-
-	async function refreshData() {
-		cached = await DxxShareware.cachedFiles(window.indexedDB);
-		const missing = DxxShareware.missingFiles(game, cached);
-		dataReady = !missing.length;
-		updateGates();
-		const status = $('data-status');
-		const button = $('data-download');
-		status.className = '';
-		button.hidden = true;
-		// Only prominent while game data is missing from IDBFS.
-		$('data-panel').classList.toggle('needs-data', missing.length > 0);
-		if (!missing.length) {
-			status.textContent = '';
+	// The badge names what is cached for the selected game.  Demo or stale shareware files are not playable, so they
+	// read Retail Data Needed; the status line asks for data whenever retail is not cached.
+	function renderBadge() {
+		const badge = $('game-badge');
+		if (!cachedEdition) {
+			badge.textContent = 'Checking game data...';
+			badge.className = 'badge';
+			$('data-status').textContent = '';
 			return;
 		}
-		const files = dataFiles();
-		if (!files) {
-			status.textContent = 'Game data missing: ' + missing.join(', ') + '. Add the files to /data or ask the host to enable shareware downloads.';
-			status.className = 'err';
-			return;
-		}
-		const total = files.reduce(function (n, f) { return n + (f.size || 0); }, 0);
-		status.textContent = 'Free shareware data needed' + (total ? ' (' + fmtBytes(total) + ')' : '') + '.';
-		button.hidden = installing;
+		if (cachedEdition === 'retail')
+			badge.textContent = GAME_SHORT[game] + ' Retail';
+		else
+			badge.textContent = cachedEdition === 'shareware' ? RETAIL_NEEDED : 'No Game Data';
+		badge.className = 'badge badge-' + (cachedEdition === 'retail' ? 'retail' : cachedEdition === 'shareware' ? 'shareware' : 'missing');
+		$('data-status').textContent = dataReady ? '' : 'Retail game data is needed to play. Open Game Data to load it.';
+		$('data-clear-top').hidden = !hasCachedFiles();
 	}
 
-	async function installData() {
-		const files = dataFiles();
-		if (!files || installing)
-			return;
-		installing = true;
-		const bar = $('data-bar'), fill = $('data-fill'), detail = $('data-detail');
-		$('data-download').hidden = true;
-		bar.hidden = false;
-		detail.className = '';
-		const total = files.reduce(function (n, f) { return n + (f.size || 0); }, 0);
-		const finished = {};
-		try {
-			await DxxShareware.installPack({fetch: window.fetch.bind(window), subtle: crypto.subtle, indexedDB: window.indexedDB}, files, function (p) {
-				finished[p.path] = p.received;
-				const got = Object.values(finished).reduce(function (a, b) { return a + b; }, 0);
-				fill.style.width = (total ? Math.min(100, 100 * got / total) : 0) + '%';
-				detail.textContent = p.path.replace('/data/', '') + ' (' + p.index + '/' + p.count + ') ' + fmtBytes(got) + (total ? ' / ' + fmtBytes(total) : '');
+	// Clear Game Data is offered whenever any game file is cached, so unusable files can always be removed.
+	function hasCachedFiles() {
+		return cachedSizes.size > 0;
+	}
+
+	// Reads the selected game's cache and applies it.  Resolves once applied; a read for a game that has since
+	// been deselected changes nothing.
+	function refreshData() {
+		const forGame = game;
+		const epochAtRead = store.getItem(DATA_EPOCH_KEY);
+		return DxxShareware.cachedFiles(window.indexedDB, forGame).then(function (cached) {
+			if (forGame !== game)
+				return;
+			cachedSizes = cached;
+			appliedEpoch = epochAtRead;
+			cachedEdition = DxxShareware.edition(game, cached);
+			dataReady = cachedEdition === 'retail';
+			dataSettled = true;
+			renderServers();
+			renderBadge();
+			renderDataModal();
+			const waiting = dataWaiters;
+			dataWaiters = [];
+			for (const fn of waiting)
+				fn();
+		});
+	}
+
+	// Whether the cache read applied here is still the shared cache's latest state.
+	function dataIsCurrent() {
+		return dataSettled && store.getItem(DATA_EPOCH_KEY) === appliedEpoch;
+	}
+
+	// Called after every install or clear, so the other open tabs re-read the cache before they launch.
+	function bumpDataEpoch() {
+		store.setItem(DATA_EPOCH_KEY, Date.now() + '-' + Math.random());
+	}
+
+	// Another tab's install or clear reaches this one at once, so its badge and Start/Join state follow the cache.
+	window.addEventListener('storage', function (e) {
+		if (e.key === DATA_EPOCH_KEY)
+			refreshData();
+	});
+
+	// Demo or stale shareware-sized files open the Game Data modal with the reason, so the player loads retail data.
+	function promptRetailIfStale() {
+		if (cachedEdition === 'shareware')
+			openDataModal(RETAIL_NEEDED + ': the ' + GAME_NAME[game] + ' files in this browser are the shareware demo. Load your retail .zip to play.');
+	}
+
+	// Runs fn once the selected game's cache is known: at once when it already is (so a click's fullscreen and
+	// audio requests stay inside the gesture), otherwise when refreshData applies the read.
+	function whenDataChecked(fn) {
+		if (dataSettled)
+			return fn();
+		dataWaiters.push(fn);
+	}
+
+	// Calls then(ready) once the selected game's cache is known to be current.  When it is, that is at once, so a
+	// click's requests stay inside the gesture.  Otherwise the cache is read again first, since another tab may have
+	// installed or cleared game data since this one last read it.
+	function whenDataCurrent(then) {
+		whenDataChecked(function () {
+			if (dataIsCurrent())
+				return then(dataReady);
+			const forGame = game;
+			refreshData().then(function () {
+				if (forGame === game)
+					then(dataReady);
 			});
-			detail.textContent = 'Downloaded and verified (SHA-256).';
+		});
+	}
+
+	// Runs fn when the selected game's retail data is cached; otherwise opens Game Data with the reason.
+	function withCurrentData(fn) {
+		whenDataCurrent(function (ready) {
+			if (ready)
+				fn();
+			else
+				openNeedData();
+		});
+	}
+
+	function currentDataReady() {
+		return new Promise(function (resolve) { whenDataCurrent(resolve); });
+	}
+
+	// Checks forGame's data again once a join or create request for it has answered, since another tab may have cleared
+	// it meanwhile.  Resolves to whether retail data is still cached.  When it is not, fullscreen is released, Game Data
+	// opens and nothing boots.  When the player has switched games since the request, the answer is obsolete: fullscreen
+	// is released and nothing boots, but Game Data is left alone.
+	async function dataStillReady(forGame) {
+		if (forGame === game)
+			await refreshData();
+		if (forGame === game && dataReady)
+			return true;
+		leaveFullscreen();
+		if (forGame === game)
+			openNeedData();
+		return false;
+	}
+
+	function openNeedData() {
+		openDataModal(cachedEdition === 'shareware' ? RETAIL_NEEDED + ': load your ' + GAME_NAME[game] + ' retail .zip first.'
+			: 'Load your ' + GAME_NAME[game] + ' game data first.');
+	}
+
+	// Installs run one at a time; the modal's bar and line show progress and the outcome.
+	function setDataDetail(text, cls) {
+		const detail = $('data-detail');
+		detail.textContent = text;
+		detail.className = 'field-msg' + (cls ? ' ' + cls : '');
+	}
+
+	function showDataProgress(text, fraction) {
+		$('data-fill').style.width = Math.round(100 * Math.max(0, Math.min(1, fraction))) + '%';
+		setDataDetail(text, '');
+	}
+
+	function setInstalling(busy) {
+		installing = busy;
+		for (const id of ['data-url', 'data-url-load', 'data-local-fill', 'data-clear-open', 'data-clear-yes', 'data-clear-all-yes', 'data-clear-no'])
+			$(id).disabled = busy;
+		$('data-dropzone').classList.toggle('busy', busy);
+	}
+
+	// Runs one install task; task(report) resolves to the success text.  Refreshes the badge afterwards either way.
+	async function runInstall(task) {
+		if (installing)
+			return;
+		setInstalling(true);
+		$('data-bar').hidden = false;
+		$('data-fill').style.width = '0';
+		try {
+			setDataDetail(await task(), 'ok');
 		} catch (e) {
-			detail.textContent = 'Download failed: ' + (e && e.message || e);
-			detail.className = 'err';
+			setDataDetail(String(e && e.message || e), 'err');
 		}
-		installing = false;
-		bar.hidden = true;
+		setInstalling(false);
+		$('data-bar').hidden = true;
+		bumpDataEpoch();
 		await refreshData();
+	}
+
+	function zipReport(p) {
+		if (p.phase === 'download')
+			return showDataProgress('Downloading ' + fmtBytes(p.received) + (p.total ? ' of ' + fmtBytes(p.total) : '') + '...', p.total ? p.received / p.total : 0);
+		if (p.phase === 'extract')
+			return showDataProgress('Unpacking ' + p.name + ' (' + p.index + '/' + p.count + ')...', p.index / p.count);
+		return showDataProgress('Saving to browser storage...', 1);
+	}
+
+	function loadZipFile(file) {
+		if (!file)
+			return;
+		if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') {
+			setDataDetail('Choose a .zip file of your ' + GAME_NAME[game] + ' game data.', 'err');
+			return;
+		}
+		return runInstall(async function () {
+			const names = await DxxShareware.installFromZipFile(window.indexedDB, game, file, zipReport);
+			return GAME_NAME[game] + ' retail data installed (' + names.length + ' files from ' + file.name + ').';
+		});
+	}
+
+	function loadZipUrl() {
+		const url = $('data-url').value.trim();
+		if (!/^https?:\/\/\S+$/i.test(url)) {
+			setDataDetail('Paste a link that starts with http:// or https://.', 'err');
+			return;
+		}
+		return runInstall(async function () {
+			const names = await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, game, url, zipReport);
+			return GAME_NAME[game] + ' retail data installed (' + names.length + ' files).';
+		});
+	}
+
+	// Clear Game Data: the modal asks inline first.  Clearing one game removes its cached files and its movies;
+	// clearing every game removes everything under /data.  The badge and the Join/Start state refresh right after
+	// (runInstall calls refreshData).
+	function clearData(all) {
+		return runInstall(async function () {
+			const removed = all ? await DxxShareware.clearAllGameData(window.indexedDB)
+				: await DxxShareware.clearGameData(window.indexedDB, game);
+			showClearConfirm(false);
+			return (all ? 'All game data' : GAME_NAME[game] + ' game data') + ' cleared from this browser (' + removed + ' files removed).';
+		});
+	}
+
+	function clearGame() {
+		return clearData(false);
+	}
+
+	function clearEverything() {
+		return clearData(true);
+	}
+
+	function showClearConfirm(show) {
+		$('data-clear-confirm').hidden = !show;
+		$('data-clear-open').hidden = show;
+		if (show)
+			$('data-clear-no').focus();
+	}
+
+	// Opens the modal at the Clear Game Data confirmation (the top bar's Clear Data button).
+	function openClearConfirm() {
+		openDataModal('');
+		if (hasCachedFiles())
+			showClearConfirm(true);
+	}
+
+	// Pasteable test zip from /api/web-config local_retail (only set on a local test gateway).
+	function localRetailFor(g) {
+		return (webConfig.local_retail || []).find(function (f) { return f.game === g; }) || null;
+	}
+
+	function absoluteUrl(path) {
+		return location.protocol && location.host ? location.protocol + '//' + location.host + path : path;
+	}
+
+	function renderDataModal() {
+		if (!$('data-modal'))
+			return;
+		const intro = cachedEdition === 'retail' ? 'Retail ' + GAME_NAME[game] + ' files are installed. Loading another .zip replaces them.'
+			: cachedEdition === 'shareware' ? RETAIL_NEEDED + '. The ' + GAME_NAME[game] + ' files here are the shareware demo, which cannot be played. Load your retail .zip to replace them.'
+				: 'Load your own ' + GAME_NAME[game] + ' retail files to play. Nothing is downloaded until you choose a source.';
+		$('data-intro').textContent = intro;
+		$('data-game-name').textContent = GAME_NAME[game];
+		$('data-required').textContent = DxxShareware.retailRequirementText(game);
+		const local = localRetailFor(game);
+		$('data-local').hidden = !local;
+		$('data-local-fill').textContent = local ? absoluteUrl(local.url) : '';
+		$('data-clear-game').textContent = GAME_NAME[game];
+		$('data-clear-confirm').hidden = true;
+		$('data-clear-open').hidden = !hasCachedFiles();
+	}
+
+	function openDataModal(message) {
+		renderDataModal();
+		setDataDetail(message || '', message ? 'err' : '');
+		openModal('data-modal');
+		$('data-dropzone').focus();
+	}
+
+	function openFileChooser() {
+		if (!installing)
+			$('data-file').click();
 	}
 
 	/* ---- server browser ---- */
@@ -216,8 +438,8 @@
 			join.className = 'join';
 			join.dataset.bitmap = '2';
 			join.textContent = 'Join';
-			join.disabled = !s.online || !dataReady;
-			join.title = dataReady ? '' : 'Download the game data first';
+			join.disabled = !s.online;
+			join.title = dataReady ? '' : 'Load your game data first (opens Game Data)';
 			join.addEventListener('click', function (e) {
 				e.stopPropagation();
 				joinServer(s);
@@ -367,7 +589,8 @@
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		closeModals();
-		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))];
+		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
+			.concat(DxxShareware.engineArgs(game, cachedSizes));
 		// Joining a server goes straight into the match: no intro screens or
 		// movies, and the pilot is created on first use instead of prompting.
 		if (opts.join)
@@ -399,7 +622,8 @@
 			printErr: append,
 			onAbort: function (what) { window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
 			onExit: function (code) { append('exited with status ' + code); reloadToBrowser(); },
-			dxxDataFiles: dataFiles() || [],
+			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.
+			dxxDataFiles: [],
 			dxxOnDataProgress: function (p) { append('data ' + p.path + ' ' + p.received + '/' + p.total); },
 			dxxOnDataError: function (e) { window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
 			dxxOnPointerLockChange: function (locked) { pointerLocked = !!locked; document.body.classList.toggle('pointer-locked', !!locked); updateHint(); },
@@ -425,8 +649,7 @@
 			booted = false;
 			document.body.classList.remove('in-game');
 			launch.classList.remove('hidden');
-			$('data-detail').textContent = 'Cannot load the game engine (' + script.src + ').';
-			$('data-detail').className = 'err';
+			$('data-status').textContent = 'Cannot load the game engine (' + script.src + ').';
 			pollTimer = setInterval(pollServers, 5000);
 		};
 		document.body.appendChild(script);
@@ -450,18 +673,12 @@
 		} catch (e) {}
 	}
 
-	function dataMissing() {
-		return DxxShareware.missingFiles(game, cached).length > 0;
-	}
-
+	// Without game data, Start opens the Game Data modal instead of fetching anything behind the player's back.
 	function start(fullscreen, join) {
-		if (dataMissing()) {
-			$('data-detail').textContent = 'Game data is missing; download it first.';
-			$('data-detail').className = 'err';
-			return;
-		}
-		gestureSetup(fullscreen);
-		bootAfterGesture(join);
+		withCurrentData(function () {
+			gestureSetup(fullscreen);
+			bootAfterGesture(join);
+		});
 	}
 
 	// Boots straight into a server URL once the gesture setup has run.
@@ -471,18 +688,21 @@
 	}
 
 	function joinServer(s) {
-		// Validate before anything else so a rejected join never requests fullscreen.
-		if (!hasCallsign()) {
-			promptCallsign();
-			return;
-		}
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
-		if (s.password_required) {
-			openPassword(s);
-			return;
-		}
-		start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
+		// Game data is checked first, so a join without it opens Game Data.  Then validate before anything else
+		// so a rejected join never requests fullscreen.
+		withCurrentData(function () {
+			if (!hasCallsign()) {
+				promptCallsign();
+				return;
+			}
+			if (s.password_required) {
+				openPassword(s);
+				return;
+			}
+			start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
+		});
 	}
 
 	/* ---- join passwords & Create Game ---- */
@@ -528,19 +748,23 @@
 		const s = pendingServer;
 		if (!s || booted)
 			return;
+		// The game this join was asked for: the answer boots only while it is still the selected game.
+		const reqGame = game;
 		const password = $('pw-input').value;
 		if (!password) {
 			setFormError('pw-error', 'Enter the server password.');
 			return;
 		}
-		if (dataMissing()) {
-			setFormError('pw-error', 'Game data is missing; download it first.');
+		if (!(dataIsCurrent() ? dataReady : await currentDataReady())) {
+			setFormError('pw-error', 'Game data is missing; load it from Game Data first.');
 			return;
 		}
 		gestureSetup(launchFullscreen());
 		$('pw-submit').disabled = true;
 		try {
 			const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
+			if (!(await dataStillReady(reqGame)))
+				return;
 			$('pw-input').value = '';
 			pendingServer = null;
 			bootAfterGesture(DxxBrowser.joinUrl(s, location, token));
@@ -573,10 +797,15 @@
 	}
 
 	function openCreate() {
-		if (!hasCallsign()) {
-			promptCallsign();
-			return;
-		}
+		withCurrentData(function () {
+			if (!hasCallsign())
+				promptCallsign();
+			else
+				showCreateForm();
+		});
+	}
+
+	function showCreateForm() {
 		const opts = roomOptions();
 		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
 		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
@@ -606,17 +835,21 @@
 			setFormError('cg-error', 'Server name must be 2 to 32 characters.');
 			return;
 		}
-		if (dataMissing()) {
-			setFormError('cg-error', 'Game data is missing; download it first.');
+		if (!(dataIsCurrent() ? dataReady : await currentDataReady())) {
+			setFormError('cg-error', 'Game data is missing; load it from Game Data first.');
 			return;
 		}
-		const req = {game: game, name: name, mode: $('cg-mode').value, max_players: Number($('cg-players').value),
+		// The game this room is for: the answer boots only while it is still the selected game.
+		const reqGame = game;
+		const req = {game: reqGame, name: name, mode: $('cg-mode').value, max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value};
 		gestureSetup(launchFullscreen());
 		$('cg-submit').disabled = true;
 		setFormError('cg-error', 'Starting your game... this takes a few seconds.');
 		try {
 			const room = await DxxBrowser.createRoom(netDeps(), base, req);
+			if (!(await dataStillReady(reqGame)))
+				return;
 			$('cg-password').value = '';
 			bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token));
 		} catch (err) {
@@ -629,7 +862,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -801,7 +1034,34 @@
 
 	for (const tab of document.querySelectorAll('.game-tab'))
 		tab.addEventListener('click', function () { if (!booted) setGame(tab.dataset.game); });
-	$('data-download').addEventListener('click', installData);
+	$('data-open').addEventListener('click', function () { openDataModal(''); });
+	$('data-dropzone').addEventListener('click', openFileChooser);
+	$('data-dropzone').addEventListener('keydown', function (e) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			openFileChooser();
+		}
+	});
+	$('data-dropzone').addEventListener('dragover', function (e) { e.preventDefault(); $('data-dropzone').classList.add('drag'); });
+	$('data-dropzone').addEventListener('dragleave', function () { $('data-dropzone').classList.remove('drag'); });
+	$('data-dropzone').addEventListener('drop', function (e) {
+		e.preventDefault();
+		$('data-dropzone').classList.remove('drag');
+		loadZipFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+	});
+	$('data-file').addEventListener('change', function () {
+		const input = $('data-file');
+		const file = input.files && input.files[0];
+		input.value = '';
+		loadZipFile(file);
+	});
+	$('data-url-form').addEventListener('submit', function (e) { e.preventDefault(); loadZipUrl(); });
+	$('data-local-fill').addEventListener('click', function () { $('data-url').value = $('data-local-fill').textContent; $('data-url').focus(); });
+	$('data-clear-top').addEventListener('click', openClearConfirm);
+	$('data-clear-open').addEventListener('click', function () { showClearConfirm(true); });
+	$('data-clear-no').addEventListener('click', function () { showClearConfirm(false); });
+	$('data-clear-yes').addEventListener('click', clearGame);
+	$('data-clear-all-yes').addEventListener('click', clearEverything);
 	$('btn-create').addEventListener('click', openCreate);
 	$('create-form').addEventListener('submit', submitCreate);
 	$('cs-ok').addEventListener('click', function () { closeModals(); $('s-callsign').focus(); });
@@ -841,7 +1101,8 @@
 	canvas.addEventListener('click', function () { canvas.focus(); });
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
-	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData, installData: installData,
+	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData,
+		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, clearAll: clearEverything, openDataModal: openDataModal,
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;

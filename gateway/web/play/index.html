@@ -27,10 +27,10 @@
 			<button type="button" role="tab" data-game="d2" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d2" src="/assets/d2x-rebirth.png" alt="">Descent 2</button>
 		</div>
 		<div id="data-panel">
-			<span id="data-status">Checking game data...</span>
-			<button type="button" id="data-download" data-bitmap="2" hidden>Download free shareware data</button>
-			<div class="bar" id="data-bar" hidden><div id="data-fill"></div></div>
-			<span id="data-detail"></span>
+			<span id="game-badge" class="badge badge-missing" role="status">Checking game data...</span>
+			<button type="button" id="data-open" data-bitmap="2">Game Data</button>
+			<button type="button" id="data-clear-top" data-bitmap="2" hidden>Clear Data</button>
+			<span id="data-status"></span>
 		</div>
 		<div id="callsign-field">
 			<label>Callsign <input id="s-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
@@ -159,9 +159,40 @@
 			<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">OK</button></div>
 		</div>
 	</div>
+
+	<div id="data-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Game Data">
+			<div class="modal-box data-box">
+				<button type="button" class="modal-close" data-close="data-modal" aria-label="Close">&times;</button>
+				<h2 data-bitmap="3">Game Data</h2>
+				<p id="data-intro"></p>
+				<section id="data-retail" class="data-primary" aria-labelledby="data-retail-title">
+					<h3 id="data-retail-title">Load Retail Game Data (Recommended)</h3>
+					<p class="data-help">Drop a .zip of your own <span id="data-game-name"></span> files here. It must contain: <span id="data-required"></span>.</p>
+					<div id="data-dropzone" class="dropzone" role="button" tabindex="0" aria-label="Drop a .zip file here, or press Enter to browse for one">Drop a .zip here, or click to browse</div>
+					<input id="data-file" type="file" accept=".zip,application/zip" hidden>
+					<form id="data-url-form" class="data-url" autocomplete="off">
+						<label>Or paste a .zip URL <input id="data-url" type="url" maxlength="2048" placeholder="https://example.com/retail.zip" spellcheck="false" aria-describedby="data-detail"></label>
+						<button type="submit" id="data-url-load" data-bitmap="3">Load</button>
+					</form>
+					<p id="data-local" class="data-local" hidden>Local test zip: <button type="button" id="data-local-fill" class="link-btn"></button></p>
+				</section>
+				<div id="data-bar" class="bar" hidden><div id="data-fill"></div></div>
+				<div id="data-detail" class="field-msg" role="status"></div>
+				<section id="data-clear" class="data-clear" aria-label="Clear Game Data">
+					<button type="button" id="data-clear-open" data-bitmap="3" hidden>Clear Game Data</button>
+					<div id="data-clear-confirm" class="data-clear-confirm" hidden>
+						<p>Delete the cached <span id="data-clear-game"></span> files, including its movies, from this browser? Your pilots and settings are kept. You can load the game data again from a .zip.</p>
+						<button type="button" id="data-clear-yes" data-bitmap="3">Delete Game Data</button>
+						<button type="button" id="data-clear-all-yes" class="link-btn">Delete every game's data</button>
+						<button type="button" id="data-clear-no" class="link-btn">Keep it</button>
+					</div>
+				</section>
+			</div>
+		</div>
 </div>
 
 <script src="/missions.js"></script>
+<script src="/zip.js"></script>
 <script src="/shareware.js"></script>
 <script src="/vote.js"></script>
 <script src="/browser.js"></script>

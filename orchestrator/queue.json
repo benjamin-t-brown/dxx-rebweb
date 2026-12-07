@@ -7713,12 +7713,13 @@
     {
       "id": "P4-12",
       "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
-      "title": "Retail-First Game Data Loader: Drag-and-Drop & URL .zip Installer, Demoted Shareware & Local Test Retail Zip",
-      "description": "Make retail game data the primary browser setup flow via client-side `.zip` extraction (drag-and-drop or pasted URL) into IndexedDB `/data`, demote shareware to a low-emphasis secondary fallback, and provide an easy local retail `.zip` test URL in `run_smoke_stack.py`:\n1. Zero-dependency client-side ZIP extractor (`gateway/web/play/zip.js`, served by `webshell.go`):\n   - Implement a pure-JS ZIP archive reader parsing End of Central Directory + Central Directory + Local File Headers, supporting both Stored (`method=0`) and Deflate (`method=8`, using browser `DecompressionStream('deflate-raw')`, with injectable inflate hook for Node tests).\n   - Enforce safety bounds (skip directories, reject path traversal, cap max extracted total size e.g. 512 MB, extract only allowlisted game data files matching case-insensitive basenames even when nested inside a subfolder in the zip).\n2. Retail vs Shareware detection & IDBFS installer (`gateway/web/play/shareware.js`):\n   - Define required retail files:\n     - D1 Retail: `descent.hog` (> 4 MB to distinguish from 2.34 MB shareware `descent.hog`) and `descent.pig` (> 3.5 MB).\n     - D2 Retail: `descent2.hog`, `descent2.ham`, `groupa.pig`, `water.pig`, `fire.pig`, `ice.pig`, `alien1.pig`, `alien2.pig`, plus at least one of `descent2.s22` / `descent2.s11` (extract both if present, plus optional `d2x.hog` and `*.mvl` if present).\n   - Inspect IndexedDB `/data` file names AND byte lengths so the shell accurately detects `retail`, `shareware`, or `missing` for D1 and D2 separately.\n   - Add `installFromZipBytes(indexedDB, game, zipBytes, progress)` and `installFromZipUrl(deps, game, url, progress)`:\n     - Validates all required retail files for `game` exist in the zip before writing anything; throws a clear error listing exact missing filenames if incomplete.\n     - Writes files as lowercase `/data/<name>` into IndexedDB `/data` (`FILE_DATA` store) and, when installing D2 Retail, deletes any stale `/data/d2demo.hog`, `/data/d2demo.ham`, `/data/d2demo.pig` entries so D2X-Rebirth cleanly boots in Retail mode.\n   - Update `shell.js` boot logic so when `retail` (or `shareware`) data is already cached, `Module.dxxDataFiles` is `[]` (never overwriting retail with shareware!).\n3. Retail-first UI & demoted Shareware (`gateway/web/play/index.html`, `shell.css`, `shell.js`):\n   - Update `#game-badge` to reflect the real cached state: `D1X Retail`, `D2X Retail`, `D1X Shareware`, `D2X Shareware`, or `No Game Data`.\n   - Replace the prominent top-bar shareware download button with a clean Descent-font **`Game Data`** button and compact status indicator.\n   - Add a **Game Data modal** (`#data-modal`, matching the shell's existing `DescMenu` / `NotoSans` modal & button styling — do NOT reintroduce `VT323` or `font.js`):\n     - Primary section: **Load Retail Game Data (Recommended)** — shows required files for the selected game, a **drag-and-drop `.zip` dropzone** (also clickable to browse for a `.zip`), a **Paste `.zip` URL** input + Load button (validating `http://` / `https://`, showing download/extraction progress bar and clear CORS/network/missing-file error messages), and (only if configured in `/api/web-config` for local testing) a convenience hint/pasteable local test zip URL.\n     - Secondary low-emphasis footer section (muted, smaller, separated by a divider): `Don't have retail files? Use free shareware demo` subtle secondary link/action to download shareware — clearly deemphasized compared to retail.\n   - When clicking `Join` or Singleplayer with no game data cached, open `#data-modal` cleanly instead of auto-downloading shareware behind the user's back (while keeping `?autostart` / `verify_web_join.mjs` working cleanly!).\n4. Local testing convenience (`gateway/internal/webshell/webshell.go`, `gateway/cmd/dxx-gateway/main.go`, `scratch/run_smoke_stack.py`):\n   - Add optional `local_retail_dir` on `webConfig` (empty/disabled by default in production; when set, serves `.zip` files read-only under `/local-retail/` with `noIndex` and advertises their URLs in `/api/web-config` `local_retail`).\n   - Update `scratch/run_smoke_stack.py`: when `--d2-retail <dir>` (or auto-detected `C:\\Games\\d2x-rebirth` if present and not `--shareware-only`) or `--d1-retail <dir>` is available, automatically package the required retail files (excluding bulky `.mvl` movies by default unless `--include-movies` is passed) into git-ignored `build/smoke-stack/retail/d2-retail.zip` (and `d1-retail.zip` if given) using `ZIP_STORED`, wire `local_retail_dir` into the gateway config, and print the exact pasteable `http://localhost:8080/local-retail/d2-retail.zip` URL on startup!\n   - Keep `scratch/verify_web_join.mjs` passing cleanly in headless mode.\n5. Tests:\n   - Add Node unit tests (`gateway/web/zip_test.js` + updates to `play_shell_test.js` / `play_test.js`) testing Stored & Deflate ZIP parsing, nested folder paths, missing-file error reporting, D1 retail vs shareware size detection, D2 retail installation clearing `d2demo.*`, URL fetch install, and UI modal behavior.\n   - Add Go tests in `gateway/internal/webshell/webshell_test.go` covering `/zip.js` route and optional `/local-retail/` route (disabled by default, serves `.zip` only when configured).\n   - Run `go test -race -count=1 ./...`, all Node tests, and `node scratch/verify_web_join.mjs`.",
+      "title": "Retail-Only Game Data Loader: Drag-and-Drop & URL .zip Installer, Clear Game Data Button & Local Test Retail Zip",
+      "description": "Enforce retail-only game data in the browser shell (ban demo/shareware usage at this stage), provide an easy Clear Game Data control, and fix the final 3 Attempt 3 review items:\n1. Ban demo/shareware usage & enforce Retail-Only (`gateway/web/play/index.html`, `shell.js`, `shell.css`, `shareware.js`, `contrib/emscripten/pre.js`):\n   - Remove the free shareware/demo download link/footer from `#data-modal` completely — players MUST load retail game data via drag-and-drop `.zip`, file browse, or pasted `.zip` URL.\n   - Update `shell.js` & `shareware.js` so ONLY valid `retail` data counts as ready to Join, Create Game, or play Singleplayer (if stale `d2demo.*` or shareware-sized D1 files exist in `/data`, show `Retail Data Needed` and open `#data-modal`; never offer or auto-download shareware).\n   - In `contrib/emscripten/pre.js`, guard any legacy startup `dxxFetchMissingData()` IndexedDB write inside the same readwrite transaction against already-installed retail records (fixing Sol's Attempt 3 finding).\n2. Easy 'Clear Game Data' button on the server browser page (`gateway/web/play/index.html`, `shell.js`, `shell.css`, `shareware.js`):\n   - Add `clearGameData(indexedDB, game)` (and `clearAllGameData(indexedDB)`) in `shareware.js` that cleanly removes `/data` entries for that game (or all `/data` entries) from IndexedDB `/data` (`FILE_DATA` store).\n   - Expose an easy **Clear Game Data** button right in `#data-modal` (and/or a compact `Clear Data` action in the top bar when retail data is loaded) with a simple inline confirmation so the user can wipe cached game data in 1-2 clicks and re-test zip loading cleanly; immediately refreshes badge & UI state to `No Game Data`.\n3. Fix remaining Attempt 3 review findings:\n   - `gateway/web/play/zip.js`: reject malformed Stored (`method === 0`) entries with `compressedSize !== uncompressedSize` BEFORE copying/allocating their payload (add regression test asserting rejection occurs before copy).\n   - `gateway/internal/webshell/webshell.go`: confine `/local-retail/` archive opens via `os.OpenRoot` (Go 1.24+) rather than separate `os.Lstat` + `os.Open`.\n4. Local smoke stack & headless verification (`scratch/run_smoke_stack.py`, `scratch/verify_web_join.mjs`):\n   - `run_smoke_stack.py` auto-detects `C:\\Games\\d2x-rebirth` (running D2 dedicated in retail mode with the 6 community maps) and packages `build/smoke-stack/retail/d2-retail.zip` served at `http://localhost:8080/local-retail/d2-retail.zip`.\n   - Update `scratch/verify_web_join.mjs` to test the real **D2 Retail** flow end-to-end (installs `d2-retail.zip` via the Game Data modal URL input -> joins Retail `d2x-dedicated` -> gameplay & firing -> clean quit/reload -> verifies Clear Game Data resets badge to `No Game Data`). For D1, if no local D1 retail directory is present on disk, skip live D1 browser join cleanly (logging `SKIP [d1]: no local retail D1 data`) while keeping D1 retail zip install/clear thoroughly verified in Node tests.\n5. Verification:\n   - Run `cd gateway && go test -race -count=1 ./...`, `go build ./cmd/dxx-gateway`, all 5 Node suites (`zip_test.js`, `play_test.js`, `play_shell_test.js`, `play_join_test.js`, `render_test.js`), `scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm` (since `pre.js` changed), and `node scratch/verify_web_join.mjs`.",
       "depends_on": [
         "P4-11"
       ],
       "target_files": [
+        "contrib/emscripten/pre.js",
         "gateway/web/play/zip.js",
         "gateway/web/play/shareware.js",
         "gateway/web/play/index.html",
@@ -7726,6 +7727,7 @@
         "gateway/web/play/shell.js",
         "gateway/web/zip_test.js",
         "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js",
         "gateway/web/play_test.js",
         "gateway/internal/webshell/webshell.go",
         "gateway/internal/webshell/webshell_test.go",
@@ -7734,13 +7736,14 @@
         "scratch/verify_web_join.mjs"
       ],
       "acceptance_criteria": [
-        "Players can load D1 or D2 retail game data into IndexedDB /data either by dragging & dropping a .zip (or browsing for one) or by pasting a .zip URL, with zero external JS dependencies and clear missing-file/progress/error feedback.",
-        "Installing D2 retail clears stale d2demo.* entries from IndexedDB and prevents pre.js from overwriting retail with shareware; #game-badge accurately shows Retail vs Shareware vs No Game Data.",
-        "Shareware download is demoted to a subtle secondary option inside the Game Data modal rather than a prominent primary CTA.",
-        "run_smoke_stack.py packages local retail files (e.g. C:\\Games\\d2x-rebirth) into build/smoke-stack/retail/d2-retail.zip and serves a pasteable local test URL when enabled.",
-        "Go race tests, Node tests (including zip_test.js), and live headless verify_web_join.mjs all pass for D1X and D2X."
+        "Demo/shareware downloads and demo gameplay are banned in the browser shell; only valid D1/D2 retail data loaded via drag-and-drop .zip, file picker, or pasted .zip URL unlocks Join, Create Game, and Singleplayer.",
+        "An easy Clear Game Data button removes cached game data from IndexedDB /data and immediately refreshes the UI/badge back to No Game Data.",
+        "zip.js rejects Stored entries with compressedSize != uncompressedSize before allocation/copy; pre.js guards legacy startup writes inside the IDB transaction; webshell.go confines /local-retail/ opens with os.OpenRoot.",
+        "run_smoke_stack.py packages C:\\Games\\d2x-rebirth into build/smoke-stack/retail/d2-retail.zip and serves a pasteable local test URL.",
+        "Go race tests, gateway build, all 5 Node suites, Emscripten WASM build, and live headless verify_web_join.mjs (testing real D2 Retail URL install, gameplay, quit/reload, and Clear Game Data) all pass."
       ],
       "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
         "cd gateway && go test -race -count=1 ./...",
         "cd gateway && go build ./cmd/dxx-gateway",
         "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
@@ -7752,10 +7755,1047 @@
         "rationale": "Client-side ZIP binary parsing, IndexedDB retail/shareware state management, security bounds on zip extraction & local-retail static serving, and smoke-stack packaging."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T06:30:16Z",
+          "finished_at": "2026-12-07T07:00:27Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1325.31,
+            "status": "DONE",
+            "summary": "Implemented P4-12 retail-first game data loader for the browser shell, plus local retail test zips.\n\nZIP reader (new gateway/web/play/zip.js, served at /zip.js): zero-dependency parser for EOCD, central directory and local headers; Stored and Deflate (DecompressionStream('deflate-raw') with an injectable inflate hook); refuses ZIP64, encryption, other methods, and unsafe paths (absolute, drive, '..'); skips directories; first-wins basename match anywhere in the archive; CRC-32 and size verification; 512 MB total cap; deflate output capped at declared size.\n\nInstaller (gateway/web/play/shareware.js): cachedFiles now returns Map name->byteLength (sizes only for descent.hog/pig); edition(game) returns retail/shareware/missing (D1 retail = descent.hog >4 MiB and descent.pig >3.5 MiB; D2 retail = required set plus s22 or s11). installFromZipBytes validates all required files before any write and lists the exact missing names; writes lower-case /data/<name>; for D2 deletes d2demo.* in the same IDB transaction. installFromZipUrl validates http(s), explains CORS/network/HTTP errors. installPack/shareware path kept.\n\nUI (index.html, shell.css, shell.js): #game-badge shows D1X/D2X Retail, Shareware, or No Game Data; Game Data button (data-bitmap font) replaces the shareware button. #data-modal: retail section first (drop zone, click-to-browse, URL form with progress bar, local test zip hint when advertised), muted footer 'Don't have retail files? Use free shareware demo'. Start/Join/Create/?autostart with no data open the modal and never boot or download. Module.dxxDataFiles is [] whenever data is cached.\n\nLocal testing: webshell Config.LocalRetailDir (default empty) serves only .zip under /local-retail/ (noIndex), advertises local_retail in /api/web-config; main.go web.local_retail_dir. run_smoke_stack.py packages retail folders into build/smoke-stack/retail/<game>-retail.zip (ZIP_STORED, mtime-cached, movies excluded unless --include-movies), flags --d1-retail, --shareware-only; prints the pasteable URL.\n\nChoices made beyond the spec: (1) run_smoke_stack auto-detect of C:\\Games\\d2x-rebirth also switches the D2 dedicated server to retail mode (the existing --d2-retail behaviour), not only packaging; D1 retail is packaged for the browser only. (2) verify_web_join.mjs was failing at HEAD (Join timeout: fresh profile has no data and nothing installed it); it now installs the shareware demo through the Game Data modal. (3) It also gives D1 a real callsign, since a blank callsign is refused by design (P4-09). (4) local_retail is an array of {name,url,game}. (5) Edited files kept CRLF to match the repo.\n\nNot verified: real drag-and-drop, file picker, and zip/URL install inside a real browser; these are covered only by the DOM-stub Node tests. The live verify exercises the shareware path only.\n\nNote: orchestrator/backlog.json shows as modified in git; I did not touch it. Nothing was committed.",
+            "files_changed": [
+              "gateway/web/play/zip.js",
+              "gateway/web/zip_test.js",
+              "gateway/web/zip_fixture.js",
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "gateway/cmd/dxx-gateway/main.go",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass with -race, including webshell tests for /zip.js, disabled-by-default /local-retail/, zip-only serving, and missing-dir error. Run twice (final run after last shell.js edit)."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds cleanly."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "zip_test covers Stored/Deflate, nested paths, dirs, traversal/absolute refusals, encryption, unsupported method, ZIP64, CRC/size errors, size cap. play_test covers edition detection, D2 retail install clearing d2demo.*, incomplete-zip error with no writes, URL install and errors. play_shell/play_join cover badge transitions, modal, drop/browse/URL flows, missing-data gate and ?autostart, local test zip, dxxDataFiles []."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "PASS for d1 and d2 in headless Chrome (muted, stubbed pointer lock/fullscreen). Baseline at HEAD failed with 'Timed out waiting for Join button'; the script now installs the shareware demo via the Game Data modal and uses a valid D1 callsign."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py --check (PowerShell)",
+                "passed": true,
+                "notes": "Exit 0. Auto-detected C:\\Games\\d2x-rebirth, packaged build/smoke-stack/retail/d2-retail.zip (46 MB, stored), printed http://localhost:8080/local-retail/d2-retail.zip. Stopped leftover dedicated servers from this run afterwards. Packaged zip verified by zip.js: 10 files, CRC OK."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 485.85,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The Go race tests, gateway build, all five Node suites, and live headless joins passed for D1X and D2X. Additional browser checks confirmed that both ZIP installation paths work, but exposed failures in the missing-data launch flow, D1 retail preservation, and D2 startup with an S11-only pack.",
+            "acceptance_checks": [
+              {
+                "criterion": "D1 and D2 retail ZIPs install through drop, browse, or URL with clear feedback and zero external JavaScript dependencies.",
+                "passed": false,
+                "evidence": "Headless Chromium installed a nested D1 Deflate ZIP through the drop handler and a real D2 Stored ZIP through the URL form. An incomplete URL ZIP named descent.pig in its error. The file input also accepted a ZIP containing two three-byte D1 files, overwrote the existing data, and reported a successful retail install. ZIP input bytes are unbounded before extraction."
+              },
+              {
+                "criterion": "D2 retail installation clears stale demo entries, cached boot leaves Module.dxxDataFiles empty, and the badge reflects usable cached data.",
+                "passed": false,
+                "evidence": "Real IndexedDB showed all three d2demo files removed. A complete D2 retail pack booted with Module.dxxDataFiles equal to []. An S11-only pack showed D2X Retail, then the engine failed opening descent2.s22. The undersized D1 ZIP showed D1X Shareware despite containing neither valid demo file."
+              },
+              {
+                "criterion": "Shareware is a secondary action inside the retail-first Game Data modal.",
+                "passed": true,
+                "evidence": "The shell places the retail dropzone and URL form first and renders the shareware action as a muted footer link below a divider. The top bar exposes Game Data and the edition badge."
+              },
+              {
+                "criterion": "Join and Singleplayer open Game Data when the cache is empty, and autostart works with cached data.",
+                "passed": false,
+                "evidence": "The shell disables Join on online rows and both Singleplayer Start buttons when data is missing. A real browser click on Start left the modal closed. Reloading with cached D1 retail and ?autostart opened Game Data and left Module unloaded."
+              },
+              {
+                "criterion": "The smoke stack packages local retail data and serves a pasteable ZIP URL while honoring the movie option.",
+                "passed": false,
+                "evidence": "The smoke stack auto-detected C:\\Games\\d2x-rebirth, printed http://localhost:8080/local-retail/d2-retail.zip, and exited successfully. The 46,260,615-byte Stored archive contained both sound files. An isolated packaging check showed that a cached default ZIP still omitted movies after enabling --include-movies, and a movie ZIP retained them after returning to the default."
+              },
+              {
+                "criterion": "Go race tests, the gateway build, all Node suites, and live headless web joins pass.",
+                "passed": true,
+                "evidence": "Independently ran go test -race -count=1 ./..., go build ./cmd/dxx-gateway, all five gateway Node suites, and node scratch/verify_web_join.mjs. The live script reported PASS for D1 and D2 using shareware installed through the modal."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "Disabled controls prevent players from reaching Game Data through Join or Singleplayer Start. Autostart also runs before refreshData finishes, so a populated cache is treated as missing.",
+                "required_fix": "Keep Singleplayer Start and online Join clickable. Route missing-data clicks to Game Data before opening callsign or password prompts. Await the initial cache check before autostart, and test real button clicks and autostart with both empty and populated caches."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The installer validates D1 retail names without checking the required file sizes, then overwrites existing files. A browser install with three bytes per file reproduced the overwrite and showed D1X Shareware. D2 edition detection also counts empty files as present.",
+                "required_fix": "Apply the D1 retail size thresholds before opening the write transaction and identify each undersized file in the error. Use byte lengths to reject empty required files and avoid counting empty cached entries as installed. Add tests that verify an invalid ZIP preserves the prior cache."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "The installer accepts descent2.s11 as the sole sound file, but the shell boots D2 at its default 22 kHz. With a real S11-only retail archive, Chromium showed D2X Retail and the engine logged Cannot open sound file: descent2.s22: not found.",
+                "required_fix": "Use the cached sound-file inventory to pass -sound11k when S11 is the only usable sound file, or make the engine select the available sound file. Verify browser startup with S11-only and S22-only retail packs."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "The demo footer stays actionable after retail is installed. In headless Chromium, clicking it replaced the D1 retail files and changed the badge to D1X Shareware. The same action can restore D2 demo files after retail installation removed them.",
+                "required_fix": "Offer the demo as a fallback only when the selected game lacks usable retail data. Guard the install path against replacing cached D1 retail or restoring D2 demo entries alongside retail."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The 512 MiB limit applies after the entire archive is in memory. The URL path buffers an unbounded response and then allocates a second full-size buffer. The drop and browse path reads an unchecked File into memory. Large archives can exhaust the browser tab before ZIP validation.",
+                "required_fix": "Set an archive input limit. Check File.size before reading, check Content-Length when available, and cancel a streamed download as soon as the received bytes exceed the limit. Keep the separate extracted-size limit."
+              },
+              {
+                "severity": "major",
+                "file": "scratch/run_smoke_stack.py",
+                "description": "The ZIP cache compares modification times only. It reuses the previous archive when the movie option changes, when an optional file is removed, or when the source directory changes to one with older files.",
+                "required_fix": "Include the resolved source directory, movie option, and selected file list in the cache check, or rebuild the archive each run. Cover both directions of the movie-option change."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "The local retail handler checks the URL suffix and serves through http.Dir, which follows symbolic links outside the configured directory. The scanner also advertises filenames as raw URLs, so filenames containing spaces or URL delimiters can produce unusable links.",
+                "required_fix": "Serve only regular ZIP files confined to the configured directory, use the same rules for advertising and serving, and URL-escape each advertised filename. Add tests for directory confinement and valid filenames with URL special characters."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T07:00:27Z",
+          "finished_at": "2026-12-07T07:19:14Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 800.16,
+            "status": "DONE",
+            "summary": "P4-12 attempt 2: addressed every reviewer finding. Retail installs are validated before any write (D1 shareware-sized or empty files and D2 empty files are refused by name, cached retail survives), D2 S11-only installs boot with -sound11k (verified live), Start/Join/Create Game stay clickable and route missing data to Game Data via a waiter queue that runs after the cache read (autostart waits too), the demo footer is hidden and the demo install refuses when retail is cached, archive input is capped (1 GiB, File.size checked before read, Content-Length checked, streamed bodies cancelled past the limit), run_smoke_stack.py rebuilds the retail zip every run (movie option and file list can no longer go stale), and the local-retail route serves only regular .zip files via PathValue (symlinks refused, advertised URLs escaped). Verification: go test -race ./... passes, go build passes, all five Node suites pass, verify_web_join.mjs passes for D1X and D2X (31 checks each). Extra: an S11-only D2 retail zip booted in headless Chrome with -sound11k and no sound-file errors (temporary harness, deleted); the packager was checked in both movie-option directions; go vet clean. verify_web_join.mjs needed its per-game state directories created before the dedicated servers would come online, which I added to the script. Not verified live: real drag-and-drop and file-picker events (covered by DOM-stub tests only). Nothing committed; orchestrator/queue.json and backlog.json untouched by me.",
+            "files_changed": [
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including internal/webshell (new symlink/escape tests) and web (runs play_test.js and the shell suite)."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds cleanly."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five suites ok. play_test covers size-validated installs, empty files, cache preservation, S11 engine args, archive/stream limits, Content-Length handling."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "Live headless Chrome, D1X and D2X: 31 checks each passed (Join, fullscreen in click, dedicated join, quit to browser). Required creating the per-game state_dir before servers would come online."
+              },
+              {
+                "command": "go vet ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "Clean."
+              },
+              {
+                "command": "gofmt -l on touched Go files",
+                "passed": true,
+                "notes": "webshell.go, webshell_test.go and main.go formatted. Remaining gofmt hits are in untouched files (session.go, registry_test.go, rooms_test.go)."
+              },
+              {
+                "command": "Temporary live S11-only retail boot (headless Chrome, URL install from smoke stack)",
+                "passed": true,
+                "notes": "Engine args include -sound11k, game running, no fatal, no sound-file log lines, dxxDataFiles empty. Harness and staged folder deleted afterwards."
+              },
+              {
+                "command": "Isolated run_smoke_stack package_retail check",
+                "passed": true,
+                "notes": "Movies appear with --include-movies and disappear again by default; removing descent2.s11 and adding s22 repacks the archive correctly."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py (non --check, background) readiness",
+                "passed": true,
+                "notes": "Auto-detected C:\\Games\\d2x-rebirth, packaged d2-retail.zip, printed http://localhost:8080/local-retail/d2-retail.zip, both servers online. Processes stopped afterwards."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 326.95,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The gateway build, Go race suite, five Node suites, and both headless join runs passed. Independent Chrome tests reproduced two ways to overwrite cached retail data, excessive IndexedDB storage for Stored ZIPs, and rejection of a valid cross-origin ZIP download. No tracked files were edited. The command runner blocked cleanup of one temporary test profile at C:/progs/msys2/tmp/dxx-retail-review-asQfPK.",
+            "acceptance_checks": [
+              {
+                "criterion": "Players can install D1 or D2 retail data from a dropped or browsed ZIP or a pasted URL, with zero external JS dependencies and clear feedback.",
+                "passed": false,
+                "evidence": "Headless Chrome installed a synthetic D1 retail ZIP through the file picker and real D2 retail data through both a browser drop event and the gateway URL. Node tests passed for Stored and Deflate extraction, progress, and exact missing filenames. Chrome rejected a valid gzip-encoded CORS download, and each Stored D2 record retained the full archive buffer."
+              },
+              {
+                "criterion": "D2 retail clears stale demo entries, cached retail survives shareware flows, and the badge reflects the cached edition.",
+                "passed": false,
+                "evidence": "A D2 retail install initially removed all three demo entries and booted with Module.dxxDataFiles empty. Flushing IDBFS from an already-running D2 demo tab then deleted all ten retail entries and restored the three demo entries. A second D1 shell tab also replaced cached D1 retail by downloading the demo from stale UI state. Both badges reverted to Shareware."
+              },
+              {
+                "criterion": "Shareware is a subtle secondary option inside the Game Data modal.",
+                "passed": true,
+                "evidence": "The top bar has a Game Data button and edition badge. The demo action appears in the modal's muted footer below a divider. Shell tests confirmed that missing-data Start, Join, and autostart open the modal without downloading shareware."
+              },
+              {
+                "criterion": "The smoke stack packages local retail files and exposes a pasteable test URL when configured.",
+                "passed": true,
+                "evidence": "The smoke stack auto-detected C:\\Games\\d2x-rebirth, brought both dedicated servers online, and printed http://localhost:8080/local-retail/d2-retail.zip. The archive passed CRC verification and contained ten ZIP_STORED entries without movies. Chrome installed that archive through the gateway route. Go tests passed for default disablement, ZIP-only serving, and URL escaping. The symlink test skipped because Windows denied symlink creation."
+              },
+              {
+                "criterion": "The Go race tests, gateway build, Node tests, and live headless join verification pass for both games.",
+                "passed": true,
+                "evidence": "The required Go race and build commands and all five Node suites exited successfully. The muted headless verify_web_join.mjs run passed 31 checks each for D1X and D2X."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "contrib/emscripten/pre.js",
+                "description": "The save and flush paths at lines 177 and 218 reconcile the engine's startup snapshot of /data back to IndexedDB. In headless Chrome, a running D2 demo tab flushed after another tab installed retail. The flush removed all ten retail files and restored d2demo.hog, d2demo.ham, and d2demo.pig despite Module.dxxDataFiles being empty.",
+                "required_fix": "Keep shell-managed /data out of routine engine writeback while continuing to persist pilots, settings, and missions under /home/web. Cover a demo tab flushing after a second tab installs retail."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The retail guard in shell.js relies on a page-local cached edition. installPack writes without checking the current IndexedDB state. Two D1 tabs opened with empty caches reproduced data loss. After the first installed retail, the second still offered the demo and replaced both retail files.",
+                "required_fix": "Check the current edition inside the same IndexedDB read-write transaction that would commit the demo. Refuse the write if retail exists and refresh the initiating tab's badge and modal."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/zip.js",
+                "description": "Stored entries return views of the full input buffer, and storeFiles serializes each view into IndexedDB. Reading the live D2 records back in Chrome showed that each of the ten files retained the entire 46,260,615-byte archive buffer. That is 462,606,150 bytes of backing buffers for about 46 MB of game data. Larger supported archives can exhaust memory or storage.",
+                "required_fix": "Give each persisted Stored entry a backing buffer sized to that file. Add a structured-clone or IndexedDB regression test that verifies both the stored view length and its backing buffer length."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "readBody treats a hidden Content-Encoding header as identity and enforces Content-Length against decoded bytes. A valid CORS response in Chrome exposed an encoded length of 219 bytes and delivered 7,901 decoded ZIP bytes. The installer rejected it as longer than Content-Length.",
+                "required_fix": "Enforce the archive limit on decoded bytes. Use exact length checks and fixed-size allocation only when the response length is known to describe the decoded stream. Add coverage for a gzip-encoded CORS response that does not expose Content-Encoding."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/zip.js",
+                "description": "The EOCD scan accepts a signature inside a legal ZIP comment, and the central-directory loop bounds records against the whole archive. Node checks found zero entries in a valid one-file ZIP with an EOCD signature in its comment and accepted one record in a ZIP declaring a zero-byte central directory.",
+                "required_fix": "Validate the EOCD comment length when selecting a candidate and bound each complete central-directory record by the declared directory end. Add regression tests for both cases."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T07:19:14Z",
+          "finished_at": "2026-12-07T07:31:07Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_3",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 389.25,
+            "status": "DONE",
+            "summary": "P4-12 attempt 3: fixes for the attempt-2 reviewer findings.\n\n- contrib/emscripten/pre.js: /data is no longer an IDBFS mount. It is copied from IndexedDB into memory at start and never written back, so a tab's load-time demo copy can no longer overwrite retail that another tab installed. /home/web stays on IDBFS. The first-visit dxxDataFiles download writes through to IndexedDB directly. The wasm was relinked (scons), and the live check confirmed it.\n- gateway/web/play/shareware.js: storeFiles takes an optional guard. The guard reads the cached sizes inside the same readwrite transaction and aborts before any put when retail is cached. installPack now takes the game and uses that guard, so a stale tab's demo install is refused. readBody enforces the limit on decoded bytes. It uses Content-Length as an exact check only when Content-Encoding is visibly 'identity', so a gzip CORS response installs.\n- gateway/web/play/zip.js: Stored entries are copied into a buffer of their own size. The EOCD is accepted only when its comment length runs to the end of the archive. Central-directory records must lie inside the declared directory.\n- gateway/web/play/shell.js: passes the game to installPack.\n- gateway/web/play_test.js and zip_test.js: updated installPack tests for the guard (including a D2 two-tab case), the fake IDB gained abort, and new tests for the Stored buffer, the EOCD comment case, the CD bounds, and gzip/truncated URL bodies.\n- SConstruct: comment only.\n- scratch/verify_retail_flush.mjs (new): a headless two-tab check that a D1 engine tab flushing does not overwrite retail, /home/web still persists, and a stale demo install is refused.\n\nGo and webshell changes from attempts 1-2 were re-checked and left as they were: symlink confinement, URL escaping, and the packager rebuilding each run.\n\nNot verified: real drag-and-drop and file-picker events (DOM-stub tests only). The engine is assumed never to write to /data; the live D1 and D2 joins and the flush check ran without that.\n\nNothing committed. orchestrator/queue.json and backlog.json are untouched by me.",
+            "files_changed": [
+              "contrib/emscripten/pre.js",
+              "SConstruct",
+              "gateway/web/play/zip.js",
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/zip_test.js",
+              "gateway/web/play_test.js",
+              "scratch/verify_retail_flush.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "zip_test: ok (adds Stored buffer, EOCD comment, and CD-bounds cases)"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok (demo guard, gzip/truncated URL bodies)"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "play_join_test.js ok"
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "render_test ok"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok, including internal/webshell"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0; the produced dxx-gateway.exe was removed"
+              },
+              {
+                "command": "cd gateway && go vet ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "clean"
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 lto=0 builddir=build-wasm build-wasm/d1x-rebirth/d1x-rebirth.js build-wasm/d2x-rebirth/d2x-rebirth.js",
+                "passed": true,
+                "notes": "exit 0; relinked both .js with the new pre.js (dxxSnapshotDirs present)"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "ALL WEB JOIN CHECKS PASSED for d1 and d2 (headless, muted, stubbed pointer lock and fullscreen)"
+              },
+              {
+                "command": "node scratch/verify_retail_flush.mjs",
+                "passed": true,
+                "notes": "ALL FLUSH CHECKS PASSED: retail survives another tab's flush, /home/web persists, stale demo install refused, badge shows D1X Retail"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 323.57,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The browser install flows, smoke-stack packaging, gateway build, and live D1X and D2X joins passed. Two defects remain in the startup cache write and the ZIP extraction limit.",
+            "acceptance_checks": [
+              {
+                "criterion": "Players can install D1 or D2 retail ZIPs by drop, file picker, or URL with progress and clear errors.",
+                "passed": false,
+                "evidence": "Headless Chromium installed a nested Deflate D1 fixture through the file picker and drop events, then installed actual D2 retail data from the local URL. Node tests passed for progress and missing-file errors. An allocation probe confirmed that a malformed Stored entry exceeds the configured extraction limit before rejection."
+              },
+              {
+                "criterion": "D2 retail installation clears demo files, startup preserves retail data, and the badge reflects the cached edition.",
+                "passed": false,
+                "evidence": "The live D2 URL install removed all three demo records, displayed D2X Retail, and booted with an empty Module.dxxDataFiles list. The two-tab flush check passed. A separate test of the legacy pre.js download path confirmed that a pending demo download can replace D1 retail data and recreate the D2 demo records."
+              },
+              {
+                "criterion": "Shareware is a low-emphasis option inside the Game Data modal.",
+                "passed": true,
+                "evidence": "The top bar contains Game Data and a status badge. Headless Chromium confirmed the smaller shareware footer in the modal, and the shell tests verified the styling and missing-data flow."
+              },
+              {
+                "criterion": "The smoke stack packages and serves a pasteable local retail ZIP when enabled.",
+                "passed": true,
+                "evidence": "An isolated smoke run auto-detected C:\\Games\\d2x-rebirth, built a valid ten-file ZIP_STORED archive with both sound files and no movies, and printed http://localhost:8080/local-retail/d2-retail.zip. The running gateway advertised the URL and returned HTTP 200 for it."
+              },
+              {
+                "criterion": "The Go race tests, gateway build, Node suites, and live headless joins pass.",
+                "passed": true,
+                "evidence": "The gateway build, Go race suite, and all five Node suites passed. The live headless join verifier passed for D1X and D2X through gameplay and clean quit. The Windows Go run skipped the symlink test because the process lacked symlink creation privileges."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "contrib/emscripten/pre.js",
+                "description": "The startup downloader checks the in-memory snapshot before fetching and later writes unconditionally to IndexedDB. The dev launcher still supplies demo files through this path. A mocked startup test reproduced D1 retail being overwritten and all three D2 demo records being recreated after a retail install.",
+                "required_fix": "Guard startup demo writes against the current retail records inside the same IndexedDB write transaction, or route them through the guarded installer. Add coverage for a retail install that finishes while a startup demo download is pending."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/zip.js",
+                "description": "The extraction cap sums declared sizes, but the Stored branch allocates from the compressed size before checking that both sizes match. An allocation probe with a two-byte cap confirmed that a four-byte payload was copied before rejection. At production limits, the extra allocation can approach the one GiB archive cap.",
+                "required_fix": "Reject Stored entries with unequal compressed and uncompressed sizes before copying their payload. Add a regression test that verifies rejection occurs before the copy."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "The local retail route checks the path with os.Lstat and opens it separately. A process with write access to the configured directory can replace the checked file between those operations, which defeats the intended symlink confinement.",
+                "required_fix": "Open archives through a filesystem root confined to the configured directory and validate the opened file before serving it."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-07T07:35:01Z",
+          "note": "User updated requirements: ban demo/shareware usage completely in the browser shell (force retail only), add an easy Clear Game Data button on the server page/modal, and finish the 3 remaining Attempt 3 items (pre.js IDB guard, zip.js Stored size check before copy, webshell.go os.OpenRoot). All Attempt 1-3 edits are already in the working tree; update them in place, rebuild build-wasm, run all verification commands (testing real D2 Retail end-to-end in verify_web_join.mjs), and return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T07:35:16Z",
+          "finished_at": "2026-12-07T07:55:48Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 933.77,
+            "status": "DONE",
+            "summary": "P4-12 attempt 4. The browser shell is now retail-only, with a Clear Game Data control. The three open Attempt 3 items are fixed. All required checks pass, including the live D2 retail join.\n\nDemo/shareware removal: the demo footer and #data-shareware-btn are gone from index.html. shell.js no longer has an install-shareware path. shareware.js drops installPack, downloadVerified, dataFileList, demoGuard and the storeFiles guard. Only retail counts as ready for Join, Create Game and Singleplayer (dataReady = edition === 'retail'). Stale demo or shareware-sized D1 files read as 'Retail Data Needed' and open #data-modal on load or game switch. Start, Join and Create open the modal with that reason and boot nothing.\n\nClear Game Data: shareware.js adds clearGameData(indexedDB, game) and clearAllGameData(indexedDB). clearGameData removes that game's named files (including d2x.hog for D2). Movies (*.mvl) are left out so one game's clear cannot remove the other game's movies. clearAllGameData removes every /data file, but nothing in the UI calls it. The modal has a 'Clear Game Data' button with an inline Delete/Keep confirmation. The top bar has 'Clear Data' when data is cached. Both refresh the badge to 'No Game Data'.\n\npre.js: dxxStoreData now checks D1/D2 retail sizes inside the same readwrite transaction as the write. It resolves false, writing nothing, when retail is cached. dxxFetchMissingData then throws (reported via dxxOnDataError) and skips the in-memory write. zip.js: a Stored entry with compressedSize !== size is rejected before the copy. A regression test counts Uint8Array.prototype.set calls and asserts zero. webshell.go: /local-retail/ opens through os.OpenRoot per request, then checks f.Stat() is regular. The Lstat/Open pair is gone. The per-request root avoids a Windows directory-lock failure in the tests.\n\nScripts: verify_web_join.mjs packs C:\\Games\\d2x-rebirth into a temp d2-retail.zip via the packager. It installs that zip through the Game Data URL field, joins Retail d2x-dedicated, fires, quits, reloads, and clears to 'No Game Data'. D1 is skipped with 'SKIP [d1]: no local retail D1 data'. The quit step now waits for respawn and retries, because the in-game menu ignores Esc/` while the ship is dead. verify_retail_flush.mjs is rewritten to the real D2 retail flow. run_smoke_stack.py also fixes a relative_to crash when packing to a path outside the repo.\n\nTests: new gateway/web/pre_test.js covers the startup guard, including a retail install that lands while a demo download is pending. play_test.js, play_shell_test.js and play_join_test.js are updated for retail-only behaviour and Clear Game Data. Retail-zip install/clear for D1 is covered in the Node tests.\n\nNot verified live: real drag-and-drop and file-picker events (DOM-stub tests only). The gateway still serves shareware packs and the shareware config field, which the browser no longer reads. Nothing committed; orchestrator/queue.json and backlog.json untouched.",
+            "files_changed": [
+              "contrib/emscripten/pre.js",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/web/play/zip.js",
+              "gateway/web/zip_test.js",
+              "gateway/web/pre_test.js",
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs",
+              "scratch/verify_retail_flush.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Completed with 'scons: done building targets'. No compile errors. d1x/d2x-rebirth.js and d2x-rebirth.wasm relinked with the new pre.js."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including internal/webshell. Rerun after the CRLF restore."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Build succeeded."
+              },
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "ok, including the Stored pre-copy size-mismatch regression."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "ok."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "ok. This also runs play_join_test.js, which exports run() and prints nothing when run directly."
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "ok."
+              },
+              {
+                "command": "node gateway/web/pre_test.js",
+                "passed": true,
+                "notes": "New test: startup demo writes refused after retail install, including mid-download; control and shareware-sized cases pass."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "PASS [d2] with 31 checks: retail zip installed from URL, gameplay, firing, settings applied, quit/reload, Clear Game Data resets badge to No Game Data. D1 logged as SKIP [d1]: no local retail D1 data."
+              },
+              {
+                "command": "node scratch/verify_retail_flush.mjs",
+                "passed": true,
+                "notes": "ALL FLUSH CHECKS PASSED. Real D2 retail in tab A, another tab's write survives tab A's flush, /home/web persists, reload shows D2X Retail."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py --check",
+                "passed": true,
+                "notes": "Auto-detected C:\\Games\\d2x-rebirth, packaged build\\smoke-stack\\retail\\d2-retail.zip (10 stored entries, both sound files, no movies), HTTP checks 200, printed http://localhost:8080/local-retail/d2-retail.zip."
+              },
+              {
+                "command": "go vet ./... (gateway)",
+                "passed": true,
+                "notes": "Clean. gofmt lists internal/admin/session.go, internal/registry/registry_test.go and internal/rooms/rooms_test.go, which this task did not touch."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 297.88,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The real D2 retail flow passed in silent headless Chrome. Review reproduced four defects in retail validation, stale demo detection, cache clearing, and launch after another tab clears the cache.",
+            "acceptance_checks": [
+              {
+                "criterion": "Only valid D1 and D2 retail data unlocks Join, Create Game, and Singleplayer. The shell offers no demo download.",
+                "passed": false,
+                "evidence": "Headless Chrome installed the real D2 ZIP through the URL field, file picker, and drop handler. A separate probe installed the actual PC demo HOG under descent2.hog with one-byte companion files and received a retail classification. Partial demo caches showed No Game Data, and an open tab could start the engine after another tab cleared its retail data."
+              },
+              {
+                "criterion": "Clear Game Data removes the cached files and immediately updates the badge to No Game Data.",
+                "passed": false,
+                "evidence": "The live D2 flow cleared the required files and immediately updated the badge. The button leaves installed movie files behind, and a direct clearAllGameData probe left /data/movies/intro.mvl behind."
+              },
+              {
+                "criterion": "Stored ZIP size mismatches are rejected before payload allocation or copy, legacy startup writes are guarded inside the IndexedDB transaction, and local retail opens use os.OpenRoot.",
+                "passed": true,
+                "evidence": "The Stored regression observed zero payload copies. pre_test.js passed the mid-download retail-install case, and the live flush check preserved another tab's write. The gateway opens archives through os.OpenRoot and validates the opened file. The Windows symlink test skipped because the process lacked symlink creation privileges."
+              },
+              {
+                "criterion": "The smoke stack packages and serves the local D2 retail archive.",
+                "passed": true,
+                "evidence": "The smoke stack auto-detected C:\\Games\\d2x-rebirth, started D2 in retail mode with the six configured community maps, and cataloged seven missions across both games. The advertised URL http://localhost:8080/local-retail/d2-retail.zip returned HTTP 200 and the archive contained ten CRC-valid Stored entries."
+              },
+              {
+                "criterion": "The Go race suite, gateway build, five Node suites, Emscripten build, and live headless join verification pass.",
+                "passed": true,
+                "evidence": "All required build and test commands passed. The first live run timed out waiting for dedicated server readiness. Two subsequent runs passed all 35 D2 checks, including firing, quit, reload, and clear. Both logged SKIP [d1]: no local retail D1 data. Node tests covered D1 ZIP installation and clearing."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "D2 readiness accepts any nonempty files under the expected names. The installer accepted the staged 2,292,566-byte demo HOG as descent2.hog and classified it as retail. D1 also classified a retail HOG paired with the known 5,092,871-byte shareware PIG as retail.",
+                "required_fix": "Use consistent edition and file-format checks for ZIP installation and cached readiness. Reject recognized demo variants and malformed required files before committing an install, with regressions for both games."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "Stale demo detection requires a complete demo set. A cache containing only d2demo.pig or only a shareware-sized D1 descent.hog reports No Game Data, skips the automatic retail prompt, and hides Clear Game Data.",
+                "required_fix": "Recognize partial stale demo records and show Retail Data Needed with the Game Data modal and Clear action. Cover incomplete D1 and D2 caches in shell tests."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "Launch uses the page's cached retail status. In headless Chrome, clearing data in tab B left tab A showing D2X Retail. Starting Singleplayer in tab A still launched the engine after the shared cache was cleared.",
+                "required_fix": "Invalidate readiness after cache changes and verify that the snapshot used for launch still contains valid retail data. Add a two-tab regression that checks the stale tab opens Game Data when the shared cache has been cleared."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The UI clear leaves imported .mvl files behind and offers no full purge. clearAllGameData also matches only immediate children of /data, leaving nested records in FILE_DATA.",
+                "required_fix": "Make full clearing remove every record under /data and expose it through the inline confirmation, or track and remove each game's optional files through its clear action. Test movie and nested-record cleanup while preserving pilot and settings storage."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T07:55:48Z",
+          "finished_at": "2026-12-07T08:23:07Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1381.3,
+            "status": "DONE",
+            "summary": "P4-12 attempt 4 fixes are complete. This supersedes my earlier FAILED result, which was submitted before the background verification had finished. Changes: shareware.js identifies demo files by exact byte length (any name), checks format headers on cached and zipped files before any write, treats any stale or invalid file under a game name as 'shareware' (Retail Data Needed), and clears every /data record for Clear All (D2 movies included in the per-game clear). shell.js re-reads the shared cache before a launch when another tab changed it (localStorage epoch plus storage event). The submit handlers only await on a stale cache, so fullscreen stays inside the click. The Clear modal gained 'Delete every game's data'. index.html updated to match. Tests: play_test.js, play_shell_test.js and play_join_test.js use real-header fixtures (new game_data_fixture.js) with regressions for partial and mixed demo caches, a demo HOG under a retail name, a bad header refused before writing, a two-tab stale launch, storage-event refresh, and Clear All with movies and nested records. pre.js has a comment-only change. Verification, all exit 0: scons wasm build (D1X and D2X relinked); go test -race ./...; go build ./cmd/dxx-gateway; the five Node suites (zip, play, play_shell, play_join, render; pre_test also passes); node scratch/verify_web_join.mjs, which passed for D2 (37 checks: URL install, gameplay, quit/reload, Clear Game Data) and skipped D1 for lack of local retail data. Not verified: real drag-and-drop and file-picker events (DOM-stub tests only). The two-tab tests simulate the other tab in one sandbox rather than running two real tabs. Nothing committed; queue.json and backlog.json untouched.",
+            "files_changed": [
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/game_data_fixture.js",
+              "contrib/emscripten/pre.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "exit 0; D1X and D2X relinked with current pre.js"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "exit 0; all packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0; built to temp path"
+              },
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/pre_test.js",
+                "passed": true,
+                "notes": "exit 0; guard log lines are expected"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "exit 0; D2 passed 37 checks including URL install, gameplay, quit/reload, Clear Game Data; D1 skipped (no local retail D1 data)"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 257.91,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The required builds and test commands passed, including the live D2 retail flow. Independent checks found that the loader accepts truncated and demo data, a D2 reinstall can keep an invalid sound file selected, and delayed multiplayer requests can launch after another tab clears the cache.",
+            "acceptance_checks": [
+              {
+                "criterion": "The browser shell bans demo gameplay and unlocks Join, Create Game, and Singleplayer only with valid retail data installed by drop, file picker, or URL.",
+                "passed": false,
+                "evidence": "The demo download control is gone. Muted headless Chromium installed the real D2 ZIP through the URL form, file input, and a synthetic drop event. Independent Node checks showed that truncated D2 files, a HOG matching the engine's Mac demo size, and a complete retail cache with stale d2demo.hog all produce the retail state. The password Join and Create Game handlers also booted after a simulated cross-tab clear during their network requests."
+              },
+              {
+                "criterion": "Clear Game Data removes cached IndexedDB data and immediately refreshes the badge to No Game Data.",
+                "passed": true,
+                "evidence": "The live D2 run confirmed the badge reset and found zero cached records after confirmation. Node tests verified D1 per-game clear, D2 movie removal, and Clear All across both games and nested /data paths."
+              },
+              {
+                "criterion": "Stored ZIP entries with mismatched sizes fail before payload allocation or copy, legacy startup writes are guarded in the same IndexedDB transaction, and /local-retail/ opens are confined with os.OpenRoot.",
+                "passed": true,
+                "evidence": "The Stored size check precedes payload access and allocation, and the regression recorded zero copies. pre_test.js passed, and source inspection confirmed the retail probes and writes share one readwrite transaction. The Gateway handler opens archives through os.OpenRoot. Windows skipped the symlink-specific Go case because the process lacked symlink creation privilege."
+              },
+              {
+                "criterion": "The smoke stack auto-detects the local D2 retail directory, packages the archive, and serves the pasteable URL.",
+                "passed": true,
+                "evidence": "run_smoke_stack.py --check detected C:\\Games\\d2x-rebirth, started D2 in retail mode on Minerva, and configured the six community maps. The archive at build/smoke-stack/retail/d2-retail.zip passed CRC verification for all 10 entries. The exact localhost URL returned HTTP 206 with the ZIP signature."
+              },
+              {
+                "criterion": "Go race tests, the Gateway build, all five Node suites, the Emscripten build, and the live headless retail check pass.",
+                "passed": true,
+                "evidence": "All required commands exited 0. The live script passed 35 D2 checks covering URL install, gameplay, firing input, quit and reload, and Clear Game Data. It logged the expected D1 skip because no local D1 retail data was present. D1 ZIP installation and clear passed in Node."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "At line 186, edition() returns retail before looking for stale D2 demo records. A complete retail set plus d2demo.hog still enables gameplay. The size check also accepts a DHF HOG of 4,292,746 bytes under descent2.hog, even though the engine identifies that size as the Mac shareware edition.",
+                "required_fix": "Check for stale d2demo.* records before returning retail, remove their case variants during a successful D2 install, and reject all D2 demo HOG sizes recognized by the engine. Add regressions for the mixed cache and the renamed Mac demo."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "At line 90, D2 validation accepts a nonempty file once its magic bytes match. A ZIP containing only four bytes per required file wrote all nine records and reported retail. Those files lack even the format fields the engine reads at startup.",
+                "required_fix": "Validate the required format fields and minimum structural lengths before writing an archive or marking cached data ready. Add a regression that rejects a correctly named ZIP with valid magic bytes and truncated contents before any IndexedDB write."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "At lines 197 and 445, installing an s11-only ZIP leaves an existing invalid descent2.s22 in place. The cache reports retail because s11 passes validation, but engineArgs() selects the invalid s22 by omitting -sound11k. The engine's required sound reader rejects the invalid file.",
+                "required_fix": "Use the same validation to determine readiness and select the sound file. Remove obsolete alternatives from the previous install in the same transaction, and test an s11-only reinstall over a cached invalid s22."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "At lines 750 and 830, password Join and Create Game boot after their network requests resolve without checking the cache again. With either request held pending, a simulated clear in another tab refreshed the badge to No Game Data. Delivering the successful response still loaded the engine script.",
+                "required_fix": "Revalidate the intended game's retail data immediately before boot after each network response. If the cache changed or was cleared, release fullscreen and show the Game Data modal. Add delayed-response tests for both paths."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T08:23:07Z",
+          "finished_at": "2026-12-07T08:38:47Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_3",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 571.76,
+            "status": "DONE",
+            "summary": "P4-12 attempt 4 is complete. This supersedes my earlier FAILED report, which was filed before the live check finished. The live check passed (see checks_run).\n\nshareware.js: DEMO_SIZES covers every demo length the engine recognises, including the Mac demo HOG (4292746). New byte-level layout checks (LAYOUT / formatProblem): DHF HOG chains must end exactly at EOF; HAM version >= 3; PPIG version 2 with in-file bitmap offsets; DSND version 1 with count and table bounds. Checked against the real retail files in C:\\Games\\d2x-rebirth (all pass) and the demo HOGs (rejected). edition() checks stale files first (a non-empty file under a game name with a problem makes the cache 'shareware'), so a complete retail set plus d2demo.* is not playable. cachedFiles entries are {size, problem}. engineArgs uses validity for -sound11k. A D2 install with only one sound file removes the other in the same transaction. storeFiles takes a predicate that also removes case variants but never the paths being written.\n\nshell.js: dataStillReady() re-reads the cache after the password and Create Game network responses. If retail is gone, it releases fullscreen, opens Game Data, and does not boot. A mutation check confirms the new delayed-answer test fails with the recheck removed.\n\nTests: game_data_fixture.js builds layout-valid fixtures. play_test.js, play_shell_test.js and play_join_test.js are updated, with new tests for ordering, the Mac demo size, truncated layouts, cased demo names, s11-only reinstall over invalid s22, and delayed password/create answers.\n\nNot verified: no D1 retail data is on disk, so the D1 descent.hog layout rule is untested against real D1 retail. Drag-and-drop and file-picker events are covered only by DOM-stub tests. A Create Game answered after the cache is cleared still creates the room on the gateway; the client just does not boot into it. Nothing committed; queue.json and backlog.json untouched.",
+            "files_changed": [
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/game_data_fixture.js",
+              "gateway/web/play_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js (runs play_join_test run())",
+                "passed": true,
+                "notes": "both ok"
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/pre_test.js",
+                "passed": true,
+                "notes": "ok; stack trace printed is an intentional error path"
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "exit 0, up to date; no pre.js or C++ change in this attempt"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "exit 0. D2: all 36 checks passed (retail zip install from URL, gameplay and firing, quit/reload, clear_game_data_resets_badge). D1 skipped: no local retail D1 data."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 367.34,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The live D2 retail flow passed twice after an initial startup timeout. Independent checks found that malformed files can receive a Retail badge, delayed Join and Create responses can launch the wrong game, and the installer and legacy writer can change data owned by another game or installation. No tracked files were edited.",
+            "acceptance_checks": [
+              {
+                "criterion": "The browser shell removes demo downloads and requires valid retail data for Join, Create Game, and Singleplayer.",
+                "passed": false,
+                "evidence": "The modal offers ZIP drop, file browse, and URL loading, and the shell passes an empty startup download list. A Node probe repacked the local D2 retail archive with an eight-byte HAM and the installer still wrote it and reported Retail. A blank D1 PIG also received a Retail badge. In separate mocked tests, delayed D2 password and Create responses both launched D1 after a tab switch."
+              },
+              {
+                "criterion": "Clear Game Data removes the selected game's IndexedDB entries and immediately resets its badge.",
+                "passed": false,
+                "evidence": "The live D2 test confirmed the inline confirmation, removal of cached records, and the No Game Data badge. A D1 install containing an MVL replaced an existing D2 movie, and the subsequent D1 clear left the replacement in IndexedDB."
+              },
+              {
+                "criterion": "Malformed Stored ZIP entries are rejected before payload allocation or copy.",
+                "passed": true,
+                "evidence": "zip.js compares the two sizes before accessing the payload or allocating its output buffer. The passing regression test recorded zero payload-copy calls."
+              },
+              {
+                "criterion": "Legacy startup writes protect installed retail data inside the same IndexedDB readwrite transaction.",
+                "passed": false,
+                "evidence": "The guard and writes share a transaction, and pre_test.js passed for lowercase keys. A separate probe started with a cache the shell classified as Retail and an uppercase DESCENT2.HOG key. The legacy writer added d2demo.hog, and the shell reclassified the cache as shareware."
+              },
+              {
+                "criterion": "The local retail archive handler confines opens with os.OpenRoot.",
+                "passed": true,
+                "evidence": "The handler uses root.Open and checks the opened file before serving it. The route, filename, and default-disabled tests passed. Windows denied symlink creation, so the symlink-specific test skipped."
+              },
+              {
+                "criterion": "The default smoke stack packages the local D2 retail data and serves the pasteable archive URL.",
+                "passed": true,
+                "evidence": "The smoke stack detected C:\\Games\\d2x-rebirth, packed 10 files into build/smoke-stack/retail/d2-retail.zip, and started D2 in retail mode with all six community maps configured. An independent ranged GET to http://localhost:8080/local-retail/d2-retail.zip returned HTTP 206 and the ZIP signature."
+              },
+              {
+                "criterion": "Go race tests, gateway build, five Node suites, WASM build, and live headless verification pass.",
+                "passed": true,
+                "evidence": "All requested Go, Node, and SCons checks passed. The Join suite ran through the shell suite and through its exported runner. Two silent headless runs passed D2 URL installation, gameplay and firing, quit and reload, and clearing after the initial dedicated startup timeout. The verifier logged the expected D1 skip because no local D1 retail data was available."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The retail gate accepts a D2 HAM containing only its signature and version and accepts a blank D1 PIG over the size threshold. Both installs report Retail and unlock launch despite missing engine-required data.",
+                "required_fix": "Validate the required HAM payload and the supported D1 PIG layouts before committing an install or marking a cached set ready. Add regressions for both cases and verify that a rejected replacement preserves the prior cache."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "The post-response readiness check uses the game selected when the response arrives. Closing a pending D2 password or Create dialog and switching to D1 allowed the D2 response to launch the D1 engine in both mocked tests.",
+                "required_fix": "Capture the request's game before submission and bind the readiness check and boot to that game. Discard obsolete responses, release fullscreen, and cover the tab switch in both async flows."
+              },
+              {
+                "severity": "major",
+                "file": "contrib/emscripten/pre.js",
+                "description": "The transaction guard probes exact lowercase keys while the shell accepts case variants. A late legacy demo write can make a previously playable retail cache unusable.",
+                "required_fix": "Use the shell's case-insensitive record matching inside the same readwrite transaction. Add a delayed-write regression that verifies the existing retail cache remains playable."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shareware.js",
+                "description": "The D1 installer writes MVL entries into the shared cache, where they can replace D2 movies. Per-game clearing assigns those entries to D2, so a D1 clear leaves the replacement behind.",
+                "required_fix": "Make ZIP selection and per-game clearing agree on movie ownership. Restrict MVL installation to D2 and test that installing and clearing D1 preserves existing D2 movies."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-07T08:44:21Z",
+          "note": "All core P4-12 work is already in the working tree and passing. Fix ONLY the 4 remaining edge cases from the last review: (1) shareware.js: validate D2 HAM payload beyond 8-byte header and D1 PIG header/table layout (not just raw size); (2) shell.js: capture reqGame before await in submitPassword and submitCreate, discarding stale responses and releasing fullscreen if user switched D1/D2 tab mid-flight; (3) pre.js: match retail keys case-insensitively inside the FILE_DATA readwrite transaction; (4) shareware.js: restrict optional .mvl extraction to D2 only so D1 install/clear never touches D2 movies. Add targeted regressions, rebuild build-wasm, run all verification commands, and return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T08:44:34Z",
+          "finished_at": "2026-12-07T08:57:59Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-12\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 707.29,
+            "status": "DONE",
+            "summary": "P4-12 attempt 4 follow-up: the four edge cases from the last review are addressed, with regressions, and every required check passes.\n\n1. shareware.js: D2 HAM is walked through the engine's bm_read_all sections (textures and tmap_info, sounds, vclips, effects, wall anims, robot count) with the Descent 2 table limits and serialized record sizes. A HAM whose tables run past the end, or that lists no robots, is refused. D1 descent.pig (no header) is checked by its bitmap count and 17-byte header table, with offsets counted from the end of the headers as piggy.cpp does. Both walks accept the real retail files in C:\\Games\\d2x-rebirth (DESCENT2.HAM/HOG, GROUPA/FIRE/ALIEN1.PIG, DESCENT2.S11/S22). Limit: the HAM walk stops at the robot count, so a HAM truncated after that point still passes. The robot, joint and polygon-model sizes are not constants in the repo, so the tail is not checked.\n2. shell.js: submitPassword and submitCreate capture the requested game before the request. dataStillReady(forGame) boots nothing when the player has switched games. It releases fullscreen and leaves Game Data alone in that case, and still opens Game Data when the same game's data is gone.\n3. pre.js: the transaction guard scans all FILE_DATA keys and matches retail names case-insensitively (as cachedFiles does), reading the largest size per name, inside the same readwrite transaction.\n4. shareware.js: retailWanted extracts .mvl only for d2, so a Descent 1 install never writes a movie and a Descent 1 clear never touches Descent 2 movies.\n\nTests: play_test.js (HAM/PIG layout refusals, D1 PIG fixture, D1 install leaves a D2 movie alone), play_shell_test.js and play_join_test.js (password and create answered after a game switch boot nothing), pre_test.js (uppercase DESCENT2.HOG refuses a demo write). I mutated the shell and pre.js fixes back to the old logic, and the new tests fail on each mutant. Both files are restored.\n\nFixed along the way: play_join_test.js only exported run(), so running it directly exited 0 without testing anything. It now runs standalone under a require.main guard. verify_retail_flush.mjs had three script bugs (a bad storeFiles argument, a size lookup on the new entry shape, and a zero-filled fake HOG that the layout check rightly refuses). It now passes.\n\nNot verified: real drag-and-drop and file-picker events (DOM-stub tests only). No D1 retail data is on disk, so the D1 PIG rule comes from the engine source, not a real file. Nothing committed; queue.json and backlog.json untouched.",
+            "files_changed": [
+              "gateway/web/play/shareware.js",
+              "gateway/web/play/shell.js",
+              "contrib/emscripten/pre.js",
+              "gateway/web/pre_test.js",
+              "gateway/web/game_data_fixture.js",
+              "gateway/web/play_test.js",
+              "gateway/web/play_join_test.js",
+              "scratch/verify_retail_flush.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; D1X and D2X relinked after the pre.js change; bundle contains the new guard. No compiler errors (only the usual flag dumps)."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including webshell."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Exit 0."
+              },
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "ok; includes the new HAM, D1 PIG and D1-movie regressions."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "ok; runs the join scenarios via play_join_test run()."
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "ok; now executes its scenarios when run directly (previously a no-op)."
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/pre_test.js",
+                "passed": true,
+                "notes": "ok; includes the uppercase DESCENT2.HOG regression."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "ALL WEB JOIN CHECKS PASSED for D2 (37 checks: URL install of C:\\Games\\d2x-rebirth zip, gameplay and firing, quit/reload, Clear Game Data to No Game Data). D1 SKIP: no local retail D1 data."
+              },
+              {
+                "command": "node scratch/verify_retail_flush.mjs",
+                "passed": true,
+                "notes": "ALL FLUSH CHECKS PASSED after fixing the script's storeFiles argument, size lookup and fake HOG layout."
+              },
+              {
+                "command": "Mutation check: shell.js dataStillReady(reqGame) -> dataStillReady(game), run play_shell_test.js",
+                "passed": true,
+                "notes": "Fails with 'a Descent 2 join answered after the switch to Descent 1 boots nothing'. Restored and cmp-verified."
+              },
+              {
+                "command": "Mutation check: pre.js case-sensitive names.has, run pre_test.js",
+                "passed": true,
+                "notes": "Fails with 'a demo file is not written beside an uppercase retail record'. Restored and cmp-verified."
+              },
+              {
+                "command": "node check of formatProblem against real retail files (DESCENT2.HAM/HOG, GROUPA/FIRE/ALIEN1.PIG, DESCENT2.S11/S22) and the demo HAM/PIG",
+                "passed": true,
+                "notes": "All real retail files return null; truncated HAMs of 8-200 bytes are rejected."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 96.56,
+            "verdict": "APPROVE",
+            "summary": "I re-ran every verification command and all passed. Go race tests and `go build ./cmd/dxx-gateway` are clean. All 5 required Node suites pass, and so does `pre_test.js`. The Emscripten build is up to date and exits 0. The live headless `verify_web_join.mjs` ran for D2 Retail (URL install through Clear Game Data) and passed all 35 checks; D1 skipped cleanly with `SKIP [d1]: no local retail D1 data`. The shell no longer offers a demo download and unlocks Join, Create Game and Singleplayer only on retail data. Clear Game Data is exposed in the data modal and the top bar. The `zip.js`, `pre.js`, `webshell.go` and smoke-stack requirements are implemented as specified. The verify script's Chrome runs with `--headless=new --no-grab --mute-audio` and stubs pointer lock and fullscreen. Real drag-and-drop and file-picker events are covered only by DOM-stub tests, and no D1 retail data is available locally.",
+            "acceptance_checks": [
+              {
+                "criterion": "Demo/shareware downloads and demo gameplay are banned in the browser shell; only valid D1/D2 retail data loaded via drag-and-drop .zip, file picker, or pasted .zip URL unlocks Join, Create Game, and Singleplayer.",
+                "passed": true,
+                "evidence": "`index.html` has no shareware link. `shell.js` treats a stale demo edition as 'Retail Data Needed' and opens `#data-modal` (lines ~109-175, 231, 352). The live D2 run passed `no_shareware_download_control` and `retail_zip_installed_from_url`. `play_test.js` and `play_shell_test.js` pass."
+              },
+              {
+                "criterion": "An easy Clear Game Data button removes cached game data from IndexedDB /data and immediately refreshes the UI/badge back to No Game Data.",
+                "passed": true,
+                "evidence": "`clearGameData` and `clearAllGameData` exist in `shareware.js` (lines 542-548, exported at 656). `index.html` has `data-clear-top`, `data-clear-open` and an inline confirm block (lines 32, 181-187). The live run passed `clear_game_data_resets_badge`."
+              },
+              {
+                "criterion": "zip.js rejects Stored entries with compressedSize != uncompressedSize before allocation/copy; pre.js guards legacy startup writes inside the IDB transaction; webshell.go confines /local-retail/ opens with os.OpenRoot.",
+                "passed": true,
+                "evidence": "`zip.js` lines 170-171 throw on a Stored entry with `compressedSize !== size`, before the copy at line 174. `zip_test.js` passes. `pre.js` `dxxStoreData` does its retail check and writes in one readwrite transaction, and `pre_test.js` passes, including the uppercase-name case. `webshell.go` `localRetailHandler` uses `os.OpenRoot` and `root.Open`, and the `webshell` Go tests pass."
+              },
+              {
+                "criterion": "run_smoke_stack.py packages C:\\Games\\d2x-rebirth into build/smoke-stack/retail/d2-retail.zip and serves a pasteable local test URL.",
+                "passed": true,
+                "evidence": "`DEFAULT_D2_RETAIL` is `C:\\Games\\d2x-rebirth`, auto-detected. A ZIP_STORED zip is built, and `build/smoke-stack/retail/d2-retail.zip` exists. The script prints `{base}/local-retail/{game}-retail.zip`, served by the gateway `LocalRetailDir` route. `verify_web_join.mjs` installed it via the Game Data modal URL input."
+              },
+              {
+                "criterion": "Go race tests, gateway build, all 5 Node suites, Emscripten WASM build, and live headless verify_web_join.mjs (D2 Retail URL install, gameplay, quit/reload, Clear Game Data) all pass.",
+                "passed": true,
+                "evidence": "`go test -race -count=1 ./...` returned ok for all packages. `go build` exited 0. `zip_test`, `play_test`, `play_shell_test`, `play_join_test` and `render_test` all print ok. `scons ... builddir=build-wasm` exited 0 and was up to date. `node scratch/verify_web_join.mjs` printed ALL WEB JOIN CHECKS PASSED (D2, 35 checks) and `SKIP [d1]: no local retail D1 data`, exit 0."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 8266.8
     },
     {
       "id": "P4-13",

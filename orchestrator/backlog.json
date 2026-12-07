@@ -147,6 +147,174 @@
       "attempts": 0,
       "blocked_reason": null,
       "history": []
+    },
+    {
+      "id": "P6-02",
+      "phase": "Phase 6: Anti-Cheat & Server-Side Plausibility Validation",
+      "title": "Community Moderation & Lobby Protection: Unlisted Invite-Link Rooms, Gateway-Wide Global/CIDR Bans, /votekick & Optional Discord OAuth Gate",
+      "description": "Protect public servers and private rooms against repeat griefers across the entire gateway:\n1. Unlisted / invite-only rooms (`gateway/internal/rooms/`, `gateway/web/play/`):\n   - Add an `unlisted` toggle on Create Game so private rooms are hidden from `GET /api/servers` and joinable only via a shareable invite link (`/?room=<id>` + optional password).\n2. Gateway-wide global bans & CIDR/subnet blocking (`gateway/internal/bans/`, `gateway/internal/bridge/`, `gateway/internal/rooms/`, `gateway/internal/admin/`):\n   - Maintain a persistent gateway-level ban table (exact IP, IPv4/IPv6 CIDR ranges, and optional signed browser session ID) enforced centrally on `/ws/game/{id}`, `/ws/lobby/{id}`, `/api/servers/{id}/auth`, and `POST /api/rooms` so one ban in `/admin/` immediately blocks a griefer across every server and lobby.\n   - Add optional datacenter/VPN blocklist hook on public servers.\n3. In-game `/votekick` (`similar/main/dedicated.cpp`, `common/main/map_vote.h`):\n   - Add majority `/votekick <callsign>` with per-player cooldowns and temporary session ban so public lobbies can eject trolls without waiting for an admin.\n4. Optional Discord OAuth account gate (`gateway/internal/auth/`, `gateway/cmd/dxx-gateway/`):\n   - Add configurable Discord OAuth2 sign-in with an optional per-server / room-creation `\"require_login\": true` flag (plus optional minimum account age), letting public/community servers ban verified accounts while keeping casual/private servers zero-login.",
+      "depends_on": [
+        "P6-01"
+      ],
+      "target_files": [
+        "gateway/internal/bans/",
+        "gateway/internal/auth/",
+        "gateway/internal/rooms/",
+        "gateway/internal/bridge/",
+        "gateway/internal/admin/",
+        "gateway/web/play/",
+        "similar/main/dedicated.cpp"
+      ],
+      "acceptance_criteria": [
+        "Unlisted rooms are omitted from GET /api/servers and joinable cleanly via invite URL.",
+        "Gateway-wide IP/CIDR bans immediately disconnect and block matching clients across all servers, lobbies, and room creation endpoints.",
+        "/votekick works in public dedicated matches with cooldown and anti-abuse guards.",
+        "Optional Discord OAuth gate enforces verified login when enabled and stays completely off when unconfigured."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Authentication, CIDR/global ban enforcement, and anti-abuse votekick rules require careful security review."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-01",
+      "phase": "Phase 7: Web Client Cleanup & Automap Enhancements",
+      "title": "Strip Native-Only & Redundant Menus from Emscripten Web Binary (Legacy MP Menus, OS Music Paths, Native-Only Options)",
+      "description": "Clean up the Emscripten (`__EMSCRIPTEN__`) build of D1X and D2X by removing or hiding UI items that do not apply in the browser:\n1. Hide/remove the in-game legacy Multiplayer submenu (UDP/LAN/Tracker host & join screens) in the web binary, since multiplayer joins, room creation, and lobbies live in the Browser Web Shell.\n2. Hide/remove native OS filesystem pickers and desktop-only audio/music paths (Jukebox external directory paths, Redbook CD audio, external custom music path inputs, native-only MIDI device selectors) while keeping OPL3 ADLMIDI and SFX/Music volume controls.\n3. Audit `similar/main/menu.cpp` and `similar/main/config.cpp` for any other desktop-only options (e.g., native screenshot path, hardware grab/monitor pickers) and guard them cleanly under `#ifndef __EMSCRIPTEN__` without breaking native SDL2 builds.\n4. Verify Emscripten WASM, native SDL2, and Boost.Test builds pass cleanly for D1X and D2X.",
+      "depends_on": [
+        "P6-02"
+      ],
+      "target_files": [
+        "similar/main/menu.cpp",
+        "similar/main/config.cpp",
+        "similar/main/songs.cpp"
+      ],
+      "acceptance_criteria": [
+        "In Emscripten builds, the in-game main menu and Options submenus no longer show dead/native-only items (legacy multiplayer host/join menus, external OS music/jukebox paths, Redbook CD options).",
+        "Native SDL2 builds retain all original desktop options unchanged.",
+        "Emscripten WASM and native SDL2 builds pass cleanly for both D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Clean conditional compilation audit across D1X/D2X menus without breaking native SDL2 behavior."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-02",
+      "phase": "Phase 7: Web Client Cleanup & Automap Enhancements",
+      "title": "Automap Weapon & Powerup Spawn Indicators (Active Spawns & Pending Respawns, D1X & D2X)",
+      "description": "Upgrade the in-game 3D Automap (`similar/main/automap.cpp`) to clearly show where weapons and key powerups are currently spawned or queued to respawn in multiplayer:\n1. Render distinct color-coded / labeled markers on the 3D Automap for active primary/secondary weapon and major powerup objects (e.g., Fusion, Plasma, Vulcan/Gauss, Helix, Phoenix, Omega, Smart/Mega/Earthshaker, Cloak, Invulnerability) visible in explored or full-map multiplayer arenas.\n2. Track respawnable powerup locations (from `PowerupsInMine` / `MaxPowerupsAllowed` / level spawn points in `multi.cpp`) so when a weapon/powerup has been picked up and is waiting to respawn, the Automap shows a dimmed/pulsing 'upcoming spawn' marker (and optional countdown when known) at its spawn site.\n3. Add a toggleable player preference (and optional server rule flag) to enable/disable weapon-spawn markers on the Automap.\n4. Add unit/headless verification for both D1X and D2X.",
+      "depends_on": [
+        "P7-01"
+      ],
+      "target_files": [
+        "similar/main/automap.cpp",
+        "similar/main/multi.cpp",
+        "common/main/automap.h",
+        "common/main/multi.h"
+      ],
+      "acceptance_criteria": [
+        "3D Automap displays clear markers for currently spawned weapons/major powerups on both D1X and D2X.",
+        "Empty weapon spawn points waiting to respawn display a distinct pending-spawn indicator on the Automap.",
+        "Feature can be toggled cleanly and builds/passes tests for WASM, native SDL2, and dedicated targets."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "3D Automap rendering + multiplayer powerup respawn tracking across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P8-01",
+      "phase": "Phase 8: Standalone Desktop App (Tauri / Electron)",
+      "title": "Standalone Desktop App Wrapper (Tauri / Electron) for the Web Shell & Client",
+      "description": "Package the browser Server Browser shell and WASM client as standalone cross-platform desktop binaries (Windows, macOS, Linux) using Tauri (preferred for small binary size) or Electron:\n1. Create a desktop wrapper project (e.g., `desktop/`) embedding or pointing to the Web Shell UI and local WASM/game assets, configurable with a default gateway URL.\n2. Provide native OS windowing, true borderless/exclusive fullscreen, and full raw keyboard capture (Esc, Ctrl+W, Tab, Alt+F1-F12) without browser shortcut restrictions or pointer-lock gesture popups.\n3. Allow pointing directly at a local retail Descent 1 / Descent 2 folder on disk (no zip upload needed when running as a desktop app) while still supporting the browser `.zip` flow.\n4. Provide build scripts and CI/packaging documentation for Windows (`.exe`/`.msi`), Linux (`.AppImage`), and macOS (`.app`).",
+      "depends_on": [
+        "P7-01"
+      ],
+      "target_files": [
+        "desktop/",
+        "Documentation/desktop-app.md"
+      ],
+      "acceptance_criteria": [
+        "Standalone desktop wrapper launches the Server Browser shell, connects to dxx-gateway, and runs D1X/D2X matches cleanly with native fullscreen & keyboard capture.",
+        "Supports loading retail game data directly from a chosen local directory.",
+        "Build instructions and packaging scripts work cleanly and pass automated smoke checks."
+      ],
+      "verification_commands": [
+        "echo 'Verify desktop build toolchain (Tauri/Cargo or Electron/Node) and smoke test packaging'"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Cross-platform desktop packaging, native pointer/keyboard capture, and secure IPC bridge between desktop shell and local filesystem."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P9-01",
+      "phase": "Phase 9: Browser-Based Multiplayer Map Editor (D1X & D2X)",
+      "title": "Browser-Based Multiplayer Map Editor for D1X & D2X (.rdl/.msn & .rl2/.mn2 + .hog Export)",
+      "description": "Build a modern browser-based 3D multiplayer arena editor supporting both Descent 1 (`.rdl` + `.msn` + `.hog`) and Descent 2 (`.rl2` + `.mn2` + `.hog`) level formats:\n1. Binary level parser & serializer (`editor/`): read and write valid D1 `.rdl` (v1) and D2 `.rl2` (v7) segment/mine/object/wall/trigger structures, `.msn`/`.mn2` mission metadata, and `.hog` archives.\n2. WebGL 3D cube/segment viewport: create/attach/extrude 8-vertex mine cubes, join/split portals, edit vertices/edges/faces, undo/redo, and validate geometry (convexity, portal adjacency, closed mine bounds).\n3. Texturing & lighting: read textures and palettes directly from the user's locally loaded IndexedDB `/data` `.pig` files (D1 `descent.pig`, D2 `groupa`/`water`/`fire`/`ice`/`alien1`/`alien2.pig`), support primary + overlay (`tmap2`) alignment/rotation, and compute static vertex lighting.\n4. Multiplayer arena entities: place and inspect 8 multiplayer player starts (`OBJ_PLAYER`), weapon/powerup spawns (`OBJ_POWERUP`), doors/illusionary/energy-center/matcen walls & triggers, and reactor/exit (optional for Anarchy-only maps).\n5. Export & instant playtest: export ready-to-play `.msn`/`.mn2` + `.hog` zip bundles and support 1-click local playtest in the browser WASM client.",
+      "depends_on": [
+        "P7-02"
+      ],
+      "target_files": [
+        "editor/",
+        "gateway/web/play/"
+      ],
+      "acceptance_criteria": [
+        "Editor creates, loads, edits, and exports valid D1 (.rdl/.msn/.hog) and D2 (.rl2/.mn2/.hog) multiplayer arenas.",
+        "Exported maps load and run without errors in both d1x-dedicated/d2x-dedicated and the browser WASM clients.",
+        "Automated unit tests verify round-trip serialization of .rdl, .rl2, .msn/.mn2, and .hog files."
+      ],
+      "verification_commands": [
+        "echo 'Run editor unit tests and verify exported D1/D2 maps load in d1x-dedicated and d2x-dedicated'"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Full 3D mine-cube editor with binary D1/D2 level & HOG serializers, texture/palette decoding, and portal/lighting math."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

@@ -42,19 +42,18 @@ body.capture-wanted #capture-hint { display: block; }
 #topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; }
 .game-tab { display: flex; align-items: center; gap: 6px; }
 .tab-icon { height: 24px; width: auto; }
-/* Without a message the data panel adds nothing to the top bar; it only shows while data is missing, downloading, or failing. */
+/* Game data panel: the badge names the cached edition (retail, shareware or none); Game Data opens the modal.
+   The status line only appears while no game data is cached. */
 #data-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 220px; min-width: 0; }
-#data-panel:not(.needs-data) { display: contents; }
-#data-status:empty, #data-detail:empty { display: none; }
-#data-panel.needs-data { flex-basis: 100%; order: 10; padding: 8px; border: 1px solid #ffb020; background: #1a1206; }
-#data-status { color: #9cf; }
-#data-panel.needs-data #data-status { color: #ff6b6b; }
-#data-status.ok { color: #8d8; }
-#data-status.err, #data-detail.err { color: #f88; }
+#data-status:empty { display: none; }
+#data-status { color: #f88; font-size: 14px; }
+.badge { display: inline-block; padding: 2px 8px; border: 1px solid #555; background: #151515; color: #ddd; font-size: 14px; white-space: nowrap; }
+.badge-retail { border-color: #8d8; color: #8d8; }
+.badge-shareware { border-color: #db4; color: #db4; }
+.badge-missing { border-color: #f66; color: #f88; }
 .bar { height: 10px; background: #222; border: 1px solid #444; min-width: 120px; flex: 1 1 120px; }
 .bar[hidden] { display: none; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
-#data-detail { color: #999; }
 #callsign-field { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 8px; color: #aaa; flex: 0 0 auto; }
 #launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: inherit; }
 #s-callsign, #set-callsign { width: 20ch; }
@@ -155,6 +154,31 @@ body.sp-page #callsign-field, body.sp-page #settings-row { display: none; }
 #key-body button.listening { border-color: #ffb020; color: #ffb020; }
 #key-hint { color: #888; }
 #keys-reset { align-self: flex-start; }
+
+/* Game Data modal: retail first (drop zone and pasted URL), the free shareware demo as a muted footer link. */
+.data-box { width: min(560px, 100%); }
+.data-box h3 { margin: 14px 0 4px; color: #fff; font-size: 18px; font-weight: normal; }
+#data-intro, .data-help { margin: 0 0 8px; color: #ccc; }
+.dropzone { margin: 8px 0; padding: 22px 12px; border: 2px dashed #666; background: #111; color: #ddd; text-align: center; cursor: pointer; }
+.dropzone:hover, .dropzone:focus-visible, .dropzone.drag { border-color: #ffaa18; background: #241a08; outline: none; }
+.dropzone.busy { cursor: default; opacity: 0.6; }
+.data-url { display: flex; align-items: flex-end; gap: 8px; }
+.data-url label { flex: 1 1 auto; display: block; color: #aaa; }
+.data-url input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 4px 6px; color: #fff; background: #000; border: 1px solid #555; font: inherit; }
+.data-url button[disabled] { opacity: 0.5; }
+.data-local { margin: 8px 0 0; color: #888; word-break: break-all; }
+.link-btn { padding: 0; background: none; border: none; color: #9cf; text-decoration: underline; cursor: pointer; font: inherit; }
+.link-btn:disabled { color: #555; cursor: default; }
+#data-detail.field-msg { color: #bbb; }
+#data-detail.err { color: #f88; }
+#data-detail.ok { color: #8d8; }
+/* Clear Game Data: a button that opens an inline confirmation; the hidden attribute wins over the bitmap-button display. */
+.data-clear { margin-top: 14px; border-top: 1px solid #333; padding-top: 10px; }
+.data-clear-confirm { color: #ccc; }
+.data-clear-confirm p { margin: 0 0 8px; color: #ddd; }
+.data-clear-confirm button { margin-right: 14px; }
+#data-clear-top[hidden], #data-clear-open[hidden], #data-clear-confirm[hidden] { display: none; }
+#data-clear-top { margin-left: 4px; }
 
 /* Server browser */
 /* Settings sits above the Server Browser heading, in the same column; it stays on the Singleplayer tab too. */

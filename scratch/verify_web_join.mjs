@@ -2,9 +2,12 @@
 /**
  * Silent headless end-to-end check of the Web Shell "Join" flow for D1X and D2X.
  *
- * Starts a real d1x-dedicated and d2x-dedicated (max_players = 8) behind a
- * dxx-gateway on ephemeral localhost ports, opens the Web Shell in headless
- * Chrome, clicks Join and verifies, for each game, that:
+ * Starts real dedicated servers (max_players = 8) on their local RETAIL data behind a
+ * dxx-gateway on ephemeral localhost ports.  The retail folder for D2 (DXX_D2_RETAIL, default
+ * C:\Games\d2x-rebirth) is required; the D1 folder (DXX_D1_RETAIL, or C:\Games\descent) is optional, and
+ * without it the D1 browser join is skipped.  Each retail folder is packed into a .zip and served from the
+ * gateway's /local-retail/ route.  Opens the Web Shell in headless Chrome, installs that .zip from the Game
+ * Data modal's URL field (the demo is not offered), clicks Join and verifies, for each game, that:
  *   - Fullscreen (and keyboard lock) is requested inside the click itself;
  *   - the engine is started with -notitles -nomovies -pilot <callsign>;
  *   - the client completes upid::sync and enters live gameplay
@@ -158,6 +161,27 @@ const STUB_SCRIPT = `(() => {
 	window.__dxxStub = stub;
 })();`;
 
+// The first candidate folder holding the game's retail files (case-insensitive names), or null.
+const RETAIL_REQUIRED = { d1: ['descent.hog', 'descent.pig'], d2: ['descent2.hog', 'descent2.ham', 'groupa.pig'] };
+function findRetailDir(game, candidates) {
+	for (const dir of candidates.filter(Boolean)) {
+		if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+		const names = new Set(fs.readdirSync(dir).map(n => n.toLowerCase()));
+		if (RETAIL_REQUIRED[game].every(n => names.has(n))) return dir;
+	}
+	return null;
+}
+
+// Packs a game's retail folder into <outDir>/<game>-retail.zip with run_smoke_stack.py's packager, so the zip is the
+// same one the smoke stack serves.  Movies are left out, as the packager does by default.
+function packRetail(game, folder, outDir) {
+	const code = 'import pathlib, sys; sys.path.insert(0, "scratch"); import run_smoke_stack as r; ' +
+		'r.package_retail(sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), False)';
+	const res = spawnSync('python', ['-I', '-c', code, game, folder, outDir], { cwd: ROOT, encoding: 'utf8' });
+	if (res.status !== 0) throw new Error(`packaging ${game} retail data failed: ${res.stdout}${res.stderr}`);
+	return path.join(outDir, `${game}-retail.zip`);
+}
+
 async function httpJson(url) {
 	const r = await fetch(url);
 	if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
@@ -188,7 +212,22 @@ async function main() {
 
 	try {
 		const wanted = process.argv.slice(2).filter(g => g === 'd1' || g === 'd2');
-		const games = wanted.length ? wanted : ['d1', 'd2'];
+		// Local retail folders: D2 is required, D1 is optional.  A game without one is skipped, not faked.
+		const retailDirs = {
+			d1: findRetailDir('d1', [process.env.DXX_D1_RETAIL, 'C:\\Games\\descent']),
+			d2: findRetailDir('d2', [process.env.DXX_D2_RETAIL, 'C:\\Games\\d2x-rebirth']),
+		};
+		const games = [];
+		for (const g of wanted.length ? wanted : ['d1', 'd2']) {
+			if (retailDirs[g])
+				games.push(g);
+			else if (g === 'd2')
+				throw new Error('No local retail D2 data: set DXX_D2_RETAIL to a folder with descent2.hog (C:\\Games\\d2x-rebirth is tried by default).');
+			else
+				console.log(`SKIP [${g}]: no local retail ${g.toUpperCase()} data`);
+		}
+		if (!games.length)
+			throw new Error('nothing to test');
 
 		// DXX_DEDICATED_DIR overrides the dedicated builddir (default build-dedicated).
 		const dedDir = path.resolve(ROOT, process.env.DXX_DEDICATED_DIR || 'build-dedicated');
@@ -202,6 +241,11 @@ async function main() {
 			const js = path.join(ROOT, 'build-wasm', `${g}x-rebirth`, `${g}x-rebirth.js`);
 			if (!fs.existsSync(js)) throw new Error(`Missing WASM build ${js}`);
 		}
+		// The retail .zip each browser installs, packed by run_smoke_stack.py's packager (ZIP_STORED).
+		const zipDir = path.join(tmp, 'retail');
+		fs.mkdirSync(zipDir);
+		for (const g of games)
+			packRetail(g, retailDirs[g], zipDir);
 
 		// Build the gateway.
 		const gwExe = path.join(tmp, 'dxx-gateway' + EXE);
@@ -220,7 +264,7 @@ async function main() {
 		fs.mkdirSync(missionsDir);
 
 		const serverCfg = (g, name) => ({
-			game_name: name, mode: 'anarchy', data_mode: 'shareware', max_players: 8, pps: 20,
+			game_name: name, mode: 'anarchy', data_mode: 'retail', max_players: 8, pps: 20,
 			playtime_seconds: 600, kill_goal: 20, intermission_seconds: 20, intermission_vote_sec: 15,
 			udp_port: cfgs[g].udp, admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
 			admin_password: 'verify-web-join', state_dir: path.join(tmp, 'state-' + g),
@@ -231,9 +275,9 @@ async function main() {
 			public_ws_base: `ws://127.0.0.1:${httpPort}`,
 			allowed_origins: [`127.0.0.1:${httpPort}`, `localhost:${httpPort}`],
 			admin: { enabled: true, password_hash_env: 'DXX_ADMIN_PASSWORD_HASH', audit_log: path.join(tmp, 'admin-audit.jsonl'), secure_cookies: false },
-			web: { enabled: true, wasm_dir: path.join(ROOT, 'build-wasm'), shareware_dir: path.join(ROOT, 'shareware-data') },
+			web: { enabled: true, wasm_dir: path.join(ROOT, 'build-wasm'), local_retail_dir: zipDir },
 			servers: games.map(g => ({
-				id: `${g}-e2e`, game: `${g}x`, name: `${g.toUpperCase()} E2E`, shareware: true,
+				id: `${g}-e2e`, game: `${g}x`, name: `${g.toUpperCase()} E2E`, shareware: false,
 				rpc: `tcp:127.0.0.1:${cfgs[g].rpc}`, ipc: `tcp:127.0.0.1:${cfgs[g].ipc}`,
 			})),
 		};
@@ -249,8 +293,9 @@ async function main() {
 
 		for (const g of games) {
 			const cfgPath = path.join(tmp, `${g}x-server.json`);
+			fs.mkdirSync(path.join(tmp, 'state-' + g), { recursive: true });
 			fs.writeFileSync(cfgPath, JSON.stringify(serverCfg(g, `${g.toUpperCase()} E2E`), null, 2));
-			const proc = spawnLogged(g, dedicated[g], ['-hogdir', path.join(ROOT, 'shareware-data', g), '-server-config', cfgPath]);
+			const proc = spawnLogged(g, dedicated[g], ['-hogdir', retailDirs[g], '-server-config', cfgPath]);
 			const entry = dedicatedProcs[g] = { proc, exit: null };
 			proc.on('exit', (code, signal) => { entry.exit = { code, signal }; });
 		}
@@ -286,8 +331,9 @@ async function main() {
 
 		const results = [];
 		for (const g of games) {
-			const callsign = g === 'd1' ? '' : 'WebTest'; // blank -> "pilot"; mixed case -> normalized
-			const expectPilot = g === 'd1' ? 'pilot' : 'webtest';
+			// Join needs a 2-20 character callsign (blank opens the Enter a Callsign! prompt); mixed case is normalized for the pilot file.
+			const callsign = g === 'd1' ? 'D1 Web' : 'WebTest';
+			const expectPilot = g === 'd1' ? 'd1_web' : 'webtest';
 			const id = `${g}-e2e`;
 			const checks = new Set();
 			const check = (name, ok, detail = '') => {
@@ -310,10 +356,15 @@ async function main() {
 				await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
 				await cdp.send('Page.navigate', { url: `${origin}/?game=${g}` });
 				await waitUntil(() => ev(`!!window.DxxShell`), 15_000, 100, 'Web Shell');
-				if (callsign)
-					await ev(`localStorage.setItem('dxx.callsign', ${JSON.stringify(callsign)}); document.getElementById('s-callsign').value = ${JSON.stringify(callsign)}; true`);
-				else
-					await ev(`localStorage.removeItem('dxx.callsign'); true`);
+				// A fresh profile has no game data.  Install the retail .zip from the Game Data modal's URL field, as a player
+				// would.  The demo is not offered by the shell, so there is no demo control to click.
+				const zipUrl = `${origin}/local-retail/${g}-retail.zip`;
+				await ev(`document.getElementById('data-open').click(); document.getElementById('data-url').value = ${JSON.stringify(zipUrl)}; document.getElementById('data-url-load').click(); true`);
+				await waitUntil(() => ev(`document.getElementById('game-badge').textContent === '${g.toUpperCase()}X Retail'`), 180_000, 500, 'retail zip installed from URL');
+				check('retail_zip_installed_from_url', true);
+				check('no_shareware_download_control', await ev(`!document.getElementById('data-shareware-btn') && !document.getElementById('data-shareware')`), 'the demo control is still in the Game Data modal');
+				await ev(`DxxShell.closeModals(); true`);
+				await ev(`localStorage.setItem('dxx.callsign', ${JSON.stringify(callsign)}); document.getElementById('s-callsign').value = ${JSON.stringify(callsign)}; true`);
 
 				const joinBtn = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.children[0].textContent === '${g.toUpperCase()} E2E')?.querySelector('button.join')`;
 				await waitUntil(() => ev(`(() => { const b = ${joinBtn}; return !!b && !b.disabled; })()`), 20_000, 200, 'Join button');
@@ -468,16 +519,22 @@ async function main() {
 					await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
 					await wait(300);
 				};
-				await tap('`', 'Backquote', 192);
-				await wait(500);
-				await tap('ArrowDown', 'ArrowDown', 40);
-				await tap('Enter', 'Enter', 13);
+				// The in-game menu opens only while the ship is alive (Esc and ` do nothing after a death), so the quit is
+				// retried after a pause for the respawn until the page reloads.
 				let reloaded = false;
 				try {
-					await waitUntil(async () => {
-						try { return await ev(`!window.__preReload && !!window.DxxShell && !window.Module`); } catch { return false; }
-					}, 30_000, 300, 'page reload back to the server browser');
-					reloaded = true;
+					for (let attempt = 1; attempt <= 4 && !reloaded; attempt++) {
+						await wait(2000);
+						await tap('`', 'Backquote', 192);
+						await wait(500);
+						await tap('ArrowDown', 'ArrowDown', 40);
+						await tap('Enter', 'Enter', 13);
+						reloaded = await waitUntil(async () => {
+							try { return await ev(`!window.__preReload && !!window.DxxShell && !window.Module`); } catch { return false; }
+						}, 8_000, 300, 'page reload back to the server browser').then(() => true, () => false);
+					}
+					if (!reloaded)
+						throw new Error('the page did not reload');
 				} catch (e) {
 					const dump = await ev(`JSON.stringify({ exit: window.__dxxExitCode, active: !!(window.Module && Module.dxxGameplayActive), log: (window.dxxLog || []).slice(-15) })`).catch(() => '?');
 					try {
@@ -495,6 +552,14 @@ async function main() {
 				}, 15_000, 250, `${id} to report players == 0 after quit`);
 				check('server_players_0_after_quit', afterQuit.players === 0, JSON.stringify(afterQuit));
 				check('dedicated_alive_after_quit', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
+				// After the quit the page is back in the server browser with retail still cached.  Clear Data (top bar),
+				// then Delete in the inline confirmation, removes the game's files and the badge reads No Game Data.
+				check('retail_badge_after_reload', await ev(`document.getElementById('game-badge').textContent === '${g.toUpperCase()}X Retail'`), 'badge not Retail after reload');
+				await ev(`document.getElementById('data-clear-top').click(); true`);
+				await waitUntil(() => ev(`!document.getElementById('data-clear-confirm').hidden`), 10_000, 200, 'the Clear Game Data confirmation');
+				await ev(`document.getElementById('data-clear-yes').click(); true`);
+				await waitUntil(() => ev(`document.getElementById('game-badge').textContent === 'No Game Data'`), 30_000, 300, 'badge reset to No Game Data');
+				check('clear_game_data_resets_badge', await ev(`DxxShareware.cachedFiles(indexedDB, '${g}').then(m => m.size === 0)`), 'files are still cached in IndexedDB');
 				console.log(`PASS [${g}]:`, [...checks].join(', '));
 				results.push({ game: g, checks: [...checks] });
 			} finally {

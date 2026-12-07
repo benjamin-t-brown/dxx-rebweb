@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,14 @@ type SharewareFile struct {
 	Size   int64  `json:"size,omitempty"`
 }
 
+// LocalRetailFile is a retail .zip offered for pasting into the Game Data modal
+// on a local test gateway.  Game is "d1" or "d2" when the file name starts with it.
+type LocalRetailFile struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Game string `json:"game,omitempty"`
+}
+
 // Config configures Register.
 type Config struct {
 	// Assets is the embedded shell (rooted at the directory holding index.html).
@@ -38,6 +47,10 @@ type Config struct {
 	SharewareDir string
 	// SharewareURLs overrides SharewareDir with explicit (CDN) files per game.
 	SharewareURLs map[string][]SharewareFile
+	// LocalRetailDir holds retail .zip files for local testing.  Served read-only
+	// under /local-retail/ (never listed) and advertised in /api/web-config.
+	// Empty (the default, and always in production) disables.
+	LocalRetailDir string
 	// Rooms lists the games, modes and missions players can pick when they
 	// create a room.  Empty disables the Create Game button.
 	Rooms map[string]rooms.GameOptions
@@ -54,6 +67,7 @@ type webConfig struct {
 	GameBase     string                       `json:"game_base,omitempty"`
 	RoomsEnabled bool                         `json:"rooms_enabled"`
 	Rooms        map[string]rooms.GameOptions `json:"rooms,omitempty"`
+	LocalRetail  []LocalRetailFile            `json:"local_retail,omitempty"`
 }
 
 func hashFile(path string) (string, int64, error) {
@@ -91,9 +105,38 @@ func Scan(dir string) (map[string][]SharewareFile, error) {
 	return out, nil
 }
 
+// ScanLocalRetail lists the .zip files directly inside dir, sorted by name.  Only regular files are
+// listed: directories and symbolic links are skipped, so nothing outside dir is advertised.
+func ScanLocalRetail(dir string) ([]LocalRetailFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []LocalRetailFile
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.EqualFold(filepath.Ext(e.Name()), ".zip") {
+			continue
+		}
+		f := LocalRetailFile{Name: e.Name(), URL: "/local-retail/" + url.PathEscape(e.Name())}
+		if prefix, _, ok := strings.Cut(strings.ToLower(e.Name()), "-"); ok && (prefix == "d1" || prefix == "d2") {
+			f.Game = prefix
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // Register adds the shell routes to mux.
 func Register(mux *http.ServeMux, cfg Config) error {
 	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}, RoomsEnabled: len(cfg.Rooms) > 0, Rooms: cfg.Rooms}
+	if cfg.LocalRetailDir != "" {
+		files, err := ScanLocalRetail(cfg.LocalRetailDir)
+		if err != nil {
+			return fmt.Errorf("local_retail_dir: %w", err)
+		}
+		cfg_.LocalRetail = files
+		mux.Handle("GET /local-retail/{name}", localRetailHandler(cfg.LocalRetailDir))
+	}
 	if cfg.SharewareDir != "" {
 		scanned, err := Scan(cfg.SharewareDir)
 		if err != nil {
@@ -142,11 +185,42 @@ func Register(mux *http.ServeMux, cfg Config) error {
 				http.ServeFileFS(w, r, cfg.Assets, "index.html")
 			})
 		}
-		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/assets/"} {
+		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/zip.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/assets/"} {
 			mux.Handle("GET "+p, files)
 		}
 	}
 	return nil
+}
+
+// localRetailHandler serves the retail .zip files that ScanLocalRetail lists, and nothing else.  The file is
+// opened through os.OpenRoot, so no path, symbolic link or race can reach outside dir, and the opened file
+// must be a regular file before it is served.  The root is opened per request so no directory handle outlives it.
+func localRetailHandler(dir string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if name != filepath.Base(name) || name == "." || name == ".." || !strings.EqualFold(filepath.Ext(name), ".zip") {
+			http.NotFound(w, r)
+			return
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		f, err := root.Open(name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, name, info.ModTime(), f)
+	})
 }
 
 // noIndex serves files but never directory listings.

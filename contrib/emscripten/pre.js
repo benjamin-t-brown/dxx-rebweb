@@ -10,16 +10,22 @@
  *
  * Persistent storage layout:
  *   /data       game data (-hogdir /data); descent.hog/.pig, d2demo.*, ...
+ *               A snapshot: copied from IndexedDB into memory at start and
+ *               never written back.  The browser shell installs retail and demo
+ *               files straight into IndexedDB (gateway/web/play/shareware.js),
+ *               and a tab's copy from load time must not overwrite what another
+ *               tab installed.  The engine does not write here.
  *   /home/web   HOME; holds .d1x-rebirth/ and .d2x-rebirth/ (pilots, config,
  *               downloaded missions/)
  *
- * Both are IDBFS mounts.  IDBFS keeps its working copy in memory, so the
+ * /home/web is an IDBFS mount.  IDBFS keeps its working copy in memory, so the
  * stored contents must be loaded (FS.syncfs(true)) before main() runs, which
  * is done by holding a run dependency, and written back (FS.syncfs(false))
  * after changes.  C++ asks for the latter through Module.dxxPersistFS.
  */
 
-Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/data', '/home/web'];
+Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/home/web'];
+Module.dxxSnapshotDirs = Module.dxxSnapshotDirs || ['/data'];
 
 /*
  * Module.dxxWebSettings: flat {key: number} object from the browser shell's
@@ -96,9 +102,160 @@ async function dxxDownloadVerified(f, progress) {
 	return bytes;
 }
 
+/*
+ * IndexedDB layout of an IDBFS directory (the one Emscripten's IDBFS uses): a
+ * database named after the directory at version 21, object store FILE_DATA
+ * keyed by full path, records {timestamp, mode, contents}.  /data uses the same
+ * layout, but only dxxLoadSnapshot reads it and dxxStoreData writes it.
+ */
+const DXX_IDBFS_VERSION = 21;
+
+// Copies the files IndexedDB holds for dir into memory.  A missing database
+// leaves dir empty.  Resolves when the copy is done; a failure is logged.
+function dxxLoadSnapshot(dir) {
+	return new Promise(function (resolve) {
+		if (typeof indexedDB === 'undefined') {
+			resolve();
+			return;
+		}
+		const request = indexedDB.open(dir);
+		// Nothing has been stored yet: abort the upgrade so that no empty database is created.
+		request.onupgradeneeded = function () { request.transaction.abort(); };
+		request.onerror = function () { resolve(); };
+		request.onsuccess = function () {
+			const db = request.result;
+			const done = function () {
+				db.close();
+				resolve();
+			};
+			if (!db.objectStoreNames.contains('FILE_DATA')) {
+				done();
+				return;
+			}
+			const tx = db.transaction('FILE_DATA', 'readonly');
+			const cursor = tx.objectStore('FILE_DATA').openCursor();
+			cursor.onsuccess = function () {
+				const c = cursor.result;
+				if (!c)
+					return;
+				const path = String(c.key);
+				if (path.indexOf(dir + '/') === 0) {
+					try {
+						FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
+						// Directory records carry no contents.
+						if (c.value && c.value.contents !== undefined)
+							FS.writeFile(path, c.value.contents);
+						else
+							FS.mkdirTree(path);
+					} catch (e) {
+						console.error('Could not load ' + path + ':', e);
+					}
+				}
+				c.continue();
+			};
+			tx.oncomplete = done;
+			tx.onerror = tx.onabort = function () {
+				console.error('Reading ' + dir + ' from IndexedDB failed:', tx.error);
+				done();
+			};
+		};
+	});
+}
+
+// Demo files a startup download may write, by lower-case name, and the game each belongs to.
+const DXX_DEMO_GAME = {'descent.hog': 'd1', 'descent.pig': 'd1', 'd2demo.hog': 'd2', 'd2demo.ham': 'd2', 'd2demo.pig': 'd2'};
+// Byte lengths that mark a game's retail data as cached: a size test in the spirit of edition() in gateway/web/play/shareware.js
+// (which also checks headers and demo lengths), so this guard never lets a demo write through where the shell reads retail.
+// A retail file is larger than the shareware one (Descent 1), or present with data (Descent 2).
+const DXX_RETAIL_MIN = {
+	d1: {'descent.hog': 4 * 1048576, 'descent.pig': 3.5 * 1048576},
+	d2: {'descent2.hog': 0},
+};
+
+// Writes [{path, bytes}] to IndexedDB under the dxxLoadSnapshot layout.  The retail check and the writes share one
+// readwrite transaction, so a demo download cannot replace retail files that another tab installed in the meantime.
+// Resolves to true when the entries were written, false (writing nothing) when retail data for their game is cached.
+function dxxStoreData(entries) {
+	return new Promise(function (resolve, reject) {
+		const request = indexedDB.open('/data', DXX_IDBFS_VERSION);
+		request.onupgradeneeded = function () {
+			const db = request.result;
+			const store = db.objectStoreNames.contains('FILE_DATA')
+				? request.transaction.objectStore('FILE_DATA') : db.createObjectStore('FILE_DATA');
+			if (!store.indexNames.contains('timestamp'))
+				store.createIndex('timestamp', 'timestamp', {unique: false});
+		};
+		request.onerror = function () { reject(request.error); };
+		request.onsuccess = function () {
+			const db = request.result;
+			const tx = db.transaction('FILE_DATA', 'readwrite');
+			const store = tx.objectStore('FILE_DATA');
+			let refused = false;
+			const games = new Set();
+			for (const e of entries) {
+				const game = DXX_DEMO_GAME[String(e.path).replace(/^\/data\//, '').toLowerCase()];
+				if (game)
+					games.add(game);
+			}
+			// The names the guard reads, lower-case.  The shell reads a cache record by its lower-case name (cachedFiles in
+			// shareware.js), so a record under any case of the name counts as retail: every key is scanned, not only the exact one.
+			const names = new Set();
+			for (const g of games)
+				for (const n of Object.keys(DXX_RETAIL_MIN[g]))
+					names.add(n);
+			const sizes = new Map();
+			const decide = function () {
+				for (const g of games) {
+					const retail = Object.keys(DXX_RETAIL_MIN[g]).every(function (n) { return sizes.get(n) > DXX_RETAIL_MIN[g][n]; });
+					if (retail) {
+						refused = true;
+						tx.abort();
+						return;
+					}
+				}
+				for (const e of entries)
+					store.put({timestamp: new Date(), mode: 0o100644, contents: e.bytes}, e.path);
+			};
+			const keys = store.getAllKeys();
+			keys.onsuccess = function () {
+				const found = keys.result.map(String).filter(function (k) {
+					return k.indexOf('/data/') === 0 && names.has(k.slice('/data/'.length).toLowerCase());
+				});
+				if (!found.length) {
+					decide();
+					return;
+				}
+				let pending = found.length;
+				for (const k of found) {
+					const n = k.slice('/data/'.length).toLowerCase();
+					const got = store.get(k);
+					got.onsuccess = function () {
+						const c = got.result && got.result.contents;
+						const size = c ? (c.byteLength !== undefined ? c.byteLength : c.length) : 0;
+						sizes.set(n, Math.max(sizes.get(n) || 0, size));
+						if (--pending === 0)
+							decide();
+					};
+				}
+			};
+			tx.oncomplete = function () {
+				db.close();
+				resolve(true);
+			};
+			tx.onerror = tx.onabort = function () {
+				db.close();
+				if (refused)
+					resolve(false);
+				else
+					reject(tx.error || new Error('IndexedDB write failed'));
+			};
+		};
+	});
+}
+
 async function dxxFetchMissingData() {
 	const files = Module.dxxDataFiles || [];
-	let fetched = false;
+	const stored = [];
 	let index = 0;
 	for (const f of files) {
 		++index;
@@ -110,11 +267,16 @@ async function dxxFetchMissingData() {
 			if (Module.dxxOnDataProgress)
 				Module.dxxOnDataProgress({path: f.path, received: received, total: total, index: index, count: files.length});
 		});
-		FS.writeFile(f.path, bytes);
-		fetched = true;
+		stored.push({path: f.path, bytes: bytes});
 	}
-	if (fetched && Module.dxxPersistFS)
-		Module.dxxPersistFS();
+	if (!stored.length)
+		return;
+	// /data is not synced by syncfs, so a download is written to IndexedDB directly.  The write is refused, and the
+	// in-memory copy left unwritten, when retail data for the game was installed while the download was pending.
+	if (Module.dxxIDBFSEnabled && !(await dxxStoreData(stored)))
+		throw new Error('Retail game data is already installed, so the demo files were not written.');
+	for (const s of stored)
+		FS.writeFile(s.path, s.bytes);
 }
 
 Module.preRun = Module.preRun || [];
@@ -123,6 +285,7 @@ if (typeof Module.preRun === 'function')
 
 Module.preRun.push(function () {
 	const dirs = Module.dxxPersistentDirs;
+	const snapshots = Module.dxxSnapshotDirs;
 	const dependency = 'dxx-idbfs-load';
 	// IDBFS needs IndexedDB; Node and some privacy modes lack it.  Fall back
 	// to plain in-memory directories, which still lets the game run.
@@ -132,6 +295,8 @@ Module.preRun.push(function () {
 		if (have_idbfs)
 			FS.mount(IDBFS, {}, d);
 	}
+	for (const d of snapshots)
+		FS.mkdirTree(d);
 	Module.dxxIDBFSEnabled = have_idbfs;
 	addRunDependency(dependency);
 	const finish = function () {
@@ -148,15 +313,18 @@ Module.preRun.push(function () {
 		finish();
 		return;
 	}
-	FS.syncfs(true, function (err) {
-		if (err)
-			console.error('IDBFS load failed:', err);
-		finish();
+	const synced = new Promise(function (resolve) {
+		FS.syncfs(true, function (err) {
+			if (err)
+				console.error('IDBFS load failed:', err);
+			resolve();
+		});
 	});
+	Promise.all([synced].concat(snapshots.map(dxxLoadSnapshot))).then(finish);
 });
 
 /*
- * Write /data and /home/web to IndexedDB.  Calls are coalesced: the first
+ * Write /home/web to IndexedDB.  Calls are coalesced: the first
  * schedules a sync, and calls made while that is pending or running cause
  * exactly one more sync afterwards.  The short delay lets the C++ side close
  * the file it just wrote before the copy is made.

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +182,224 @@ func TestPlayServesFonts(t *testing.T) {
 	}
 	if !strings.Contains(string(get("/shell.css")), "url('/assets/DescMenu.ttf')") {
 		t.Fatal("shell.css does not load the DescMenu face from /assets/")
+	}
+}
+
+// /zip.js is the browser's ZIP reader; the Game Data modal loads it before shareware.js.
+func TestZipJSServedBeforeShareware(t *testing.T) {
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	r, err := http.Get(s.URL + "/zip.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.StatusCode != http.StatusOK || !strings.Contains(string(body), "DxxZip") {
+		t.Fatalf("/zip.js: status %d, does not define DxxZip", r.StatusCode)
+	}
+	page, err := io.ReadAll(mustGet(t, s.URL+"/").Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zi := strings.Index(string(page), `<script src="/zip.js">`)
+	si := strings.Index(string(page), `<script src="/shareware.js">`)
+	if zi < 0 || si < 0 || zi > si {
+		t.Fatalf("index.html must load /zip.js before /shareware.js (zip at %d, shareware at %d)", zi, si)
+	}
+}
+
+func mustGet(t *testing.T, url string) *http.Response {
+	t.Helper()
+	r, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// Local retail zips are off by default: nothing is mounted and nothing is advertised.
+func TestLocalRetailDisabledByDefault(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "d2-retail.zip"), []byte("PK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	r := mustGet(t, s.URL+"/local-retail/d2-retail.zip")
+	r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("/local-retail/ without local_retail_dir: got %d want 404", r.StatusCode)
+	}
+	cfgResp := mustGet(t, s.URL+"/api/web-config")
+	raw, err := io.ReadAll(cfgResp.Body)
+	cfgResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "local_retail") {
+		t.Fatalf("web-config advertises local retail files while disabled: %s", raw)
+	}
+}
+
+// With local_retail_dir set, only .zip files are served (read-only, never listed) and their URLs are advertised.
+func TestLocalRetailServesZipsOnly(t *testing.T) {
+	dir := t.TempDir()
+	zipBody := []byte("PK pretend retail")
+	for name, body := range map[string][]byte{"d2-retail.zip": zipBody, "d1-retail.zip": []byte("d1"), "notes.txt": []byte("secret")} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets, LocalRetailDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+
+	r := mustGet(t, s.URL+"/local-retail/d2-retail.zip")
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil || r.StatusCode != http.StatusOK || !bytes.Equal(body, zipBody) {
+		t.Fatalf("zip: status %d, err %v, body %q", r.StatusCode, err, body)
+	}
+	for _, path := range []string{"/local-retail/notes.txt", "/local-retail/", "/local-retail/sub/", "/local-retail/missing.zip"} {
+		r := mustGet(t, s.URL+path)
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: got %d want 404", path, r.StatusCode)
+		}
+	}
+
+	cfgResp := mustGet(t, s.URL+"/api/web-config")
+	var cfg webConfig
+	if err := json.NewDecoder(cfgResp.Body).Decode(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfgResp.Body.Close()
+	want := []LocalRetailFile{
+		{Name: "d1-retail.zip", URL: "/local-retail/d1-retail.zip", Game: "d1"},
+		{Name: "d2-retail.zip", URL: "/local-retail/d2-retail.zip", Game: "d2"},
+	}
+	if len(cfg.LocalRetail) != len(want) {
+		t.Fatalf("local_retail: got %+v want %+v", cfg.LocalRetail, want)
+	}
+	for i := range want {
+		if cfg.LocalRetail[i] != want[i] {
+			t.Fatalf("local_retail[%d]: got %+v want %+v", i, cfg.LocalRetail[i], want[i])
+		}
+	}
+}
+
+// Symbolic links and directories named *.zip are neither advertised nor served: nothing outside the
+// configured directory is reachable.
+func TestLocalRetailRefusesLinksAndDirectories(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.zip"), []byte("PK secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.zip"), filepath.Join(dir, "linked.zip")); err != nil {
+		t.Skipf("symbolic links are unavailable here: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder.zip"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets, LocalRetailDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	for _, path := range []string{"/local-retail/linked.zip", "/local-retail/folder.zip", "/local-retail/..%2Fsecret.zip"} {
+		r := mustGet(t, s.URL+path)
+		r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: got %d want 404", path, r.StatusCode)
+		}
+	}
+	files, err := ScanLocalRetail(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("advertised %+v; want no files", files)
+	}
+}
+
+// Advertised URLs escape each file name, and the escaped URL serves that file.
+func TestLocalRetailEscapesAdvertisedNames(t *testing.T) {
+	dir := t.TempDir()
+	name := "d2 retail #1 100%+&.zip"
+	body := []byte("PK retail")
+	if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets, LocalRetailDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	files, err := ScanLocalRetail(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Name != name {
+		t.Fatalf("local retail files: %+v", files)
+	}
+	if strings.ContainsAny(files[0].URL, " #") {
+		t.Fatalf("advertised URL is not escaped: %q", files[0].URL)
+	}
+	if got, err := url.PathUnescape(strings.TrimPrefix(files[0].URL, "/local-retail/")); err != nil || got != name {
+		t.Fatalf("advertised URL %q does not decode to %q (%q, %v)", files[0].URL, name, got, err)
+	}
+	r := mustGet(t, s.URL+files[0].URL)
+	got, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil || r.StatusCode != http.StatusOK || !bytes.Equal(got, body) {
+		t.Fatalf("GET %s: status %d, err %v, body %q", files[0].URL, r.StatusCode, err, got)
+	}
+}
+
+func TestLocalRetailMissingDirIsAnError(t *testing.T) {
+	err := Register(http.NewServeMux(), Config{LocalRetailDir: filepath.Join(t.TempDir(), "absent")})
+	if err == nil {
+		t.Fatal("expected an error for a missing local_retail_dir")
 	}
 }

@@ -6,11 +6,13 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const {fileBytes} = require('./game_data_fixture.js');
 const vm = require('vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
-const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
+const SHELL_FILES = ['missions.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
 const settle = () => new Promise((r) => setTimeout(r, 5));
+const MIB = 1048576;
 
 // Minimal element: enough of the DOM surface shell.js touches.
 class El {
@@ -49,7 +51,7 @@ const descend = (node, out = []) => { for (const c of node.children) { out.push(
 const all = (root, sel) => descend(root).filter((c) => matches(c, sel));
 
 // Builds a shell in its own sandbox.  cfg is the /api/web-config reply.
-function makeShell(cfg, pathname, data) {
+function makeShell(cfg, pathname, data, search) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
 	const net = [];
@@ -67,7 +69,7 @@ function makeShell(cfg, pathname, data) {
 		console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 		addEventListener: () => {},
 		URLSearchParams, crypto: require('crypto').webcrypto, indexedDB: undefined,
-		location: {search: '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
+		location: {search: search || '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
 		localStorage: {getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v))},
 		Option: function (text, value) { return {text: text, value: value}; },
 		AudioContext: function () { this.resume = () => Promise.resolve(); },
@@ -90,20 +92,24 @@ function makeShell(cfg, pathname, data) {
 		if (url === '/api/web-config') return reply({status: 200, body: cfg});
 		if (url === '/api/servers') return reply({status: 200, body: {servers: SERVERS}});
 		if (url === '/api/ping') return reply({status: 200, body: {pong: true}});
-		if (/\/api\/servers\/[^/]+\/auth$/.test(url)) return reply(replies.auth(body));
-		if (url === '/api/rooms') return reply(replies.rooms(body));
+		if (/\/api\/servers\/[^/]+\/auth$/.test(url)) return reply(await replies.auth(body));
+		if (url === '/api/rooms') return reply(await replies.rooms(body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.window = sandbox;
 	sandbox.window.fetch = sandbox.fetch;
 	sandbox.window.indexedDB = undefined;
 	vm.createContext(sandbox);
-	// The data check reads IndexedDB; here the game data is present unless a test says otherwise.
+	// The data check reads IndexedDB; here retail data for both games is present unless a test says otherwise.
 	const have = {data: data !== false};
 	for (const f of SHELL_FILES) {
 		vm.runInContext(read(f), sandbox, {filename: f});
-		if (f === 'shareware.js')
-			sandbox.DxxShareware.cachedFiles = async () => new Set(have.data ? [].concat(sandbox.DxxShareware.NAMES.d1, sandbox.DxxShareware.NAMES.d2) : []);
+		if (f === 'shareware.js') {
+			// The cached files (name and byte length pairs, with the header each name starts with): retail for both games unless
+			// a test sets have.files.
+			sandbox.DxxShareware.cachedFiles = async (idb, game) => new Map((have.files || (have.data ? RETAIL_CACHE : [])).map(([n, size]) =>
+				[n, {size, problem: sandbox.DxxShareware.fileProblem(game, n, size, fileBytes(n, size))}]));
+		}
 	}
 	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
 	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, settle: async () => { await settle(); await settle(); }};
@@ -117,9 +123,11 @@ const ROOMS = {
 	d1: {modes: ['anarchy', 'coop', 'team_anarchy'], missions: []},
 	d2: {modes: ['anarchy', 'capture_flag', 'coop', 'hoard', 'team_anarchy'], missions: [{slug: 'adak', title: 'Adak'}]},
 };
-// Shareware entries make the data gate pass, as it does on a real page with the packs cached.
-const pack = (g, names) => names.map((n) => ({name: n, url: '/shareware/' + g + '/' + n, sha256: 'a'.repeat(64), size: 1}));
-const BASE_CFG = {shareware: {d1: pack('d1', ['descent.hog', 'descent.pig']), d2: pack('d2', ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])}, game_base: '/game'};
+const MIB_J = 1048576;
+// Retail files for both games, as a browser holds them after a .zip install: the data gate passes for each.
+const RETAIL_CACHE = [['descent.hog', 9 * MIB_J], ['descent.pig', 4 * MIB_J]]
+	.concat(['descent2.hog', 'descent2.ham', 'groupa.pig', 'water.pig', 'fire.pig', 'ice.pig', 'alien1.pig', 'alien2.pig', 'descent2.s22'].map((n) => [n, 4096]));
+const BASE_CFG = {game_base: '/game'};
 
 async function passwordScenarios() {
 	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
@@ -282,30 +290,122 @@ async function singleplayerScenarios() {
 	}
 }
 
-// Without the game's data files, every Start, Join and Create Game control is disabled.
+// Without the game's data files, Start, Join and Create Game stay clickable and open Game Data instead of booting.
 async function dataGateScenarios() {
 	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/singleplayer', false);
-	const {sandbox, el, scripts, have, settle: wait} = shell;
+	const {sandbox, el, scripts, store, have, settle: wait} = shell;
 	await wait();
 	await new Promise((r) => setTimeout(r, 20));
 	for (const id of ['launch-fullscreen', 'launch-windowed', 'btn-create'])
-		assert.strictEqual(el(id).disabled, true, id + ' is disabled without game data');
-	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, true, 'Join is disabled without game data');
-	assert.strictEqual(scripts.length, 0, 'nothing booted');
+		assert.strictEqual(el(id).disabled, false, id + ' stays clickable without game data');
+	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join stays clickable without game data');
 
+	el('launch-fullscreen').listeners.click();
+	assert.strictEqual(el('data-modal').hidden, false, 'Start opens Game Data without data');
+	assert.strictEqual(scripts.length, 0, 'nothing boots without game data');
+	sandbox.DxxShell.closeModals();
+
+	el('btn-create').listeners.click();
+	assert.strictEqual(el('data-modal').hidden, false, 'Create Game opens Game Data without data');
+	assert.strictEqual(el('create-modal').hidden, true, 'the create form does not open without data');
+	sandbox.DxxShell.closeModals();
+
+	store.delete('dxx.callsign');
+	joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+	assert.strictEqual(el('data-modal').hidden, false, 'Join opens Game Data without data');
+	assert.strictEqual(el('callsign-modal').hidden, true, 'Game Data comes before the callsign prompt');
+	assert.strictEqual(scripts.length, 0, 'nothing booted');
+	assert.ok(!shell.net.some((n) => n.url.startsWith('/shareware/')), 'no shareware download behind the modal');
+
+	// Once the data is cached, the same Join boots.
 	have.data = true;
 	await sandbox.DxxShell.refreshData();
-	for (const id of ['launch-fullscreen', 'launch-windowed'])
-		assert.strictEqual(el(id).disabled, false, id + ' is enabled once the data is downloaded');
-	assert.strictEqual(el('btn-create').disabled, false, 'Create Game is enabled once the data is downloaded');
-	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join is enabled once the data is downloaded');
+	sandbox.DxxShell.closeModals();
+	store.set('dxx.callsign', 'Ace');
+	joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+	assert.strictEqual(scripts.length, 1, 'Join boots once game data is cached');
+}
+
+// No game data: Start opens the Game Data modal and never boots or downloads; ?autostart does the same.
+async function missingDataScenarios() {
+	const shell = makeShell(Object.assign({}, BASE_CFG), '/singleplayer', false);
+	const {sandbox, el, scripts, net, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	sandbox.DxxShell.start(false, '');
+	assert.strictEqual(el('data-modal').hidden, false, 'Start opens the Game Data modal');
+	assert.strictEqual(el('data-detail').text, 'Load your Descent 2 game data first.', 'the modal says why');
+	assert.strictEqual(scripts.length, 0, 'nothing boots without game data');
+	assert.ok(!net.some((n) => n.url.startsWith('/shareware/')), 'no shareware download behind the modal');
+
+	const auto = makeShell(Object.assign({}, BASE_CFG), '/', false, '?game=d2&autostart');
+	await auto.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.strictEqual(auto.el('data-modal').hidden, false, 'autostart without game data opens Game Data');
+	assert.strictEqual(auto.scripts.length, 0, 'autostart does not boot without game data');
+	assert.ok(!auto.net.some((n) => n.url.startsWith('/shareware/')), 'autostart does not download the shareware');
+}
+
+// ?autostart waits for the cache read: with retail cached it boots (D1 and D2), and the engine gets no data files.
+async function autostartScenarios() {
+	const d1 = makeShell(Object.assign({}, BASE_CFG), '/', true, '?game=d1&autostart');
+	d1.have.files = [['descent.hog', 9 * MIB], ['descent.pig', 4 * MIB_J]];
+	await d1.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.strictEqual(d1.scripts.length, 1, 'autostart with cached D1 retail boots');
+	assert.ok(Array.isArray(d1.sandbox.Module.dxxDataFiles) && d1.sandbox.Module.dxxDataFiles.length === 0, 'the engine gets no data files');
+	assert.strictEqual(d1.el('data-modal').hidden, true, 'Game Data stays closed once booted');
+
+	const d2 = makeShell(Object.assign({}, BASE_CFG), '/', true, '?game=d2&autostart');
+	await d2.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.strictEqual(d2.scripts.length, 1, 'autostart with cached D2 retail boots');
+}
+
+// A demo-only cache is not playable: it opens Game Data with the reason on load, and Start, Join and Create Game
+// open it again and boot nothing.  No shareware is fetched.
+async function demoOnlyScenarios() {
+	const shell = makeShell(Object.assign({}, BASE_CFG), '/singleplayer', false);
+	const {sandbox, el, scripts, net, store, settle: wait} = shell;
+	shell.have.files = [['d2demo.hog', 2292566], ['d2demo.ham', 1961015], ['d2demo.pig', 2800295]];
+	sandbox.DxxShell.setGame('d2');
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	assert.strictEqual(el('game-badge').text, 'Retail Data Needed', 'the demo is not playable');
+	assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens with the reason');
+	assert.ok(el('data-intro').text.startsWith('Retail Data Needed'), el('data-intro').text);
+	sandbox.DxxShell.closeModals();
+	sandbox.DxxShell.start(false, '');
+	assert.strictEqual(el('data-modal').hidden, false, 'Start opens Game Data');
+	assert.ok(el('data-detail').text.startsWith('Retail Data Needed: load your Descent 2 retail .zip first.'), el('data-detail').text);
+	sandbox.DxxShell.closeModals();
+	store.set('dxx.callsign', 'Ace');
+	await joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+	assert.strictEqual(el('data-modal').hidden, false, 'Join opens Game Data');
+	assert.strictEqual(scripts.length, 0, 'nothing boots on a demo-only cache');
+	assert.ok(!net.some((n) => n.url.startsWith('/shareware/')), 'the demo is never downloaded');
+}
+
+// The engine reads descent2.s22 by default: a D2 install whose only sound file is descent2.s11 boots with -sound11k.
+async function soundFileScenarios() {
+	const D2_OTHER = ['descent2.hog', 'descent2.ham', 'groupa.pig', 'water.pig', 'fire.pig', 'ice.pig', 'alien1.pig', 'alien2.pig'];
+	for (const [sound, flag] of [['descent2.s11', true], ['descent2.s22', false]]) {
+		const shell = makeShell(Object.assign({}, BASE_CFG), '/singleplayer', true);
+		shell.have.files = D2_OTHER.concat([sound]).map((n) => [n, 4096]);
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		shell.sandbox.DxxShell.start(false, '');
+		assert.strictEqual(shell.scripts.length, 1, 'D2 retail with ' + sound + ' boots');
+		assert.strictEqual(shell.sandbox.Module.arguments.includes('-sound11k'), flag, sound + ': -sound11k is ' + flag);
+		assert.ok(shell.sandbox.Module.arguments.includes('-hogdir'), 'the data directory is still passed');
+	}
 }
 
 // Without a valid callsign, Join and Create Game open the "Enter a Callsign!" modal instead of doing anything.
 async function callsignPromptScenarios() {
 	for (const callsign of [null, 'A']) {
 		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
-		const {el, scripts, stub, store, settle: wait} = shell;
+		const {sandbox, el, scripts, stub, store, settle: wait} = shell;
 		await wait();
 		await new Promise((r) => setTimeout(r, 20));
 		if (callsign === null)
@@ -334,6 +434,133 @@ async function callsignPromptScenarios() {
 		el('create-modal').hidden = true;
 		joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
 		assert.strictEqual(scripts.length, 1, 'Join boots with a callsign');
+		// Cached game data is never fetched again by the engine, so it cannot be overwritten.
+		assert.ok(Array.isArray(sandbox.Module.dxxDataFiles) && sandbox.Module.dxxDataFiles.length === 0, 'the engine gets no data files while game data is cached');
+	}
+}
+
+// A local gateway offers its test zip for pasting; production gateways send no local_retail list.
+async function localRetailScenario() {
+	const cfg = Object.assign({}, BASE_CFG, {local_retail: [{name: 'd2-retail.zip', url: '/local-retail/d2-retail.zip', game: 'd2'}]});
+	const shell = makeShell(cfg, '/singleplayer', false);
+	const {sandbox, el, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	sandbox.DxxShell.openDataModal('');
+	assert.strictEqual(el('data-local').hidden, false, 'the local test zip is offered for D2');
+	assert.strictEqual(el('data-local-fill').text, 'https://play.test/local-retail/d2-retail.zip', 'the pasteable URL is absolute');
+	el('data-local-fill').listeners.click();
+	assert.strictEqual(el('data-url').value, 'https://play.test/local-retail/d2-retail.zip', 'clicking it fills the URL field');
+	sandbox.DxxShell.setGame('d1');
+	await wait();
+	assert.strictEqual(el('data-local').hidden, true, 'no D2 test zip is offered for D1');
+	const plain = makeShell(BASE_CFG, '/singleplayer', false);
+	plain.sandbox.DxxShell.openDataModal('');
+	assert.strictEqual(plain.el('data-local').hidden, true, 'production gateways offer no local zip');
+}
+
+// A password join or Create Game whose server answer arrives after another tab has cleared the game data: nothing boots,
+// fullscreen is released and Game Data opens.  Once the data is back, the same join boots.
+async function delayedAnswerScenarios() {
+	const clearInOtherTab = async (shell) => {
+		shell.have.files = [];
+		await shell.sandbox.DxxShell.refreshData();
+	};
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
+		const {sandbox, el, scripts, stub, replies, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		joinButton(shell, 'Vault').listeners.click({stopPropagation() {}});
+		el('pw-input').value = 'open-sesame';
+		let answer;
+		replies.auth = () => new Promise((r) => { answer = r; });
+		const pending = el('pw-form').listeners.submit({preventDefault() {}});
+		assert.strictEqual(stub.fullscreen, 1, 'fullscreen is requested in the password submit');
+		await wait();
+		await clearInOtherTab(shell);
+		answer({status: 200, body: {token: 'tok-late'}});
+		await pending;
+		await wait();
+		assert.strictEqual(scripts.length, 0, 'a password join does not boot once its data is gone');
+		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(el('password-modal').hidden, true, 'the password form closes');
+		assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens');
+		assert.ok(/Load your Descent 2 game data first/.test(el('data-detail').text), el('data-detail').text);
+		// The data is cached again: the same join now boots.
+		shell.have.files = undefined;
+		await sandbox.DxxShell.refreshData();
+		replies.auth = () => ({status: 200, body: {token: 'tok-2'}});
+		joinButton(shell, 'Vault').listeners.click({stopPropagation() {}});
+		el('pw-input').value = 'open-sesame';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		await wait();
+		assert.strictEqual(scripts.length, 1, 'the join boots once the data is back');
+	}
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		const {el, scripts, stub, replies, net, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		el('btn-create').listeners.click();
+		el('cg-name').value = 'Lab Arena';
+		let answer;
+		replies.rooms = () => new Promise((r) => { answer = r; });
+		const pending = el('create-form').listeners.submit({preventDefault() {}});
+		assert.strictEqual(stub.fullscreen, 1, 'fullscreen is requested in the Create click');
+		await wait();
+		await clearInOtherTab(shell);
+		answer({status: 200, body: {id: 'room-late', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-late', password_required: false}});
+		await pending;
+		await wait();
+		assert.strictEqual(net.filter((c) => c.url === '/api/rooms').length, 1, 'the room request itself was sent before the check');
+		assert.strictEqual(scripts.length, 0, 'Create Game does not boot once its data is gone');
+		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens');
+		assert.ok(/Load your Descent 2 game data first/.test(el('data-detail').text), el('data-detail').text);
+	}
+}
+
+// An answer for a game the player has since left is obsolete: the other game's engine does not boot for it, and
+// fullscreen is released.
+async function switchedGameScenarios() {
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
+		const {sandbox, el, scripts, stub, replies, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		joinButton(shell, 'Vault').listeners.click({stopPropagation() {}});
+		el('pw-input').value = 'open-sesame';
+		let answer;
+		replies.auth = () => new Promise((r) => { answer = r; });
+		const pending = el('pw-form').listeners.submit({preventDefault() {}});
+		await wait();
+		sandbox.DxxShell.setGame('d1');
+		await wait();
+		answer({status: 200, body: {token: 'tok-late'}});
+		await pending;
+		await wait();
+		assert.strictEqual(scripts.length, 0, 'a Descent 2 join answered after the switch to Descent 1 boots nothing');
+		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+	}
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		const {sandbox, el, scripts, stub, replies, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		el('btn-create').listeners.click();
+		el('cg-name').value = 'Lab Arena';
+		let answer;
+		replies.rooms = () => new Promise((r) => { answer = r; });
+		const pending = el('create-form').listeners.submit({preventDefault() {}});
+		await wait();
+		sandbox.DxxShell.setGame('d1');
+		await wait();
+		answer({status: 200, body: {id: 'room-late', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-late', password_required: false}});
+		await pending;
+		await wait();
+		assert.strictEqual(scripts.length, 0, 'a Descent 2 room answered after the switch to Descent 1 boots nothing');
+		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
 	}
 }
 
@@ -341,10 +568,25 @@ async function run() {
 	await passwordScenarios();
 	await createScenarios();
 	await createFailureScenario();
+	await delayedAnswerScenarios();
+	await switchedGameScenarios();
 	await singleplayerScenarios();
 	await dataGateScenarios();
+	await missingDataScenarios();
+	await autostartScenarios();
+	await demoOnlyScenarios();
+	await soundFileScenarios();
+	await localRetailScenario();
 	await callsignPromptScenarios();
 	console.log('play_join_test.js ok');
 }
 
 module.exports = {run};
+
+// Run on its own (node play_join_test.js); play_shell_test.js calls run() itself.
+if (require.main === module) {
+	run().catch((e) => {
+		console.error(e);
+		process.exit(1);
+	});
+}

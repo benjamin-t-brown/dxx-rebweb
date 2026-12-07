@@ -4538,7 +4538,7 @@ class DXXCommon(LazyObjectConstructor):
 				'-sASYNCIFY',
 				'-sASYNCIFY_STACK_SIZE=%u' % (256 * 1024),
 				'-sSTACK_SIZE=%u' % (1024 * 1024),
-				# IDBFS persists /data and /home/web; see pre.js.
+				# IDBFS persists /home/web; /data is a read-only IndexedDB snapshot.  See pre.js.
 				'-lidbfs.js',
 				'-sFORCE_FILESYSTEM=1',
 				'-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap',

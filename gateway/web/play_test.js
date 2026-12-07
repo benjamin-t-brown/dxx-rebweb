@@ -8,6 +8,7 @@ const Shareware = require('./play/shareware.js');
 const Vote = require('./play/vote.js');
 const Browser = require('./play/browser.js');
 const Settings = require('./play/settings.js');
+const {fileBytes, headerFor, noHeader} = require('./game_data_fixture.js');
 const fsx = require('fs');
 const pathx = require('path');
 
@@ -25,6 +26,64 @@ function mockFS() {
 		rename(a, b) { files.set(b, files.get(a)); files.delete(a); },
 	};
 }
+
+// IndexedDB stand-in for the /data database.  Requests complete asynchronously
+// and the transaction completes once its requests are done, as in a browser.
+// writes records every put and delete; opens counts open() calls.
+function fakeIDB(initial) {
+	const data = new Map(initial || []);
+	const writes = {puts: [], deletes: [], opens: 0};
+	const indexedDB = {
+		open() {
+			writes.opens++;
+			const req = {};
+			setImmediate(() => {
+				req.result = {
+					objectStoreNames: {contains: () => true}, close() {},
+					transaction() {
+						let pending = 0;
+						let aborted = false;
+						const tx = {};
+						tx.abort = () => {
+							aborted = true;
+							setImmediate(() => { if (tx.onabort) tx.onabort(); });
+						};
+						const run = (fn) => {
+							pending++;
+							setImmediate(() => {
+								fn();
+								if (--pending === 0)
+									setImmediate(() => { if (!aborted && tx.oncomplete) tx.oncomplete(); });
+							});
+						};
+						tx.objectStore = () => ({
+							getAllKeys() {
+								const r = {};
+								run(() => { r.result = [...data.keys()]; if (r.onsuccess) r.onsuccess(); });
+								return r;
+							},
+							get(k) {
+								const r = {};
+								run(() => { r.result = data.has(k) ? {contents: data.get(k)} : undefined; if (r.onsuccess) r.onsuccess(); });
+								return r;
+							},
+							put(v, k) { writes.puts.push(k); data.set(k, v.contents); },
+							delete(k) { writes.deletes.push(k); data.delete(k); },
+						});
+						setImmediate(() => { if (!aborted && pending === 0 && tx.oncomplete) tx.oncomplete(); });
+						return tx;
+					},
+				};
+				if (req.onsuccess) req.onsuccess();
+			});
+			return req;
+		},
+	};
+	return {indexedDB, data, writes};
+}
+
+const MIB_ = 1048576;
+const RETAIL_D2_NAMES = ['descent2.hog', 'descent2.ham', 'groupa.pig', 'water.pig', 'fire.pig', 'ice.pig', 'alien1.pig', 'alien2.pig', 'descent2.s22'];
 
 function mockFetch(routes) {
 	return async (url) => {
@@ -116,29 +175,35 @@ function el(tag) {
 		assert.strictEqual(result, 1);
 		assert.ok(fs.files.has('/home/web/.d2x-rebirth/missions/minerva.hog'));
 	}
-	// Shareware: file list, missing detection, verified install into IDBFS store.
+	// Retail only: the shareware demo cannot be downloaded or installed (no install API).  Clear Game Data removes one
+	// game's cached files and, for Descent 2, its movies at any depth; Clear All removes every record under /data.
+	// Pilots and settings live in another database and are kept by both.
 	{
-		const cfg = {shareware: {d1: [{name: 'descent.hog', url: '/shareware/d1/descent.hog', sha256: 'a', size: 5}, {name: 'descent.pig', url: '/shareware/d1/descent.pig', sha256: 'b', size: 6}]}};
-		assert.strictEqual(Shareware.dataFileList('d2', cfg), null);
-		const list = Shareware.dataFileList('d1', cfg);
-		assert.deepStrictEqual(list.map((f) => f.path), ['/data/descent.hog', '/data/descent.pig']);
-		assert.deepStrictEqual(Shareware.missingFiles('d1', new Set(['descent.hog'])), ['descent.pig']);
-		assert.deepStrictEqual(Shareware.missingFiles('d2', new Set()), ['d2demo.hog', 'd2demo.ham', 'd2demo.pig']);
-		const hog = Buffer.from('hogdata');
-		const stored = [];
-		const idb = {open: () => {
-			const req = {};
-			setImmediate(() => {
-				req.result = {transaction: () => { const tx = {objectStore: () => ({put: (v, k) => stored.push([k, v])})}; setImmediate(() => tx.oncomplete()); return tx; }, close() {}, objectStoreNames: {contains: () => true}};
-				req.onsuccess();
-			});
-			return req;
-		}};
-		const fileOk = {url: '/a', path: '/data/a', sha256: sha(hog), size: hog.length};
-		await Shareware.installPack({fetch: mockFetch({'/a': hog}), subtle, indexedDB: idb}, [fileOk], () => {});
-		assert.strictEqual(stored[0][0], '/data/a');
-		await assert.rejects(Shareware.installPack({fetch: mockFetch({'/a': hog}), subtle, indexedDB: idb}, [{...fileOk, sha256: '0'.repeat(64)}], () => {}), /SHA-256 mismatch/);
-		assert.strictEqual(stored.length, 1);
+		assert.deepStrictEqual(['installPack', 'dataFileList', 'downloadVerified'].filter((k) => k in Shareware), [], 'no shareware install API');
+		const seed = () => fakeIDB([
+			['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 4 * MIB_)],
+			['/data/descent2.hog', fileBytes('descent2.hog', 16)], ['/data/d2demo.hog', fileBytes('d2demo.hog', 16)],
+			['/data/intro.mvl', fileBytes('intro.mvl', 16)], ['/data/movies/other.mvl', fileBytes('other.mvl', 16)],
+			['/data/notes/readme.txt', fileBytes('readme.txt', 16)], ['/home/web/pilot.plr', fileBytes('pilot.plr', 16)],
+		]);
+		const db = seed();
+		assert.strictEqual(await Shareware.clearGameData(db.indexedDB, 'd1'), 2, 'the Descent 1 retail files');
+		assert.strictEqual(await Shareware.clearGameData(db.indexedDB, 'd1'), 0, 'clearing twice is harmless');
+		assert.strictEqual(await Shareware.clearGameData(db.indexedDB, 'd2'), 4, 'the Descent 2 files and its movies, nested or not');
+		assert.deepStrictEqual([...db.data.keys()].sort(), ['/data/notes/readme.txt', '/home/web/pilot.plr'], 'other records stay');
+		const d1Movies = seed();
+		assert.strictEqual(await Shareware.clearGameData(d1Movies.indexedDB, 'd1'), 2);
+		assert.ok(d1Movies.data.has('/data/intro.mvl') && d1Movies.data.has('/data/movies/other.mvl'), 'a Descent 1 clear leaves the Descent 2 movies');
+		const all = seed();
+		assert.strictEqual(await Shareware.clearAllGameData(all.indexedDB), 7, 'every /data record: retail, demo, movies and nested paths');
+		assert.deepStrictEqual([...all.data.keys()], ['/home/web/pilot.plr'], 'pilots and settings are kept');
+		assert.strictEqual(await Shareware.clearAllGameData(all.indexedDB), 0, 'clearing everything twice is harmless');
+		assert.strictEqual(await Shareware.clearAllGameData(undefined), 0, 'no IndexedDB, nothing to clear');
+		// A browser without the /data database resolves to 0 (the upgrade is aborted, so nothing is created).
+		const none = fakeIDB();
+		none.indexedDB.open = () => { const req = {}; setImmediate(() => req.onerror && req.onerror()); return req; };
+		assert.strictEqual(await Shareware.clearGameData(none.indexedDB, 'd2'), 0);
+		assert.strictEqual(await Shareware.clearAllGameData(none.indexedDB), 0);
 	}
 	// Server browser filters, RTT, join URL.
 	{
@@ -308,5 +373,256 @@ function el(tag) {
 			assert.ok(new RegExp('mouse_invert_pitch_index\\{' + invertPitch + '\\}').test(playsave), game + ' Mouse invert-pitch index ' + invertPitch + ' matches playsave.cpp');
 		}
 	}
+	// Game data: edition detection from cached names, sizes and headers, retail .zip installs, and URL installs.
+	{
+		const {buildZip} = require('./zip_fixture.js');
+		const cachedFrom = async (entries, game) => Shareware.cachedFiles(fakeIDB(entries).indexedDB, game);
+
+		// cachedFiles: lower-case names; size and header for the files the game installs, null for the rest.
+		{
+			const cached = await cachedFrom([
+				['/data/descent.hog', fileBytes('descent.hog', 2339773)], ['/data/descent.pig', fileBytes('descent.pig', 5092871)],
+				['/data/groupa.pig', fileBytes('groupa.pig', 4973944)], ['/data/notes/x.txt', fileBytes('x.txt', 1)],
+			], 'd1');
+			assert.strictEqual(cached.get('descent.hog').size, 2339773, 'the D1 byte length');
+			assert.ok(/shareware demo/.test(cached.get('descent.hog').problem), 'a shareware-sized file says so');
+			assert.strictEqual(cached.get('descent.pig').size, 5092871);
+			assert.strictEqual(cached.get('groupa.pig'), null, 'names the game does not install are listed without a size');
+			assert.strictEqual(cached.get('notes/x.txt'), null, 'nested paths are listed without a size, so Clear All sees them');
+			const d2 = await cachedFrom([['/data/groupa.pig', fileBytes('groupa.pig', 4973944)], ['/data/descent2.s11', fileBytes('descent2.s11', 0)]], 'd2');
+			assert.strictEqual(d2.get('groupa.pig').size, 4973944, 'D2 retail names have byte lengths');
+			assert.strictEqual(d2.get('groupa.pig').problem, null, 'and a usable layout');
+			assert.strictEqual(d2.get('descent2.s11').size, 0, 'an empty file is listed with length 0');
+			assert.strictEqual((await Shareware.cachedFiles(undefined, 'd1')).size, 0, 'no IndexedDB, nothing cached');
+		}
+
+		// edition(): retail needs the right files with the right sizes and headers.  Stale demo or unusable files under a
+		// game file name read 'shareware' (Retail Data Needed), however few there are; no such files read 'missing'.
+		const edition = (game, entries) => cachedFrom(entries, game).then((c) => Shareware.edition(game, c));
+		const named = (list) => list.map((n) => ['/data/' + n, fileBytes(n, 64)]);
+		const withFile = (list, name, bytes) => list.filter(([p]) => p !== '/data/' + name).concat([['/data/' + name, bytes]]);
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 2339773)], ['/data/descent.pig', fileBytes('descent.pig', 5092871)]]), 'shareware');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 4 * MIB_)]]), 'retail');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 5092871)]]), 'shareware', 'a retail HOG beside the shareware PIG is not retail');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 2339773)]]), 'shareware', 'a shareware-sized descent.hog alone is stale');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)]]), 'missing', 'one D1 file is not a game');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 0)]]), 'missing', 'an empty D1 file is not installed');
+		assert.strictEqual(await edition('d1', [['/data/descent.hog', noHeader(9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 4 * MIB_)]]), 'shareware', 'a descent.hog without the HOG header is not retail');
+		assert.strictEqual(await edition('d2', [['/data/d2demo.hog', fileBytes('d2demo.hog', 2292566)], ['/data/d2demo.ham', fileBytes('d2demo.ham', 1961015)], ['/data/d2demo.pig', fileBytes('d2demo.pig', 2800295)]]), 'shareware');
+		assert.strictEqual(await edition('d2', named(['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])), 'shareware');
+		assert.strictEqual(await edition('d2', [['/data/d2demo.pig', fileBytes('d2demo.pig', 2800295)]]), 'shareware', 'one demo file is stale on its own');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES)), 'retail');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES.slice(0, 8).concat(['descent2.s11']))), 'retail', 'descent2.s11 satisfies the sound-file rule');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES.slice(1))), 'missing', 'retail without descent2.hog is missing');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES.slice(0, 8)).concat(named(['d2demo.hog', 'd2demo.ham', 'd2demo.pig']))), 'shareware', 'incomplete retail beside the demo is the demo');
+		assert.strictEqual(await edition('d2', [['/data/groupa.pig', fileBytes('groupa.pig', 0)]].concat(named(RETAIL_D2_NAMES.filter((n) => n !== 'groupa.pig')))), 'missing', 'an empty retail file is not installed');
+		assert.strictEqual(await edition('d2', withFile(named(RETAIL_D2_NAMES), 'descent2.hog', fileBytes('descent2.hog', 2292566))), 'shareware', 'the demo HOG under the retail name is the demo');
+		assert.strictEqual(await edition('d2', withFile(named(RETAIL_D2_NAMES), 'descent2.hog', Buffer.alloc(4292746))), 'shareware', 'the Mac demo HOG under the retail name is the demo');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES).concat(named(['d2demo.hog']))), 'shareware', 'a complete retail set beside a stale d2demo.hog is not playable');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES).concat([['/data/D2DEMO.PIG', fileBytes('d2demo.pig', 64)]])), 'shareware', 'a cased demo name is stale too');
+		assert.strictEqual(await edition('d2', withFile(named(RETAIL_D2_NAMES), 'descent2.s22', noHeader(64)).concat(named(['descent2.s11']))), 'shareware', 'an unusable sound file is stale beside a usable one');
+		assert.strictEqual(await edition('d2', named(RETAIL_D2_NAMES).concat([['/data/descent2.s11', fileBytes('descent2.s11', 0)]])), 'retail', 'an empty sound file beside a usable one is not stale');
+		assert.strictEqual(await edition('d2', withFile(named(RETAIL_D2_NAMES), 'descent2.ham', noHeader(16))), 'shareware', 'a descent2.ham without the HAM header is not retail');
+		assert.strictEqual(await edition('d2', []), 'missing');
+		assert.ok(Shareware.retailRequirementText('d2').endsWith('descent2.s22 or descent2.s11'), Shareware.retailRequirementText('d2'));
+		assert.strictEqual(Shareware.retailRequirementText('d1'), 'descent.hog, descent.pig');
+
+		// engineArgs: D2 boots with -sound11k only when descent2.s11 is the sound file that is installed.
+		assert.deepStrictEqual(Shareware.engineArgs('d2', await cachedFrom(named(RETAIL_D2_NAMES.slice(0, 8).concat(['descent2.s11'])), 'd2')), ['-sound11k']);
+		assert.deepStrictEqual(Shareware.engineArgs('d2', await cachedFrom(named(RETAIL_D2_NAMES), 'd2')), [], 'the S22 install keeps the 22 kHz default');
+		assert.deepStrictEqual(Shareware.engineArgs('d1', await cachedFrom([['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)]], 'd1')), []);
+
+		// Layouts: each file's table of contents and offsets must fit the file, as the engine reads them.
+		const problemOf = (name, bytes) => Shareware.fileProblem('d2', name, bytes.length, bytes);
+		assert.strictEqual(problemOf('descent2.hog', fileBytes('descent2.hog', 64)), null, 'a laid-out HOG is retail');
+		const hogOverrun = fileBytes('descent2.hog', 64);
+		hogOverrun.writeUInt32LE(1000, 16);
+		assert.strictEqual(problemOf('descent2.hog', hogOverrun), 'is cut short', 'a HOG entry longer than the file');
+		const hogTrail = Buffer.concat([fileBytes('descent2.hog', 64), Buffer.alloc(5)]);
+		assert.strictEqual(problemOf('descent2.hog', hogTrail), 'is cut short', 'a HOG ending in a partial entry header');
+		const pigTable = fileBytes('groupa.pig', 64);
+		pigTable.writeUInt32LE(9, 8);
+		assert.strictEqual(problemOf('groupa.pig', pigTable), 'is cut short', 'a PIG bitmap table longer than the file');
+		const pigOffset = fileBytes('groupa.pig', 64);
+		pigOffset.writeInt32LE(100000, 26);
+		assert.strictEqual(problemOf('groupa.pig', pigOffset), 'is cut short', 'a PIG bitmap offset past the end');
+		const pigVersion = fileBytes('groupa.pig', 64);
+		pigVersion.writeUInt32LE(1, 4);
+		assert.strictEqual(problemOf('groupa.pig', pigVersion), 'is not a valid Descent 2 file', 'the PIG version the engine reads');
+		const sndEmpty = fileBytes('descent2.s11', 64);
+		sndEmpty.writeUInt32LE(0, 8);
+		assert.strictEqual(problemOf('descent2.s11', sndEmpty), 'has no sounds', 'a sound file with no sounds');
+		const hamDemo = fileBytes('descent2.ham', 64);
+		hamDemo.writeUInt32LE(2, 4);
+		assert.strictEqual(problemOf('descent2.ham', hamDemo), 'is the shareware demo (not retail)', 'a HAM of the demo version');
+		// A HAM whose texture table runs past the end, or that lists no robot types, is refused: the engine reads these tables.
+		const hamTextures = fileBytes('descent2.ham', 200);
+		hamTextures.writeUInt32LE(500, 8);
+		assert.strictEqual(problemOf('descent2.ham', hamTextures), 'does not match the layout the engine reads', 'a texture table longer than the file');
+		const hamNoRobots = fileBytes('descent2.ham', 64);
+		hamNoRobots.writeUInt32LE(0, 28);
+		assert.strictEqual(problemOf('descent2.ham', hamNoRobots), 'does not match the layout the engine reads', 'a HAM with no robot types');
+		assert.strictEqual(problemOf('descent2.ham', fileBytes('descent2.ham', 64)), null, 'a HAM laid out as the engine reads it');
+		// Descent 1's PIG has no header: its bitmap count and headers must fit, and each bitmap offset must lie in the file.
+		const d1PigCount = fileBytes('descent.pig', 64);
+		d1PigCount.writeInt32LE(0, 0);
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', d1PigCount), 'has no bitmaps', 'a Descent 1 PIG with no bitmaps');
+		const d1PigOffset = fileBytes('descent.pig', 64);
+		d1PigOffset.writeInt32LE(100000, 17);
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', d1PigOffset), 'is cut short', 'a Descent 1 bitmap offset past the end');
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', fileBytes('descent.pig', 64)), null, 'a Descent 1 PIG laid out as the engine reads it');
+		assert.strictEqual(Shareware.fileProblem('d2', 'descent2.hog', 4292746, Buffer.alloc(4292746)), 'is the shareware demo (not retail)', 'the Mac demo HOG length');
+		assert.strictEqual(Shareware.fileProblem('d2', 'descent2.hog', 64), null, 'without bytes only the sizes are checked');
+
+		// Installing D2 retail: nested, mixed-case entries are written lower-case; the d2demo files are removed.
+		const d2Zip = buildZip(RETAIL_D2_NAMES.map((n, i) => ({name: 'Descent 2/' + (i % 2 ? 'DATA/' : '') + n.toUpperCase(), data: fileBytes(n, 64)}))
+			.concat([{name: 'Descent 2/readme.txt', data: 'x'}, {name: 'Descent 2/d2demo.hog', data: 'demo'}]));
+		const stale = fakeIDB([['/data/d2demo.hog', fileBytes('d2demo.hog', 2292566)], ['/data/d2demo.ham', fileBytes('d2demo.ham', 1961015)], ['/data/d2demo.pig', fileBytes('d2demo.pig', 2800295)]]);
+		stale.data.set('/data/D2DEMO.HOG', fileBytes('d2demo.hog', 2292566));
+		const phases = [];
+		const names = await Shareware.installFromZipBytes(stale.indexedDB, 'd2', d2Zip, (p) => phases.push(p.phase));
+		assert.deepStrictEqual(names, RETAIL_D2_NAMES, 'the installed names, lower-case, in archive order');
+		assert.deepStrictEqual(stale.writes.deletes.slice().sort(), ['/data/D2DEMO.HOG', '/data/d2demo.ham', '/data/d2demo.hog', '/data/d2demo.pig'], 'stale demo files removed, cased ones too');
+		assert.ok(RETAIL_D2_NAMES.every((n) => stale.data.has('/data/' + n)), 'every retail file stored');
+		assert.strictEqual(Buffer.from(stale.data.get('/data/descent2.s22')).toString('latin1', 0, 4), 'DSND', 'contents are the zip entry');
+		assert.strictEqual(stale.data.get('/data/descent2.s22').length, 64);
+		assert.ok(phases.includes('extract') && phases[phases.length - 1] === 'write', 'progress reports extract then write: ' + phases);
+
+		// Descent 1 retail: the archive's descent.hog must be over 4 MB and descent.pig over 3.5 MB.
+		const d1Zip = buildZip([{name: 'D1/DESCENT.HOG', data: fileBytes('descent.hog', 5 * MIB_, 1)}, {name: 'D1/Descent.PIG', data: fileBytes('descent.pig', 4 * MIB_)}]);
+		const d1 = fakeIDB([['/data/d2demo.hog', fileBytes('d2demo.hog', 16)]]);
+		assert.deepStrictEqual(await Shareware.installFromZipBytes(d1.indexedDB, 'd1', d1Zip, () => {}), ['descent.hog', 'descent.pig']);
+		assert.deepStrictEqual(d1.writes.deletes, [], 'D1 install removes nothing');
+		// A Descent 1 install takes no movies: the zip's intro.mvl is not extracted, so the Descent 2 movie stays as it was.
+		const d1WithMovie = buildZip([{name: 'D1/DESCENT.HOG', data: fileBytes('descent.hog', 5 * MIB_, 1)}, {name: 'D1/Descent.PIG', data: fileBytes('descent.pig', 4 * MIB_)}, {name: 'D1/intro.mvl', data: 'd1-movie'}]);
+		const d2Movie = fileBytes('intro.mvl', 16, 7);
+		const movies = fakeIDB([['/data/intro.mvl', d2Movie]]);
+		await Shareware.installFromZipBytes(movies.indexedDB, 'd1', d1WithMovie, () => {});
+		assert.ok(Buffer.from(movies.data.get('/data/intro.mvl')).equals(d2Movie), 'a Descent 1 install leaves the Descent 2 movie as it was');
+		assert.ok(!movies.writes.puts.includes('/data/intro.mvl'), 'and writes no movie');
+
+		// Files that are the wrong size are refused before anything is written, so the cached retail survives.
+		const cachedRetail = fakeIDB([['/data/descent.hog', fileBytes('descent.hog', 9 * MIB_)], ['/data/descent.pig', fileBytes('descent.pig', 4 * MIB_)]]);
+		const tiny = buildZip([{name: 'D1/DESCENT.HOG', data: 'h'.repeat(3)}, {name: 'D1/Descent.PIG', data: 'p'.repeat(3)}]);
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd1', tiny, () => {}),
+			(e) => e.message === 'This .zip is not Descent 1 retail data: descent.hog is 3 bytes (retail needs over 4 MB); descent.pig is 3 bytes (retail needs over 3.5 MB).');
+		const shareware = buildZip([{name: 'D1/DESCENT.HOG', data: Buffer.alloc(2339773)}, {name: 'D1/DESCENT.PIG', data: Buffer.alloc(5092871)}]);
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd1', shareware, () => {}),
+			(e) => e.message === 'This .zip is not Descent 1 retail data: descent.hog is the shareware demo (not retail); descent.pig is the shareware demo (not retail).');
+		assert.strictEqual(cachedRetail.writes.opens, 0, 'the database is not opened for a refused zip');
+		assert.strictEqual(cachedRetail.writes.puts.length + cachedRetail.writes.deletes.length, 0, 'nothing is written');
+		assert.strictEqual(cachedRetail.data.get('/data/descent.hog').byteLength, 9 * MIB_, 'the cached retail descent.hog is untouched');
+
+		// An empty D2 file is refused by name, and writes nothing.
+		const emptyGroupa = buildZip(RETAIL_D2_NAMES.map((n) => ({name: n, data: n === 'groupa.pig' ? '' : 'x'})));
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd2', emptyGroupa, () => {}),
+			(e) => e.message === 'This .zip is not Descent 2 retail data: groupa.pig is empty.');
+		assert.strictEqual(cachedRetail.writes.opens, 0);
+
+		// A file with the wrong header is refused after unpacking and before anything is written; the cache survives.
+		const badHeader = buildZip(RETAIL_D2_NAMES.map((n) => ({name: n, data: n === 'descent2.ham' ? 'NOPE' + 'x'.repeat(12) : fileBytes(n, 64)})));
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd2', badHeader, () => {}),
+			(e) => e.message === 'This .zip is not Descent 2 retail data: descent2.ham is not a valid Descent 2 file.');
+		assert.strictEqual(cachedRetail.writes.opens, 0, 'a malformed file opens nothing');
+		// A demo HOG renamed to descent2.hog is refused by its length.
+		const renamedDemo = buildZip(RETAIL_D2_NAMES.map((n) => ({name: n, data: n === 'descent2.hog' ? Buffer.alloc(2292566) : fileBytes(n, 64)})));
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd2', renamedDemo, () => {}),
+			(e) => e.message === 'This .zip is not Descent 2 retail data: descent2.hog is the shareware demo (not retail).');
+		assert.strictEqual(cachedRetail.writes.opens, 0);
+
+		// Truncated files with the right magic are refused by their layout, before the database is opened.
+		const truncatedD2 = buildZip(RETAIL_D2_NAMES.map((n) => ({name: n, data: headerFor(n) + 'xxx'})));
+		await assert.rejects(Shareware.installFromZipBytes(cachedRetail.indexedDB, 'd2', truncatedD2, () => {}),
+			(e) => e.message.startsWith('This .zip is not Descent 2 retail data: descent2.hog is cut short; descent2.ham is cut short; '));
+		assert.strictEqual(cachedRetail.writes.opens, 0, 'a truncated archive opens nothing');
+
+		// An install of descent2.s11 alone replaces the cached descent2.s22, in any case, so nothing unusable is left and the
+		// game boots with -sound11k.  An install with both sound files writes both, and the new bytes replace the cached ones.
+		const withoutS22 = RETAIL_D2_NAMES.filter((n) => n !== 'descent2.s22');
+		const s11Zip = buildZip(withoutS22.concat(['descent2.s11']).map((n) => ({name: n, data: fileBytes(n, 64)})));
+		const oldSound = fakeIDB(withoutS22.map((n) => ['/data/' + n, fileBytes(n, 64)])
+			.concat([['/data/descent2.s22', noHeader(64)], ['/data/DESCENT2.S22', noHeader(64)]]));
+		assert.deepStrictEqual(await Shareware.installFromZipBytes(oldSound.indexedDB, 'd2', s11Zip, () => {}), withoutS22.concat(['descent2.s11']));
+		assert.ok(oldSound.writes.deletes.includes('/data/descent2.s22') && oldSound.writes.deletes.includes('/data/DESCENT2.S22'), 'the superseded sound file is removed in any case');
+		const afterS11 = await cachedFrom([...oldSound.data.entries()], 'd2');
+		assert.strictEqual(Shareware.edition('d2', afterS11), 'retail', 's11 alone is a retail set');
+		assert.deepStrictEqual(Shareware.engineArgs('d2', afterS11), ['-sound11k'], 'and boots with the 11 kHz sound file');
+		const both = buildZip(RETAIL_D2_NAMES.concat(['descent2.s11']).map((n) => ({name: n, data: fileBytes(n, 64, n === 'descent2.s22' ? 2 : 1)})));
+		const sameSound = fakeIDB([['/data/descent2.s22', fileBytes('descent2.s22', 64, 9)]]);
+		await Shareware.installFromZipBytes(sameSound.indexedDB, 'd2', both, () => {});
+		assert.ok(!sameSound.writes.deletes.includes('/data/descent2.s22'), 'a file the install writes is not deleted');
+		assert.strictEqual(sameSound.data.get('/data/descent2.s22')[40], 2, 'the new bytes replace the cached ones');
+
+		// Incomplete zips name every missing file and write nothing (not even a database open).
+		const partialZip = buildZip(RETAIL_D2_NAMES.filter((n) => n !== 'groupa.pig' && n !== 'descent2.s22').map((n) => ({name: n, data: 'x'})));
+		const untouched = fakeIDB();
+		await assert.rejects(Shareware.installFromZipBytes(untouched.indexedDB, 'd2', partialZip, () => {}),
+			(e) => e.message === 'This .zip is missing Descent 2 retail files: groupa.pig, descent2.s22 or descent2.s11.');
+		assert.strictEqual(untouched.writes.opens, 0, 'the database is not opened for an incomplete zip');
+		assert.strictEqual(untouched.writes.puts.length, 0);
+
+		// Refusals before anything is written: not a zip, a traversal entry.
+		await assert.rejects(Shareware.installFromZipBytes(untouched.indexedDB, 'd1', Buffer.from('plain text'), () => {}), /not a ZIP archive/);
+		const evil = buildZip([{name: '../descent.hog', data: 'x'}, {name: 'descent.pig', data: 'y'}]);
+		await assert.rejects(Shareware.installFromZipBytes(untouched.indexedDB, 'd1', evil, () => {}), /unsafe path/);
+		assert.strictEqual(untouched.writes.opens, 0);
+
+		// Picked or dropped files: a File over the archive limit is refused before it is read.
+		let reads = 0;
+		const huge = {name: 'd1.zip', size: Shareware.MAX_ARCHIVE_BYTES + 1, arrayBuffer: async () => { reads++; return new ArrayBuffer(0); }};
+		await assert.rejects(Shareware.installFromZipFile(untouched.indexedDB, 'd1', huge, () => {}), /larger than the 1024 MB limit/);
+		assert.strictEqual(reads, 0, 'an oversized file is not read');
+
+		// Streamed URL bodies: a declared length over the limit is refused unread; a stream is cancelled once it passes it.
+		const streamed = (chunks, headers) => {
+			const log = {cancelled: false, reads: 0};
+			let i = 0;
+			const response = {ok: true, status: 200, headers: {get: (h) => (headers && headers[h]) || null},
+				body: {getReader: () => ({
+					read: async () => { log.reads++; return i < chunks.length ? {done: false, value: chunks[i++]} : {done: true}; },
+					cancel: async () => { log.cancelled = true; },
+				})}};
+			return {log, response};
+		};
+		const limited = (s, limit) => ({fetch: async () => s.response, indexedDB: untouched.indexedDB, maxArchiveBytes: limit});
+		const tooBig = streamed([new Uint8Array(6), new Uint8Array(6)]);
+		await assert.rejects(Shareware.installFromZipUrl(limited(tooBig, 10), 'd1', 'https://cdn.test/big.zip', () => {}), /larger than the 10 bytes limit/);
+		assert.ok(tooBig.log.cancelled && tooBig.log.reads === 2, 'the stream is cancelled once it passes the limit');
+		const declaredBig = streamed([new Uint8Array(4)], {'content-length': '20'});
+		await assert.rejects(Shareware.installFromZipUrl(limited(declaredBig, 10), 'd1', 'https://cdn.test/big.zip', () => {}), /larger than the 10 bytes limit/);
+		assert.strictEqual(declaredBig.log.reads, 0, 'a declared length over the limit is refused unread');
+
+		// URL installs: only http(s) links; network and CORS failures and HTTP errors are explained.
+		await assert.rejects(Shareware.installFromZipUrl({fetch: async () => { throw new Error('never'); }, indexedDB: untouched.indexedDB}, 'd1', 'ftp://x/d1.zip', () => {}),
+			/Paste a link that starts with http:\/\/ or https:\/\//);
+		await assert.rejects(Shareware.installFromZipUrl({fetch: async () => { throw new TypeError('Failed to fetch'); }, indexedDB: untouched.indexedDB}, 'd1', 'https://cdn.test/d1.zip', () => {}),
+			/Could not download https:\/\/cdn\.test\/d1\.zip.*CORS/);
+		await assert.rejects(Shareware.installFromZipUrl({fetch: mockFetch({}), indexedDB: untouched.indexedDB}, 'd1', 'https://cdn.test/d1.zip', () => {}),
+			/HTTP 404 fetching https:\/\/cdn\.test\/d1\.zip/);
+		// A body whose length matches its visible identity Content-Encoding is read into one buffer; a short one is refused.
+		const exact = streamed([d1Zip.subarray(0, 1000), d1Zip.subarray(1000)], {'content-length': String(d1Zip.length), 'content-encoding': 'identity'});
+		const exactDb = fakeIDB();
+		assert.deepStrictEqual(await Shareware.installFromZipUrl({fetch: async () => exact.response, indexedDB: exactDb.indexedDB}, 'd1', 'https://cdn.test/exact.zip', () => {}),
+			['descent.hog', 'descent.pig'], 'a body that matches its Content-Length installs');
+		const short = streamed([d1Zip.subarray(0, 1000)], {'content-length': String(d1Zip.length), 'content-encoding': 'identity'});
+		await assert.rejects(Shareware.installFromZipUrl({fetch: async () => short.response, indexedDB: untouched.indexedDB}, 'd1', 'https://cdn.test/short.zip', () => {}),
+			/ended after 1000 of/);
+		// Content-Encoding is not exposed to cross-origin pages, so Content-Length (the encoded size) is no exact check:
+		// a gzip-encoded body whose decoded bytes exceed its Content-Length installs, and a truncated one fails as a ZIP.
+		const gzipped = streamed([d1Zip.subarray(0, 1000), d1Zip.subarray(1000)], {'content-length': '219'});
+		const gzipDb = fakeIDB();
+		assert.deepStrictEqual(await Shareware.installFromZipUrl({fetch: async () => gzipped.response, indexedDB: gzipDb.indexedDB}, 'd1', 'https://cdn.test/gzip.zip', () => {}),
+			['descent.hog', 'descent.pig'], 'decoded bytes longer than an unexposed Content-Length install');
+		const truncated = streamed([d1Zip.subarray(0, 1000)], {'content-length': String(d1Zip.length)});
+		await assert.rejects(Shareware.installFromZipUrl({fetch: async () => truncated.response, indexedDB: untouched.indexedDB}, 'd1', 'https://cdn.test/truncated.zip', () => {}), /not a ZIP archive/);
+		const urlDb = fakeIDB();
+		const urlProgress = [];
+		const fromUrl = await Shareware.installFromZipUrl({fetch: mockFetch({'https://cdn.test/d1.zip': d1Zip}), indexedDB: urlDb.indexedDB}, 'd1',
+			'  https://cdn.test/d1.zip ', (p) => urlProgress.push(p.phase));
+		assert.deepStrictEqual(fromUrl, ['descent.hog', 'descent.pig'], 'the URL install writes the zip');
+		assert.ok(urlProgress[0] === 'download' && urlProgress.includes('extract') && urlProgress[urlProgress.length - 1] === 'write', 'download, extract, write: ' + urlProgress);
+		assert.ok(urlDb.data.has('/data/descent.hog'));
+	}
+
 	console.log('play_test.js ok');
 }()).catch((e) => { console.error(e); process.exit(1); });
