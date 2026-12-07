@@ -97,16 +97,55 @@ type Bridge struct {
 
 	mu    sync.RWMutex
 	links map[string]*link
+
+	stopping chan struct{}
+	handlers sync.WaitGroup
 }
 
 // New creates a bridge for the given server id -> IPC endpoint map.
 func New(cfg Config, targets map[string]rpcclient.Endpoint) *Bridge {
 	cfg.defaults()
-	b := &Bridge{cfg: cfg, links: map[string]*link{}, limits: newIPLimiter(cfg)}
+	b := &Bridge{cfg: cfg, links: map[string]*link{}, limits: newIPLimiter(cfg), stopping: make(chan struct{})}
 	for id, ep := range targets {
 		b.links[id] = &link{b: b, id: id, ep: ep, sessions: map[uint32]*session{}}
 	}
 	return b
+}
+
+// Shutdown refuses new game sessions and waits for existing handlers to
+// close their WebSockets, WebRTC peers and dedicated-server sessions.
+func (b *Bridge) Shutdown(ctx context.Context) error {
+	b.mu.Lock()
+	select {
+	case <-b.stopping:
+	default:
+		close(b.stopping)
+	}
+	b.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		b.handlers.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *Bridge) admit() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	select {
+	case <-b.stopping:
+		return false
+	default:
+		b.handlers.Add(1)
+		return true
+	}
 }
 
 // AddServer makes /ws/game/{id} route to the IPC socket ep.  The id must be
@@ -223,6 +262,12 @@ func (b *Bridge) trusted(a netip.Addr) bool {
 }
 
 func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
+	if !b.admit() {
+		http.Error(w, "gateway shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	defer b.handlers.Done()
+
 	l := b.link(r.PathValue("server_id"))
 	if l == nil {
 		http.NotFound(w, r)

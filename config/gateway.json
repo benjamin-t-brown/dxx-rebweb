@@ -1,0 +1,38 @@
+{
+  "listen": ":8080",
+  "missions_dir": "/data/missions",
+  "public_ws_base": "wss://localhost",
+  "webrtc_udp_port": 8443,
+  "allowed_origins": ["localhost"],
+  "trusted_proxies": ["172.30.73.2/32"],
+  "admin": {
+    "enabled": false,
+    "listen": ":8081",
+    "password_hash_env": "DXX_ADMIN_PASSWORD_HASH",
+    "api_token_env": "DXX_ADMIN_API_TOKEN",
+    "audit_log": "/var/lib/dxx/admin-audit.jsonl",
+    "secure_cookies": true
+  },
+  "web": {
+    "enabled": true,
+    "wasm_dir": "/srv/game"
+  },
+  "servers": [
+    {
+      "id": "d1x",
+      "game": "d1x",
+      "name": "Descent Dedicated",
+      "shareware": false,
+      "rpc": "unix:/run/dxx/d1x-rpc.sock",
+      "ipc": "unix:/run/dxx/d1x-ipc.sock"
+    },
+    {
+      "id": "d2x",
+      "game": "d2x",
+      "name": "Descent 2 Dedicated",
+      "shareware": false,
+      "rpc": "unix:/run/dxx/d2x-rpc.sock",
+      "ipc": "unix:/run/dxx/d2x-ipc.sock"
+    }
+  ]
+}

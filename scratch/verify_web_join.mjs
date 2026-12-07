@@ -338,6 +338,7 @@ async function main() {
 			const callsign = g === 'd1' ? 'D1 Web' : 'WebTest';
 			const expectPilot = g === 'd1' ? 'd1_web' : 'webtest';
 			const id = `${g}-e2e`;
+			const retailInstalled = `document.getElementById('data-intro').classList.contains('data-installed')`;
 			const checks = new Set();
 			const check = (name, ok, detail = '') => {
 				checks.add(name);
@@ -363,7 +364,7 @@ async function main() {
 				// would.  The demo is not offered by the shell, so there is no demo control to click.
 				const zipUrl = `${origin}/local-retail/${g}-retail.zip`;
 				await ev(`document.getElementById('data-open').click(); document.getElementById('data-url').value = ${JSON.stringify(zipUrl)}; document.getElementById('data-url-load').click(); true`);
-				await waitUntil(() => ev(`document.getElementById('game-badge').textContent === '${g.toUpperCase()}X Retail'`), 180_000, 500, 'retail zip installed from URL');
+				await waitUntil(() => ev(retailInstalled), 180_000, 500, 'retail zip installed from URL');
 				check('retail_zip_installed_from_url', true);
 				check('no_shareware_download_control', await ev(`!document.getElementById('data-shareware-btn') && !document.getElementById('data-shareware')`), 'the demo control is still in the Game Data modal');
 				await ev(`DxxShell.closeModals(); true`);
@@ -557,14 +558,18 @@ async function main() {
 				}, 15_000, 250, `${id} to report players == 0 after quit`);
 				check('server_players_0_after_quit', afterQuit.players === 0, JSON.stringify(afterQuit));
 				check('dedicated_alive_after_quit', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
-				// After the quit the page is back in the server browser with retail still cached.  Clear Data (top bar),
-				// then Delete in the inline confirmation, removes the game's files and the badge reads No Game Data.
-				check('retail_badge_after_reload', await ev(`document.getElementById('game-badge').textContent === '${g.toUpperCase()}X Retail'`), 'badge not Retail after reload');
-				await ev(`document.getElementById('data-clear-top').click(); true`);
-				await waitUntil(() => ev(`!document.getElementById('data-clear-confirm').hidden`), 10_000, 200, 'the Clear Game Data confirmation');
-				await ev(`document.getElementById('data-clear-yes').click(); true`);
-				await waitUntil(() => ev(`document.getElementById('game-badge').textContent === 'No Game Data'`), 30_000, 300, 'badge reset to No Game Data');
-				check('clear_game_data_resets_badge', await ev(`DxxShareware.cachedFiles(indexedDB, '${g}').then(m => m.size === 0)`), 'files are still cached in IndexedDB');
+				await ev(`document.getElementById('data-open').click(); true`);
+				await waitUntil(() => ev(retailInstalled), 10_000, 200, 'retail data still installed after reload');
+				check('retail_installed_after_reload', true);
+				const prompt = await ev(`(() => {
+					let prompt = '';
+					window.confirm = message => { prompt = message; return true; };
+					document.getElementById('data-clear-open').click();
+					return prompt;
+				})()`);
+				check('clear_game_data_requires_confirmation', prompt.startsWith('Delete the cached Descent '), prompt);
+				await waitUntil(() => ev(`document.getElementById('data-status').textContent.startsWith('No Game Data')`), 30_000, 300, 'No Game Data status');
+				check('clear_game_data_removes_cached_files', await ev(`DxxShareware.cachedFiles(indexedDB, '${g}').then(m => m.size === 0)`), 'files are still cached in IndexedDB');
 				console.log(`PASS [${g}]:`, [...checks].join(', '));
 				results.push({ game: g, checks: [...checks] });
 			} finally {

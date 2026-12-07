@@ -209,7 +209,7 @@ unsigned CLIState::draw(unsigned y, unsigned line_spacing)
 		 */
 		if (cursor_line == unknown_cursor_line)
 		{
-			const auto unseen_position = w.first - p;
+			const auto unseen_position = static_cast<std::size_t>(w.first - p);
 			if (line_position < unseen_position)
 				cursor_line = last_wrap_line;
 		}
@@ -295,7 +295,7 @@ unsigned CLIState::draw(unsigned y, unsigned line_spacing)
 			unsigned cx = line_left + w.second, cy = y;
 			if (m_insert_type == CLI_insert_type::insert)
 				cy += m_cursor_underline_y_shift;
-			if (line_position != p - line_begin)
+			if (line_position != static_cast<std::size_t>(p - line_begin))
 			{
 				const auto cw = gr_get_string_size(*grd_curcanv->cv_font, &line_begin[line_position]).width;
 				cx -= cw;

@@ -1,0 +1,28 @@
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	grace_period 10s
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$DXX_DOMAIN:localhost} {
+	reverse_proxy gateway:8080
+}
+
+http://{$DXX_DOMAIN:localhost} {
+	redir https://{$DXX_DOMAIN:localhost}{uri} 308
+}
+
+https://{$DXX_DOMAIN:localhost}:9443 {
+	reverse_proxy gateway:8081
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	reverse_proxy /healthz gateway:8080 {
+		rewrite /api/web-config
+	}
+}

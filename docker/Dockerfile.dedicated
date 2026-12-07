@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.26-bookworm AS probe
+WORKDIR /src
+COPY gateway/go.mod gateway/go.sum ./
+COPY gateway/internal/rpcclient/ internal/rpcclient/
+COPY gateway/cmd/dxx-healthcheck/ cmd/dxx-healthcheck/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dxx-healthcheck ./cmd/dxx-healthcheck
+
+FROM debian:trixie-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    g++ binutils python3 scons pkg-config libphysfs-dev libjsoncpp-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+ARG BUILD_JOBS=4
+RUN scons -j"${BUILD_JOBS}" dedicated=1 builddir=build-docker lto=0 \
+    'CXXFLAGS=-O2 -g0 -fstack-protector-strong -fPIE' \
+    'CPPFLAGS=-D_FORTIFY_SOURCE=2' 'LINKFLAGS=-pie -Wl,-z,relro,-z,now' \
+    && install -d /out/bin /out/lib /out/run /out/state \
+    && install -s build-docker/d1x-rebirth/d1x-dedicated build-docker/d2x-rebirth/d2x-dedicated /out/bin/ \
+    && for lib in libphysfs.so.1 libjsoncpp.so.26; do \
+        path="$(ldconfig -p | awk -v lib="$lib" '$1 == lib { print $NF; exit }')"; \
+        test -n "$path" && cp -L "$path" "/out/lib/$lib" || exit 1; \
+    done
+
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=builder /out/bin/ /usr/local/bin/
+COPY --from=builder /out/lib/ /usr/local/lib/
+COPY --from=builder --chown=10001:10001 /out/run/ /run/dxx/
+COPY --from=builder --chown=10001:10001 /out/state/ /var/lib/dxx/
+COPY --from=probe /out/dxx-healthcheck /usr/local/bin/
+ENV HOME=/var/lib/dxx LD_LIBRARY_PATH=/usr/local/lib
+WORKDIR /var/lib/dxx
+USER 10001:10001
+STOPSIGNAL SIGTERM
+CMD ["/usr/local/bin/d2x-dedicated", "-hogdir", "/data/d2", "-server-config", "/etc/dxx/server.json"]

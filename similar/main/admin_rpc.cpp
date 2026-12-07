@@ -73,7 +73,14 @@ bool make_nonblocking(const socket_t s)
 	const auto flags = fcntl(s, F_GETFL, 0);
 	return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
 }
-bool would_block() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+bool would_block()
+{
+#if EAGAIN != EWOULDBLOCK
+	if (errno == EWOULDBLOCK)
+		return true;
+#endif
+	return errno == EAGAIN || errno == EINTR;
+}
 #endif
 
 int64_t unix_now()

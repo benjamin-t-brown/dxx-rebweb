@@ -1,0 +1,16 @@
+# Only source trees and build definitions enter the build context.
+**
+!SConstruct
+!common/
+!common/**
+!similar/
+!similar/**
+!d1x-rebirth/
+!d1x-rebirth/**
+!d2x-rebirth/
+!d2x-rebirth/**
+!contrib/
+!contrib/emscripten/
+!contrib/emscripten/**
+!gateway/
+!gateway/**

@@ -1,0 +1,7 @@
+{
+  "game_name": "Descent 2 Dedicated",
+  "data_mode": "retail",
+  "gateway_ipc_socket": "/run/dxx/d2x-ipc.sock",
+  "admin_rpc_socket": "/run/dxx/d2x-rpc.sock",
+  "state_dir": "/var/lib/dxx"
+}

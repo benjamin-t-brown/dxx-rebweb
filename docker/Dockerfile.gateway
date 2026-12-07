@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+FROM emscripten/emsdk:5.0.3 AS wasm
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cmake ninja-build scons pkg-config ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY contrib/emscripten/build_physfs.py contrib/emscripten/build_adlmidi.py contrib/emscripten/
+ARG BUILD_JOBS=4
+RUN CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" python3 contrib/emscripten/build_physfs.py \
+    && CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" python3 contrib/emscripten/build_adlmidi.py
+COPY . .
+RUN scons -j"${BUILD_JOBS}" host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm \
+    && for game in d1x-rebirth d2x-rebirth; do \
+        install -D -m 0644 "build-wasm/$game/$game.js" "/out/game/$game/$game.js" \
+        && install -D -m 0644 "build-wasm/$game/$game.wasm" "/out/game/$game/$game.wasm" || exit 1; \
+    done
+
+FROM golang:1.26-bookworm AS builder
+WORKDIR /src
+COPY gateway/go.mod gateway/go.sum ./
+RUN go mod download
+COPY gateway/ .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dxx-gateway ./cmd/dxx-gateway \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dxx-healthcheck ./cmd/dxx-healthcheck \
+    && mkdir /out/state
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/dxx-gateway /out/dxx-healthcheck /usr/local/bin/
+COPY --from=builder --chown=10001:10001 /out/state/ /var/lib/dxx/
+COPY --from=wasm /out/game/ /srv/game/
+USER 10001:10001
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/dxx-gateway"]
+CMD ["-config", "/etc/dxx/gateway.json"]

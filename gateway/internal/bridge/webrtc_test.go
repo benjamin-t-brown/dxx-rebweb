@@ -306,6 +306,52 @@ func TestWebRTCGameRelay(t *testing.T) {
 	}
 }
 
+func TestShutdownClosesActiveGameSessions(t *testing.T) {
+	rtc, port := listenRTC(t)
+	f := newFake(t, false)
+	b, s := setup(t, Config{WebRTC: rtc, AllowedOrigins: []string{"*"}}, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	ws, _, err := dial(s, "d2-1", "https://play.example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	signaling, _, err := dialURL(t, wsURL(s, "d2-1", "dxx_transport=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer signaling.CloseNow()
+	dc, _ := connectRTC(t, ctx, signaling, port, false)
+	peerClosed := make(chan struct{})
+	dc.OnClose(func() { close(peerClosed) })
+
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- b.Shutdown(ctx) }()
+	for _, c := range []*websocket.Conn{ws, signaling} {
+		_, _, err := c.Read(ctx)
+		if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Fatalf("shutdown close status = %v, want 1001", err)
+		}
+	}
+	if err := <-shutdown; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-peerClosed:
+	case <-ctx.Done():
+		t.Fatal("gateway did not close the DataChannel")
+	}
+	if got := b.Connections(); got != 0 {
+		t.Fatalf("connections after shutdown = %d, want 0", got)
+	}
+	waitFor(t, "IPC close frames", func() bool { return f.count(FrameClose) == 2 })
+	if _, resp, err := dial(s, "d2-1", "https://play.example.com", nil); err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("join after shutdown: %v (%v)", resp, err)
+	}
+}
+
 func TestWebRTCUnavailableKeepsWebSocket(t *testing.T) {
 	for _, scenario := range []string{"disabled", "bad offer", "ICE Lite offer", "client stops", "channel closes"} {
 		t.Run(scenario, func(t *testing.T) {

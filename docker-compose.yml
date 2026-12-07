@@ -1,0 +1,121 @@
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  user: "10001:10001"
+  restart: unless-stopped
+  stop_signal: SIGTERM
+  stop_grace_period: 15s
+
+x-dedicated: &dedicated
+  <<: *hardening
+  image: dxx-dedicated:local
+  network_mode: none
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 64
+
+services:
+  d1x:
+    <<: *dedicated
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dedicated
+    command: ["/usr/local/bin/d1x-dedicated", "-no-tracker", "-hogdir", "/data/d1", "-add-missions-dir", "/data/missions", "-server-config", "/etc/dxx/server.json"]
+    volumes:
+      - ./data:/data:ro
+      - ./config/server.d1x.json:/etc/dxx/server.json:ro
+      - d1x-state:/var/lib/dxx
+      - sockets:/run/dxx
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dxx-healthcheck", "unix:/run/dxx/d1x-rpc.sock"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  d2x:
+    <<: *dedicated
+    command: ["/usr/local/bin/d2x-dedicated", "-no-tracker", "-hogdir", "/data/d2", "-add-missions-dir", "/data/missions", "-server-config", "/etc/dxx/server.json"]
+    volumes:
+      - ./data:/data:ro
+      - ./config/server.d2x.json:/etc/dxx/server.json:ro
+      - d2x-state:/var/lib/dxx
+      - sockets:/run/dxx
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dxx-healthcheck", "unix:/run/dxx/d2x-rpc.sock"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  gateway:
+    <<: *hardening
+    image: dxx-gateway:local
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gateway
+    environment:
+      DXX_ADMIN_PASSWORD_HASH: ${DXX_ADMIN_PASSWORD_HASH:-}
+      DXX_ADMIN_API_TOKEN: ${DXX_ADMIN_API_TOKEN:-}
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    ports:
+      - "8443:8443/udp"
+    networks: [edge]
+    volumes:
+      - ./data/missions:/data/missions:ro
+      - ./config/gateway.json:/etc/dxx/gateway.json:ro
+      - gateway-state:/var/lib/dxx
+      - sockets:/run/dxx:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dxx-healthcheck", "http://127.0.0.1:8080/api/web-config"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    <<: *hardening
+    image: caddy:2-alpine
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      DXX_DOMAIN: ${DXX_DOMAIN:-localhost}
+      XDG_CONFIG_HOME: /tmp
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    networks:
+      edge:
+        ipv4_address: 172.30.73.2
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-data:/data
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.73.0/24
+          ip_range: 172.30.73.128/25
+
+volumes:
+  sockets:
+  d1x-state:
+  d2x-state:
+  gateway-state:

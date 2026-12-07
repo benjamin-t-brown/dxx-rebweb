@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -126,6 +127,12 @@ func loadConfig(path string) (fileConfig, error) {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	cfgPath := flag.String("config", "", "path to JSON config file")
 	listen := flag.String("listen", "", "override listen address")
 	missionsDir := flag.String("missions", "", "override missions directory")
@@ -135,15 +142,15 @@ func main() {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		hash, err := admin.HashPassword(strings.TrimRight(line, "\r\n"), admin.DefaultPasswordParams)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Println(hash)
-		return
+		return nil
 	}
 
 	cfg, err := loadConfig(*cfgPath)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if *listen != "" {
 		cfg.Listen = *listen
@@ -154,7 +161,7 @@ func main() {
 
 	app, err := buildApp(cfg)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	handler, reg := app.public, app.reg
 	defer app.webrtc.Close()
@@ -167,44 +174,62 @@ func main() {
 		defer app.rooms.Close()
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.Listen,
+	servers := []*http.Server{newHTTPServer(cfg.Listen, handler)}
+	if app.admin != nil {
+		servers = append(servers, newHTTPServer(cfg.Admin.Listen, app.admin))
+	}
+	return serveHTTP(ctx, servers, app.bridge)
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+}
+
+func serveHTTP(ctx context.Context, servers []*http.Server, br *bridge.Bridge) error {
+	serveErrors := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			log.Printf("dxx-gateway listening on %s", server.Addr)
+			serveErrors <- server.ListenAndServe()
+		}()
+	}
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-serveErrors:
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var shutdown sync.WaitGroup
+	shutdown.Go(func() {
+		// HTTP shutdown excludes upgraded game connections. Give their
+		// close handshakes and cleanup time within Compose's 15s grace period.
+		gameCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
-	if app.admin != nil {
-		asrv := &http.Server{
-			Addr:              cfg.Admin.Listen,
-			Handler:           app.admin,
-			ReadHeaderTimeout: 10 * time.Second,
-			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    16 << 10,
+		if err := br.Shutdown(gameCtx); err != nil {
+			log.Printf("dxx-gateway game session shutdown: %v", err)
 		}
-		go func() {
-			<-ctx.Done()
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = asrv.Shutdown(sctx)
-		}()
-		go func() {
-			log.Printf("dxx-gateway admin listening on %s", cfg.Admin.Listen)
-			if err := asrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Fatal(err)
+	})
+	for _, server := range servers {
+		shutdown.Go(func() {
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				log.Printf("dxx-gateway shutdown on %s: %v", server.Addr, err)
+				_ = server.Close()
 			}
-		}()
+		})
 	}
-	log.Printf("dxx-gateway listening on %s", cfg.Listen)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+	shutdown.Wait()
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		return nil
 	}
+	return serveErr
 }
 
 // app is the wired gateway: the public handler plus, when the admin UI is
@@ -213,6 +238,7 @@ type app struct {
 	public http.Handler
 	admin  http.Handler // non-nil only when served on admin.listen
 	reg    *registry.Registry
+	bridge *bridge.Bridge
 	rooms  *rooms.Manager // nil unless rooms are enabled
 	webrtc *webrtc.Server
 }
@@ -320,7 +346,7 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	reg.Register(mux)
 	br.Register(mux)
 
-	out := &app{public: mux, reg: reg, webrtc: rtc}
+	out := &app{public: mux, reg: reg, bridge: br, webrtc: rtc}
 	if cfg.Rooms != nil && cfg.Rooms.Enabled {
 		roomCfg := *cfg.Rooms
 		if roomCfg.MissionsDir == "" {

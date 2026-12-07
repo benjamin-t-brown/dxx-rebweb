@@ -59,3 +59,8 @@ xcuserdata
 # Brewfile installation artifacts
 #################################
 Brewfile.lock.json
+
+# Docker deployment data, certificates, and local secrets
+/data/
+/caddy-data/
+/.env

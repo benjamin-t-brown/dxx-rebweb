@@ -11543,10 +11543,220 @@
         "rationale": "Container definitions are straightforward; smart reviewer audits Linux container isolation, permissions, and secret handling."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T19:47:05Z",
+          "finished_at": "2026-12-07T20:01:00Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-02\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 521.63,
+            "status": "DONE",
+            "summary": "Packaged both dedicated servers, the Go gateway, and both WASM clients in hardened Linux images. Compose uses read-only filesystems, private Unix sockets, persistent server state, Caddy HTTPS/WSS, and one published WebRTC UDP port. The headless smoke test used D1 shareware and D2 retail. It verified WSS through Caddy and left live WebRTC and D1 retail browser joins untested.",
+            "files_changed": [
+              ".dockerignore",
+              ".gitignore",
+              "Documentation/docker-deployment.md",
+              "common/main/cli.cpp",
+              "config/gateway.json",
+              "config/server.d1x.json",
+              "config/server.d2x.json",
+              "docker-compose.yml",
+              "docker/Caddyfile",
+              "docker/Dockerfile.dedicated",
+              "docker/Dockerfile.gateway",
+              "docker/compose.admin.yml",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-healthcheck/main.go",
+              "similar/main/admin_rpc.cpp",
+              "similar/main/net_transport_ipc.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "docker compose config",
+                "passed": true,
+                "notes": "Validated the base Compose configuration."
+              },
+              {
+                "command": "docker compose -f docker-compose.yml -f docker/compose.admin.yml config --quiet",
+                "passed": true,
+                "notes": "Validated the optional loopback-only admin port."
+              },
+              {
+                "command": "docker compose build",
+                "passed": true,
+                "notes": "Built both Linux images, including both dedicated executables and both WASM clients."
+              },
+              {
+                "command": "go test ./...",
+                "passed": true,
+                "notes": "Passed the gateway test suite."
+              },
+              {
+                "command": "readelf -lW $binary; readelf -dW $binary; readelf --dyn-syms --wide $binary",
+                "passed": true,
+                "notes": "Both dedicated executables have PIE, full RELRO, stack canaries, and fortified calls."
+              },
+              {
+                "command": "python \"$env:TEMP/dxx-p502-smoke.py\"",
+                "passed": true,
+                "notes": "All four containers became healthy and exited zero on SIGTERM. Verified both WASM downloads, custom mission delivery, HTTPS redirects, WSS upgrades, and isolated admin login."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 313.69,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The Linux images, Compose hardening, HTTPS/WSS proxy, and single-port WebRTC setup passed independent checks. The gateway exits with code 0 on SIGTERM but drops active WebSockets without a close frame. Live tests used D1 shareware and D2 retail.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dockerfiles build cleanly on Linux with hardened compiler and linker flags and minimal non-root runtime images.",
+                "passed": true,
+                "evidence": "Ran docker compose build on a Linux amd64 Docker engine and checked the matching full build log. ELF inspection confirmed PIE, full RELRO, a non-executable stack, stack canaries, and fortified calls in both dedicated binaries. The gateway is statically linked. Both runtime images use UID/GID 10001:10001 and contain no shell or checked build tools. Caddy served valid WASM files for both games."
+              },
+              {
+                "criterion": "Compose enforces a read-only root filesystem, dropped capabilities, no new privileges, resource limits, and read-only game data mounts.",
+                "passed": true,
+                "evidence": "Both Compose configurations validated. The rendered configuration applies the required restrictions to all services, mounts game data read-only, provides writable state volumes, and shares private Unix sockets with the gateway. The admin override binds TCP 9443 to 127.0.0.1. Both games opened WebRTC DataChannels through one published UDP port with signaling over Caddy WSS. The production sample leaves local retail serving disabled."
+              },
+              {
+                "criterion": "Healthchecks and clean SIGTERM shutdown work for both dedicated servers and the gateway.",
+                "passed": false,
+                "evidence": "All four services became healthy and exited with code 0 in the smoke test. Both dedicated servers logged orderly shutdown. In a separate test with Caddy and D2 still running, stopping only the gateway produced EOF without a WebSocket close frame on an established game connection."
+              },
+              {
+                "criterion": "Deployment documentation explains setup, data provisioning, firewall ports, admin password configuration, and custom maps.",
+                "passed": true,
+                "evidence": "Documentation covers retail and shareware provisioning, TCP 443 and 80, UDP 8443, Argon2id hashing, the optional admin tunnel, and mission installation. The smoke test verified secure admin login on the isolated listener, a 404 on the public admin path, mission discovery for both games, and D2 startup with a custom mission_pool."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/cmd/dxx-gateway/main.go",
+                "description": "The SIGTERM path waits on http.Server.Shutdown, which excludes upgraded WebSocket connections. Stopping the gateway with a game socket open through Caddy reproduced an abnormal client closure (1006).",
+                "required_fix": "Track upgraded game sessions and close them with WebSocket status 1001 on SIGTERM. Wait for session and associated WebRTC cleanup within the container stop grace period. Verify that an active client receives the close frame while the dedicated server remains running."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T20:01:00Z",
+          "finished_at": "2026-12-07T20:10:10Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-02\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 322.03,
+            "status": "DONE",
+            "summary": "The gateway now refuses new game sessions during shutdown, sends WebSocket status 1001 to active clients, and waits for WebRTC and dedicated-server session cleanup within the container stop grace period. Both games received 1001 through Caddy while their dedicated servers stayed healthy. Updated stale retail data checks in the browser smoke test.",
+            "files_changed": [
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/bridge/webrtc_test.go",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "docker compose config",
+                "passed": true,
+                "notes": "Validated read-only mounts and root filesystems, dropped capabilities, resource limits, healthchecks, and port mappings."
+              },
+              {
+                "command": "docker compose build",
+                "passed": true,
+                "notes": "Built both Linux dedicated binaries, the static gateway, and both WASM clients. ELF inspection confirmed PIE, full RELRO, stack canaries, and fortified libc calls in both dedicated binaries."
+              },
+              {
+                "command": "go test ./...",
+                "passed": true,
+                "notes": "All gateway packages passed."
+              },
+              {
+                "command": "go test -race ./internal/bridge -run TestShutdownClosesActiveGameSessions -count=10",
+                "passed": true,
+                "notes": "Verified WebSocket status 1001, active WebRTC DataChannel closure, IPC session cleanup, and rejection of new sessions."
+              },
+              {
+                "command": "python (Join-Path $env:TEMP 'dxx-p502-smoke/verify_p502_compose.py')",
+                "passed": true,
+                "notes": "All four containers became healthy. D1 shareware and D2 retail returned protocol 17 game info through Caddy WSS. Both clients received 1001 on gateway SIGTERM. Both dedicated servers stayed healthy and later exited cleanly on SIGTERM."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "The headless D2 retail browser join passed. The script skipped D1 because local D1 retail data was unavailable."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 227.19,
+            "verdict": "APPROVE",
+            "summary": "P5-02 meets all four acceptance criteria. Both dedicated servers and the gateway shut down cleanly, and both game clients received WebSocket close code 1001 through Caddy. The silent headless browser test passed for D2 retail and skipped D1 because local D1 retail data was unavailable. No tracked files were modified during review.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dockerfiles build cleanly on Linux with hardened compiler and linker flags and minimal non-root runtime images.",
+                "passed": true,
+                "evidence": "Ran docker compose build on a Linux amd64 Docker engine and checked the full compilation logs. ELF inspection of binaries extracted from the images confirmed PIE, full RELRO, non-executable stacks, stack canaries, and fortified libc calls for both dedicated servers. The gateway is statically linked. Both distroless images run as UID/GID 10001:10001 and contain no shell or build tools among those checked. Caddy served valid WASM for both games."
+              },
+              {
+                "criterion": "Compose enforces a read-only root filesystem, dropped capabilities, no new privileges, resource limits, and read-only game data mounts.",
+                "passed": true,
+                "evidence": "Validated the base and admin Compose configurations. All four services use read-only root filesystems, the required hardened tmpfs, cap_drop ALL, no-new-privileges, and CPU, memory, and PID limits. Verified read-only game data mounts, writable state volumes, and shared Unix sockets. The default stack publishes TCP 80 and 443 plus a single WebRTC port on UDP 8443. The admin override binds TCP 9443 to loopback, and the production gateway sample leaves local retail serving disabled."
+              },
+              {
+                "criterion": "Healthchecks and clean SIGTERM shutdown work for both dedicated servers and the gateway.",
+                "passed": true,
+                "evidence": "All four containers became healthy. D1 shareware and D2 retail returned protocol 17 game info through Caddy WSS. Both clients received close code 1001 on a gateway-only stop and on a full Compose stop. The gateway and both dedicated servers exited with code 0. The dedicated servers stayed healthy during the gateway-only stop. Ten race-enabled bridge runs verified DataChannel closure, IPC session cleanup, and rejection of new sessions after shutdown."
+              },
+              {
+                "criterion": "Documentation explains deployment, data provisioning, firewall ports, admin password configuration, and custom maps.",
+                "passed": true,
+                "evidence": "The deployment guide covers retail and shareware provisioning, HTTPS on TCP 443, ACME and redirects on TCP 80, WebRTC on UDP 8443, Argon2id password hashing, loopback admin access, and mission installation and rotation. The smoke test verified login with a generated hash and a Secure cookie, returned 404 for admin on the public listener, and verified catalog entries for both games and a custom mission download."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1384.96
     },
     {
       "id": "P5-03",

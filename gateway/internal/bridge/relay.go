@@ -122,6 +122,16 @@ func (b *Bridge) relay(parent context.Context, l *link, s *session, c *websocket
 	} else {
 		c.SetReadLimit(int64(b.cfg.MaxFrame + 1))
 	}
+	closeForShutdown := func() {
+		// Keep the WebSocket I/O context alive through the close handshake.
+		c.Close(websocket.StatusGoingAway, "gateway shutting down")
+	}
+	select {
+	case <-b.stopping:
+		closeForShutdown()
+		return
+	default:
+	}
 	wsIn := make(chan wsMessage)
 	go readMessages(ctx, c, b.cfg.MaxFrame, signals, wsIn)
 
@@ -182,8 +192,17 @@ func (b *Bridge) relay(parent context.Context, l *link, s *session, c *websocket
 	defer idle.Stop()
 	var lastPing time.Time
 	for {
+		select {
+		case <-b.stopping:
+			closeForShutdown()
+			return
+		default:
+		}
 		var data []byte
 		select {
+		case <-b.stopping:
+			closeForShutdown()
+			return
 		case <-ctx.Done():
 			return
 		case failure := <-in.failed:

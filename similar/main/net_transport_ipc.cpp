@@ -91,7 +91,11 @@ bool set_nonblocking(const native_socket s)
 }
 bool would_block()
 {
-	return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+#if EAGAIN != EWOULDBLOCK
+	if (errno == EWOULDBLOCK)
+		return true;
+#endif
+	return errno == EAGAIN || errno == EINTR;
 }
 #endif
 
