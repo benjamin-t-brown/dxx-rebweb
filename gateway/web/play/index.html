@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>D1X-Rebirth</title>
+<title>DXX-Rebirth-Web</title>
 <link id="favicon-png" rel="icon" type="image/png" href="/assets/d1x-rebirth.png">
 <link id="favicon-ico" rel="alternate icon" type="image/x-icon" href="/assets/d1x-rebirth.ico">
 <link rel="stylesheet" href="/shell.css">
@@ -26,12 +26,6 @@
 			<button type="button" role="tab" data-game="d1" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d1" src="/assets/d1x-rebirth.png" alt="">Descent 1</button>
 			<button type="button" role="tab" data-game="d2" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d2" src="/assets/d2x-rebirth.png" alt="">Descent 2</button>
 		</div>
-		<div id="data-panel">
-			<span id="game-badge" class="badge badge-missing" role="status">Checking game data...</span>
-			<button type="button" id="data-open" data-bitmap="2">Game Data</button>
-			<button type="button" id="data-clear-top" data-bitmap="2" hidden>Clear Data</button>
-			<span id="data-status"></span>
-		</div>
 		<div id="callsign-field">
 			<label>Callsign <input id="s-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
 			<span id="s-callsign-msg" class="field-msg" role="status"></span>
@@ -44,7 +38,13 @@
 		</div>
 	</header>
 
-	<div id="settings-row"><button type="button" id="btn-settings" data-bitmap="2">Settings</button></div>
+	<div id="settings-row">
+		<button type="button" id="btn-settings" data-bitmap="2">Settings</button>
+		<div id="data-panel">
+			<button type="button" id="data-open" data-bitmap="2">Game Data</button>
+			<span id="data-status" role="status"></span>
+		</div>
+	</div>
 
 	<main id="servers">
 		<h2>Server Browser</h2>
@@ -187,8 +187,8 @@
 			<div id="lb-error" class="field-msg" role="alert"></div>
 			<div class="modal-actions lb-actions">
 				<button type="button" id="lb-leave" data-bitmap="3">Leave Lobby</button>
-				<button type="button" id="lb-cancel" data-bitmap="3">Cancel Lobby</button>
 				<button type="button" id="lb-start" data-bitmap="3">Start Game</button>
+				<button type="button" id="lb-cancel" data-bitmap="3">Cancel Lobby</button>
 			</div>
 		</div>
 	</div>
@@ -198,7 +198,7 @@
 			<button type="button" class="modal-close" data-close="callsign-modal" aria-label="Close">&times;</button>
 			<h2 data-bitmap="3">Enter a Callsign!</h2>
 			<p>Pick a callsign of 2 to 20 characters in the Callsign box at the top before joining or creating a game.</p>
-			<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">OK</button></div>
+			<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">Okay</button></div>
 		</div>
 	</div>
 
@@ -206,29 +206,27 @@
 			<div class="modal-box data-box">
 				<button type="button" class="modal-close" data-close="data-modal" aria-label="Close">&times;</button>
 				<h2 data-bitmap="3">Game Data</h2>
+				<p id="data-missing" hidden>Game data not loaded.</p>
 				<p id="data-intro"></p>
+				<p id="data-replace" hidden>Loading another .zip replaces them.</p>
 				<section id="data-retail" class="data-primary" aria-labelledby="data-retail-title">
-					<h3 id="data-retail-title">Load Retail Game Data (Recommended)</h3>
+					<h3 id="data-retail-title">Load Retail Game Data</h3>
 					<p class="data-help">Drop a .zip of your own <span id="data-game-name"></span> files here. It must contain: <span id="data-required"></span>.</p>
 					<div id="data-dropzone" class="dropzone" role="button" tabindex="0" aria-label="Drop a .zip file here, or press Enter to browse for one">Drop a .zip here, or click to browse</div>
 					<input id="data-file" type="file" accept=".zip,application/zip" hidden>
+				</section>
+				<section id="data-url-section" class="data-section" aria-label="Load from a URL">
 					<form id="data-url-form" class="data-url" autocomplete="off">
 						<label>Or paste a .zip URL <input id="data-url" type="url" maxlength="2048" placeholder="https://example.com/retail.zip" spellcheck="false" aria-describedby="data-detail"></label>
 						<button type="submit" id="data-url-load" data-bitmap="3">Load</button>
 					</form>
-					<p id="data-local" class="data-local" hidden>Local test zip: <button type="button" id="data-local-fill" class="link-btn"></button></p>
+					<div id="data-bar" class="bar" hidden><div id="data-fill"></div></div>
+					<div id="data-detail" class="field-msg" role="status"></div>
 				</section>
-				<div id="data-bar" class="bar" hidden><div id="data-fill"></div></div>
-				<div id="data-detail" class="field-msg" role="status"></div>
-				<section id="data-clear" class="data-clear" aria-label="Clear Game Data">
-					<button type="button" id="data-clear-open" data-bitmap="3" hidden>Clear Game Data</button>
-					<div id="data-clear-confirm" class="data-clear-confirm" hidden>
-						<p>Delete the cached <span id="data-clear-game"></span> files, including its movies, from this browser? Your pilots and settings are kept. You can load the game data again from a .zip.</p>
-						<button type="button" id="data-clear-yes" data-bitmap="3">Delete Game Data</button>
-						<button type="button" id="data-clear-all-yes" class="link-btn">Delete every game's data</button>
-						<button type="button" id="data-clear-no" class="link-btn">Keep it</button>
-					</div>
-				</section>
+				<div class="modal-actions data-actions">
+					<button type="button" id="data-clear-open" class="link-btn" hidden>Clear Game Data</button>
+					<button type="button" id="data-ok" data-bitmap="3">Okay</button>
+				</div>
 			</div>
 		</div>
 </div>

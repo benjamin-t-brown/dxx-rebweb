@@ -1286,8 +1286,13 @@ struct manual_join_menu_items : direct_join, manual_join_user_inputs
 	 * that server by itself instead of asking for an address.
 	 */
 	std::string web_url;
+	/* The subtitle of a web join: the server's name.  Held here so that it
+	 * outlives the menu_subtitle that points at it.
+	 */
+	std::string web_subtitle;
 	bool web_started{};
-	manual_join_menu_items()
+	manual_join_menu_items(std::string subtitle = {}) :
+		web_subtitle(std::move(subtitle))
 	{
 		if (s_last_inputs.hostaddrbuf[0])
 			hostaddrbuf = s_last_inputs.hostaddrbuf;
@@ -1304,7 +1309,12 @@ struct manual_join_menu_items : direct_join, manual_join_user_inputs
 		nm_set_item_text(m[label_host_address], "GAME ADDRESS OR HOSTNAME:");
 		nm_set_item_text(m[label_host_port], "GAME PORT:");
 		nm_set_item_text(m[label_guest_port], "MY PORT:");
-		nm_set_item_text(m[label_status_text], "");
+		/* The menu measures its items when it is created, so a web join, which
+		 * shows only this line, starts with the text it will show: the line is
+		 * then centered under the server's name instead of being laid out as
+		 * an empty string.
+		 */
+		nm_set_item_text(m[label_status_text], web_subtitle.empty() ? "" : "Connecting...");
 		nm_set_item_input(m[input_host_address], hostaddrbuf);
 		nm_set_item_input(m[input_host_port], hostportbuf);
 		nm_set_item_input(m[input_guest_port], guestportbuf);
@@ -1313,8 +1323,16 @@ struct manual_join_menu_items : direct_join, manual_join_user_inputs
 
 struct manual_join_menu : manual_join_menu_items, newmenu
 {
-	manual_join_menu(grs_canvas &src, std::string url = {}) :
-		newmenu(menu_title{nullptr}, menu_subtitle{url.empty() ? "ENTER GAME ADDRESS" : "JOINING WEB SERVER"}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create(m, input_host_address), src)
+	/* A web join shows only the status line under the name of the server being
+	 * joined: the address and ports mean nothing to a player in the browser.
+	 */
+	manual_join_menu(grs_canvas &src, std::string url = {}, std::string name = {}) :
+		manual_join_menu_items(url.empty() ? std::string{} : name.empty() ? std::string{"JOINING SERVER"} : "JOINING " + name),
+		newmenu(menu_title{nullptr}, menu_subtitle{url.empty() ? "ENTER GAME ADDRESS" : web_subtitle.c_str()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore,
+			url.empty()
+				? adjusted_citem::create(m, input_host_address)
+				: adjusted_citem::create(std::ranges::subrange<newmenu_item *>{m.data() + label_status_text, m.data() + m.size()}, 0),
+			src)
 	{
 		web_url = std::move(url);
 	}
@@ -1507,6 +1525,9 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 
 		case event_type::newmenu_selected:
 		{
+			/* A web join has no address to enter: it connects by itself. */
+			if (!web_url.empty())
+				return window_event_result::handled;
 			int sockres = -1;
 
 			net_udp_init(); // yes, redundant call but since the menu does not know any better it would allow any IP entry as long as Netgame-entry looks okay... my head hurts...
@@ -1619,7 +1640,7 @@ void net_udp_poll_web_connect()
 		return;
 	net_udp_init();
 	reset_UDP_MyPort();
-	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url));
+	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url), std::move(request->name));
 	(void)menu;
 }
 

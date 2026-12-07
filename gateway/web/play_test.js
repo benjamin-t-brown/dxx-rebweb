@@ -471,6 +471,17 @@ function el(tag) {
 		d1PigOffset.writeInt32LE(100000, 17);
 		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', d1PigOffset), 'is cut short', 'a Descent 1 bitmap offset past the end');
 		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', fileBytes('descent.pig', 64)), null, 'a Descent 1 PIG laid out as the engine reads it');
+		// The v1.4/1.5 retail PIG starts with the offset of its bitmap table: counts, then headers, then data.
+		const d1PigRetail = Buffer.alloc(4000);
+		d1PigRetail.writeInt32LE(2000, 0);  // table offset
+		d1PigRetail.writeInt32LE(2, 2000);  // bitmaps
+		d1PigRetail.writeInt32LE(1, 2004);  // sounds
+		d1PigRetail.writeInt32LE(0, 2008 + 13);
+		d1PigRetail.writeInt32LE(20, 2008 + 17 + 13);
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', d1PigRetail), null, 'a retail Descent 1 PIG that starts with its table offset');
+		d1PigRetail.writeInt32LE(100000, 2008 + 13);
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', d1PigRetail), 'is cut short', 'a retail PIG bitmap offset past the end');
+		assert.strictEqual(Shareware.formatProblem('d1', 'descent.pig', Buffer.from(new Uint8Array(200).fill(0).map((_, k) => (k === 0 ? 250 : k === 1 ? 7 : 0)))), 'is cut short', 'a table offset past the end');
 		assert.strictEqual(Shareware.fileProblem('d2', 'descent2.hog', 4292746, Buffer.alloc(4292746)), 'is the shareware demo (not retail)', 'the Mac demo HOG length');
 		assert.strictEqual(Shareware.fileProblem('d2', 'descent2.hog', 64), null, 'without bytes only the sizes are checked');
 

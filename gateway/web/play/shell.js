@@ -78,7 +78,7 @@
 		game = g;
 		store.setItem('dxx.game', g);
 		const id = g + 'x-rebirth';
-		document.title = id.toUpperCase().replace('-REBIRTH', '-Rebirth');
+		document.title = 'DXX-Rebirth-Web';
 		$('favicon-png').href = '/assets/' + id + '.png';
 		$('favicon-ico').href = '/assets/' + id + '.ico';
 		// The Singleplayer page is headed by the game's splash logo, then its launch GIF (shown at 2x, crisp).
@@ -102,27 +102,16 @@
 
 	/* ---- game data (IDBFS /data): retail .zip only ---- */
 
-	const GAME_SHORT = {d1: 'D1X', d2: 'D2X'};
 	const GAME_NAME = {d1: 'Descent 1', d2: 'Descent 2'};
 	const RETAIL_NEEDED = 'Retail Data Needed';
 
-	// The badge names what is cached for the selected game.  Demo or stale shareware files are not playable, so they
-	// read Retail Data Needed; the status line asks for data whenever retail is not cached.
+	// The status line, shown only while no usable data is cached, says what is missing for the selected game.  Demo or
+	// stale shareware files are not playable, so they read Retail Data Needed.
 	function renderBadge() {
-		const badge = $('game-badge');
-		if (!cachedEdition) {
-			badge.textContent = 'Checking game data...';
-			badge.className = 'badge';
+		if (!cachedEdition || cachedEdition === 'retail')
 			$('data-status').textContent = '';
-			return;
-		}
-		if (cachedEdition === 'retail')
-			badge.textContent = GAME_SHORT[game] + ' Retail';
 		else
-			badge.textContent = cachedEdition === 'shareware' ? RETAIL_NEEDED : 'No Game Data';
-		badge.className = 'badge badge-' + (cachedEdition === 'retail' ? 'retail' : cachedEdition === 'shareware' ? 'shareware' : 'missing');
-		$('data-status').textContent = dataReady ? '' : 'Retail game data is needed to play. Open Game Data to load it.';
-		$('data-clear-top').hidden = !hasCachedFiles();
+			$('data-status').textContent = (cachedEdition === 'shareware' ? RETAIL_NEEDED : 'No Game Data') + '. Open Game Data to load retail data.';
 	}
 
 	// Clear Game Data is offered whenever any game file is cached, so unusable files can always be removed.
@@ -163,7 +152,7 @@
 		store.setItem(DATA_EPOCH_KEY, Date.now() + '-' + Math.random());
 	}
 
-	// Another tab's install or clear reaches this one at once, so its badge and Start/Join state follow the cache.
+	// Another tab's install or clear reaches this one at once, so its status text and Start/Join state follow the cache.
 	window.addEventListener('storage', function (e) {
 		if (e.key === DATA_EPOCH_KEY)
 			refreshData();
@@ -246,12 +235,12 @@
 
 	function setInstalling(busy) {
 		installing = busy;
-		for (const id of ['data-url', 'data-url-load', 'data-local-fill', 'data-clear-open', 'data-clear-yes', 'data-clear-all-yes', 'data-clear-no'])
+		for (const id of ['data-url', 'data-url-load', 'data-clear-open'])
 			$(id).disabled = busy;
 		$('data-dropzone').classList.toggle('busy', busy);
 	}
 
-	// Runs one install task; task(report) resolves to the success text.  Refreshes the badge afterwards either way.
+	// Runs one install task; task(report) resolves to the success text.  Refreshes the status text afterwards either way.
 	async function runInstall(task) {
 		if (installing)
 			return;
@@ -298,67 +287,37 @@
 		}
 		return runInstall(async function () {
 			const names = await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, game, url, zipReport);
+			$('data-url').value = '';
 			return GAME_NAME[game] + ' retail data installed (' + names.length + ' files).';
 		});
 	}
 
-	// Clear Game Data: the modal asks inline first.  Clearing one game removes its cached files and its movies;
-	// clearing every game removes everything under /data.  The badge and the Join/Start state refresh right after
-	// (runInstall calls refreshData).
-	function clearData(all) {
+	// Clear Game Data: the browser's confirm box asks first.  Clearing removes the selected game's cached files and its
+	// movies.  The status text and the Join/Start state refresh right after (runInstall calls refreshData).
+	function clearGame() {
 		return runInstall(async function () {
-			const removed = all ? await DxxShareware.clearAllGameData(window.indexedDB)
-				: await DxxShareware.clearGameData(window.indexedDB, game);
-			showClearConfirm(false);
-			return (all ? 'All game data' : GAME_NAME[game] + ' game data') + ' cleared from this browser (' + removed + ' files removed).';
+			const removed = await DxxShareware.clearGameData(window.indexedDB, game);
+			return GAME_NAME[game] + ' game data cleared from this browser (' + removed + ' files removed).';
 		});
 	}
 
-	function clearGame() {
-		return clearData(false);
-	}
-
-	function clearEverything() {
-		return clearData(true);
-	}
-
-	function showClearConfirm(show) {
-		$('data-clear-confirm').hidden = !show;
-		$('data-clear-open').hidden = show;
-		if (show)
-			$('data-clear-no').focus();
-	}
-
-	// Opens the modal at the Clear Game Data confirmation (the top bar's Clear Data button).
-	function openClearConfirm() {
-		openDataModal('');
-		if (hasCachedFiles())
-			showClearConfirm(true);
-	}
-
-	// Pasteable test zip from /api/web-config local_retail (only set on a local test gateway).
-	function localRetailFor(g) {
-		return (webConfig.local_retail || []).find(function (f) { return f.game === g; }) || null;
-	}
-
-	function absoluteUrl(path) {
-		return location.protocol && location.host ? location.protocol + '//' + location.host + path : path;
+	function confirmClearGame() {
+		if (window.confirm('Delete the cached ' + GAME_NAME[game] + ' files, including its movies, from this browser? Your pilots and settings are kept. You can load the game data again from a .zip.'))
+			return clearGame();
 	}
 
 	function renderDataModal() {
 		if (!$('data-modal'))
 			return;
-		const intro = cachedEdition === 'retail' ? 'Retail ' + GAME_NAME[game] + ' files are installed. Loading another .zip replaces them.'
+		const intro = cachedEdition === 'retail' ? 'Retail ' + GAME_NAME[game] + ' files are installed.'
 			: cachedEdition === 'shareware' ? RETAIL_NEEDED + '. The ' + GAME_NAME[game] + ' files here are the shareware demo, which cannot be played. Load your retail .zip to replace them.'
 				: 'Load your own ' + GAME_NAME[game] + ' retail files to play. Nothing is downloaded until you choose a source.';
 		$('data-intro').textContent = intro;
+		$('data-missing').hidden = cachedEdition !== 'missing';
+		$('data-intro').classList.toggle('data-installed', cachedEdition === 'retail');
+		$('data-replace').hidden = cachedEdition !== 'retail';
 		$('data-game-name').textContent = GAME_NAME[game];
 		$('data-required').textContent = DxxShareware.retailRequirementText(game);
-		const local = localRetailFor(game);
-		$('data-local').hidden = !local;
-		$('data-local-fill').textContent = local ? absoluteUrl(local.url) : '';
-		$('data-clear-game').textContent = GAME_NAME[game];
-		$('data-clear-confirm').hidden = true;
 		$('data-clear-open').hidden = !hasCachedFiles();
 	}
 
@@ -421,11 +380,12 @@
 			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
 				td.textContent = c;
-				if (i === 0) {
+				// Only shareware servers are flagged; retail is the norm and gets no pill.
+				if (i === 0 && s.shareware) {
 					const edition = document.createElement('span');
-					edition.className = 'server-edition ' + (s.shareware ? 'server-shareware' : 'server-retail');
-					edition.textContent = s.shareware ? 'Shareware' : 'Retail';
-					edition.title = s.shareware ? 'Uses shareware game data' : 'Uses retail game data';
+					edition.className = 'server-edition server-shareware';
+					edition.textContent = 'Shareware';
+					edition.title = 'Uses shareware game data';
 					edition.setAttribute('aria-label', edition.title);
 					td.appendChild(edition);
 				}
@@ -652,7 +612,7 @@
 				window.dxxRunning = true;
 				canvas.focus();
 				if (opts.join) {
-					if (!Module.dxxWebConnectServer(opts.join, pilotName()))
+					if (!Module.dxxWebConnectServer(opts.join, pilotName(), opts.joinName))
 						toast(2, 'Could not join: invalid server address');
 				}
 			}],
@@ -690,17 +650,18 @@
 	}
 
 	// Without game data, Start opens the Game Data modal instead of fetching anything behind the player's back.
-	function start(fullscreen, join) {
+	function start(fullscreen, join, name) {
 		withCurrentData(function () {
 			gestureSetup(fullscreen);
-			bootAfterGesture(join);
+			bootAfterGesture(join, name);
 		});
 	}
 
-	// Boots straight into a server URL once the gesture setup has run.
-	function bootAfterGesture(join) {
+	// Boots straight into a server URL once the gesture setup has run.  name is the server's display name, which the
+	// game's join screen shows instead of an address.
+	function bootAfterGesture(join, name) {
 		audioSetup();
-		boot({join: join});
+		boot({join: join, joinName: name || ''});
 	}
 
 	function joinServer(s) {
@@ -721,7 +682,7 @@
 				openLobbyWindow(s, '');
 				return;
 			}
-			start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
+			start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name);
 		});
 	}
 
@@ -793,7 +754,7 @@
 				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
 				// A lobby waits for its host, whose Start click takes fullscreen.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl(s, location, token));
+				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name);
 			}
 		} catch (err) {
 			leaveFullscreen();
@@ -927,7 +888,7 @@
 			} else {
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token));
+				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name);
 			}
 		} catch (err) {
 			leaveFullscreen();
@@ -1021,7 +982,7 @@
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
-				bootAfterGesture(url);
+				bootAfterGesture(url, lobby.name);
 		});
 	}
 
@@ -1362,12 +1323,8 @@
 		loadZipFile(file);
 	});
 	$('data-url-form').addEventListener('submit', function (e) { e.preventDefault(); loadZipUrl(); });
-	$('data-local-fill').addEventListener('click', function () { $('data-url').value = $('data-local-fill').textContent; $('data-url').focus(); });
-	$('data-clear-top').addEventListener('click', openClearConfirm);
-	$('data-clear-open').addEventListener('click', function () { showClearConfirm(true); });
-	$('data-clear-no').addEventListener('click', function () { showClearConfirm(false); });
-	$('data-clear-yes').addEventListener('click', clearGame);
-	$('data-clear-all-yes').addEventListener('click', clearEverything);
+	$('data-ok').addEventListener('click', closeModals);
+	$('data-clear-open').addEventListener('click', confirmClearGame);
 	$('btn-create').addEventListener('click', openCreate);
 	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
 	$('create-form').addEventListener('submit', submitCreate);
@@ -1391,10 +1348,10 @@
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const btn of document.querySelectorAll('.modal-close'))
 		btn.addEventListener('click', function () { stopListening(); closeModals(); });
-	// Clicking the backdrop closes a modal, except the Create Game and password forms: only their X closes them,
-	// so a half-filled form is not lost.
+	// Clicking the backdrop closes a modal, except the Create Game, password and Game Data windows: only their X
+	// (or OK) closes them, so a half-filled form or a running install is not lost.
 	for (const id of MODALS) {
-		if (id === 'create-modal' || id === 'password-modal')
+		if (id === 'create-modal' || id === 'password-modal' || id === 'data-modal')
 			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
 	}
@@ -1419,7 +1376,7 @@
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData,
-		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, clearAll: clearEverything, openDataModal: openDataModal,
+		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, openDataModal: openDataModal,
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		lobby: function () { return lobbyView; },
 		reloadToBrowser: reloadToBrowser};

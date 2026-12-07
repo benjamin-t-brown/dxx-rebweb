@@ -215,9 +215,11 @@ async function passwordScenarios() {
 	assert.strictEqual(el('password-modal').hidden, true, 'the modal closes when the game starts');
 	const M = sandbox.Module;
 	const joined = [];
-	M.dxxWebConnectServer = (u) => { joined.push(u); return true; };
+	const names = [];
+	M.dxxWebConnectServer = (u, callsign, name) => { joined.push(u); names.push(name); return true; };
 	M.postRun[0]();
 	assert.deepStrictEqual(joined, ['wss://play.test/ws/game/vault?token=tok-1'], 'tokenized WebSocket join');
+	assert.deepStrictEqual(names, ['Vault'], "the game's join screen is told the server name");
 	assert.ok(M.arguments.includes('-notitles') && M.arguments.includes('-nomovies'), 'a password join skips intros');
 }
 
@@ -229,7 +231,7 @@ async function createScenarios() {
 
 	assert.strictEqual(el('btn-create').hidden, false, 'Create Game shown when rooms are enabled');
 	const openRow = rowFor(shell, 'Open Arena');
-	assert.ok(openRow.children[0].children.some((c) => c.text === 'Retail'), 'server browser shows when retail data is required');
+	assert.ok(!openRow.children[0].children.some((c) => c.text === 'Retail'), 'the server browser has no Retail pill');
 	assert.ok(rowFor(shell, 'Vault').children[0].children.some((c) => c.text === 'Shareware'), 'server browser identifies shareware servers');
 	el('btn-create').listeners.click();
 	assert.strictEqual(el('create-modal').hidden, false, 'Create Game modal opens');
@@ -539,7 +541,7 @@ async function demoOnlyScenarios() {
 	sandbox.DxxShell.setGame('d2');
 	await wait();
 	await new Promise((r) => setTimeout(r, 20));
-	assert.strictEqual(el('game-badge').text, 'Retail Data Needed', 'the demo is not playable');
+	assert.strictEqual(el('data-status').text.split('.')[0], 'Retail Data Needed', 'the demo is not playable');
 	assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens with the reason');
 	assert.ok(el('data-intro').text.startsWith('Retail Data Needed'), el('data-intro').text);
 	sandbox.DxxShell.closeModals();
@@ -605,26 +607,6 @@ async function callsignPromptScenarios() {
 		// Cached game data is never fetched again by the engine, so it cannot be overwritten.
 		assert.ok(Array.isArray(sandbox.Module.dxxDataFiles) && sandbox.Module.dxxDataFiles.length === 0, 'the engine gets no data files while game data is cached');
 	}
-}
-
-// A local gateway offers its test zip for pasting; production gateways send no local_retail list.
-async function localRetailScenario() {
-	const cfg = Object.assign({}, BASE_CFG, {local_retail: [{name: 'd2-retail.zip', url: '/local-retail/d2-retail.zip', game: 'd2'}]});
-	const shell = makeShell(cfg, '/singleplayer', false);
-	const {sandbox, el, settle: wait} = shell;
-	await wait();
-	await new Promise((r) => setTimeout(r, 20));
-	sandbox.DxxShell.openDataModal('');
-	assert.strictEqual(el('data-local').hidden, false, 'the local test zip is offered for D2');
-	assert.strictEqual(el('data-local-fill').text, 'https://play.test/local-retail/d2-retail.zip', 'the pasteable URL is absolute');
-	el('data-local-fill').listeners.click();
-	assert.strictEqual(el('data-url').value, 'https://play.test/local-retail/d2-retail.zip', 'clicking it fills the URL field');
-	sandbox.DxxShell.setGame('d1');
-	await wait();
-	assert.strictEqual(el('data-local').hidden, true, 'no D2 test zip is offered for D1');
-	const plain = makeShell(BASE_CFG, '/singleplayer', false);
-	plain.sandbox.DxxShell.openDataModal('');
-	assert.strictEqual(plain.el('data-local').hidden, true, 'production gateways offer no local zip');
 }
 
 // A password join or Create Game whose server answer arrives after another tab has cleared the game data: nothing boots,
@@ -973,7 +955,6 @@ async function run() {
 	await autostartScenarios();
 	await demoOnlyScenarios();
 	await soundFileScenarios();
-	await localRetailScenario();
 	await callsignPromptScenarios();
 	console.log('play_join_test.js ok');
 }

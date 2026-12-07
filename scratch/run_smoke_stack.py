@@ -37,6 +37,10 @@ import run_queue as rq  # noqa: E402
 # The D2 retail folder used when --d2-retail is not given (only if it exists and --shareware-only is off).
 DEFAULT_D2_RETAIL = Path(r"C:\Games\d2x-rebirth")
 
+# Windows D1X install kept (git-ignored) in the repo root; its retail descent.hog/descent.pig are unpacked and served
+# for the browser Game Data modal when --d1-retail is not given.
+DEFAULT_D1_RETAIL_ZIP = ROOT / "d1x-rebirth-win.zip"
+
 # Retail files per game, as the browser shell requires them (gateway/web/play/shareware.js).
 RETAIL_SPEC = {
     "d1": {"required": ["descent.hog", "descent.pig"], "anyof": [], "optional": []},
@@ -55,6 +59,18 @@ def retail_missing(game: str, folder: Path) -> list[str]:
     missing = [n for n in spec["required"] if n not in names]
     missing += [" or ".join(group) for group in spec["anyof"] if not any(n in names for n in group)]
     return missing
+
+
+def extract_d1_retail(zip_path: Path, dest: Path) -> Path:
+    """Unpack the retail descent.hog/descent.pig from the top folder of a D1X install zip into dest (lower-case names)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            parts = info.filename.split("/")
+            if len(parts) == 2 and parts[1].lower() in RETAIL_SPEC["d1"]["required"]:
+                with z.open(info) as src, open(dest / parts[1].lower(), "wb") as out:
+                    shutil.copyfileobj(src, out)
+    return dest
 
 
 def package_retail(game: str, folder: Path, dest_dir: Path, include_movies: bool) -> Path:
@@ -128,7 +144,7 @@ def main() -> int:
     ap.add_argument("--admin-password", default="descentadmin", help="Web Admin & /admin password (default: descentadmin)")
     ap.add_argument("--d2-retail", default="", help="Optional path to retail D2 data dir (e.g. C:\\Games\\d2x-rebirth) to host custom D2 maps")
     ap.add_argument("--d1-retail", default="", help="Optional path to retail D1 data dir; packed for the browser Game Data modal only")
-    ap.add_argument("--shareware-only", action="store_true", help="Ignore the auto-detected C:\\Games\\d2x-rebirth retail folder")
+    ap.add_argument("--shareware-only", action="store_true", help="Ignore the auto-detected C:\\Games\\d2x-rebirth retail folder and d1x-rebirth-win.zip")
     ap.add_argument("--include-movies", action="store_true", help="Also pack the *.mvl movie files into the retail test zips (large)")
     ap.add_argument("--check", action="store_true", help="Boot, verify HTTP/API endpoints, then exit cleanly")
     args = ap.parse_args()
@@ -142,9 +158,13 @@ def main() -> int:
         else:
             d2_retail = DEFAULT_D2_RETAIL
             print(f"Auto-detected D2 retail data at {DEFAULT_D2_RETAIL} (pass --shareware-only to ignore it).")
+    d1_retail = Path(args.d1_retail) if args.d1_retail else None
+    if d1_retail is None and not args.shareware_only and DEFAULT_D1_RETAIL_ZIP.is_file():
+        d1_retail = extract_d1_retail(DEFAULT_D1_RETAIL_ZIP, ROOT / "build" / "smoke-stack" / "d1-retail-src")
+        print(f"Auto-detected D1 retail data in {DEFAULT_D1_RETAIL_ZIP.name} (pass --shareware-only to ignore it).")
     retail_sources: dict[str, Path] = {}
-    if args.d1_retail:
-        retail_sources["d1"] = Path(args.d1_retail)
+    if d1_retail:
+        retail_sources["d1"] = d1_retail
     if d2_retail:
         retail_sources["d2"] = d2_retail
     for game, folder in retail_sources.items():

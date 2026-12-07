@@ -1075,10 +1075,11 @@ const dxxRecordEscapeKeydown = (function () {
 
 /*
  * Join a match from the Web Server Browser without typing an address:
- *   Module.dxxWebConnectServer('wss://host/game', 'Callsign')
+ *   Module.dxxWebConnectServer('wss://host/game', 'Callsign', 'Server name')
  * returns true if the request was queued.  The game starts the join from its
- * main menu (see dxx_web_connect_server in net_transport_web.cpp).
+ * main menu (see dxx_web_connect_server in net_transport_web.cpp).  The join screen shows serverName instead of an
+ * address.
  */
-Module.dxxWebConnectServer = function (wsUrl, callsign) {
-	return !!Module.ccall('dxx_web_connect_server', 'number', ['string', 'string'], [wsUrl, callsign || '']);
+Module.dxxWebConnectServer = function (wsUrl, callsign, serverName) {
+	return !!Module.ccall('dxx_web_connect_server', 'number', ['string', 'string', 'string'], [wsUrl, callsign || '', serverName || '']);
 };

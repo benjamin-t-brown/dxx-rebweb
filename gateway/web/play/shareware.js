@@ -194,21 +194,35 @@
 				return 'has no sounds';
 			return 12 + count * SND_HEADER > dv.byteLength ? 'is cut short' : null;
 		},
-		// Descent 1's PIG has no header: a bitmap count, then one 17-byte header per bitmap.  A bitmap's offset counts
-		// from the end of the headers (piggy.cpp: data_start), and must lie within the file.
+		// Descent 1's PIG has no magic.  The v1.0 style file (and the shareware demo) starts with the bitmap count.  The
+		// v1.4/1.5 retail file starts with the offset of that table instead (piggy.cpp: Pigdata_start), which is far
+		// above any bitmap count: at that offset come the bitmap count, the sound count, the bitmap headers and the sound
+		// headers.  A bitmap's offset counts from the end of the headers and must lie within the file.
 		D1PIG: function (dv) {
 			if (dv.byteLength < 4)
 				return 'is cut short';
-			const count = dv.getInt32(0, true);
+			const first = dv.getInt32(0, true);
+			const start = first >= D1_MAX_BITMAPS ? first : 0;
+			if (start && start + 8 > dv.byteLength)
+				return 'is cut short';
+			const count = dv.getInt32(start, true);
 			if (count <= 0)
 				return 'has no bitmaps';
 			if (count >= D1_MAX_BITMAPS)
 				return 'has an impossible bitmap count';
-			const dataStart = 4 + count * D1_PIG_BITMAP_HEADER;
+			let headers = start + 4;
+			let dataStart = headers + count * D1_PIG_BITMAP_HEADER;
+			if (start) {
+				const sounds = dv.getInt32(start + 4, true);
+				if (sounds < 0 || sounds > SND_MAX_COUNT)
+					return 'has an impossible sound count';
+				headers = start + 8;
+				dataStart = headers + count * D1_PIG_BITMAP_HEADER + sounds * SND_HEADER;
+			}
 			if (dataStart > dv.byteLength)
 				return 'is cut short';
 			for (let i = 0; i < count; i++) {
-				const at = dataStart + dv.getInt32(4 + i * D1_PIG_BITMAP_HEADER + 13, true);
+				const at = dataStart + dv.getInt32(headers + i * D1_PIG_BITMAP_HEADER + 13, true);
 				if (at < 0 || at > dv.byteLength)
 					return 'is cut short';
 			}
