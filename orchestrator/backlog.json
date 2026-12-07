@@ -112,6 +112,41 @@
       "attempts": 0,
       "blocked_reason": null,
       "history": []
+    },
+    {
+      "id": "P6-01",
+      "phase": "Phase 6: Anti-Cheat & Server-Side Plausibility Validation",
+      "title": "Server-Side Anti-Cheat: Movement Speed/Teleport Bounds, Weapon Fire-Rate & Inventory Tracking, and Shadow Hitreg Auditing (D1X & D2X)",
+      "description": "Add layered server-side anti-cheat protections to `d{1,2}x-dedicated` on top of the existing opcode authorization and rate limits (deferred to the bottom of the backlog until Phases 1-5 are complete):\n1. Movement & position plausibility checks (`similar/main/net_udp.cpp` / `common/main/net_anticheat.h`):\n   - Track per-player position, velocity, and segment continuity from `pdata_v2` packets.\n   - Flag/clamp or reject impossible speed hacks (exceeding max ship + afterburner + blast impulse envelope), wall-clipping / out-of-mine coordinates (via FVI / `find_point_seg`), and unprompted teleports outside legit respawns.\n2. Weapon fire-rate, ammo/energy & inventory auditing:\n   - Maintain server-side shadow inventory per player (pickups from `MULTI_CREATE_POWERUP` / `MULTI_REMOBJ`, deaths/respawns, `SpawnGrantedItems`).\n   - Enforce per-weapon minimum fire intervals (blocking rapid-fire hacks) and verify players actually possess the secondary/primary weapon they fire.\n3. Shadow damage / god-mode anomaly detection:\n   - Track weapon intersections on the headless server against player bounding spheres to detect blatant invulnerability / god-mode clients that never report damage or death across repeated direct hits, logging structured alerts to admin RPC / audit log and optionally auto-kicking configurable repeat offenders.\n4. Verification:\n   - Add Boost.Test unit tests covering speed-hack detection, wall-clip detection, rapid-fire / unowned-weapon rejection, and god-mode scoring without false positives on legitimate gameplay (afterburner, trichording, concussion/mega splash knockback, respawns).",
+      "depends_on": [
+        "P5-03"
+      ],
+      "target_files": [
+        "common/main/net_anticheat.h",
+        "similar/main/net_udp.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/dedicated.cpp",
+        "common/unittest/"
+      ],
+      "acceptance_criteria": [
+        "Server detects and mitigates impossible speed, wall-clipping, unprompted teleport, rapid-fire, and unowned-weapon cheats without false positives on legit trichording, afterburner, splash knockback, or respawns.",
+        "Shadow hitreg / invulnerability anomaly events are surfaced cleanly in admin logs with configurable warn/kick thresholds.",
+        "Boost.Test suite covers all anti-cheat heuristics for both D1X and D2X with zero regressions."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Anti-cheat heuristics in 6DOF fixed-point physics (trichording, afterburner, blast knockback, latency tolerance) require careful tuning to avoid false positives."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
