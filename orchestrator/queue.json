@@ -7709,6 +7709,96 @@
         }
       ],
       "total_duration_sec": 1404.59
+    },
+    {
+      "id": "P4-12",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Retail-First Game Data Loader: Drag-and-Drop & URL .zip Installer, Demoted Shareware & Local Test Retail Zip",
+      "description": "Make retail game data the primary browser setup flow via client-side `.zip` extraction (drag-and-drop or pasted URL) into IndexedDB `/data`, demote shareware to a low-emphasis secondary fallback, and provide an easy local retail `.zip` test URL in `run_smoke_stack.py`:\n1. Zero-dependency client-side ZIP extractor (`gateway/web/play/zip.js`, served by `webshell.go`):\n   - Implement a pure-JS ZIP archive reader parsing End of Central Directory + Central Directory + Local File Headers, supporting both Stored (`method=0`) and Deflate (`method=8`, using browser `DecompressionStream('deflate-raw')`, with injectable inflate hook for Node tests).\n   - Enforce safety bounds (skip directories, reject path traversal, cap max extracted total size e.g. 512 MB, extract only allowlisted game data files matching case-insensitive basenames even when nested inside a subfolder in the zip).\n2. Retail vs Shareware detection & IDBFS installer (`gateway/web/play/shareware.js`):\n   - Define required retail files:\n     - D1 Retail: `descent.hog` (> 4 MB to distinguish from 2.34 MB shareware `descent.hog`) and `descent.pig` (> 3.5 MB).\n     - D2 Retail: `descent2.hog`, `descent2.ham`, `groupa.pig`, `water.pig`, `fire.pig`, `ice.pig`, `alien1.pig`, `alien2.pig`, plus at least one of `descent2.s22` / `descent2.s11` (extract both if present, plus optional `d2x.hog` and `*.mvl` if present).\n   - Inspect IndexedDB `/data` file names AND byte lengths so the shell accurately detects `retail`, `shareware`, or `missing` for D1 and D2 separately.\n   - Add `installFromZipBytes(indexedDB, game, zipBytes, progress)` and `installFromZipUrl(deps, game, url, progress)`:\n     - Validates all required retail files for `game` exist in the zip before writing anything; throws a clear error listing exact missing filenames if incomplete.\n     - Writes files as lowercase `/data/<name>` into IndexedDB `/data` (`FILE_DATA` store) and, when installing D2 Retail, deletes any stale `/data/d2demo.hog`, `/data/d2demo.ham`, `/data/d2demo.pig` entries so D2X-Rebirth cleanly boots in Retail mode.\n   - Update `shell.js` boot logic so when `retail` (or `shareware`) data is already cached, `Module.dxxDataFiles` is `[]` (never overwriting retail with shareware!).\n3. Retail-first UI & demoted Shareware (`gateway/web/play/index.html`, `shell.css`, `shell.js`):\n   - Update `#game-badge` to reflect the real cached state: `D1X Retail`, `D2X Retail`, `D1X Shareware`, `D2X Shareware`, or `No Game Data`.\n   - Replace the prominent top-bar shareware download button with a clean Descent-font **`Game Data`** button and compact status indicator.\n   - Add a **Game Data modal** (`#data-modal`, VT323 16px, Descent-font buttons):\n     - Primary section: **Load Retail Game Data (Recommended)** — shows required files for the selected game, a **drag-and-drop `.zip` dropzone** (also clickable to browse for a `.zip`), a **Paste `.zip` URL** input + Load button (validating `http://` / `https://`, showing download/extraction progress bar and clear CORS/network/missing-file error messages), and (only if configured in `/api/web-config` for local testing) a convenience hint/pasteable local test zip URL.\n     - Secondary low-emphasis footer section (muted, smaller, separated by a divider): `Don't have retail files? Use free shareware demo` subtle secondary link/action to download shareware — clearly deemphasized compared to retail.\n   - When clicking `Join` or Singleplayer with no game data cached, open `#data-modal` cleanly instead of auto-downloading shareware behind the user's back (while keeping `?autostart` / `verify_web_join.mjs` working cleanly!).\n4. Local testing convenience (`gateway/internal/webshell/webshell.go`, `gateway/cmd/dxx-gateway/main.go`, `scratch/run_smoke_stack.py`):\n   - Add optional `local_retail_dir` on `webConfig` (empty/disabled by default in production; when set, serves `.zip` files read-only under `/local-retail/` with `noIndex` and advertises their URLs in `/api/web-config` `local_retail`).\n   - Update `scratch/run_smoke_stack.py`: when `--d2-retail <dir>` (or auto-detected `C:\\Games\\d2x-rebirth` if present and not `--shareware-only`) or `--d1-retail <dir>` is available, automatically package the required retail files (excluding bulky `.mvl` movies by default unless `--include-movies` is passed) into git-ignored `build/smoke-stack/retail/d2-retail.zip` (and `d1-retail.zip` if given) using `ZIP_STORED`, wire `local_retail_dir` into the gateway config, and print the exact pasteable `http://localhost:8080/local-retail/d2-retail.zip` URL on startup!\n   - Keep `scratch/verify_web_join.mjs` passing cleanly in headless mode.\n5. Tests:\n   - Add Node unit tests (`gateway/web/zip_test.js` + updates to `play_shell_test.js` / `play_test.js`) testing Stored & Deflate ZIP parsing, nested folder paths, missing-file error reporting, D1 retail vs shareware size detection, D2 retail installation clearing `d2demo.*`, URL fetch install, and UI modal behavior.\n   - Add Go tests in `gateway/internal/webshell/webshell_test.go` covering `/zip.js` route and optional `/local-retail/` route (disabled by default, serves `.zip` only when configured).\n   - Run `go test -race -count=1 ./...`, all Node tests, and `node scratch/verify_web_join.mjs`.",
+      "depends_on": [
+        "P4-11"
+      ],
+      "target_files": [
+        "gateway/web/play/zip.js",
+        "gateway/web/play/shareware.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/zip_test.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_test.js",
+        "gateway/internal/webshell/webshell.go",
+        "gateway/internal/webshell/webshell_test.go",
+        "gateway/cmd/dxx-gateway/main.go",
+        "scratch/run_smoke_stack.py",
+        "scratch/verify_web_join.mjs"
+      ],
+      "acceptance_criteria": [
+        "Players can load D1 or D2 retail game data into IndexedDB /data either by dragging & dropping a .zip (or browsing for one) or by pasting a .zip URL, with zero external JS dependencies and clear missing-file/progress/error feedback.",
+        "Installing D2 retail clears stale d2demo.* entries from IndexedDB and prevents pre.js from overwriting retail with shareware; #game-badge accurately shows Retail vs Shareware vs No Game Data.",
+        "Shareware download is demoted to a subtle secondary option inside the Game Data modal rather than a prominent primary CTA.",
+        "run_smoke_stack.py packages local retail files (e.g. C:\\Games\\d2x-rebirth) into build/smoke-stack/retail/d2-retail.zip and serves a pasteable local test URL when enabled.",
+        "Go race tests, Node tests (including zip_test.js), and live headless verify_web_join.mjs all pass for D1X and D2X."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Client-side ZIP binary parsing, IndexedDB retail/shareware state management, security bounds on zip extraction & local-retail static serving, and smoke-stack packaging."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P4-13",
+      "phase": "Phase 4: Web Networking, Go Gateway, Map Downloads & Browser Shell",
+      "title": "Add Map / Mission & Starting Level Picker to Create Game Modal and Dedicated Server (D1X & D2X)",
+      "description": "Allow players creating a game from the Server Browser to choose both the Map / Mission and Starting Level across D1X and D2X:\n1. Dedicated server `start_level` support (`similar/main/dedicated.cpp`):\n   - Add optional integer config field `start_level` (default `1`, validated `>= 1`) to `server_config` in `similar/main/dedicated.cpp`.\n   - When initializing the rotation index in `dedicated.cpp`, start on the entry matching `start_level` (within the first mission of `mission_pool`) if present, falling back gracefully or returning a clear error if out of range.\n2. Gateway Rooms API & Mission Level Metadata (`gateway/internal/missions/missions.go`, `gateway/internal/rooms/rooms.go`, `gateway/internal/webshell/webshell.go`):\n   - Parse `level_count` (number of regular levels in `.msn`/`.mn2` `num_levels`) in `gateway/internal/missions/missions.go` and expose `levels` on `MissionOption` in `rooms.Options()`.\n   - Also expose the built-in campaign entry in `rooms.Options()` (e.g., `default_mission` / `default_levels`: 7 for D1 shareware, 27 for D1 retail, 3 for D2 shareware, 24 for D2 retail) alongside all compatible community catalog missions (`.mn2`/`.msn` when retail, plus any shareware-compatible `.sdl`/`.sl2` missions if present).\n   - Accept optional `level` (default `1`, validated `1..max_levels` for the chosen mission) on `POST /api/rooms` and write `start_level` into the generated room `server.json`.\n   - Advertise server `shareware` vs `retail` clearly on `GET /api/servers` so the browser can indicate when a server requires retail data.\n3. Browser Create Game modal (`gateway/web/play/index.html`, `gateway/web/play/shell.js`, `gateway/web/play/shell.css`):\n   - Add a **Map / Mission** dropdown (`#cg-mission`) populated from `webConfig.rooms[game]` (Built-in Campaign + every available catalog mission, e.g., `adak`, `athena2`, `minerva`, `minerva2`, `shootout`, `stadium` when retail D2 is active).\n   - Add a **Starting Level** dropdown/number input (`#cg-level`) that updates dynamically to `1..levels` whenever `#cg-mission` changes (hiding or fixing at `1` for 1-level missions, showing `Level 1`..`Level N` for multi-level missions/campaigns).\n   - Send `{mission, level}` in the `POST /api/rooms` payload when submitting Create Game.\n4. Tests:\n   - Add Go race tests in `gateway/internal/missions/` and `gateway/internal/rooms/rooms_test.go` covering `level_count` parsing, `level` validation (valid, out-of-range, default 1), and `start_level` written into generated `server.json`.\n   - Add Node shell tests in `gateway/web/play_shell_test.js` covering `#cg-mission` population, dynamic `#cg-level` range updates, and `{mission, level}` submission on `POST /api/rooms`.\n   - Verify dedicated=1, Boost.Test check, Go race tests, Node shell tests, and `node scratch/verify_web_join.mjs` pass cleanly for D1X and D2X.",
+      "depends_on": [
+        "P4-12"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "gateway/internal/missions/missions.go",
+        "gateway/internal/missions/missions_test.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "d1x-dedicated and d2x-dedicated support start_level in server.json and boot directly onto the requested level.",
+        "Create Game modal includes a Map / Mission picker (Built-in Campaign + all compatible catalog missions) and a dynamic Starting Level selector (1..N) wired end-to-end through POST /api/rooms.",
+        "Dedicated=1 build, Boost.Test check, Go race tests, Node shell tests, and live headless verify_web_join.mjs all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+        "node scratch/verify_web_join.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Cross-stack feature touching dedicated.cpp rotation startup, Go mission metadata & room validation, and Create Game UI."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
