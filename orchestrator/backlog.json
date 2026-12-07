@@ -255,6 +255,49 @@
       "history": []
     },
     {
+      "id": "P7-03",
+      "phase": "Phase 7: Web Client Cleanup & Automap Enhancements",
+      "title": "Multiplayer Spectate Mode: First-Person Follow-Cam, Free-Fly Spectator Camera & Spectator Slots (D1X & D2X)",
+      "description": "Add a full multiplayer Spectate Mode for both D1X and D2X dedicated servers and browser/native clients:\n1. Dedicated server & Protocol v17 spectator support (`similar/main/net_udp.cpp`, `similar/main/multi.cpp`, `similar/main/dedicated.cpp`, `common/main/net_udp_v17.h`):\n   - Allow clients to join a match as read-only spectators (even when all 8 playable ship slots are full, up to a configurable `max_spectators` cap), without occupying a playable player slot, spawning a ship, affecting kill/team counts, or being able to send fire/movement/pickup/kill commands (`authorize_client_command` rejects all gameplay mutations from spectators).\n   - Stream live world state (`pdata_v2`, fire/explosion/powerup/door/kill events, map changes, and chat) to connected spectators.\n   - Optionally allow switching between Spectator and Player (when an open slot exists) or joining directly via a **Spectate** button in the Server Browser.\n2. Spectator camera & HUD (`similar/main/gamerend.cpp`, `similar/main/gamecntl.cpp`, `similar/main/gauges.cpp`):\n   - Support **Follow-Cam** (first-person / chase camera cycling across active players with click/keys, showing the followed player's name, shields/score HUD, and smoothed pose) and **Free-Fly** 6DOF noclip/mine-bounded spectator camera.\n   - Keep the 3D Automap (including `P7-02` weapon spawn indicators) and scoreboard accessible while spectating.\n3. Browser Server Browser & Gateway (`gateway/internal/registry/`, `gateway/web/play/`):\n   - Expose `spectators` / `max_spectators` in `GET /api/servers` and add a **Spectate** action button alongside **Join** (and allow spectating full servers).\n4. Tests:\n   - Boost.Test coverage verifying spectator slot isolation, opcode authorization blocking all spectator gameplay mutations, and spectator follow-cam / free-fly state handling across D1X and D2X.",
+      "depends_on": [
+        "P7-02"
+      ],
+      "target_files": [
+        "common/main/net_udp_v17.h",
+        "common/main/multi_authorize.h",
+        "similar/main/net_udp.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/dedicated.cpp",
+        "similar/main/gamerend.cpp",
+        "similar/main/gamecntl.cpp",
+        "similar/main/gauges.cpp",
+        "gateway/internal/registry/",
+        "gateway/web/play/"
+      ],
+      "acceptance_criteria": [
+        "Clients can join any dedicated match as read-only spectators (including full 8-player servers) without spawning a ship, affecting scores, or sending gameplay commands.",
+        "Spectators can cycle Follow-Cam across active players or toggle Free-Fly camera, and view the scoreboard and Automap.",
+        "Server Browser shows spectator counts and provides a Spectate button alongside Join.",
+        "Dedicated, WASM, native SDL2, Boost.Test, and Go race tests all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Spectator slots outside the 8 playable ships, strict read-only opcode enforcement, and follow-cam/free-fly camera rendering across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
       "id": "P8-01",
       "phase": "Phase 8: Standalone Desktop App (Tauri / Electron)",
       "title": "Standalone Desktop App Wrapper (Tauri / Electron) for the Web Shell & Client",
