@@ -11114,6 +11114,124 @@
         }
       ],
       "total_duration_sec": 255.82
+    },
+    {
+      "id": "P5-01",
+      "phase": "Phase 5: WebRTC DataChannels, Hardened Linux Docker & Verification",
+      "title": "Add WebRTC DataChannel Transport (pion/webrtc Single-Port UDPMux + Browser Client)",
+      "description": "Upgrade web multiplayer transport with low-latency unordered/unreliable WebRTC DataChannels while keeping `wss://` as signaling and automatic fallback:\n1. Go `dxx-gateway` (`gateway/internal/webrtc/`, `gateway/internal/bridge/`, `gateway/cmd/dxx-gateway/`):\n   - Integrate `github.com/pion/webrtc/v4` with a single-port `ice.NewUDPMuxDefault` (configurable via `webrtc_udp_port` / `webrtc_public_ip`, disabled gracefully when port is 0 so tests/local stacks stay simple, enabled when configured) so Docker only needs one UDP port exposed.\n   - Expose SDP offer/answer + ICE candidate signaling (text JSON frames) over the existing `/ws/game/{server_id}` WebSocket while keeping binary frames for raw game datagrams (`wss://` fallback/reliable path).\n   - Open an unordered/unreliable DataChannel (`ordered: false, maxRetransmits: 0`, e.g. label `dxx-unreliable`) for `upid::pdata` / unreliable datagrams alongside the existing binary `wss://` channel (or reliable DataChannel) for reliable control traffic, enforcing the exact same per-IP rate limits, join-token auth, and 1024 B max datagram size on both WebRTC and WebSocket packets.\n2. Browser JS transport (`contrib/emscripten/net_transport.js`, `gateway/web/play/shell.js`, `gateway/web/play/shell.css`, `gateway/web/play/index.html`):\n   - Establish `RTCPeerConnection` alongside the `wss://` session (when signaling is offered by the gateway); transparently route outbound/inbound unreliable game datagrams (`upid::pdata`, etc.) over the unordered DataChannel once `open`, and fall back automatically to `wss://` if ICE fails, closes, or times out (e.g., 3s).\n   - Display a compact non-intrusive active transport indicator (`WebRTC` vs `WSS`) + RTT/jitter in the in-game Web Shell HUD (hidden when not in-game; never interfering with canvas clicks/pointer lock).\n3. Tests:\n   - Add Go race tests (`go test -race -count=1 ./...`) verifying SDP/ICE signaling over `/ws/game/{id}`, DataChannel datagram relay with 1024 B bounds & rate limits, and clean WSS fallback.\n   - Add Node tests covering the browser `net_transport.js` WebRTC upgrade, fallback on ICE timeout/failure, and transport HUD badge.\n   - Rebuild Emscripten WASM (`build-wasm`) so `net_transport.js` changes are linked into `d1x-rebirth.js` and `d2x-rebirth.js`.",
+      "depends_on": [
+        "P4-16"
+      ],
+      "target_files": [
+        "gateway/go.mod",
+        "gateway/go.sum",
+        "gateway/internal/webrtc/",
+        "gateway/internal/bridge/",
+        "gateway/cmd/dxx-gateway/",
+        "contrib/emscripten/net_transport.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "pion/webrtc runs over a single muxed UDP port suitable for Docker deployment.",
+        "Browser clients automatically upgrade to unordered/unreliable WebRTC DataChannels and fall back cleanly to wss:// when UDP/ICE is blocked or times out.",
+        "Per-IP rate limits, join-token authentication, and 1024 B max datagram bounds apply identically to WebRTC and WebSocket packets.",
+        "Go race tests, gateway build, Emscripten WASM build, and Node tests all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "WebRTC ICE/UDPMux/DTLS lifecycle, fallback state machine, and DoS bounds; Sol Medium implementor with Sol High review."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P5-02",
+      "phase": "Phase 5: WebRTC DataChannels, Hardened Linux Docker & Verification",
+      "title": "Hardened Multi-Stage Linux Dockerfiles, docker-compose.yml & TLS Proxy Config",
+      "description": "Package `dxx-dedicated` (D1X & D2X), `dxx-gateway`, and the Emscripten web client for safe production deployment on Linux Docker:\n1. `docker/Dockerfile.dedicated` (multi-stage Linux build):\n   - Builder stage compiles `d1x-dedicated` and `d2x-dedicated` on Debian/Ubuntu with hardening flags (`-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, `-fPIE`, `-Wl,-z,relro,-z,now`).\n   - Minimal runtime stage (`debian:bookworm-slim` or `distroless`) running as non-root user `10001:10001` with no build tools or shell.\n2. `docker/Dockerfile.gateway` (multi-stage):\n   - Builds Emscripten WASM assets (`d1x-rebirth` & `d2x-rebirth` under `/srv/game/`) + static Go `dxx-gateway` binary (`CGO_ENABLED=0`) into a `distroless/static-debian12:nonroot` image.\n3. `docker-compose.yml`, sample `config/server.d1x.json`, `config/server.d2x.json`, `config/gateway.json`, and `docker/Caddyfile`:\n   - Enforce `read_only: true`, `tmpfs: [/tmp:rw,noexec,nosuid,size=64m]`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`.\n   - `/data` mounted read-only (`:ro`); dedicated writable `/var/lib/dxx` volume for bans/logs; `local_retail_dir` NOT enabled in production config.\n   - Explicit `mem_limit`, `cpus`, `pids_limit`, healthchecks, internal Unix-socket volume between `dxx-gateway` and `dxx-dedicated`, single exposed WebRTC UDP port, optional isolated admin port, and Caddy HTTPS/WSS reverse proxy.\n4. Document deployment, retail/shareware data provisioning, admin password hashing (`-hash-password`), custom missions, and firewall ports in `Documentation/docker-deployment.md`.",
+      "depends_on": [
+        "P5-01"
+      ],
+      "target_files": [
+        "docker/Dockerfile.dedicated",
+        "docker/Dockerfile.gateway",
+        "docker/Caddyfile",
+        "docker-compose.yml",
+        "config/server.d1x.json",
+        "config/server.d2x.json",
+        "config/gateway.json",
+        "Documentation/docker-deployment.md"
+      ],
+      "acceptance_criteria": [
+        "Dockerfiles build cleanly on Linux with hardened compiler/linker flags and non-root minimal runtime images.",
+        "docker-compose.yml enforces read_only rootfs, cap_drop ALL, no-new-privileges, resource limits, and read-only /data mount.",
+        "Healthchecks and clean shutdown signals (SIGTERM) work for both dedicated and gateway containers.",
+        "Documentation clearly explains setup, ports (HTTPS 443 + single WebRTC UDP port), admin password configuration, and adding custom maps."
+      ],
+      "verification_commands": [
+        "docker compose config",
+        "docker compose build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Container definitions are straightforward; smart reviewer audits Linux container isolation, permissions, and secret handling."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P5-03",
+      "phase": "Phase 5: WebRTC DataChannels, Hardened Linux Docker & Verification",
+      "title": "End-to-End Security Fuzzing, Flood Resilience & Smoothing Verification Suite",
+      "description": "Build repeatable automated verification harnesses covering security, stability, and multiplayer smoothness:\n1. Malformed-packet fuzz harness (`common/unittest/net_fuzz.cpp`, registered in `SConstruct` for both D1X and D2X) feeding >= 10,000 deterministic seeded random/mutated byte sequences into all outer `upid` and inner `multiplayer_command_t` parsers, verifying zero crashes, OOB accesses, or sanitizer traps.\n2. Cross-platform automated integration test script (`tests/e2e_server_test.py`, working on both Windows and Linux using loopback TCP IPC/RPC on Windows and Unix sockets on Linux, with staged `shareware-data/` and `shareware-data/missions/`):\n   - Starts `d1x-dedicated` / `d2x-dedicated` + `dxx-gateway`, verifies `/api/servers`, `/api/missions`, SHA-256 download verification, and path-traversal rejection.\n   - Exercises Web Admin auth, kick, ban (verifying blocked reconnect), and `switch_map`.\n   - Exercises map voting (`/rtv`, `/vote`, intermission transition) and verifies zero deadlock.\n   - Sends a synthetic UDP/WS packet flood and verifies legitimate queries/clients remain responsive.\n3. Smoothing benchmark test (in Boost.Test, e.g. `common/unittest/net_smooth.cpp` or `net_fuzz.cpp`) verifying `RemoteShipSmoother` quantitatively reduces RMS position/orientation jerk under 30-60 ms jitter and 3% packet loss compared to raw snapping without wall clipping.",
+      "depends_on": [
+        "P5-02"
+      ],
+      "target_files": [
+        "common/unittest/net_fuzz.cpp",
+        "common/unittest/net_smooth.cpp",
+        "tests/e2e_server_test.py",
+        "SConstruct"
+      ],
+      "acceptance_criteria": [
+        "Packet fuzz/corpus test runs >= 10,000 mutated packets through all parsers for D1X and D2X with zero crashes or out-of-bounds traps.",
+        "E2E integration test passes for server browser, map downloads, admin auth/kick/ban/switch_map, map voting, and flood resilience.",
+        "Smoothing benchmark quantitatively demonstrates reduced position/orientation jerk under simulated jitter and packet loss without wall clipping.",
+        "All C++, Go, and Python tests pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./...",
+        "python tests/e2e_server_test.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Fuzzing, adversarial security verification, and quantitative smoothing benchmarks; Sol Medium implementor with Sol High review."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
