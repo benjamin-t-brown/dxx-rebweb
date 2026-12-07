@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
 
@@ -216,5 +217,66 @@ func TestHeartbeatLimits(t *testing.T) {
 	}
 	if c := post(mux, "t", strings.Repeat("x", 20<<10)).Code; c != 400 {
 		t.Fatalf("oversize body: %d", c)
+	}
+}
+
+// A staging lobby is listed as state "lobby" with no poll behind it, carries
+// its password requirement, and is forgotten with its password when removed.
+func TestStagingLobbyListedUntilRemoved(t *testing.T) {
+	auth := joinauth.New(joinauth.Options{})
+	reg := New(Options{PollInterval: time.Hour, Auth: auth, PublicWSBase: "wss://play.test"})
+	if err := auth.SetPassword("room-lobby1", "sesame"); err != nil {
+		t.Fatal(err)
+	}
+	lobby := Server{ID: "room-lobby1", Name: "Lobby", Game: "d1x", Mode: "anarchy", Players: 1, MaxPlayers: 4,
+		PlayerList: []Player{{Slot: 1, Name: "Pilot"}}, WSURL: "wss://play.test/ws/lobby/room-lobby1", Online: true}
+	if err := reg.SetLobby(lobby); err != nil {
+		t.Fatal(err)
+	}
+	h := http.NewServeMux()
+	reg.Register(h)
+	list := getServers(t, h)
+	if len(list) != 1 || list[0].State != "lobby" || !list[0].Online || !list[0].PasswordRequired || list[0].Players != 1 {
+		t.Fatalf("lobby listing: %+v", list)
+	}
+	if list[0].WSURL != "wss://play.test/ws/lobby/room-lobby1" || list[0].PlayerList[0].Name != "Pilot" {
+		t.Fatalf("lobby details: %+v", list[0])
+	}
+
+	// The auth endpoint serves a lobby's join password like a server's.
+	req := httptest.NewRequest("POST", "/api/servers/room-lobby1/auth", strings.NewReader(`{"password":"sesame"}`))
+	got := httptest.NewRecorder()
+	h.ServeHTTP(got, req)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"token"`) {
+		t.Fatalf("lobby auth: %d %s", got.Code, got.Body)
+	}
+
+	if err := reg.SetLobby(Server{ID: "Not An Id"}); err == nil || !strings.Contains(err.Error(), "bad") {
+		t.Fatalf("malformed lobby id accepted: %v", err)
+	}
+	reg.RemoveLobby("room-lobby1")
+	if list := getServers(t, h); len(list) != 0 {
+		t.Fatalf("removed lobby still listed: %+v", list)
+	}
+	if auth.Required("room-lobby1") {
+		t.Fatal("removed lobby kept its join password")
+	}
+	reg.RemoveLobby("room-lobby1") // an unknown id is a no-op
+}
+
+// A heartbeat cannot claim a staging lobby's id, and a lobby cannot take a configured server's.
+func TestLobbyIDsAreNotShared(t *testing.T) {
+	reg := New(Options{PollInterval: time.Hour, HeartbeatToken: "beat",
+		Servers: []ServerConfig{{ID: "d2-1", Game: "d2x", Name: "Static"}}})
+	if err := reg.SetLobby(Server{ID: "d2-1"}); err == nil {
+		t.Fatal("a lobby took a configured server's id")
+	}
+	if err := reg.SetLobby(Server{ID: "room-x1"}); err != nil {
+		t.Fatal(err)
+	}
+	h := http.NewServeMux()
+	reg.Register(h)
+	if rec := post(h, "beat", hbBody("room-x1")); rec.Code != http.StatusConflict {
+		t.Fatalf("heartbeat on a lobby id: %d", rec.Code)
 	}
 }

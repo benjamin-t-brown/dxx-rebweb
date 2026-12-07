@@ -100,22 +100,27 @@ type MissionOption struct {
 }
 
 // Request is the body of POST /api/rooms.  Level is the starting level, 1 to
-// the mission's level count; 0 or omitted starts at level 1.
+// the mission's level count; 0 or omitted starts at level 1.  WaitInLobby
+// stages the game in a lobby until its host starts it, instead of starting the
+// dedicated server at once.
 type Request struct {
-	Game       string `json:"game"`
-	Name       string `json:"name"`
-	Mode       string `json:"mode"`
-	Mission    string `json:"mission,omitempty"`
-	Level      *int   `json:"level,omitempty"`
-	MaxPlayers int    `json:"max_players"`
-	KillGoal   int    `json:"kill_goal"`
-	TimeLimit  int    `json:"time_limit"`
-	Password   string `json:"password,omitempty"`
+	Game        string `json:"game"`
+	Name        string `json:"name"`
+	Mode        string `json:"mode"`
+	Mission     string `json:"mission,omitempty"`
+	Level       *int   `json:"level,omitempty"`
+	MaxPlayers  int    `json:"max_players"`
+	KillGoal    int    `json:"kill_goal"`
+	TimeLimit   int    `json:"time_limit"`
+	Password    string `json:"password,omitempty"`
+	WaitInLobby bool   `json:"wait_in_lobby,omitempty"`
 }
 
 // Response is the reply to a successful POST /api/rooms.  Token is set only
 // for a passworded room: the creator joins with it without re-entering the
-// password.
+// password.  A lobby reply has Lobby set, a ws_url under /ws/lobby/, and
+// HostToken: the creator's key to the host-only lobby actions.  The host token
+// is never shown to anyone else.
 type Response struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
@@ -123,6 +128,8 @@ type Response struct {
 	WSURL            string `json:"ws_url"`
 	PasswordRequired bool   `json:"password_required"`
 	Token            string `json:"token,omitempty"`
+	Lobby            bool   `json:"lobby,omitempty"`
+	HostToken        string `json:"host_token,omitempty"`
 }
 
 // Error is a request failure with the HTTP status it maps to.
@@ -220,6 +227,9 @@ type room struct {
 	logFile    *os.File
 	registered bool
 	occupied   bool
+	// lobby is set while the room is a staging lobby with no server running
+	// yet.  Start clears it once the server is up.
+	lobby *lobby
 }
 
 // Manager owns the spawned rooms.
@@ -369,9 +379,14 @@ func (m *Manager) sortedMissions() []*missions.Mission {
 	return list
 }
 
-// Register mounts POST /api/rooms on mux.
+// Register mounts the room API and the staging lobby on mux.
 func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rooms", m.handleCreate)
+	mux.HandleFunc("PATCH /api/rooms/{id}", m.handleLobbyPatch)
+	mux.HandleFunc("POST /api/rooms/{id}/start", m.handleLobbyStart)
+	mux.HandleFunc("POST /api/rooms/{id}/kick", m.handleLobbyKick)
+	mux.HandleFunc("POST /api/rooms/{id}/close", m.handleLobbyClose)
+	mux.HandleFunc("GET /ws/lobby/{id}", m.handleLobbyWS)
 }
 
 // Run reaps empty rooms until ctx is cancelled, then stops every room.
@@ -404,6 +419,9 @@ func (m *Manager) Servers() []Server {
 	defer m.mu.Unlock()
 	out := make([]Server, 0, len(m.rooms))
 	for _, r := range m.rooms {
+		if r.lobby != nil {
+			continue // no server yet, so nothing to administer
+		}
 		out = append(out, Server{ID: r.id, Name: r.name, Game: m.games[r.game].key, RPC: r.rpc})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -469,6 +487,9 @@ func (m *Manager) Create(ctx context.Context, ip string, req Request) (Response,
 	r, err := m.reserve(ip, v)
 	if err != nil {
 		return Response{}, err
+	}
+	if req.WaitInLobby {
+		return m.openLobby(r, req, v)
 	}
 	if err := m.spawn(ctx, r, v); err != nil {
 		log.Printf("rooms: %s (%s) failed to start: %v", r.id, v.game, err)
@@ -623,7 +644,11 @@ func randomHex(n int) (string, error) {
 }
 
 func (m *Manager) wsURL(id string) string {
-	path := "/ws/game/" + id
+	return m.publicURL("/ws/game/" + id)
+}
+
+// publicURL places path on the public WebSocket base.  Without one, the path stands alone.
+func (m *Manager) publicURL(path string) string {
 	if m.deps.PublicWSBase == "" {
 		return path
 	}
@@ -717,6 +742,8 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		ID: r.id, Game: g.key, Name: v.name, RPC: r.rpc, IPC: r.ipc,
 		Shareware: !g.retail, JoinPassword: v.password,
 	}
+	// The lobby's listing goes; its join password (held as a digest) stays for the live server.
+	m.deps.Registry.UnlistLobby(r.id)
 	if err := m.deps.Registry.AddServer(cfg); err != nil {
 		m.deps.Bridge.RemoveServer(r.id)
 		return err
@@ -835,12 +862,14 @@ func (m *Manager) remove(r *room) {
 // teardown unregisters the room, kills its process and deletes its files.
 // The room must already be out of m.rooms.
 func (m *Manager) teardown(r *room) {
+	m.dropLobby(r)
 	m.mu.Lock()
 	registered, proc, logf, dir := r.registered, r.proc, r.logFile, r.dir
 	m.mu.Unlock()
 	if registered {
 		m.deps.Registry.RemoveServer(r.id)
 	}
+	m.deps.Registry.RemoveLobby(r.id)
 	m.deps.Bridge.RemoveServer(r.id)
 	if proc != nil {
 		_ = proc.Process.Kill()
@@ -887,6 +916,13 @@ func (m *Manager) reapOnce(now time.Time) {
 }
 
 func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
+	m.mu.Lock()
+	staging := r.lobby != nil
+	m.mu.Unlock()
+	if staging {
+		m.reapLobby(now, r)
+		return
+	}
 	select {
 	case <-r.exited:
 		m.remove(r)

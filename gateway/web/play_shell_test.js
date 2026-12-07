@@ -198,6 +198,47 @@ assert.ok(/freeware/i.test(read('assets/DescMenu-NOTICE.txt')), 'DescMenu notice
 assert.ok(/font-family:\s*'DescMenu',\s*'NotoSans',\s*sans-serif/.test(ruleFor('#launch [data-bitmap]')), 'labels use DescMenu then Noto Sans');
 assert.ok(!html.includes('font.js'), 'index.html no longer loads the bitmap font parser');
 
+// ---- staging lobby: the Create Game checkbox, the Game Lobby window, the LOBBY badge ----
+assert.ok(/<input id="cg-lobby" type="checkbox" checked>\s*Wait in lobby until I click Start/.test(cgModal), 'Create Game offers Wait in lobby, checked by default');
+assert.ok(/id="lobby-modal" class="modal" hidden/.test(html), 'the Game Lobby window starts hidden');
+const lobbyHtml = html.slice(at('id="lobby-modal"'), at('<script src="/missions.js">'));
+for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-host-controls', 'lb-mission', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time',
+	'lb-players', 'lb-wait', 'lb-count', 'lb-roster', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
+	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'Game Lobby has #' + id);
+assert.ok(/<h2 data-bitmap="3">Game Lobby<\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
+for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Kill Goal', 'Time Limit', 'Max Players'])
+	assert.ok(lobbyHtml.includes(label), 'Game Lobby shows ' + label);
+assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #launch so the Descent label styles apply');
+assert.ok(/<button type="button" id="lb-start" data-bitmap="3">Start Game<\/button>/.test(lobbyHtml), 'Start Game is a Descent-font button');
+assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
+assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
+
+// browser.js: the lobby helpers the page builds on.  Loaded by Node as a CommonJS module.
+async function lobbyHelperChecks() {
+	const DxxBrowser = require('./play/browser.js');
+	assert.strictEqual(DxxBrowser.joinLabel({state: 'lobby'}), 'Join Lobby', 'a lobby row says Join Lobby');
+	assert.strictEqual(DxxBrowser.joinLabel({state: ''}), 'Join', 'a started game says Join');
+	assert.strictEqual(DxxBrowser.joinLabel({}), 'Join');
+	assert.strictEqual(DxxBrowser.isLobby({state: 'lobby'}), true);
+	assert.strictEqual(DxxBrowser.isLobby({state: 'waiting_for_players'}), false);
+	const where = {protocol: 'https:', host: 'play.test'};
+	assert.strictEqual(DxxBrowser.lobbyUrl({ws_url: '/ws/lobby/room-1'}, where, 'Ace B', 'tok/1'),
+		'wss://play.test/ws/lobby/room-1?callsign=Ace%20B&token=tok%2F1', 'relative lobby URL with callsign and token');
+	assert.strictEqual(DxxBrowser.lobbyUrl({ws_url: 'wss://x.test/ws/lobby/room-1'}, where, 'Ace'),
+		'wss://x.test/ws/lobby/room-1?callsign=Ace', 'absolute lobby URL, no token');
+	const calls = [];
+	const refuse = {fetch: async (url, init) => { calls.push({url, init}); return {ok: false, status: 403, json: async () => ({error: 'nope'})}; }};
+	const res = await DxxBrowser.lobbyHostCall(refuse, '', 'room-1', 'host-tok', 'POST', '/start');
+	assert.strictEqual(calls[0].url, '/api/rooms/room-1/start');
+	assert.strictEqual(calls[0].init.method, 'POST');
+	assert.strictEqual(calls[0].init.headers['X-Host-Token'], 'host-tok', 'the host token travels in a header');
+	assert.strictEqual(calls[0].init.body, undefined, 'no body when none is sent');
+	assert.deepStrictEqual([res.ok, res.status, res.body.error], [false, 403, 'nope']);
+	await DxxBrowser.lobbyHostCall(refuse, '', 'room-1', 'host-tok', 'PATCH', '', {kill_goal: 5});
+	assert.deepStrictEqual(JSON.parse(calls[1].init.body), {kill_goal: 5});
+	assert.strictEqual(calls[1].init.headers['Content-Type'], 'application/json');
+}
+
 // ---- DOM stub ----
 class El {
 	constructor(id) {
@@ -252,6 +293,7 @@ const descendants = (node, out = []) => {
 };
 const elements = {};
 function el(id) { return elements[id] || (elements[id] = new El(id)); }
+el('cg-lobby').checked = true; // index.html checks "Wait in lobby until I click Start" by default
 const mkTab = (cls, key, val) => { const t = new El(cls + val); t.dataset[key] = val; return t; };
 const lists = {
 	'.game-tab': ['d1', 'd2'].map((g) => mkTab('game-tab-', 'game', g)),
@@ -830,6 +872,7 @@ setImmediate(async () => {
 	assert.strictEqual(el('data-modal').hidden, true, 'a storage event never opens Game Data by itself');
 	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
 
+	await lobbyHelperChecks();
 	await require('./play_join_test.js').run();
 	console.log('play_shell_test.js ok');
 	process.exit(0);

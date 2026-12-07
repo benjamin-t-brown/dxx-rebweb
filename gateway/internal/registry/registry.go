@@ -123,6 +123,7 @@ type Registry struct {
 	order   []string // ids in add order; configured servers keep config order
 	polled  map[string]*Server
 	beats   map[string]*Server
+	lobbies map[string]*Server // staging rooms: listed, but no server answers yet
 }
 
 // New builds a registry.  Static server ids must be unique and well formed.
@@ -144,7 +145,7 @@ func New(o Options) *Registry {
 	if o.Auth == nil {
 		o.Auth = joinauth.New(joinauth.Options{Now: o.Now})
 	}
-	r := &Registry{opts: o, auth: o.Auth, servers: map[string]*entry{}, polled: map[string]*Server{}, beats: map[string]*Server{}}
+	r := &Registry{opts: o, auth: o.Auth, servers: map[string]*entry{}, polled: map[string]*Server{}, beats: map[string]*Server{}, lobbies: map[string]*Server{}}
 	for _, s := range o.Servers {
 		if err := r.addLocked(s); err != nil {
 			panic(fmt.Sprintf("registry: server %q: %v", s.ID, err))
@@ -213,6 +214,46 @@ func (r *Registry) RemoveServer(id string) {
 		}
 	}
 	r.auth.Forget(id)
+}
+
+// SetLobby lists a staging lobby: a room whose dedicated server has not been
+// started yet.  It is never polled.  Calling it again replaces the listing.
+// The id must be well formed and must not belong to a server.
+func (r *Registry) SetLobby(s Server) error {
+	if !idRe.MatchString(s.ID) {
+		return fmt.Errorf("bad lobby id %q", s.ID)
+	}
+	s.State, s.Source, s.Online = "lobby", "lobby", true
+	if s.PlayerList == nil {
+		s.PlayerList = []Player{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, owned := r.servers[s.ID]; owned {
+		return fmt.Errorf("id %q belongs to a configured server", s.ID)
+	}
+	r.lobbies[s.ID] = &s
+	return nil
+}
+
+// RemoveLobby drops a staging lobby, along with its join password and tokens.
+// Unknown ids are ignored, so a room that never was a lobby is untouched.
+func (r *Registry) RemoveLobby(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.lobbies[id]; !ok {
+		return
+	}
+	delete(r.lobbies, id)
+	r.auth.Forget(id)
+}
+
+// UnlistLobby drops a staging lobby's listing but keeps its join password and
+// tokens, for the server that takes its place under the same id.
+func (r *Registry) UnlistLobby(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.lobbies, id)
 }
 
 // Register mounts the browser API on mux.
@@ -379,6 +420,11 @@ func (r *Registry) Servers() []Server {
 	for _, s := range r.beats {
 		extra = append(extra, *s)
 	}
+	for _, s := range r.lobbies {
+		v := *s
+		v.PasswordRequired = r.auth.Required(s.ID)
+		extra = append(extra, v)
+	}
 	sort.Slice(extra, func(i, j int) bool { return extra[i].ID < extra[j].ID })
 	return append(out, extra...)
 }
@@ -455,6 +501,10 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "id belongs to a configured server", http.StatusConflict)
 		return
 	}
+	if _, staging := r.lobbies[hb.ID]; staging {
+		http.Error(w, "id belongs to a staging lobby", http.StatusConflict)
+		return
+	}
 	if _, exists := r.beats[hb.ID]; !exists && len(r.beats) >= maxHeartbeatServers {
 		http.Error(w, "too many registered servers", http.StatusServiceUnavailable)
 		return
@@ -499,7 +549,9 @@ func (r *Registry) handleAuth(w http.ResponseWriter, req *http.Request) {
 	id := req.PathValue("id")
 	r.mu.RLock()
 	_, known := r.servers[id]
+	_, lobby := r.lobbies[id]
 	r.mu.RUnlock()
+	known = known || lobby
 	w.Header().Set("Cache-Control", "no-store")
 	if !known {
 		writeJSONError(w, http.StatusNotFound, "unknown server")

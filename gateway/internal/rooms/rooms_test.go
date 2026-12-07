@@ -171,7 +171,7 @@ func newHarness(t *testing.T, cfg Config, mut func(*Deps)) *harness {
 	cfg.D1DataDir, cfg.D2DataDir = data, data
 	auth := joinauth.New(joinauth.Options{})
 	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth})
-	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}}, nil)
+	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}, AllowEmptyOrigin: true}, nil)
 	deps := Deps{
 		Registry: reg, Bridge: br, Auth: auth, Missions: testMissions,
 		PublicWSBase: "wss://play.example.test", Command: fakeCommand("serve"),

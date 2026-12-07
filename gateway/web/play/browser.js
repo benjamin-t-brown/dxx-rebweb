@@ -127,8 +127,50 @@
 		return res.body;
 	}
 
+	// A staging lobby is listed with state "lobby": its game has not started, and its button says Join Lobby.
+	function isLobby(server) {
+		return !!server && server.state === 'lobby';
+	}
+
+	function joinLabel(server) {
+		return isLobby(server) ? 'Join Lobby' : 'Join';
+	}
+
+	/*
+	 * Absolute ws:// or wss:// URL of a staging lobby's socket, carrying the
+	 * player's callsign and, for a passworded lobby, the single-use join token.
+	 */
+	function lobbyUrl(lobby, location, callsign, token) {
+		const base = joinUrl({ws_url: lobby.ws_url}, location);
+		const query = ['callsign=' + encodeURIComponent(callsign)];
+		if (token)
+			query.push('token=' + encodeURIComponent(token));
+		return base + (base.indexOf('?') < 0 ? '?' : '&') + query.join('&');
+	}
+
+	/*
+	 * A host action on a staging lobby: POST/PATCH to /api/rooms/{id}{sub}, with
+	 * the host token in X-Host-Token.  Resolves to {ok, status, body}; the caller
+	 * shows body.error when it is not ok.
+	 */
+	async function lobbyHostCall(deps, base, id, hostToken, method, sub, body) {
+		const headers = {'X-Host-Token': hostToken || ''};
+		const init = {method: method, headers: headers, cache: 'no-store'};
+		if (body !== undefined) {
+			headers['Content-Type'] = 'application/json';
+			init.body = JSON.stringify(body);
+		}
+		const r = await deps.fetch((base || '') + '/api/rooms/' + encodeURIComponent(id) + (sub || ''), init);
+		let reply = {};
+		try {
+			reply = await r.json();
+		} catch (e) { /* not JSON: keep the status */ }
+		return {ok: r.ok, status: r.status, body: reply || {}};
+	}
+
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
-		fetchServers: fetchServers, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom};
+		fetchServers: fetchServers, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
+		isLobby: isLobby, joinLabel: joinLabel, lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

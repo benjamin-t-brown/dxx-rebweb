@@ -147,9 +147,49 @@
 				<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
 				<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
 				<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
+				<label class="cg-check"><input id="cg-lobby" type="checkbox" checked> Wait in lobby until I click Start</label>
 				<div id="cg-error" class="field-msg" role="alert"></div>
 				<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create Game</button></div>
 			</form>
+		</div>
+	</div>
+
+	<div id="lobby-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Game Lobby">
+		<div class="modal-box lb-box">
+			<button type="button" class="modal-close" data-close="lobby-modal" aria-label="Leave lobby">&times;</button>
+			<h2 data-bitmap="3">Game Lobby</h2>
+			<div class="lb-grid">
+				<section class="lb-settings" aria-label="Match settings">
+					<p class="lb-line"><strong id="lb-name"></strong></p>
+					<p class="lb-line">Game: <span id="lb-game"></span></p>
+					<p class="lb-line">Mode: <span id="lb-mode"></span></p>
+					<p class="lb-line">Map: <span id="lb-map"></span></p>
+					<p class="lb-line">Rules: <span id="lb-rules"></span></p>
+					<div id="lb-host-controls" hidden>
+						<label>Map / Mission <select id="lb-mission"></select></label>
+						<label id="lb-level-row">Starting Level <select id="lb-level"></select></label>
+						<label>Mode <select id="lb-mode-select"></select></label>
+						<label>Kill Goal (0 = none) <input id="lb-kills" type="number" min="0" max="100" step="1"></label>
+						<label>Time Limit in minutes (0 = none) <input id="lb-time" type="number" min="0" max="60" step="1"></label>
+						<label>Max Players <select id="lb-players"></select></label>
+					</div>
+					<p id="lb-wait" class="lb-wait">Waiting for host to start...</p>
+				</section>
+				<section class="lb-people" aria-label="Players and chat">
+					<h3>Players <span id="lb-count"></span></h3>
+					<ul id="lb-roster"></ul>
+					<div id="lb-chat-log" class="lb-chat-log" aria-live="polite"></div>
+					<form id="lb-chat-form" autocomplete="off">
+						<input id="lb-chat-input" maxlength="200" placeholder="Say something to the lobby" autocomplete="off" spellcheck="false" aria-label="Lobby chat">
+					</form>
+				</section>
+			</div>
+			<div id="lb-error" class="field-msg" role="alert"></div>
+			<div class="modal-actions lb-actions">
+				<button type="button" id="lb-leave" data-bitmap="3">Leave Lobby</button>
+				<button type="button" id="lb-cancel" data-bitmap="3">Cancel Lobby</button>
+				<button type="button" id="lb-start" data-bitmap="3">Start Game</button>
+			</div>
 		</div>
 	</div>
 

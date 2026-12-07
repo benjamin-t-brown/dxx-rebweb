@@ -59,11 +59,16 @@ function makeShell(cfg, pathname, data, search) {
 	// Pilots have a callsign unless a test removes it.
 	const store = new Map([['dxx.callsign', 'Ace']]);
 	const stub = {fullscreen: 0, exits: 0, kbdLocks: 0, kbdUnlocks: 0};
-	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}})};
+	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}}),
+		lobby: () => ({status: 200, body: {}})};
 	const SERVERS = [
 		{id: 'open', name: 'Open Arena', game: 'd2x', mode: 'Anarchy', online: true, shareware: false, ws_url: '/ws/game/open', players: 0, max_players: 8, player_list: []},
 		{id: 'vault', name: 'Vault', game: 'd2x', mode: 'Anarchy', online: true, shareware: true, ws_url: '/ws/game/vault', players: 1, max_players: 8, password_required: true, player_list: []},
+		{id: 'room-open', name: 'Lobby Open', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, ws_url: '/ws/lobby/room-open', players: 1, max_players: 4, player_list: [{slot: 1, name: 'Host'}]},
+		{id: 'room-vault', name: 'Lobby Vault', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, password_required: true, ws_url: '/ws/lobby/room-vault', players: 0, max_players: 4, player_list: []},
 	];
+	// Every WebSocket the page opens, for the lobby scenarios to drive.
+	const sockets = [];
 	const reply = (r) => ({ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body});
 	const sandbox = {
 		console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
@@ -94,8 +99,10 @@ function makeShell(cfg, pathname, data, search) {
 		if (url === '/api/ping') return reply({status: 200, body: {pong: true}});
 		if (/\/api\/servers\/[^/]+\/auth$/.test(url)) return reply(await replies.auth(body));
 		if (url === '/api/rooms') return reply(await replies.rooms(body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
+	sandbox.WebSocket = fakeSocketClass(sockets);
 	sandbox.window = sandbox;
 	sandbox.window.fetch = sandbox.fetch;
 	sandbox.window.indexedDB = undefined;
@@ -112,7 +119,24 @@ function makeShell(cfg, pathname, data, search) {
 		}
 	}
 	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
-	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, settle: async () => { await settle(); await settle(); }};
+	// index.html checks "Wait in lobby until I click Start" by default.
+	el('cg-lobby').checked = true;
+	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, settle: async () => { await settle(); await settle(); }};
+}
+
+// A WebSocket stand-in.  The scenario opens it, sends it events and reads what the page sent; nothing real connects.
+function fakeSocketClass(sockets) {
+	return class FakeWS {
+		constructor(url) {
+			this.url = url; this.sent = []; this.readyState = 0; this.closedWith = null;
+			sockets.push(this);
+		}
+		send(data) { this.sent.push(JSON.parse(data)); }
+		close(code, reason) { this.readyState = 3; this.closedWith = {code, reason}; }
+		open() { this.readyState = 1; this.onopen(); }
+		receive(ev) { this.onmessage({data: JSON.stringify(ev)}); }
+		drop() { this.readyState = 3; this.onclose(); }
+	};
 }
 
 const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
@@ -222,7 +246,8 @@ async function createScenarios() {
 	await el('create-form').listeners.submit({preventDefault() {}});
 	assert.ok(/2 to 32/.test(el('cg-error').text), 'name length checked inline');
 
-	// A passworded room: the request carries the settings, the reply carries a token.
+	// A passworded room that starts at once (the wait-in-lobby box unchecked): the request carries the settings, the reply carries a token.
+	el('cg-lobby').checked = false;
 	el('cg-name').value = '  Lab Arena  ';
 	el('cg-mode').value = 'hoard';
 	el('cg-players').value = '4';
@@ -236,7 +261,7 @@ async function createScenarios() {
 	await wait();
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.strictEqual(post.method, 'POST');
-	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame'});
+	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false});
 	assert.strictEqual(scripts.length, 1, 'boots into the new room');
 	assert.strictEqual(el('cg-password').value, '', 'the room password is cleared from the form');
 	const joined = [];
@@ -293,11 +318,12 @@ async function missionPickerScenarios() {
 	el('cg-name').value = 'Lab Arena';
 	el('cg-mode').value = 'anarchy';
 	replies.rooms = () => ({status: 200, body: {id: 'room-m1', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-m1', password_required: false}});
+	el('cg-lobby').checked = false;
 	await el('create-form').listeners.submit({preventDefault() {}});
 	await wait();
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'anarchy', mission: 'adak', level: 3,
-		max_players: 8, kill_goal: 20, time_limit: 0, password: ''}, 'the mission and starting level are sent');
+		max_players: 8, kill_goal: 20, time_limit: 0, password: '', wait_in_lobby: false}, 'the mission and starting level are sent');
 	assert.strictEqual(scripts.length, 1, 'boots into the room at the chosen level');
 
 	// The built-in campaign at its last level: an empty mission and level 24.
@@ -381,6 +407,7 @@ async function createFailureScenario() {
 	el('btn-create').listeners.click();
 	store.set('dxx.callsign', 'Ace');
 	el('cg-name').value = 'Lab Arena';
+	el('cg-lobby').checked = false; // a room that starts at once: the path that fullscreen and boot cover
 	replies.rooms = () => ({status: 429, body: {error: 'you already have the maximum number of rooms'}});
 	await el('create-form').listeners.submit({preventDefault() {}});
 	await wait();
@@ -636,6 +663,7 @@ async function delayedAnswerScenarios() {
 		await new Promise((r) => setTimeout(r, 20));
 		el('btn-create').listeners.click();
 		el('cg-name').value = 'Lab Arena';
+		el('cg-lobby').checked = false;
 		let answer;
 		replies.rooms = () => new Promise((r) => { answer = r; });
 		const pending = el('create-form').listeners.submit({preventDefault() {}});
@@ -682,6 +710,7 @@ async function switchedGameScenarios() {
 		await new Promise((r) => setTimeout(r, 20));
 		el('btn-create').listeners.click();
 		el('cg-name').value = 'Lab Arena';
+		el('cg-lobby').checked = false;
 		let answer;
 		replies.rooms = () => new Promise((r) => { answer = r; });
 		const pending = el('create-form').listeners.submit({preventDefault() {}});
@@ -696,7 +725,231 @@ async function switchedGameScenarios() {
 	}
 }
 
+// The lobby as the gateway publishes it over its socket.
+const lobbyState = (over) => Object.assign({type: 'state', id: 'room-l1', name: 'Lab Lobby', game: 'd2x', mode: 'anarchy',
+	mission: '', mission_title: 'Built-in Campaign', level: 1, kill_goal: 20, time_limit: 0, max_players: 4,
+	password_required: false, host: 'Ace', players: [{slot: 1, name: 'Ace', host: true}]}, over);
+
+// Opens a lobby shell whose Create Game makes a room in the lobby; the host socket is then open and claimed.
+async function hostedLobbyShell() {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+	const {el, replies, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	el('btn-create').listeners.click();
+	el('cg-name').value = 'Lab Lobby';
+	replies.rooms = () => ({status: 200, body: {id: 'room-l1', name: 'Lab Lobby', game: 'd2x', ws_url: '/ws/lobby/room-l1',
+		password_required: false, lobby: true, host_token: 'host-tok'}});
+	await el('create-form').listeners.submit({preventDefault() {}});
+	await wait();
+	const ws = shell.sockets[shell.sockets.length - 1];
+	ws.open();
+	ws.receive(lobbyState());
+	return Object.assign(shell, {ws});
+}
+
+// A guest joins a listed lobby by its row's button.
+async function guestLobbyShell(name) {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+	await shell.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	joinButton(shell, name).listeners.click({stopPropagation() {}});
+	await shell.settle();
+	const ws = shell.sockets[shell.sockets.length - 1];
+	return Object.assign(shell, {ws});
+}
+
+async function lobbyScenarios() {
+	// Create Game waits in the lobby by default: no engine, no fullscreen, and the creator's socket claims the host role.
+	{
+		const shell = await hostedLobbyShell();
+		const {el, net, scripts, stub, sockets, ws} = shell;
+		const post = net.filter((c) => c.url === '/api/rooms').pop();
+		assert.strictEqual(post.body.wait_in_lobby, true, 'the room waits in the lobby by default');
+		assert.strictEqual(scripts.length, 0, 'a lobby does not boot the engine');
+		assert.strictEqual(stub.fullscreen, 0, 'Create Game takes no fullscreen when it waits in the lobby');
+		assert.strictEqual(el('lobby-modal').hidden, false, 'the Game Lobby window opens');
+		assert.strictEqual(el('create-modal').hidden, true, 'the Create Game form closes');
+		assert.strictEqual(sockets.length, 1);
+		assert.strictEqual(ws.url, 'wss://play.test/ws/lobby/room-l1?callsign=Ace', 'the socket names the callsign and no token');
+		assert.deepStrictEqual(ws.sent, [{type: 'auth', host_token: 'host-tok'}], 'the creator claims the host role over its socket');
+		assert.strictEqual(el('lb-start').hidden, false, 'the host sees Start Game');
+		assert.strictEqual(el('lb-cancel').hidden, false, 'the host sees Cancel Lobby');
+		assert.strictEqual(el('lb-leave').hidden, true, 'the host has no Leave button');
+		assert.strictEqual(el('lb-host-controls').hidden, false, 'the host sees the editable settings');
+		assert.strictEqual(el('lb-wait').hidden, true, 'the host is not told to wait');
+		assert.strictEqual(el('lb-count').textContent, '1/4');
+		assert.ok(el('lb-roster').children[0].textContent.includes('Ace (host) (you)'), 'roster marks the host and you');
+		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'the host has no Kick button for themself');
+
+		// Host settings go to the gateway with the host token; its answer is the new lobby.
+		const seen = [];
+		shell.replies.lobby = (url, opts, body) => {
+			seen.push({url, method: opts.method, token: opts.headers['X-Host-Token'], body});
+			return {status: 200, body: lobbyState({kill_goal: 30})};
+		};
+		el('lb-kills').value = '30';
+		el('lb-kills').listeners.change();
+		await shell.settle();
+		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1', method: 'PATCH', token: 'host-tok', body: {kill_goal: 30}}],
+			'a host change is a PATCH with the host token');
+		assert.ok(el('lb-rules').textContent.includes('Kill goal 30'), 'the rules follow the gateway');
+
+		// Start Game: fullscreen is requested by the click, and the engine boots once the starting event arrives.
+		seen.length = 0;
+		shell.replies.lobby = (url, opts, body) => {
+			seen.push({url, method: opts.method, token: opts.headers['X-Host-Token'], body});
+			return {status: 200, body: {id: 'room-l1', ws_url: '/ws/game/room-l1'}};
+		};
+		el('lb-start').listeners.click();
+		assert.strictEqual(stub.fullscreen, 1, 'the host Start click requests fullscreen');
+		await shell.settle();
+		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/start', method: 'POST', token: 'host-tok', body: undefined}]);
+		assert.strictEqual(scripts.length, 0, 'nothing boots until the starting event');
+		ws.receive({type: 'starting', ws_url: '/ws/game/room-l1', token: ''});
+		assert.strictEqual(ws.readyState, 3, 'the lobby socket closes as the game starts');
+		assert.strictEqual(el('lobby-modal').hidden, true, 'the lobby window closes');
+		await shell.settle();
+		assert.strictEqual(scripts.length, 1, 'the starting event boots the engine');
+		shell.sandbox.Module.dxxWebConnectServer = (u) => { shell.joined = (shell.joined || []).concat([u]); return true; };
+		shell.sandbox.Module.postRun[0]();
+		assert.deepStrictEqual(shell.joined, ['wss://play.test/ws/game/room-l1'], 'the engine joins the started server, with no token');
+	}
+
+	// A refused Start shows the reason, releases fullscreen, and boots nothing.
+	{
+		const shell = await hostedLobbyShell();
+		const {el, scripts, stub} = shell;
+		shell.replies.lobby = () => ({status: 403, body: {error: 'only the lobby host can do that'}});
+		el('lb-start').listeners.click();
+		await shell.settle();
+		assert.strictEqual(el('lb-error').textContent, 'only the lobby host can do that', 'the refusal shows inline');
+		assert.ok(stub.exits >= 1, 'fullscreen is released after a refused Start');
+		assert.strictEqual(el('lb-start').disabled, false, 'Start can be tried again');
+		assert.strictEqual(scripts.length, 0);
+		assert.strictEqual(el('lobby-modal').hidden, false, 'the host stays in the lobby');
+	}
+
+	// Kick, Cancel Lobby.
+	{
+		const shell = await hostedLobbyShell();
+		const {el, ws} = shell;
+		ws.receive(lobbyState({players: [{slot: 1, name: 'Ace', host: true}, {slot: 2, name: 'Bo', host: false}]}));
+		const bo = el('lb-roster').children[1];
+		assert.ok(bo.textContent.includes('Bo') && bo.children.length === 1 && bo.children[0].textContent === 'Kick', 'the host gets a Kick button per other player');
+		const seen = [];
+		shell.replies.lobby = (url, opts, body) => { seen.push({url, token: opts.headers['X-Host-Token'], body}); return {status: 200, body: {kicked: true}}; };
+		bo.children[0].listeners.click();
+		await shell.settle();
+		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/kick', token: 'host-tok', body: {callsign: 'Bo'}}]);
+		seen.length = 0;
+		shell.replies.lobby = (url, opts) => { seen.push({url, token: opts.headers['X-Host-Token']}); return {status: 200, body: {closed: true}}; };
+		el('lb-cancel').listeners.click();
+		await shell.settle();
+		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/close', token: 'host-tok'}]);
+		assert.strictEqual(el('lobby-modal').hidden, true, 'a cancelled lobby closes its window');
+		assert.strictEqual(ws.readyState, 3, 'and its socket');
+	}
+
+	// A guest sees the lobby read-only, can chat, and joins the game when the host starts it.
+	{
+		const shell = await guestLobbyShell('Lobby Open');
+		const {el, sockets, scripts, stub, ws} = shell;
+		assert.strictEqual(joinButton(shell, 'Lobby Open').textContent, 'Join Lobby', 'a lobby row says Join Lobby');
+		assert.strictEqual(joinButton(shell, 'Open Arena').textContent, 'Join', 'a game row says Join');
+		assert.ok(rowFor(shell, 'Lobby Open').children[0].children.some((c) => c.textContent === 'LOBBY'), 'a lobby row shows LOBBY');
+		assert.strictEqual(sockets.length, 1);
+		assert.strictEqual(ws.url, 'wss://play.test/ws/lobby/room-open?callsign=Ace', 'a guest joins without a token');
+		assert.strictEqual(stub.fullscreen, 0, 'joining a lobby takes no fullscreen');
+		ws.open();
+		assert.deepStrictEqual(ws.sent, [], 'a guest claims nothing');
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', max_players: 4,
+			players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		assert.strictEqual(el('lb-host-controls').hidden, true, 'a guest has no settings controls');
+		assert.strictEqual(el('lb-start').hidden, true, 'a guest has no Start Game');
+		assert.strictEqual(el('lb-cancel').hidden, true, 'a guest has no Cancel Lobby');
+		assert.strictEqual(el('lb-leave').hidden, false, 'a guest has Leave Lobby');
+		assert.strictEqual(el('lb-wait').hidden, false, 'a guest waits for the host');
+		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'a guest sees no Kick buttons');
+		assert.ok(el('lb-roster').children[1].textContent.includes('Ace (you)'));
+		assert.ok(el('lb-map').textContent.includes('Built-in Campaign'), 'the guest reads the map');
+
+		el('lb-chat-input').value = '  hi there  ';
+		await el('lb-chat-form').listeners.submit({preventDefault() {}});
+		assert.deepStrictEqual(ws.sent, [{type: 'chat', text: 'hi there'}], 'chat is sent trimmed, over the socket');
+		assert.strictEqual(el('lb-chat-input').value, '', 'the chat box clears');
+		ws.receive({type: 'chat', from: 'Host', text: 'welcome'});
+		const lines = el('lb-chat-log').children;
+		assert.strictEqual(lines[lines.length - 1].textContent, 'Host: welcome', 'chat from the lobby appears in the log');
+
+		// Leave Lobby closes the socket and the window.
+		el('lb-leave').listeners.click();
+		assert.strictEqual(ws.readyState, 3, 'Leave closes the socket');
+		assert.strictEqual(el('lobby-modal').hidden, true, 'Leave hides the window');
+		assert.strictEqual(scripts.length, 0, 'leaving boots nothing');
+	}
+
+	// The host's starting event boots a guest straight into the match, with the guest's own join token.
+	{
+		const shell = await guestLobbyShell('Lobby Open');
+		const {scripts, ws} = shell;
+		ws.open();
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		ws.receive({type: 'starting', ws_url: '/ws/game/room-open', token: 'start-tok'});
+		assert.strictEqual(ws.readyState, 3, 'the lobby socket is done');
+		await shell.settle();
+		assert.strictEqual(scripts.length, 1, 'the starting event boots the engine');
+		shell.sandbox.Module.dxxWebConnectServer = (u) => { shell.joined = [u]; return true; };
+		shell.sandbox.Module.postRun[0]();
+		assert.deepStrictEqual(shell.joined, ['wss://play.test/ws/game/room-open?token=start-tok'], 'the guest joins with its own token');
+	}
+
+	// A passworded lobby asks for the password first; the token it earns opens the lobby socket.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(joinButton(shell, 'Lobby Vault').textContent, 'Join Lobby');
+		joinButton(shell, 'Lobby Vault').listeners.click({stopPropagation() {}});
+		assert.strictEqual(shell.el('password-modal').hidden, false, 'a passworded lobby asks for the password');
+		assert.strictEqual(shell.sockets.length, 0, 'no socket before the password is accepted');
+		shell.replies.auth = () => ({status: 200, body: {token: 'lobby-tok'}});
+		shell.el('pw-input').value = 'sesame';
+		await shell.el('pw-form').listeners.submit({preventDefault() {}});
+		await shell.settle();
+		assert.strictEqual(shell.el('password-modal').hidden, true);
+		assert.strictEqual(shell.sockets.length, 1);
+		assert.strictEqual(shell.sockets[0].url, 'wss://play.test/ws/lobby/room-vault?callsign=Ace&token=lobby-tok', 'the lobby socket carries the token');
+		assert.strictEqual(shell.el('lobby-modal').hidden, false, 'the lobby window opens');
+		assert.strictEqual(shell.scripts.length, 0, 'joining a lobby boots nothing');
+		assert.strictEqual(shell.stub.fullscreen, 0, 'and takes no fullscreen');
+	}
+
+	// A kick or a closed lobby ends the window with the gateway's message.
+	{
+		for (const ev of [{type: 'kicked', message: 'The host removed you from the lobby.'}, {type: 'closed', message: 'The lobby was closed.'}]) {
+			const shell = await guestLobbyShell('Lobby Open');
+			shell.ws.open();
+			shell.ws.receive(lobbyState({id: 'room-open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}]}));
+			shell.ws.receive(ev);
+			assert.strictEqual(shell.el('lobby-modal').hidden, true, ev.type + ' closes the window');
+			const toast = shell.el('toasts').children[shell.el('toasts').children.length - 1];
+			assert.strictEqual(toast.textContent, ev.message, ev.type + ' says why');
+		}
+	}
+
+	// A lobby the server never accepted says so, rather than opening an empty window.
+	{
+		const shell = await guestLobbyShell('Lobby Open');
+		shell.ws.drop();
+		const toast = shell.el('toasts').children[shell.el('toasts').children.length - 1];
+		assert.strictEqual(toast.textContent, 'Could not join the lobby.', 'a socket that never sent state is reported');
+		assert.strictEqual(shell.el('lobby-modal').hidden, true);
+	}
+}
+
 async function run() {
+	await lobbyScenarios();
 	await passwordScenarios();
 	await createScenarios();
 	await sharewareRoomCreateIsBlocked();

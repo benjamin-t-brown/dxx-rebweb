@@ -158,6 +158,10 @@ func (b *Bridge) ServerConnections(id string) int {
 	return len(l.sessions)
 }
 
+// OriginAllowed applies the bridge's Origin rule to a WebSocket upgrade.  The
+// staging lobby socket uses the same rule as the game socket.
+func (b *Bridge) OriginAllowed(r *http.Request) bool { return b.originAllowed(r) }
+
 func (b *Bridge) originAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {

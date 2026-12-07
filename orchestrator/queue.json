@@ -10767,10 +10767,120 @@
         "rationale": "Real-time WebSocket lobby state machine, host-token security, concurrent participant lifecycle, and synchronized match launch."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T12:29:46Z",
+          "finished_at": "2026-12-07T12:53:35Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-14\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1261.77,
+            "status": "DONE",
+            "summary": "Implemented P4-14 pre-game staging lobby. Gateway (Go): POST /api/rooms accepts wait_in_lobby; a lobby is a room with no server process, listed via new registry SetLobby/UnlistLobby/RemoveLobby as state \"lobby\" (password_required from auth store, never the password). New rooms/lobby.go adds GET /ws/lobby/{id} (callsign 2..20 printable, join token consumed like the bridge, max_players cap, unique callsign, Origin check; host claim via X-Host-Token header or first message {\"type\":\"auth\",\"host_token\"}), chat (sanitized, 200 runes, 5 per 10s per member), state/chat/kicked/closed/starting/error/host_token events, host-only PATCH/start/kick/close authenticated with X-Host-Token (constant-time digest compare). Start spawns the server with the lobby's settings (reusing spawn), restarts the startup grace, and sends each member starting {ws_url, token} with a fresh join token when passworded. Host disconnect promotes the longest-standing member with a rotated token sent only over its socket; last member leaving removes the lobby immediately; unjoined lobbies reaped after startup grace. Passwords are kept only as digests in the auth store (lobby holds a protected flag). Browser: Create Game \"Wait in lobby until I click Start\" (checked by default), LOBBY badge, Join Lobby label, Game Lobby window (host controls, kick, start with fullscreen on click, cancel; guest read-only, leave, chat), auto-boot on starting; pure helpers in browser.js. Tests: rooms/lobby_test.go (race, 20+ cases incl. password, roster/chat, host-only auth, kick, close, instant cleanup, promotion, start tokens, start failure, grace), registry lobby tests; play_join_test.js lobby scenarios (create/wait, host PATCH/start/kick/cancel, guest join/chat/leave, password lobby, starting auto-boot, kicked/closed/could-not-join); play_shell_test.js static checks and browser.js helper checks. Existing create-path shell tests updated for the new wait_in_lobby request field and the lobby default. Review fixes: restarted startup grace at server start, removed plaintext password from lobby memory. Live smoke against real d2x-dedicated (temp, not committed) passed: lobby listed, host claim, guest 403 on start, PATCH broadcast, start 200 in ~300ms, starting to both members, room live. Not done: no real-browser UI test; lobby socket has no idle timeout; Escape and the X button leave the lobby.",
+            "files_changed": [
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/registry_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/lobby_test.go",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including rooms (lobby race tests) and registry lobby tests."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds; rebuilt git-ignored gateway/dxx-gateway.exe."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five suites pass; play_shell_test runs play_join_test lobby scenarios and browser.js helper checks."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "D2 all 36 headless checks pass; D1 skipped by design (no local retail D1 data)."
+              },
+              {
+                "command": "go vet ./... and gofmt on changed Go files (LF-normalized copies)",
+                "passed": true,
+                "notes": "Clean. Working-tree CRLF makes raw gofmt -l noisy on every file, including pre-existing ones, so formatting was checked on normalized copies."
+              },
+              {
+                "command": "Live smoke (temp script, not committed): gateway with rooms enabled + real d2x-dedicated",
+                "passed": true,
+                "notes": "Lobby listed as state lobby without host token; host claim; guest 403 on start; PATCH broadcast; start 200 (~300ms); starting to both members; room live as waiting_for_players. Spawned processes and gateway stopped by PID afterwards."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 166.44,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the full diff (gateway lobby state machine, registry and bridge changes, browser shell changes and tests) and ran all verification commands. Every acceptance criterion is met. `go test -race -count=1 ./...` passes for all packages, 18 lobby tests pass under -race with 0 failures, and `go build ./cmd/dxx-gateway` and `go vet` are clean. All five Node suites pass. `node scratch/verify_web_join.mjs` passes all 36 D2 checks and skips D1 by design (no retail D1 data on disk); it runs headless with `--no-grab --mute-audio` and stubs pointer lock and fullscreen, so it never touches the desktop. The host token is returned only in the create response and is never put in broadcast state, listings or URLs; it is compared by digest in constant time. Host-only HTTP actions all require `X-Host-Token`. Passwords are kept only as digests. Both games are handled in lockstep, since lobbies use the room's game key and shared spawn path. Minor note, not blocking: if `Registry.AddServer` fails during Start, the lobby is already unlisted, so `RemoveLobby` does not call `auth.Forget` and the password digest lingers in the auth store. This is a rare edge case.",
+            "acceptance_checks": [
+              {
+                "criterion": "Creating a game with 'Wait in lobby until I click Start' (default) opens a browser staging lobby listed as state='lobby' in the Server Browser without starting the match until the host clicks Start Game.",
+                "passed": true,
+                "evidence": "POST /api/rooms with `wait_in_lobby` calls `openLobby`, which spawns no process and lists the room via `Registry.SetLobby` (state 'lobby', online true, players, max_players, player_list, mode, mission, level, password_required). TestLobbyCreateListsWithoutSpawning passes. index.html has `#cg-lobby` checked by default, shell.js sends `wait_in_lobby`, and `openLobbyWindow` opens `#lobby-modal`; play_shell_test and play_join_test cover this."
+              },
+              {
+                "criterion": "Other players can join the lobby (with password prompt if protected), see the live player roster and chat, and wait for the host.",
+                "passed": true,
+                "evidence": "`/ws/lobby/{id}` validates the callsign (2..20 printable), consumes a single-use join token when passworded, enforces the max_players cap and unique callsigns, and checks Origin. Join broadcasts a `state` event with the roster, and chat is sanitized and limited to 5 messages per 10s. `joinServer` routes a passworded lobby through the password modal and then the lobby window. Tests: TestLobbyPasswordGatesJoin, TestLobbyRosterChatAndHostClaim, TestLobbyChatIsRateLimited, TestLobbyCapacityNameAndCallsignRules; play_join_test lobby scenarios."
+              },
+              {
+                "criterion": "Host can adjust map/level/mode/rules, kick players, cancel the lobby, or click Start Game (non-hosts cannot perform host actions).",
+                "passed": true,
+                "evidence": "PATCH, `/start`, `/kick` and `/close` all go through `hostLobbyLocked`, which returns 403 without the current `X-Host-Token` and compares by digest in constant time. The host token never appears in `state`, listings or URLs. A kicked player gets a `kicked` event, and the host cannot be kicked. The UI shows host controls (mission, level, mode, kill goal, time limit, max players, Kick, Start Game, Cancel Lobby) only to the host, and guests get read-only settings, 'Waiting for host to start...' and Leave Lobby. Tests: TestLobbyHostOnlyActions, TestLobbyHostSettingsUpdate, TestLobbyKickRemovesGuest, TestLobbyCloseCancelsForEveryone, TestLobbyKeepsNoPlaintextPassword."
+              },
+              {
+                "criterion": "Clicking Start Game spawns d1x/d2x-dedicated with the finalized settings and automatically launches all lobby participants into the match together.",
+                "passed": true,
+                "evidence": "`handleLobbyStart` runs `spawn` with the lobby's validated settings, swaps the listing to the live server, restarts the startup grace, and sends each member `starting {ws_url, token}` (a fresh single-use token per member when passworded). The shell's `startedLobby` calls `bootAfterGesture`. The host's Start click requests fullscreen and audio. TestLobbyStartSpawnsServerAndSendsTokens, TestLobbyStartRestartsStartupGrace and TestLobbyStartFailureClosesTheLobby pass, and play_join_test covers the auto-boot. The implementor's live smoke test against a real d2x-dedicated also passed."
+              },
+              {
+                "criterion": "If all players leave an unstarted lobby, it is removed immediately from the Server Browser; static server-started lobbies persist.",
+                "passed": true,
+                "evidence": "`leaveLobby` calls `m.remove(r)` when the last member leaves (unless starting), and `teardown` calls `Registry.RemoveLobby`. Host disconnect promotes the longest-standing member and sends a rotated host token only over that member's socket. Unjoined lobbies are reaped after the startup grace. Statically configured servers are untouched: `SetLobby` rejects ids that belong to configured servers and the heartbeat path rejects lobby ids. Tests: TestLobbyEmptiedIsRemovedImmediately, TestLobbyHostLeavePromotesNextPlayer, TestLobbyUnjoinedLobbyReapedAfterGrace, TestLobbyEmptiedEndsInsideGrace, plus the registry lobby tests."
+              },
+              {
+                "criterion": "Go race tests and Node shell tests all pass cleanly.",
+                "passed": true,
+                "evidence": "`go test -race -count=1 ./...` passes for all 10 packages. `go build ./cmd/dxx-gateway` and `go vet ./...` are clean. `node gateway/web/zip_test.js && play_test.js && play_shell_test.js && play_join_test.js && render_test.js` all exit 0. `node scratch/verify_web_join.mjs` reports ALL WEB JOIN CHECKS PASSED (D2, 36 checks; D1 skipped by design)."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1428.59
     },
     {
       "id": "P4-15",
