@@ -111,7 +111,7 @@ func TestBuildWithWebShell(t *testing.T) {
 	}
 	s := httptest.NewServer(h)
 	defer s.Close()
-	for path, want := range map[string]string{"/": "Start Fullscreen", "/shell.js": "DxxShareware", "/api/web-config": "shareware"} {
+	for path, want := range map[string]string{"/": "data-mode=\"singleplayer\"", "/shell.js": "DxxShareware", "/api/web-config": "shareware"} {
 		resp, err := http.Get(s.URL + path)
 		if err != nil {
 			t.Fatal(err)

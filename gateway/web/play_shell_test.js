@@ -1,7 +1,7 @@
 // Loads the real shell.js against a stubbed DOM and checks the multiplayer-first
 // layout, the separate Singleplayer launcher, the out-of-game Settings &
 // Controls modal (persistence, click-to-rebind, reset), favicon/title per game,
-// Descent bitmap labels, the VT323 UI face, the fixed-size Settings modal, the
+// Descent bitmap labels, the Noto Sans UI face, the fixed-size Settings modal, the
 // 2-20 character callsign rule, join wiring into dxx_web_connect_server and the
 // Module.dxxWebSettings payload handed to the engine.  Nothing touches a real
 // window, audio device, pointer lock or fullscreen.
@@ -23,23 +23,41 @@ const at = (needle) => {
 	return i;
 };
 const topbar = html.slice(at('id="topbar"'), at('id="servers"'));
-for (const id of ['game-tabs', 'launch-icon', 'game-badge', 'data-panel', 'data-download', 's-callsign', 'btn-settings', 'btn-singleplayer'])
+for (const id of ['game-tabs', 'data-panel', 'data-download', 's-callsign', 'btn-settings', 'mode-tabs'])
 	assert.ok(topbar.includes('id="' + id + '"'), 'top bar has #' + id);
 assert.ok(topbar.includes('data-game="d1"') && topbar.includes('data-game="d2"'), 'top bar has the D1/D2 game switcher');
 assert.ok(!topbar.includes('launch-fullscreen') && !topbar.includes('launch-windowed'), 'no giant launch buttons in the top bar');
-const main = html.slice(at('id="servers"'), at('id="footer-note"'));
+const main = html.slice(at('id="servers"'), at('id="singleplayer"'));
 assert.ok(!main.includes('launch-fullscreen') && !main.includes('launch-windowed'), 'no singleplayer launchers above the server browser');
 for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscreen'])
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
 assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
 assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
 assert.strictEqual((main.match(/<th>/g) || []).length, 6, 'server table has 6 columns');
-const footer = html.slice(at('id="footer-note"'), at('id="singleplayer-modal"'));
+const footer = html.slice(at('id="footer-note"'), at('id="settings-modal"'));
 assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
-const sp = html.slice(at('id="singleplayer-modal"'), at('id="settings-modal"'));
-assert.ok(/id="singleplayer-modal" class="modal" hidden/.test(html), 'singleplayer modal starts hidden');
-assert.ok(sp.includes('Start Fullscreen') && sp.includes('Start Windowed'), 'singleplayer modal has the launcher buttons');
-assert.ok(sp.includes('backtick') && sp.includes('F11') && sp.includes('Ctrl+W') && sp.includes('Alt+F1-F11') && sp.includes('Esc'), 'singleplayer note');
+assert.ok(!/id="footer-note"[^>]*data-bitmap/.test(html) && /#footer-note\s*\{[^}]*color:\s*#888/.test(css), 'footer text matches the server-status label color');
+assert.ok(!html.includes('singleplayer-modal'), 'Singleplayer is a page, not a modal');
+const spPage = html.slice(at('id="singleplayer"'), at('id="footer-note"'));
+assert.ok(/<h2><img id="sp-title" alt="Singleplayer Descent 1"><\/h2>\s*<img id="sp-icon"/.test(spPage) && spPage.includes('Start Fullscreen') && spPage.includes('Start Windowed'), 'Singleplayer page has the title and launcher buttons');
+assert.ok(spPage.includes('backtick') && spPage.includes('F11') && spPage.includes('Ctrl+W') && spPage.includes('Alt+F1-F11') && spPage.includes('Esc'), 'Singleplayer page note');
+assert.ok(/data-mode="singleplayer"[^>]*>Singleplayer</.test(topbar) && /data-mode="multiplayer"[^>]*>Multiplayer</.test(topbar), 'Singleplayer / Multiplayer tabs in the top bar');
+assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="callsign-field"') && topbar.indexOf('id="callsign-field"') < topbar.indexOf('id="mode-tabs"'), 'game tabs left, callsign centered, mode tabs right');
+assert.ok(/id="topbar-actions">\s*<div id="mode-tabs"/.test(topbar), 'mode tabs sit where Settings used to');
+assert.ok(topbar.indexOf('id="btn-settings"') > topbar.indexOf('</header>') && topbar.indexOf('id="btn-settings"') < topbar.length, 'Settings is outside the top bar');
+assert.ok(html.indexOf('id="btn-settings"') < html.indexOf('<h2>Server Browser</h2>'), 'Settings sits above the Server Browser heading');
+assert.ok(/body\.sp-page #callsign-field[^{]*\{[^}]*display:\s*none/.test(css), 'Callsign only shows on the Multiplayer tab');
+assert.ok(/body\.sp-page[^{]*#settings-row[^{]*\{[^}]*display:\s*none/.test(css), 'Settings is hidden on the Singleplayer tab');
+assert.ok(/button\[data-bitmap\]:not\(\[role="tab"\]\):disabled\s*\{[^}]*#a07c7c[^}]*opacity:\s*0\.7/.test(css), 'disabled Descent buttons are faded with a red tinge');
+assert.ok(!/#sp-title\s*\{[^}]*(?<![-\w])width:\s*\d/.test(css), 'the splash keeps its native size');
+assert.ok(/#singleplayer h2\s*\{[^}]*margin:\s*0 0 8px/.test(css) && /#sp-icon\s*\{[^}]*margin-bottom:\s*8px/.test(css) && /#singleplayer\s*\{[^}]*gap:\s*12px/.test(css), '20px between splash, GIF and buttons');
+assert.ok(/#launch-note\s*\{[^}]*color:\s*#ccc/.test(css), 'the singleplayer note uses the paragraph light grey');
+assert.ok(!html.includes('btn-singleplayer') && !html.includes('sp-back'), 'no Singleplayer button or back link');
+assert.ok(!/class="mode-tab"[^>]*data-bitmap/.test(topbar), 'mode tabs are plain buttons, not Descent-font labels');
+assert.ok(/\.mode-tab\s*\{[^}]*font-size:\s*14px/.test(css) && /\.mode-tab\[aria-selected="true"\]\s*\{[^}]*text-decoration:\s*underline/.test(css), 'mode tabs are small and underline the selected tab');
+assert.ok(/\.mode-tab\s*\{[^}]*border:\s*none/.test(css) && /\.mode-tab\s*\{[^}]*background:\s*none/.test(css), 'mode tabs have no button outline or fill');
+assert.ok(/#singleplayer\s*\{[^}]*display:\s*none/.test(css) && /body\.sp-page #singleplayer\s*\{[^}]*display:\s*flex/.test(css) && /body\.sp-page #servers\s*\{[^}]*display:\s*none/.test(css), 'sp-page swaps the server browser for the launcher');
+assert.ok(!/<h2>Settings/.test(html), 'Settings modal has no title');
 const setm = html.slice(at('id="settings-modal"'));
 assert.ok(/id="settings-modal" class="modal" hidden/.test(html), 'settings modal starts hidden');
 for (const tab of ['graphics', 'audio', 'controls', 'network'])
@@ -50,8 +68,14 @@ for (const id of ['set-res', 'set-launch', 'set-texfilt', 'set-vsync', 'set-fps'
 assert.ok(setm.includes('Fullscreen (Recommended)') && setm.includes('Windowed') && setm.includes('Reset to Defaults'));
 assert.ok(/<script src="\/settings\.js">/.test(html) && html.indexOf('/settings.js') < html.indexOf('/shell.js'), 'settings.js loads before shell.js');
 assert.ok(!/position:\s*fixed[^}]*bottom/.test(css.split('#launch')[0] + ''), 'no floating corner buttons');
-assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js));
-assert.ok(/d1-mega-missile\.gif/.test(html) && /d2-earthshaker\.gif/.test(html), 'tabs carry the animated missile icons');
+assert.ok(/<img class="tab-icon" data-game="d1" src="\/assets\/d1x-rebirth\.png"/.test(html) && /<img class="tab-icon" data-game="d2" src="\/assets\/d2x-rebirth\.png"/.test(html), 'tabs carry the D1X/D2X icons');
+for (const gone of ['launch-icon', 'launch-title', 'game-badge'])
+	assert.ok(!html.includes(gone) && !js.includes(gone), gone + ' removed');
+assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js), 'the Singleplayer heading is the per-game GIF');
+assert.ok(!html.includes('mega-missile') && !html.includes('earthshaker'), 'GIFs are chosen by shell.js, not hardcoded in the page');
+assert.ok(!js.includes('Shareware data ready'), 'no "data ready" message');
+assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="callsign-field"') && topbar.indexOf('id="callsign-field"') < topbar.indexOf('id="topbar-actions"'), 'tabs, centered callsign, then actions');
+assert.ok(/#callsign-field\s*\{[^}]*justify-content:\s*center/.test(css), 'callsign is centered');
 
 // ---- join passwords & Create Game: hidden until needed, forms carry their fields ----
 assert.ok(/id="btn-create"[^>]*\bhidden\b/.test(html), 'Create Game button starts hidden');
@@ -75,12 +99,10 @@ assert.ok(/id="s-callsign-msg"/.test(topbar) && /id="set-callsign-msg"/.test(set
 const BITMAP_CONTROLS = [
 	{attr: 'data-game="d1"', label: 'Descent 1', scale: '2'},
 	{attr: 'data-game="d2"', label: 'Descent 2', scale: '2'},
-	{attr: 'id="launch-title"', label: 'D1X-Rebirth', scale: '3'},
 	{attr: 'id="btn-settings"', label: 'Settings', scale: '2'},
-	{attr: 'id="btn-singleplayer"', label: 'Singleplayer', scale: '2'},
-	{attr: 'id="data-download"', label: 'Download free shareware data', scale: '2'},
 	{attr: 'id="launch-fullscreen"', label: 'Start Fullscreen', scale: '4'},
 	{attr: 'id="launch-windowed"', label: 'Start Windowed', scale: '3'},
+	{attr: 'id="data-download"', label: 'Download free shareware data', scale: '2'},
 	{attr: 'data-tab="graphics"', label: 'Graphics', scale: '2'},
 	{attr: 'data-tab="audio"', label: 'Audio', scale: '2'},
 	{attr: 'data-tab="controls"', label: 'Controls &amp; Mouse', scale: '2'},
@@ -97,17 +119,17 @@ for (const c of BITMAP_CONTROLS) {
 	assert.ok(html.slice(i, i + 300).includes(c.label + '<'), c.attr + ' is labelled ' + c.label);
 }
 
-// ---- CSS: VT323 default face at 16px, fixed-size Settings modal, bitmap states ----
-assert.ok(/@font-face\s*\{[^}]*font-family:\s*'VT323'[^}]*url\('\/assets\/VT323-Regular\.ttf'\)\s*format\('truetype'\)/.test(css), 'VT323 @font-face from /assets');
-assert.ok(fs.existsSync(path.join(__dirname, 'play', 'assets', 'VT323-Regular.ttf')), 'VT323 font vendored');
-assert.ok(/SIL Open Font License/.test(read('assets/VT323-OFL.txt')), 'VT323 license vendored');
+// ---- CSS: Noto Sans default face at 16px, fixed-size Settings modal, bitmap states ----
+assert.ok(/@font-face\s*\{[^}]*font-family:\s*'NotoSans'[^}]*url\('\/assets\/NotoSans\.ttf'\)\s*format\('truetype'\)/.test(css), 'Noto Sans @font-face from /assets');
+assert.ok(fs.existsSync(path.join(__dirname, 'play', 'assets', 'NotoSans.ttf')), 'Noto Sans font vendored');
+assert.ok(/SIL Open Font License/.test(read('assets/NotoSans-OFL.txt')), 'Noto Sans license vendored');
 // The declarations of the rule whose selector is exactly `selector` (comments before it are skipped).
 const ruleFor = (selector) => {
 	const chunk = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === selector);
 	assert.ok(chunk, 'CSS rule for ' + selector);
 	return chunk.split('{')[1];
 };
-assert.ok(/html,\s*body\s*\{[^}]*font:\s*16px[^;]*'VT323',\s*monospace/.test(css), 'html, body use VT323 16px');
+assert.ok(/html,\s*body\s*\{[^}]*font:\s*16px[^;]*'NotoSans',\s*sans-serif/.test(css), 'html, body use Noto Sans 16px');
 assert.ok(!/\b13px\b/.test(css), 'no legacy 13px UI font left');
 const setBox = ruleFor('.set-box');
 for (const decl of ['width: min(680px, 100%)', 'height: min(560px, 90vh)', 'display: flex', 'flex-direction: column', 'overflow: hidden'])
@@ -132,10 +154,29 @@ assert.ok(html.indexOf('id="settings-tabs"') < setBodyStart, 'tab bar sits above
 const bodyHtml = divInner(html, setBodyStart);
 for (const tab of ['graphics', 'audio', 'controls', 'network'])
 	assert.ok(bodyHtml.includes('id="tab-' + tab + '"'), 'tab pane ' + tab + ' scrolls inside .set-body');
+// The password and Create Game modals live inside #launch so the Descent label styles apply to them.
+const launchHtml = divInner(html, html.lastIndexOf('<', html.indexOf('id="launch"')));
+assert.ok(launchHtml.includes('id="password-modal"') && launchHtml.includes('id="create-modal"'), 'join and create modals sit inside #launch');
+const createHtml = html.slice(html.indexOf('id="create-modal"'), html.indexOf('<script src="/missions.js">'));
+assert.ok(/<h2 data-bitmap="3">Create Game<\/h2>/.test(createHtml), 'Create Game title uses the Descent font');
+assert.ok(/<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create Game<\/button><\/div>/.test(createHtml), 'Create Game button is a Descent-font button in a bottom row');
+assert.ok(/\.modal-actions\s*\{[^}]*justify-content:\s*flex-end/.test(css), 'Create Game button is right aligned');
+const csHtml = html.slice(html.indexOf('id="callsign-modal"'), html.indexOf('<script src="/missions.js">'));
+assert.ok(launchHtml.includes('id="callsign-modal"') && /<h2 data-bitmap="3">Enter a Callsign!<\/h2>/.test(csHtml) && /<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">OK<\/button><\/div>/.test(csHtml), 'Enter a Callsign! modal with a Descent title and OK button');
+const pwHtml = html.slice(html.indexOf('id="password-modal"'), html.indexOf('id="create-modal"'));
+assert.ok(/<h2 data-bitmap="3">Password Required<\/h2>/.test(pwHtml), 'password title uses the Descent font');
+assert.ok(/<div class="modal-actions"><button type="submit" id="pw-submit" data-bitmap="3">Join Server<\/button><\/div>/.test(pwHtml), 'Join Server button is a Descent-font button in a right-aligned bottom row');
 const bitmapRules = css.split('}').filter((r) => r.includes('data-bitmap'));
 assert.ok(bitmapRules.length > 0 && bitmapRules.every((r) => !r.includes('1px solid #ffb020')), 'bitmap buttons have no orange box chrome');
-assert.ok(css.split('}').some((r) => r.includes('canvas.hot') && r.includes('aria-selected="true"') && /opacity:\s*1\b/.test(r)), 'selected tabs show the hot canvas');
-assert.ok(css.split('}').some((r) => r.includes('canvas.hot') && r.includes(':hover') && /opacity:\s*1\b/.test(r)), 'hover shows the hot canvas');
+assert.ok(css.split('}').some((r) => r.includes('[aria-selected="true"]') && r.includes('data-bitmap') && /linear-gradient\(to bottom, #fff570/.test(r)), 'selected tabs use the orange hot gradient');
+assert.ok(css.split('}').some((r) => r.includes(':hover') && r.includes('data-bitmap') && /linear-gradient\(to bottom, #fff570/.test(r)), 'hover uses the orange hot gradient');
+assert.ok(!/\bcanvas\.hot\b|\.bm\b/.test(css), 'no canvas bitmap-label CSS left');
+// DescMenu: fan-made freeware Descent menu face, vendored with a notice, first in the label font stack.
+assert.ok(/@font-face\s*\{[^}]*font-family:\s*'DescMenu'[^}]*url\('\/assets\/DescMenu\.ttf'\)\s*format\('truetype'\)/.test(css), 'DescMenu @font-face from /assets');
+assert.ok(fs.existsSync(path.join(__dirname, 'play', 'assets', 'DescMenu.ttf')), 'DescMenu font vendored');
+assert.ok(/freeware/i.test(read('assets/DescMenu-NOTICE.txt')), 'DescMenu notice vendored');
+assert.ok(/font-family:\s*'DescMenu',\s*'NotoSans',\s*sans-serif/.test(ruleFor('#launch [data-bitmap]')), 'labels use DescMenu then Noto Sans');
+assert.ok(!html.includes('font.js'), 'index.html no longer loads the bitmap font parser');
 
 // ---- DOM stub ----
 class El {
@@ -192,8 +233,9 @@ function el(id) { return elements[id] || (elements[id] = new El(id)); }
 const mkTab = (cls, key, val) => { const t = new El(cls + val); t.dataset[key] = val; return t; };
 const lists = {
 	'.game-tab': ['d1', 'd2'].map((g) => mkTab('game-tab-', 'game', g)),
+	'.mode-tab': ['singleplayer', 'multiplayer'].map((m) => mkTab('mode-tab-', 'mode', m)),
 	'.set-tab': ['graphics', 'audio', 'controls', 'network'].map((t) => mkTab('set-tab-', 'tab', t)),
-	'.modal-close': ['singleplayer-modal', 'settings-modal'].map((m) => mkTab('close-', 'close', m)),
+	'.modal-close': ['settings-modal'].map((m) => mkTab('close-', 'close', m)),
 };
 const allRoots = () => [...Object.values(elements), ...Object.values(lists).flat()];
 const queryAll = (roots, sel) => {
@@ -217,9 +259,6 @@ const doc = {
 	querySelectorAll: (sel) => (lists[sel] ? lists[sel] : queryAll(allRoots(), sel)), addEventListener: (n, f) => { docListeners[n] = f; },
 	body: Object.assign(el('body'), {classList: {add: (c) => calls.push('body+' + c), remove() {}, toggle() {}}}),
 };
-// Fonts: the real parser is for browsers; here the HOG yields two tagged fonts
-// and renderFont records what it was asked to paint.  failHog simulates a missing HOG.
-let failHog = false;
 const sandbox = {
 	document: doc, console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
@@ -239,17 +278,16 @@ sandbox.window = sandbox;
 sandbox.window.fetch = sandbox.fetch;
 sandbox.addEventListener = () => {};
 vm.createContext(sandbox);
-const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'font.js'];
+const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
 for (const f of SHELL_FILES)
 	vm.runInContext(read(f), sandbox, {filename: f});
-sandbox.DxxFont.parseHog = (buf) => { if (failHog) throw new Error('bad hog'); return {'font2-1.fnt': 'SILVER', 'font2-2.fnt': 'ORANGE'}; };
-sandbox.DxxFont.parseFont = (raw) => ({raw});
-sandbox.DxxFont.renderFont = (font, text, scale) => Object.assign(new El('canvas'), {tag: 'canvas', font, label: text, scale});
-
+// The game data counts as downloaded; the join tests cover the missing-data gate.
+sandbox.DxxShareware.cachedFiles = async () => new Set([].concat(sandbox.DxxShareware.NAMES.d1, sandbox.DxxShareware.NAMES.d2));
 // Mark the static bitmap controls the way index.html does.
 const controlEl = (c) => {
 	const game = /data-game="(\w+)"/.exec(c.attr), tab = /data-tab="(\w+)"/.exec(c.attr), id = /id="([^"]+)"/.exec(c.attr);
 	if (game) return lists['.game-tab'].find((t) => t.dataset.game === game[1]);
+
 	if (tab) return lists['.set-tab'].find((t) => t.dataset.tab === tab[1]);
 	return el(id[1]);
 };
@@ -260,20 +298,12 @@ for (const c of BITMAP_CONTROLS) {
 }
 const bitmapLabel = (c) => c.label.replace('&amp;', '&');
 const settle = () => new Promise((r) => setTimeout(r, 5));
-const assertPainted = (e, text, scale, why) => {
-	const wraps = e.querySelectorAll('.bm');
-	assert.strictEqual(wraps.length, 1, why + ': one bitmap label');
-	const [idle, hot] = wraps[0].children;
-	assert.ok(idle.classes.has('idle') && hot.classes.has('hot'), why + ': idle and hot canvases');
-	assert.strictEqual(idle.font.raw, 'SILVER', why + ': idle uses font2-1 (metallic silver)');
-	assert.strictEqual(hot.font.raw, 'ORANGE', why + ': hot uses font2-2 (orange to yellow)');
-	assert.strictEqual(idle.scale, Number(scale), why + ': font scale');
-	assert.strictEqual(idle.label, text, why + ': rendered text');
-	assert.ok(e.classes.has('bitmap'), why + ': marked bitmap');
-};
-const assertFallback = (e, why) => {
-	assert.strictEqual(e.querySelectorAll('.bm').length, 0, why + ': no bitmap while fonts are unavailable');
-	assert.ok(!e.classes.has('bitmap'), why + ': CSS label fallback');
+// Labels are plain text styled by CSS in the DescMenu face: no canvas, no hidden text.
+const assertLabel = (e, text, scale, why) => {
+	assert.strictEqual(e.textContent, text, why + ': label text');
+	assert.strictEqual(e.dataset.bitmap, scale, why + ': size scale');
+	assert.strictEqual(e.querySelectorAll('canvas').length, 0, why + ': no canvas children');
+	assert.ok(!e.classes.has('bitmap'), why + ': no bitmap painting class');
 };
 
 const keyButton = (action) => {
@@ -300,59 +330,55 @@ vm.runInContext(read('shell.js'), sandbox, {filename: 'shell.js'});
 setImmediate(async () => {
 	await new Promise((r) => setTimeout(r, 50));
 	assert.strictEqual(doc.title, 'D2X-Rebirth');
+	assert.strictEqual(el('sp-icon').src, '/assets/d2-earthshaker.gif', 'Singleplayer heading is the D2 GIF');
+	assert.strictEqual(el('sp-title').src, '/assets/d2-splash.png', 'heading is the D2 splash');
+	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 2', 'splash alt text names the game');
 	assert.strictEqual(el('favicon-png').href, '/assets/d2x-rebirth.png');
 	assert.strictEqual(el('favicon-ico').href, '/assets/d2x-rebirth.ico');
-	assert.strictEqual(el('launch-icon').src, '/assets/d2-earthshaker.gif');
-	assert.strictEqual(el('game-badge').text, 'D2X shareware');
 	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'true');
 
-	// Descent bitmap labels paint once the HOG's font2 pair has loaded.
+	// Descent menu labels stay plain text (styled by CSS in DescMenu).
 	for (const c of BITMAP_CONTROLS) {
-		if (c.attr === 'id="launch-title"')
-			continue;
-		assertPainted(controlEl(c), bitmapLabel(c), c.scale, c.label);
+		assertLabel(controlEl(c), bitmapLabel(c), c.scale, c.label);
 	}
-	assert.strictEqual(el('launch-title').text, 'D2X-Rebirth', 'title follows the game');
-	assertPainted(el('launch-title'), 'D2X-Rebirth', '3', 'title');
-	assertPainted(joinOf('X'), 'Join', '2', 'dynamic Join row for D2');
-
-	// Missing HOG: D1's fonts cannot be read yet, so labels keep the CSS fallback until a retry succeeds.
-	failHog = true;
-	sandbox.DxxShell.setGame('d1');
-	await settle();
-	assertFallback(el('launch-title'), 'title while D1 fonts are missing');
-	assertFallback(el('btn-settings'), 'Settings while D1 fonts are missing');
-	failHog = false;
-	sandbox.DxxShell.setGame('d2');
-	assertPainted(el('btn-settings'), 'Settings', '2', 'D2 fonts were cached');
-	sandbox.DxxShell.setGame('d1');
-	await settle();
-	assertPainted(el('btn-settings'), 'Settings', '2', 'D1 fonts load on retry');
-	assertPainted(el('launch-title'), 'D1X-Rebirth', '3', 'title after retry');
+	assertLabel(joinOf('X'), 'Join', '2', 'dynamic Join row for D2');
 
 	sandbox.DxxShell.setGame('d1');
 	await settle();
 	assert.strictEqual(doc.title, 'D1X-Rebirth');
+	assert.strictEqual(el('sp-icon').src, '/assets/d1-mega-missile.gif', 'Singleplayer heading follows the game');
+	assert.strictEqual(el('sp-title').src, '/assets/d1-splash.png', 'heading splash follows the game');
+	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 1', 'splash alt text follows the game');
 	assert.strictEqual(el('favicon-png').href, '/assets/d1x-rebirth.png');
 	assert.strictEqual(el('favicon-ico').href, '/assets/d1x-rebirth.ico');
-	assert.strictEqual(el('launch-icon').src, '/assets/d1-mega-missile.gif');
-	assert.strictEqual(el('game-badge').text, 'D1X shareware');
-	assertPainted(el('launch-title'), 'D1X-Rebirth', '3', 'title re-rendered for D1');
 	assert.strictEqual(lists['.game-tab'][0].attrs['aria-selected'], 'true', 'D1 tab selected');
 	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'false');
 
-	// Modals: separate Singleplayer avenue and Settings; only one open at a time.
-	el('btn-singleplayer').listeners.click();
-	assert.strictEqual(el('singleplayer-modal').hidden, false);
-	assert.strictEqual(el('settings-modal').hidden, true);
+	// Mode tabs: Multiplayer (server browser) is the default; Singleplayer swaps in the launcher.
+	const [spTab, mpTab] = lists['.mode-tab'];
+	assert.strictEqual(spTab.attrs['aria-selected'], 'false');
+	assert.strictEqual(mpTab.attrs['aria-selected'], 'true', 'Multiplayer tab starts selected');
+	assert.ok(!calls.includes('body+sp-page'), 'server browser is the default view');
+	spTab.listeners.click();
+	assert.ok(calls.includes('body+sp-page'), 'Singleplayer tab shows the launcher');
+	assert.strictEqual(spTab.attrs['aria-selected'], 'true');
+	assert.strictEqual(mpTab.attrs['aria-selected'], 'false');
+	mpTab.listeners.click();
+	assert.strictEqual(mpTab.attrs['aria-selected'], 'true', 'Multiplayer tab returns to the server browser');
+	assert.strictEqual(spTab.attrs['aria-selected'], 'false');
 	el('btn-settings').listeners.click();
 	assert.strictEqual(el('settings-modal').hidden, false);
-	assert.strictEqual(el('singleplayer-modal').hidden, true);
 	press('Escape');
 	assert.strictEqual(el('settings-modal').hidden, true, 'Esc closes the modal');
 	el('btn-settings').listeners.click();
-	lists['.modal-close'][1].listeners.click();
+	lists['.modal-close'][0].listeners.click();
 	assert.strictEqual(el('settings-modal').hidden, true, 'close button closes the modal');
+	// Backdrop clicks close Settings, but never the Create Game window (only its X does).
+	el('btn-settings').listeners.click();
+	el('settings-modal').listeners.click({target: el('settings-modal')});
+	assert.strictEqual(el('settings-modal').hidden, true, 'a backdrop click closes Settings');
+	assert.strictEqual(el('create-modal').listeners.click, undefined, 'the Create Game backdrop has no close handler');
+	assert.strictEqual(el('password-modal').listeners.click, undefined, 'the password backdrop has no close handler');
 
 	// Form is populated from defaults, with the documented dropdown contents.
 	assert.deepStrictEqual(el('set-res').options.map((o) => o.text), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480']);
@@ -474,9 +500,15 @@ setImmediate(async () => {
 	assert.strictEqual(fullscreenRequests, 0, 'no fullscreen request for a refused join');
 	assert.strictEqual(keyboardLocks, 0);
 	assert.ok(/you have 1/.test(el('s-callsign-msg').text), 'inline message: ' + el('s-callsign-msg').text);
-	assert.ok(calls.includes('focus:s-callsign'), 'focus moves to the callsign field');
-	// A fresh visitor (nothing stored) joins as "pilot".  This is the one join that boots the engine in this sandbox.
+	assert.strictEqual(el('callsign-modal').hidden, false, 'the Enter a Callsign! modal opens');
+	// A visitor with nothing stored is prompted too.
 	storeMap.delete('dxx.callsign');
+	el('callsign-modal').hidden = true;
+	sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
+	assert.strictEqual(el('callsign-modal').hidden, false, 'no callsign at all prompts for one');
+	assert.strictEqual(scripts.length, 0, 'nothing boots without a callsign');
+	// With a callsign the join goes ahead.  This is the one join that boots the engine in this sandbox.
+	storeMap.set('dxx.callsign', 'Ace');
 	sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
 	assert.strictEqual(fullscreenRequests, 1, 'Join requests fullscreen inside the click');
 	assert.strictEqual(keyboardLocks, 1, 'Join requests keyboard lock inside the click');
@@ -486,7 +518,7 @@ setImmediate(async () => {
 	assert.strictEqual(sandbox.Module.dxxWebSettings.sfxVolume, 5);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.invertY, 1);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.kb30, 0x11, 'Forward W -> KEY_W');
-	assert.strictEqual(el('singleplayer-modal').hidden && el('settings-modal').hidden, true, 'modals close on boot');
+	assert.strictEqual(el('settings-modal').hidden, true, 'modals close on boot');
 	assert.strictEqual(scripts.length, 1);
 	assert.strictEqual(scripts[0].src, '/game/d2x-rebirth/d2x-rebirth.js');
 	const M = sandbox.Module;
@@ -495,12 +527,12 @@ setImmediate(async () => {
 	assert.strictEqual(M.arguments[M.arguments.indexOf('-net-smooth-ms') + 1], '120');
 	for (const a of ['-notitles', '-nomovies', '-pilot'])
 		assert.ok(M.arguments.includes(a), 'join passes ' + a);
-	assert.strictEqual(M.arguments[M.arguments.indexOf('-pilot') + 1], 'pilot', 'blank callsign defaults to pilot');
+	assert.strictEqual(M.arguments[M.arguments.indexOf('-pilot') + 1], 'ace', 'the callsign names the pilot');
 	let joined = null, joinedAs = null;
 	M.dxxWebConnectServer = (u, c) => { joined = u; joinedAs = c; return true; };
 	M.postRun[0]();
 	assert.strictEqual(joined, 'wss://play.test/ws/game/s');
-	assert.strictEqual(joinedAs, 'pilot');
+	assert.strictEqual(joinedAs, 'ace');
 	assert.strictEqual(typeof M.dxxDownloadMission, 'function');
 	assert.strictEqual(typeof M.dxxPollMission, 'function');
 	assert.strictEqual(typeof M.dxxOnVoteState, 'function');
@@ -535,7 +567,7 @@ setImmediate(async () => {
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
 	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);
-	assertPainted(joinOf('Y'), 'Join', '2', 'Join row after the tab switch');
+	assertLabel(joinOf('Y'), 'Join', '2', 'Join row after the tab switch');
 	sandbox.DxxShell.setGame('d2');
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'X', 'D2 tab shows only D2 servers');
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Anarchy']);

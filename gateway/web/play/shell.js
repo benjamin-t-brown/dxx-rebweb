@@ -23,6 +23,8 @@
 	let game = query.get('game') === 'd2' || (!query.get('game') && store.getItem('dxx.game') === 'd2') ? 'd2' : 'd1';
 	let webConfig = {shareware: {}};
 	let cached = new Set();
+	// True once this game's data files are in IDBFS; Start, Join and Create Game need it.
+	let dataReady = false;
 	let servers = [];
 	let rtt = null;
 	let booted = false;
@@ -33,6 +35,20 @@
 	const canvas = $('canvas');
 	const launch = $('launch');
 	const base = '';
+	// The Singleplayer / Multiplayer tabs swap the launcher and the server browser.  /singleplayer
+	// (served by the gateway as this same shell) opens on the launcher.
+	let mode = /\/singleplayer\/?$/.test(location.pathname) ? 'singleplayer' : 'multiplayer';
+	function setMode(m, fromTab) {
+		mode = m;
+		if (m === 'singleplayer')
+			document.body.classList.add('sp-page');
+		else
+			document.body.classList.remove('sp-page');
+		for (const tab of document.querySelectorAll('.mode-tab'))
+			tab.setAttribute('aria-selected', tab.dataset.mode === m ? 'true' : 'false');
+		if (fromTab && typeof history !== 'undefined' && history.replaceState)
+			history.replaceState(null, '', (m === 'singleplayer' ? '/singleplayer' : '/') + location.search);
+	}
 
 	function append(text) {
 		(window.dxxLog = window.dxxLog || []).push(text);
@@ -52,18 +68,21 @@
 		document.title = id.toUpperCase().replace('-REBIRTH', '-Rebirth');
 		$('favicon-png').href = '/assets/' + id + '.png';
 		$('favicon-ico').href = '/assets/' + id + '.ico';
-		const icon = $('launch-icon');
+		// The Singleplayer page is headed by the game's splash logo, then its launch GIF (shown at 2x, crisp).
+		const splash = $('sp-title');
+		splash.alt = 'Singleplayer ' + (g === 'd2' ? 'Descent 2' : 'Descent 1');
+		splash.src = g === 'd2' ? '/assets/d2-splash.png' : '/assets/d1-splash.png';
+		const icon = $('sp-icon');
 		icon.onload = function () { icon.style.width = (icon.naturalWidth * 2) + 'px'; };
 		icon.src = g === 'd2' ? '/assets/d2-earthshaker.gif' : '/assets/d1-mega-missile.gif';
-		$('launch-title').textContent = document.title;
-		$('game-badge').textContent = g === 'd2' ? 'D2X shareware' : 'D1X shareware';
 		for (const tab of document.querySelectorAll('.game-tab'))
 			tab.setAttribute('aria-selected', tab.dataset.game === g ? 'true' : 'false');
 		renderKeyTable();
+		dataReady = false;
+		updateGates();
 		refreshData();
 		renderServers();
 		updateCreateButton();
-		loadFonts();
 	}
 
 	/* ---- shareware data (IDBFS /data) ---- */
@@ -72,9 +91,18 @@
 		return DxxShareware.dataFileList(game, webConfig);
 	}
 
+	// Start, Join and Create Game stay disabled until the current game's data is downloaded.
+	function updateGates() {
+		for (const id of ['launch-fullscreen', 'launch-windowed', 'btn-create'])
+			$(id).disabled = !dataReady;
+		renderServers();
+	}
+
 	async function refreshData() {
 		cached = await DxxShareware.cachedFiles(window.indexedDB);
 		const missing = DxxShareware.missingFiles(game, cached);
+		dataReady = !missing.length;
+		updateGates();
 		const status = $('data-status');
 		const button = $('data-download');
 		status.className = '';
@@ -82,8 +110,7 @@
 		// Only prominent while game data is missing from IDBFS.
 		$('data-panel').classList.toggle('needs-data', missing.length > 0);
 		if (!missing.length) {
-			status.textContent = 'Shareware data ready';
-			status.className = 'ok';
+			status.textContent = '';
 			return;
 		}
 		const files = dataFiles();
@@ -123,65 +150,6 @@
 		installing = false;
 		bar.hidden = true;
 		await refreshData();
-	}
-
-	/* ---- Descent bitmap labels ---- */
-
-	// Parsed launch fonts per game, read from the shareware HOG (nothing
-	// copyrighted is checked in).  font2-1 is the metallic-silver idle label,
-	// font2-2 the orange-to-yellow hot one.
-	const bitmapFonts = {};
-	const bitmapLoading = {};
-
-	// Paints every [data-bitmap] element (its attribute is the font scale) with the
-	// current game's fonts.  Until they load, the CSS label fallback stays visible.
-	function paintBitmaps(root) {
-		const fonts = bitmapFonts[game];
-		for (const el of (root || document).querySelectorAll('[data-bitmap]')) {
-			const old = el.querySelector('.bm');
-			if (old)
-				old.remove();
-			el.classList.toggle('bitmap', !!fonts);
-			if (!fonts)
-				continue;
-			const text = el.textContent;
-			const scale = Number(el.dataset.bitmap);
-			const wrap = document.createElement('span');
-			wrap.className = 'bm';
-			const idle = DxxFont.renderFont(fonts.idle, text, scale);
-			const hot = DxxFont.renderFont(fonts.hot, text, scale);
-			idle.className = 'idle';
-			hot.className = 'hot';
-			idle.setAttribute('aria-hidden', 'true');
-			hot.setAttribute('aria-hidden', 'true');
-			wrap.append(idle, hot);
-			el.append(wrap);
-		}
-	}
-
-	function loadFonts() {
-		const g = game;
-		const files = webConfig.shareware[g];
-		const hogName = g === 'd2' ? 'd2demo.hog' : 'descent.hog';
-		const entry = files && files.find(function (f) { return f.name === hogName; });
-		if (bitmapFonts[g] || bitmapLoading[g] || !entry) {
-			paintBitmaps();
-			return;
-		}
-		bitmapLoading[g] = true;
-		fetch(entry.url).then(function (r) {
-			if (!r.ok)
-				throw new Error('HTTP ' + r.status);
-			return r.arrayBuffer();
-		}).then(function (buf) {
-			const hog = DxxFont.parseHog(buf);
-			bitmapFonts[g] = {idle: DxxFont.parseFont(hog['font2-1.fnt']), hot: DxxFont.parseFont(hog['font2-2.fnt'])};
-		}).catch(function (e) {
-			console.log('launch font unavailable: ' + e);
-		}).then(function () {
-			delete bitmapLoading[g];
-			paintBitmaps();
-		});
 	}
 
 	/* ---- server browser ---- */
@@ -248,7 +216,8 @@
 			join.className = 'join';
 			join.dataset.bitmap = '2';
 			join.textContent = 'Join';
-			join.disabled = !s.online;
+			join.disabled = !s.online || !dataReady;
+			join.title = dataReady ? '' : 'Download the game data first';
 			join.addEventListener('click', function (e) {
 				e.stopPropagation();
 				joinServer(s);
@@ -274,7 +243,6 @@
 				body.appendChild(rr);
 			}
 		}
-		paintBitmaps(body);
 		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown'
 			+ (rtt !== null ? ' - gateway RTT ' + rtt + ' ms' : '');
 	}
@@ -364,6 +332,17 @@
 	function updateCallsignMessage() {
 		const raw = store.getItem('dxx.callsign');
 		showCallsignMessage(raw === null ? '' : checkCallsign(raw).message);
+	}
+
+	function hasCallsign() {
+		return checkCallsign(store.getItem('dxx.callsign')).ok;
+	}
+
+	// Joining or creating a game needs a callsign; without one the "Enter a Callsign!" modal asks for it.
+	function promptCallsign() {
+		showCallsignMessage(checkCallsign(store.getItem('dxx.callsign')).message);
+		openModal('callsign-modal');
+		$('cs-ok').focus();
 	}
 
 	function showMissionProgress(info) {
@@ -472,12 +451,12 @@
 	}
 
 	function dataMissing() {
-		return !!DxxShareware.missingFiles(game, cached).length && !dataFiles();
+		return DxxShareware.missingFiles(game, cached).length > 0;
 	}
 
 	function start(fullscreen, join) {
 		if (dataMissing()) {
-			$('data-detail').textContent = 'Game data is missing; it cannot be started yet.';
+			$('data-detail').textContent = 'Game data is missing; download it first.';
 			$('data-detail').className = 'err';
 			return;
 		}
@@ -493,10 +472,8 @@
 
 	function joinServer(s) {
 		// Validate before anything else so a rejected join never requests fullscreen.
-		updateCallsignMessage();
-		const stored = store.getItem('dxx.callsign');
-		if (stored !== null && !checkCallsign(stored).ok) {
-			$('s-callsign').focus();
+		if (!hasCallsign()) {
+			promptCallsign();
 			return;
 		}
 		if (DxxBrowser.gameKey(s.game) !== game)
@@ -557,7 +534,7 @@
 			return;
 		}
 		if (dataMissing()) {
-			setFormError('pw-error', 'Game data is missing; it cannot be started yet.');
+			setFormError('pw-error', 'Game data is missing; download it first.');
 			return;
 		}
 		gestureSetup(launchFullscreen());
@@ -596,6 +573,10 @@
 	}
 
 	function openCreate() {
+		if (!hasCallsign()) {
+			promptCallsign();
+			return;
+		}
 		const opts = roomOptions();
 		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
 		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
@@ -626,7 +607,7 @@
 			return;
 		}
 		if (dataMissing()) {
-			setFormError('cg-error', 'Game data is missing; it cannot be started yet.');
+			setFormError('cg-error', 'Game data is missing; download it first.');
 			return;
 		}
 		const req = {game: game, name: name, mode: $('cg-mode').value, max_players: Number($('cg-players').value),
@@ -648,7 +629,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['singleplayer-modal', 'settings-modal', 'password-modal', 'create-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -821,17 +802,25 @@
 	for (const tab of document.querySelectorAll('.game-tab'))
 		tab.addEventListener('click', function () { if (!booted) setGame(tab.dataset.game); });
 	$('data-download').addEventListener('click', installData);
-	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
-	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	$('btn-create').addEventListener('click', openCreate);
 	$('create-form').addEventListener('submit', submitCreate);
+	$('cs-ok').addEventListener('click', function () { closeModals(); $('s-callsign').focus(); });
 	$('pw-form').addEventListener('submit', submitPassword);
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
-	$('btn-singleplayer').addEventListener('click', function () { openModal('singleplayer-modal'); });
+	for (const tab of document.querySelectorAll('.mode-tab'))
+		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
+	setMode(mode);
+	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
+	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const btn of document.querySelectorAll('.modal-close'))
 		btn.addEventListener('click', function () { stopListening(); closeModals(); });
-	for (const id of MODALS)
+	// Clicking the backdrop closes a modal, except the Create Game and password forms: only their X closes them,
+	// so a half-filled form is not lost.
+	for (const id of MODALS) {
+		if (id === 'create-modal' || id === 'password-modal')
+			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
+	}
 	document.addEventListener('keydown', function (e) {
 		if (booted)
 			return;

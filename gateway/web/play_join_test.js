@@ -9,7 +9,7 @@ const path = require('path');
 const vm = require('vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
-const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'font.js', 'shell.js'];
+const SHELL_FILES = ['missions.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
 // Minimal element: enough of the DOM surface shell.js touches.
@@ -49,12 +49,13 @@ const descend = (node, out = []) => { for (const c of node.children) { out.push(
 const all = (root, sel) => descend(root).filter((c) => matches(c, sel));
 
 // Builds a shell in its own sandbox.  cfg is the /api/web-config reply.
-function makeShell(cfg) {
+function makeShell(cfg, pathname, data) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
 	const net = [];
 	const scripts = [];
-	const store = new Map();
+	// Pilots have a callsign unless a test removes it.
+	const store = new Map([['dxx.callsign', 'Ace']]);
 	const stub = {fullscreen: 0, exits: 0, kbdLocks: 0, kbdUnlocks: 0};
 	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}})};
 	const SERVERS = [
@@ -66,7 +67,7 @@ function makeShell(cfg) {
 		console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 		addEventListener: () => {},
 		URLSearchParams, crypto: require('crypto').webcrypto, indexedDB: undefined,
-		location: {search: '?game=d2', pathname: '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
+		location: {search: '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
 		localStorage: {getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v))},
 		Option: function (text, value) { return {text: text, value: value}; },
 		AudioContext: function () { this.resume = () => Promise.resolve(); },
@@ -97,14 +98,15 @@ function makeShell(cfg) {
 	sandbox.window.fetch = sandbox.fetch;
 	sandbox.window.indexedDB = undefined;
 	vm.createContext(sandbox);
-	for (const f of SHELL_FILES)
+	// The data check reads IndexedDB; here the game data is present unless a test says otherwise.
+	const have = {data: data !== false};
+	for (const f of SHELL_FILES) {
 		vm.runInContext(read(f), sandbox, {filename: f});
-	// Fonts: the HOG parser is a browser concern; the labels only need a font pair.
-	sandbox.DxxFont.parseHog = () => ({'font2-1.fnt': 'S', 'font2-2.fnt': 'O'});
-	sandbox.DxxFont.parseFont = (raw) => ({raw});
-	sandbox.DxxFont.renderFont = () => new El('canvas', 'canvas');
+		if (f === 'shareware.js')
+			sandbox.DxxShareware.cachedFiles = async () => new Set(have.data ? [].concat(sandbox.DxxShareware.NAMES.d1, sandbox.DxxShareware.NAMES.d2) : []);
+	}
 	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
-	return {sandbox, el, net, scripts, stub, replies, docListeners, store, settle: async () => { await settle(); await settle(); }};
+	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, settle: async () => { await settle(); await settle(); }};
 }
 
 const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
@@ -135,7 +137,7 @@ async function passwordScenarios() {
 	// Join on a protected server opens the Password modal and boots nothing.
 	joinButton(shell, 'Vault').listeners.click({stopPropagation() {}});
 	assert.strictEqual(el('password-modal').hidden, false, 'password modal opens');
-	assert.strictEqual(el('singleplayer-modal').hidden, true, 'other modals stay closed');
+	assert.strictEqual(el('settings-modal').hidden, true, 'other modals stay closed');
 	assert.ok(/Vault is password protected/.test(el('pw-server').text), el('pw-server').text);
 	assert.strictEqual(scripts.length, 0, 'no engine boot before the password is accepted');
 	assert.strictEqual(stub.fullscreen, 0, 'no fullscreen before the password is accepted');
@@ -258,10 +260,90 @@ async function createFailureScenario() {
 	assert.deepStrictEqual(joined, ['wss://play.test/ws/game/room-open1'], 'no token for an open room');
 }
 
+// /singleplayer opens on the Singleplayer tab, whose launcher boots the game without joining a server.
+async function singleplayerScenarios() {
+	const mp = makeShell(BASE_CFG);
+	await mp.settle();
+	assert.ok(!mp.el('body').classes.has('sp-page'), '/ opens on the server browser');
+
+	for (const windowed of [false, true]) {
+		const shell = makeShell(BASE_CFG, '/singleplayer');
+		const {sandbox, el, scripts, stub, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.ok(el('body').classes.has('sp-page'), '/singleplayer shows the singleplayer page');
+		el(windowed ? 'launch-windowed' : 'launch-fullscreen').listeners.click();
+		assert.strictEqual(scripts.length, 1, 'a launch button boots the engine');
+		assert.strictEqual(stub.fullscreen, windowed ? 0 : 1, 'Start Fullscreen requests fullscreen, Start Windowed does not');
+		const joined = [];
+		sandbox.Module.dxxWebConnectServer = (u) => { joined.push(u); return true; };
+		sandbox.Module.postRun[0]();
+		assert.deepStrictEqual(joined, [], 'Singleplayer joins no server');
+	}
+}
+
+// Without the game's data files, every Start, Join and Create Game control is disabled.
+async function dataGateScenarios() {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/singleplayer', false);
+	const {sandbox, el, scripts, have, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	for (const id of ['launch-fullscreen', 'launch-windowed', 'btn-create'])
+		assert.strictEqual(el(id).disabled, true, id + ' is disabled without game data');
+	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, true, 'Join is disabled without game data');
+	assert.strictEqual(scripts.length, 0, 'nothing booted');
+
+	have.data = true;
+	await sandbox.DxxShell.refreshData();
+	for (const id of ['launch-fullscreen', 'launch-windowed'])
+		assert.strictEqual(el(id).disabled, false, id + ' is enabled once the data is downloaded');
+	assert.strictEqual(el('btn-create').disabled, false, 'Create Game is enabled once the data is downloaded');
+	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join is enabled once the data is downloaded');
+}
+
+// Without a valid callsign, Join and Create Game open the "Enter a Callsign!" modal instead of doing anything.
+async function callsignPromptScenarios() {
+	for (const callsign of [null, 'A']) {
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		const {el, scripts, stub, store, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		if (callsign === null)
+			store.delete('dxx.callsign');
+		else
+			store.set('dxx.callsign', callsign);
+		assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join stays clickable without a callsign');
+		assert.strictEqual(el('btn-create').disabled, false, 'Create Game stays clickable without a callsign');
+
+		joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+		assert.strictEqual(el('callsign-modal').hidden, false, 'Join opens the callsign modal (' + callsign + ')');
+		assert.strictEqual(scripts.length, 0, 'nothing boots without a callsign');
+		assert.strictEqual(stub.fullscreen, 0, 'no fullscreen without a callsign');
+		el('cs-ok').listeners.click();
+		assert.strictEqual(el('callsign-modal').hidden, true, 'OK closes the callsign modal');
+
+		el('btn-create').listeners.click();
+		assert.strictEqual(el('callsign-modal').hidden, false, 'Create Game opens the callsign modal (' + callsign + ')');
+		assert.strictEqual(el('create-modal').hidden, true, 'the create form does not open without a callsign');
+		el('cs-ok').listeners.click();
+
+		store.set('dxx.callsign', 'Ace');
+		el('btn-create').listeners.click();
+		assert.strictEqual(el('callsign-modal').hidden, true, 'no prompt with a callsign');
+		assert.strictEqual(el('create-modal').hidden, false, 'the create form opens with a callsign');
+		el('create-modal').hidden = true;
+		joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+		assert.strictEqual(scripts.length, 1, 'Join boots with a callsign');
+	}
+}
+
 async function run() {
 	await passwordScenarios();
 	await createScenarios();
 	await createFailureScenario();
+	await singleplayerScenarios();
+	await dataGateScenarios();
+	await callsignPromptScenarios();
 	console.log('play_join_test.js ok');
 }
 

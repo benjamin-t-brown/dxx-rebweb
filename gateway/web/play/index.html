@@ -23,10 +23,9 @@
 <div id="launch">
 	<header id="topbar">
 		<div id="game-tabs" role="tablist">
-			<button type="button" role="tab" data-game="d1" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d1" src="/assets/d1-mega-missile.gif" alt="">Descent 1</button>
-			<button type="button" role="tab" data-game="d2" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d2" src="/assets/d2-earthshaker.gif" alt="">Descent 2</button>
+			<button type="button" role="tab" data-game="d1" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d1" src="/assets/d1x-rebirth.png" alt="">Descent 1</button>
+			<button type="button" role="tab" data-game="d2" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d2" src="/assets/d2x-rebirth.png" alt="">Descent 2</button>
 		</div>
-		<div id="brand"><img id="launch-icon" alt=""><span id="launch-title" data-bitmap="3">D1X-Rebirth</span><span id="game-badge" class="badge"></span></div>
 		<div id="data-panel">
 			<span id="data-status">Checking game data...</span>
 			<button type="button" id="data-download" data-bitmap="2" hidden>Download free shareware data</button>
@@ -34,12 +33,18 @@
 			<span id="data-detail"></span>
 		</div>
 		<div id="callsign-field">
-			<label>Callsign <input id="s-callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
+			<label>Callsign <input id="s-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
 			<span id="s-callsign-msg" class="field-msg" role="status"></span>
 		</div>
-		<button type="button" id="btn-settings" data-bitmap="2">Settings</button>
-		<button type="button" id="btn-singleplayer" data-bitmap="2">Singleplayer</button>
+		<div id="topbar-actions">
+			<div id="mode-tabs" role="tablist">
+				<button type="button" role="tab" data-mode="singleplayer" class="mode-tab">Singleplayer</button>
+				<button type="button" role="tab" data-mode="multiplayer" class="mode-tab">Multiplayer</button>
+			</div>
+		</div>
 	</header>
+
+	<div id="settings-row"><button type="button" id="btn-settings" data-bitmap="2">Settings</button></div>
 
 	<main id="servers">
 		<h2>Server Browser</h2>
@@ -60,22 +65,19 @@
 		<div id="server-status"></div>
 	</main>
 
-	<footer id="footer-note">F11 toggles Fullscreen. The ` (backtick / ~) key is the browser-safe replacement for ESC and opens the in-game menu.</footer>
+	<section id="singleplayer" aria-label="Singleplayer">
+		<h2><img id="sp-title" alt="Singleplayer Descent 1"></h2>
+		<img id="sp-icon" alt="">
+		<button id="launch-fullscreen" type="button" data-bitmap="4">Start Fullscreen</button>
+		<button id="launch-windowed" type="button" data-bitmap="3">Start Windowed</button>
+		<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>F11 toggles Fullscreen at any time. The ` (backtick / ~) key is reserved as the browser-safe alternative to ESC for opening and closing the in-game menu, so campaign play and the classic in-game menus stay available.</p>
+	</section>
 
-	<div id="singleplayer-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Singleplayer">
-		<div class="modal-box sp-box">
-			<button type="button" class="modal-close" data-close="singleplayer-modal" aria-label="Close">&times;</button>
-			<h2>Singleplayer</h2>
-			<button id="launch-fullscreen" type="button" data-bitmap="4">Start Fullscreen</button>
-			<button id="launch-windowed" type="button" data-bitmap="3">Start Windowed</button>
-			<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>F11 toggles Fullscreen at any time. The ` (backtick / ~) key is reserved as the browser-safe alternative to ESC for opening and closing the in-game menu, so campaign play and the classic in-game menus stay available.</p>
-		</div>
-	</div>
+	<footer id="footer-note">F11 toggles Fullscreen. Use ` (backtick / ~) key instead of ESC if you don't want to exit full screen mode.</footer>
 
 	<div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Settings and Controls">
 		<div class="modal-box set-box">
 			<button type="button" class="modal-close" data-close="settings-modal" aria-label="Close">&times;</button>
-			<h2>Settings &amp; Controls</h2>
 			<div id="settings-tabs" role="tablist">
 				<button type="button" role="tab" data-tab="graphics" class="set-tab" data-bitmap="2">Graphics</button>
 				<button type="button" role="tab" data-tab="audio" class="set-tab" data-bitmap="2">Audio</button>
@@ -118,35 +120,44 @@
 			</div>
 		</div>
 	</div>
-</div>
 
-<div id="password-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Join password">
-	<div class="modal-box pw-box">
-		<button type="button" class="modal-close" data-close="password-modal" aria-label="Close">&times;</button>
-		<h2>Password Required</h2>
-		<p id="pw-server"></p>
-		<form id="pw-form" autocomplete="off">
-			<label>Join password <input id="pw-input" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="pw-error"></label>
-			<div id="pw-error" class="field-msg" role="alert"></div>
-			<button type="submit" id="pw-submit" data-bitmap="3">Join Server</button>
-		</form>
+	<div id="password-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Join password">
+		<div class="modal-box pw-box">
+			<button type="button" class="modal-close" data-close="password-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Password Required</h2>
+			<p id="pw-server"></p>
+			<form id="pw-form" autocomplete="off">
+				<label>Join password <input id="pw-input" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="pw-error"></label>
+				<div id="pw-error" class="field-msg" role="alert"></div>
+				<div class="modal-actions"><button type="submit" id="pw-submit" data-bitmap="3">Join Server</button></div>
+			</form>
+		</div>
 	</div>
-</div>
 
-<div id="create-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Create Game">
-	<div class="modal-box cg-box">
-		<button type="button" class="modal-close" data-close="create-modal" aria-label="Close">&times;</button>
-		<h2>Create Game</h2>
-		<form id="create-form" autocomplete="off">
-			<label>Server Name <input id="cg-name" maxlength="32" autocomplete="off" spellcheck="false"></label>
-			<label>Mode <select id="cg-mode"></select></label>
-			<label>Max Players <select id="cg-players"></select></label>
-			<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
-			<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
-			<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
-			<div id="cg-error" class="field-msg" role="alert"></div>
-			<button type="submit" id="cg-submit" data-bitmap="3">Create Game</button>
-		</form>
+	<div id="create-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Create Game">
+		<div class="modal-box cg-box">
+			<button type="button" class="modal-close" data-close="create-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Create Game</h2>
+			<form id="create-form" autocomplete="off">
+				<label>Server Name <input id="cg-name" maxlength="32" autocomplete="off" spellcheck="false"></label>
+				<label>Mode <select id="cg-mode"></select></label>
+				<label>Max Players <select id="cg-players"></select></label>
+				<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
+				<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
+				<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
+				<div id="cg-error" class="field-msg" role="alert"></div>
+				<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create Game</button></div>
+			</form>
+		</div>
+	</div>
+
+	<div id="callsign-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Enter a Callsign">
+		<div class="modal-box cs-box">
+			<button type="button" class="modal-close" data-close="callsign-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Enter a Callsign!</h2>
+			<p>Pick a callsign of 2 to 20 characters in the Callsign box at the top before joining or creating a game.</p>
+			<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">OK</button></div>
+		</div>
 	</div>
 </div>
 
@@ -155,7 +166,6 @@
 <script src="/vote.js"></script>
 <script src="/browser.js"></script>
 <script src="/settings.js"></script>
-<script src="/font.js"></script>
 <script src="/shell.js"></script>
 </body>
 </html>

@@ -1,0 +1,6 @@
+﻿DescMenu.ttf - "Descent ][ Bold"
+
+A fan-made freeware imitation of the Descent menu typeface, obtained from
+fonts2u.com. No license text accompanied the download. It is bundled by the
+maintainer's decision for this non-commercial project (the repository is not
+sold). If the author objects, remove this file; shell.css falls back to VT323.

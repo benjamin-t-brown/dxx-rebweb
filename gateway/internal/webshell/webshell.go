@@ -135,7 +135,14 @@ func Register(mux *http.ServeMux, cfg Config) error {
 			w.Header().Set("Cache-Control", "no-cache")
 			files.ServeHTTP(w, r)
 		})
-		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/font.js", "/assets/"} {
+		// The Singleplayer page is the same shell; shell.js picks the view from the path.
+		for _, p := range []string{"GET /singleplayer", "GET /singleplayer/"} {
+			mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-cache")
+				http.ServeFileFS(w, r, cfg.Assets, "index.html")
+			})
+		}
+		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/assets/"} {
 			mux.Handle("GET "+p, files)
 		}
 	}

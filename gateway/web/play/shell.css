@@ -1,13 +1,19 @@
-/* VT323 (SIL OFL, assets/VT323-OFL.txt) is the UI face at 16px, served from /assets so it works offline. */
+/* Noto Sans (SIL OFL, assets/NotoSans-OFL.txt) is the UI face, a variable font served from /assets so it works offline. */
 @font-face {
-	font-family: 'VT323';
-	src: url('/assets/VT323-Regular.ttf') format('truetype');
+	font-family: 'NotoSans';
+	src: url('/assets/NotoSans.ttf') format('truetype');
+	font-weight: 100 900;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'DescMenu';
+	src: url('/assets/DescMenu.ttf') format('truetype');
 	font-display: swap;
 }
 
 html, body {
 	margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-	background: #000; color: #ccc; font: 16px/1.25 'VT323', monospace;
+	background: #000; color: #ccc; font: 16px/1.35 'NotoSans', sans-serif;
 }
 input, select, textarea, button { font: inherit; }
 #viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; overflow: hidden; }
@@ -24,78 +30,114 @@ body.capture-wanted #capture-hint { display: block; }
 	position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; overflow: auto; background: #000;
 }
 #launch.hidden { display: none; }
+/* Game tabs left, callsign centered, actions right; the two side groups share equal width so the callsign stays mid-bar. */
 #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 8px 16px; border-bottom: 1px solid #333; background: #0a0a0a; }
-#brand { display: flex; align-items: center; gap: 8px; }
-#launch-icon { width: auto; height: auto; max-height: 40px; image-rendering: pixelated; }
-#launch-title { font-size: 28px; line-height: 1; }
-.badge { padding: 1px 6px; border: 1px solid #ffb020; color: #ffb020; font-size: 14px; text-transform: uppercase; }
-#game-tabs { display: flex; gap: 6px; }
+#game-tabs { display: flex; gap: 6px; flex: 1 1 0; }
+#mode-tabs { display: flex; gap: 6px; }
+/* Mode tabs are plain Noto Sans text (not the Descent face, no button chrome); the selected one is underlined. */
+.mode-tab { padding: 4px 6px; font-size: 14px; color: #aaa; background: none; border: none; cursor: pointer; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.mode-tab:hover { color: #fff; }
+.mode-tab:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
+.mode-tab[aria-selected="true"] { color: #fff; text-decoration: underline; }
+#topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; }
 .game-tab { display: flex; align-items: center; gap: 6px; }
-.tab-icon { height: 22px; width: auto; image-rendering: pixelated; }
+.tab-icon { height: 24px; width: auto; }
+/* Without a message the data panel adds nothing to the top bar; it only shows while data is missing, downloading, or failing. */
 #data-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 220px; min-width: 0; }
+#data-panel:not(.needs-data) { display: contents; }
+#data-status:empty, #data-detail:empty { display: none; }
 #data-panel.needs-data { flex-basis: 100%; order: 10; padding: 8px; border: 1px solid #ffb020; background: #1a1206; }
 #data-status { color: #9cf; }
+#data-panel.needs-data #data-status { color: #ff6b6b; }
 #data-status.ok { color: #8d8; }
 #data-status.err, #data-detail.err { color: #f88; }
 .bar { height: 10px; background: #222; border: 1px solid #444; min-width: 120px; flex: 1 1 120px; }
 .bar[hidden] { display: none; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
 #data-detail { color: #999; }
-#callsign-field { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; color: #aaa; }
+#callsign-field { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 8px; color: #aaa; flex: 0 0 auto; }
 #launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: inherit; }
 #s-callsign, #set-callsign { width: 20ch; }
 .field-msg { color: #f88; }
 .field-msg:empty { display: none; }
-#footer-note { padding: 8px 16px; color: #8a8; border-top: 1px solid #222; text-align: center; }
+/* Singleplayer page (/singleplayer): the launcher replaces the server browser. */
+#singleplayer { display: none; flex: 1 1 auto; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; box-sizing: border-box; }
+body.sp-page #singleplayer { display: flex; }
+body.sp-page #servers { display: none; }
+body.sp-page #callsign-field, body.sp-page #settings-row { display: none; }
+/* 20px between the splash, the GIF and the buttons (12px column gap + 8px margin); the splash keeps its native size. */
+#singleplayer h2 { margin: 0 0 8px; line-height: 0; }
+#sp-title { display: block; max-width: 100%; height: auto; }
+#sp-icon { width: auto; height: auto; max-width: 100%; margin-bottom: 8px; image-rendering: pixelated; }
+#launch #singleplayer button[data-bitmap] { font-size: 40px; padding: 10px 18px; letter-spacing: 0.08em; }
+#launch #singleplayer #launch-windowed { font-size: 32px; }
+#launch-note { max-width: 38em; margin: 6px 24px 0; color: #ccc; line-height: 1.5; text-align: center; }
+#footer-note { padding: 8px 16px; color: #888; border-top: 1px solid #222; text-align: center; }
 
-/* Descent bitmap labels.  Any element with data-bitmap="<scale>" keeps its label
-   text for screen readers and the metallic fallback.  Once shell.js paints the
-   font2 bitmaps, the label takes no space and the canvases show instead: font2-1
-   (metallic silver) idles, and the font2-2 (orange to yellow) canvas crossfades in
-   on hover, keyboard focus, or aria-selected="true". */
+/* Descent menu labels.  Any element with data-bitmap="<scale>" (the attribute name is
+   historic; it now picks a size) is set in DescMenu, a fan-made freeware imitation of
+   the Descent menu face (assets/DescMenu-NOTICE.txt), falling back to Noto Sans.  Idle is
+   a metallic silver gradient; hover, keyboard focus, or aria-selected="true" switches
+   to orange-to-yellow. */
 #launch [data-bitmap] {
+	font-family: 'DescMenu', 'NotoSans', sans-serif;
 	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%);
 	-webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
 	filter: drop-shadow(0 2px 1px #000);
 }
+#launch [data-bitmap="2"] { font-size: 20px; }
+#launch [data-bitmap="3"] { font-size: 28px; }
+#launch [data-bitmap="4"] { font-size: 36px; }
 #launch button[data-bitmap] {
 	position: relative; margin: 0; padding: 2px 6px; border: none; background-color: transparent; cursor: pointer;
-	font-size: 16px; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.04em;
+	line-height: 1.2; text-transform: uppercase; letter-spacing: 0.04em;
 }
 #launch button[data-bitmap]:enabled:hover, #launch button[data-bitmap]:enabled:focus-visible, #launch button[data-bitmap][aria-selected="true"] {
 	background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%);
 }
+/* Action buttons (everything but tabs) sit on a panel fading from slightly dark grey at the top to black at the
+   bottom.  The label gradient stays clipped to the text; the panel is a second background layer under it. */
+#launch button[data-bitmap]:not([role="tab"]) {
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%), linear-gradient(to bottom, #3a3a3a, #000);
+	-webkit-background-clip: text, padding-box; background-clip: text, padding-box;
+	padding: 4px 12px;
+}
+#launch button[data-bitmap]:not([role="tab"]):enabled:hover, #launch button[data-bitmap]:not([role="tab"]):enabled:focus-visible {
+	background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%), linear-gradient(to bottom, #3a3a3a, #000);
+}
+/* Disabled action buttons (no game data yet): faded text with a slight red tinge. */
+#launch button[data-bitmap]:not([role="tab"]):disabled {
+	background-image: linear-gradient(to bottom, #a07c7c 0%, #6e4c4c 50%, #3e2b2b 100%), linear-gradient(to bottom, #3a3a3a, #000);
+	opacity: 0.7; cursor: default;
+}
+/* Selected tabs are underlined; text-decoration would inherit the transparent text color. */
+#launch button[data-bitmap][role="tab"][aria-selected="true"]::after {
+	content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 3px;
+	background: linear-gradient(to right, #d44a00, #ffaa18, #d44a00);
+}
 #launch button[data-bitmap]:disabled { cursor: default; opacity: 0.45; }
 #launch button[data-bitmap]:focus { outline: none; }
 #launch button[data-bitmap]:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
-/* !important: the scale-specific font sizes above must not reveal the hidden label text. */
-#launch [data-bitmap].bitmap { background: none; filter: none; font-size: 0 !important; }
-.bm { position: relative; display: inline-block; vertical-align: middle; line-height: 0; }
-.bm canvas { display: block; image-rendering: pixelated; background: none; max-width: none; max-height: none; }
-.bm canvas.hot { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.25s; }
-#launch button[data-bitmap].bitmap:enabled:hover canvas.hot,
-#launch button[data-bitmap].bitmap:enabled:focus-visible canvas.hot,
-#launch button[data-bitmap].bitmap[aria-selected="true"] canvas.hot { opacity: 1; }
-#launch .sp-box button[data-bitmap] { font-size: 40px; padding: 10px 18px; letter-spacing: 0.08em; }
-#launch .sp-box #launch-windowed { font-size: 32px; }
-#launch-note { max-width: 38em; margin: 6px 24px 0; color: #9c9; line-height: 1.5; text-align: center; }
 
-/* Modals (Singleplayer, Settings & Controls) */
+/* Modals (Settings & Controls, Password, Create Game) */
 .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.82); padding: 16px; box-sizing: border-box; }
 .modal[hidden] { display: none; }
 .modal-box { position: relative; max-height: 100%; overflow: auto; background: #0b0b0b; border: 1px solid #555; padding: 16px 22px; box-sizing: border-box; }
 .modal-box h2 { margin: 0 0 10px; color: #fff; font-size: 24px; font-weight: normal; }
 .modal-close { position: absolute; right: 8px; top: 4px; background: none; border: none; color: #aaa; font-size: 24px; cursor: pointer; }
-.sp-box { display: flex; flex-direction: column; align-items: center; }
 /* Fixed outer size: switching tabs only swaps the scrolling .set-body, never the modal. */
 .set-box { width: min(680px, 100%); height: min(560px, 90vh); display: flex; flex-direction: column; overflow: hidden; }
 .set-box > h2, #settings-tabs { flex: 0 0 auto; }
 /* Password and Create Game forms: a fixed width, one labelled field per row. */
 .pw-box { width: min(420px, 100%); }
 .cg-box { width: min(480px, 100%); }
+.cs-box { width: min(420px, 100%); }
+.cs-box p { margin: 0 0 6px; color: #ddd; }
 .pw-box label, .cg-box label { display: block; margin: 8px 0; }
 .pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
 .pw-box p { margin: 0 0 6px; color: #ddd; }
+#launch .modal-box h2[data-bitmap] { text-transform: uppercase; letter-spacing: 0.04em; }
+.modal-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 #pw-form button[type="submit"], #create-form button[type="submit"] { margin-top: 12px; }
 /* Padlock beside the name of a password-protected server. */
 .lock { position: relative; display: inline-block; width: 10px; height: 8px; margin-left: 8px; vertical-align: 1px; border: 2px solid #ffb020; border-radius: 1px; background: #ffb020; }
@@ -115,17 +157,19 @@ body.capture-wanted #capture-hint { display: block; }
 #keys-reset { align-self: flex-start; }
 
 /* Server browser */
+/* Settings sits above the Server Browser heading, in the same column; it stays on the Singleplayer tab too. */
+#settings-row { width: 100%; max-width: 1000px; margin: 0 auto; padding: 12px 16px 0; box-sizing: border-box; }
 #servers { flex: 1 1 auto; width: 100%; max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
 #servers h2 { margin: 0 0 8px; color: #fff; font-size: 24px; font-weight: normal; }
 #server-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #f-text { flex: 1 1 180px; }
 .fs-join { color: #aaa; display: flex; align-items: center; gap: 4px; }
 #server-table { width: 100%; border-collapse: collapse; }
-#server-table th { text-align: left; color: #ffb020; border-bottom: 1px solid #555; padding: 4px; }
-#server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: top; }
+#server-table th { text-align: center; color: #ffb020; border-bottom: 1px solid #555; padding: 4px; }
+#server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; }
 #server-body tr.server { cursor: pointer; }
 #server-body tr.server:hover { background: #161616; }
-#server-body tr.roster td { color: #9c9; padding-left: 24px; }
+#server-body tr.roster td { color: #9c9; padding-left: 24px; text-align: left; }
 .rtt-good { color: #8d8; } .rtt-ok { color: #db4; } .rtt-bad { color: #f88; }
 #server-status { color: #888; margin-top: 6px; }
 

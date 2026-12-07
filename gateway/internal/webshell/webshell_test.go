@@ -76,9 +76,65 @@ func TestRegisterRejectsBadURLs(t *testing.T) {
 	}
 }
 
-// The embedded shell serves the vendored VT323 UI face from /assets/ (no CDN,
+// /singleplayer (and /singleplayer/) serve the same shell page as /; shell.js picks the view.
+func TestSingleplayerPageServesShell(t *testing.T) {
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	for _, path := range []string{"/", "/singleplayer", "/singleplayer/"} {
+		r, err := http.Get(s.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(r.Body)
+		r.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: got %d want 200", path, r.StatusCode)
+		}
+		if !strings.Contains(string(body), `id="singleplayer"`) || !strings.Contains(string(body), "Start Fullscreen") {
+			t.Fatalf("%s does not serve the shell with the Singleplayer page", path)
+		}
+	}
+	// The page's heading is the per-game splash PNG, followed by the launch GIF.
+	for _, png := range []string{"/assets/d1-splash.png", "/assets/d2-splash.png"} {
+		r, err := http.Get(s.URL + png)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := make([]byte, 4)
+		_, err = io.ReadFull(r.Body, head)
+		r.Body.Close()
+		if err != nil || r.StatusCode != http.StatusOK || string(head[1:4]) != "PNG" {
+			t.Fatalf("%s is not served as a PNG (status %d, head %q, err %v)", png, r.StatusCode, head, err)
+		}
+	}
+	for _, gif := range []string{"/assets/d1-mega-missile.gif", "/assets/d2-earthshaker.gif"} {
+		r, err := http.Get(s.URL + gif)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head := make([]byte, 6)
+		_, err = io.ReadFull(r.Body, head)
+		r.Body.Close()
+		if err != nil || r.StatusCode != http.StatusOK || string(head) != "GIF89a" {
+			t.Fatalf("%s is not served as a GIF (status %d, head %q, err %v)", gif, r.StatusCode, head, err)
+		}
+	}
+}
+
+// The embedded shell serves the vendored Noto Sans UI face from /assets/ (no CDN,
 // so it works offline and under a strict self-only policy).
-func TestPlayServesVT323(t *testing.T) {
+func TestPlayServesFonts(t *testing.T) {
 	assets, err := fs.Sub(web.Play, "play")
 	if err != nil {
 		t.Fatal(err)
@@ -106,14 +162,24 @@ func TestPlayServesVT323(t *testing.T) {
 		}
 		return body
 	}
-	font := get("/assets/VT323-Regular.ttf")
+	font := get("/assets/NotoSans.ttf")
 	if !bytes.HasPrefix(font, []byte{0x00, 0x01, 0x00, 0x00}) {
-		t.Fatal("VT323-Regular.ttf is not a TrueType font")
+		t.Fatal("NotoSans.ttf is not a TrueType font")
 	}
-	if !strings.Contains(strings.ToUpper(string(get("/assets/VT323-OFL.txt"))), "SIL OPEN FONT LICENSE") {
-		t.Fatal("VT323 license is not served alongside the font")
+	if !strings.Contains(strings.ToUpper(string(get("/assets/NotoSans-OFL.txt"))), "SIL OPEN FONT LICENSE") {
+		t.Fatal("Noto Sans license is not served alongside the font")
 	}
-	if !strings.Contains(string(get("/shell.css")), "url('/assets/VT323-Regular.ttf')") {
-		t.Fatal("shell.css does not load the vendored VT323 face from /assets/")
+	if !strings.Contains(string(get("/shell.css")), "url('/assets/NotoSans.ttf')") {
+		t.Fatal("shell.css does not load the vendored Noto Sans face from /assets/")
+	}
+	// DescMenu, the fan-made Descent menu face used for the launch-screen labels.
+	if !bytes.HasPrefix(get("/assets/DescMenu.ttf"), []byte{0x00, 0x01, 0x00, 0x00}) {
+		t.Fatal("DescMenu.ttf is not a TrueType font")
+	}
+	if !strings.Contains(string(get("/assets/DescMenu-NOTICE.txt")), "freeware") {
+		t.Fatal("DescMenu notice is not served alongside the font")
+	}
+	if !strings.Contains(string(get("/shell.css")), "url('/assets/DescMenu.ttf')") {
+		t.Fatal("shell.css does not load the DescMenu face from /assets/")
 	}
 }
