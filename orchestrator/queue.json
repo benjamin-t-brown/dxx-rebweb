@@ -11139,6 +11139,7 @@
         "pion/webrtc runs over a single muxed UDP port suitable for Docker deployment.",
         "Browser clients automatically upgrade to unordered/unreliable WebRTC DataChannels and fall back cleanly to wss:// when UDP/ICE is blocked or times out.",
         "Per-IP rate limits, join-token authentication, and 1024 B max datagram bounds apply identically to WebRTC and WebSocket packets.",
+        "CRITICAL (Windows Desktop Policy): ALL Go tests (webrtc_test.go, bridge_test.go, etc.) bind strictly to loopback 127.0.0.1 (configurable ListenIP / udp4 127.0.0.1:0 for server UDPMux, probe sockets, and test PeerConnection ICE UDPMux + SetIncludeLoopbackCandidate(true) + SetIPFilter(ip.IsLoopback)) so go test NEVER binds 0.0.0.0 or triggers Windows Defender Firewall popups.",
         "Go race tests, gateway build, Emscripten WASM build, and Node tests all pass cleanly for D1X and D2X."
       ],
       "verification_commands": [
@@ -11153,10 +11154,360 @@
         "rationale": "WebRTC ICE/UDPMux/DTLS lifecycle, fallback state machine, and DoS bounds; Sol Medium implementor with Sol High review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 3,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-07T19:24:24Z",
+          "note": "PRIORITY FIX BEFORE RUNNING GO TEST: Your P5-01 implementation edits are already in the working tree, but non-loopback UDP/ICE binds in gateway/internal/webrtc/webrtc.go:69 (net.ListenUDP with nil IP), webrtc_test.go:143,283 (net.ListenUDP with nil IP), and test PeerConnections (default pion/ice gathering on all NICs / 0.0.0.0) triggered Windows Defender Firewall popups for bridge.test.exe and webrtc.test.exe. BEFORE running go test again: (1) add optional ListenIP (e.g. string/net.IP) to webrtc.Config defaulting to wildcard in production and '127.0.0.1' in tests, and bind udp4 on 127.0.0.1 when ListenIP is loopback; (2) bind all test probe sockets to udp4 127.0.0.1:0; (3) configure both server (when ListenIP is loopback) and test client pion SettingEngine with SetIncludeLoopbackCandidate(true), SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() }), and a loopback-bound 127.0.0.1:0 ICEUDPMux (and SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})) so ZERO sockets ever bind 0.0.0.0 or non-loopback NICs during go test! Verify all checks pass silently with zero firewall triggers and return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T19:24:36Z",
+          "finished_at": "2026-12-07T19:31:18Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-01\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 194.68,
+            "status": "DONE",
+            "summary": "Completed P5-01 for D1X and D2X. The gateway uses one configurable UDP port for unordered WebRTC game datagrams and keeps the authenticated WebSocket open for signaling, reliable traffic, and automatic fallback. Both paths share the per-IP rate limit and 1024-byte datagram cap. The in-game HUD shows the active transport, RTT, and jitter. Verification used loopback Go tests and mocked browser tests.",
+            "files_changed": [
+              "contrib/emscripten/net_transport.js",
+              "contrib/emscripten/test_net_transport.js",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/go.mod",
+              "gateway/go.sum",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/bridge/webrtc_test.go",
+              "gateway/internal/webrtc/webrtc.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages passed. WebRTC UDP listeners and test peers used 127.0.0.1."
+              },
+              {
+                "command": "cd gateway && go test -race -count=10 ./internal/bridge -run '^TestWebRTC'",
+                "passed": true,
+                "notes": "Signaling, authenticated relay, datagram bounds, shared rate limits, and fallback passed ten consecutive runs."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway binary built successfully."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Relinked both games and verified the updated transport code in both generated JavaScript launchers."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites passed, including the transport HUD assertions."
+              },
+              {
+                "command": "node contrib/emscripten/test_net_transport.js",
+                "passed": true,
+                "notes": "Covered WebRTC upgrade, packet routing, RTT sampling, and WSS fallback on timeout, ICE failure, and channel closure."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 206.42,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The Go race suite, gateway build, both Emscripten targets, and all six Node suites passed. Review found three gateway defects involving ICE peer validation, rate and size enforcement under load, and WebSocket backpressure stalling WebRTC traffic.",
+            "acceptance_checks": [
+              {
+                "criterion": "Pion WebRTC runs over one configurable UDP port suitable for Docker.",
+                "passed": true,
+                "evidence": "The gateway creates one UDPMux shared across peers. Loopback integration tests for D1X and D2X relayed DataChannel traffic and verified that every answer candidate advertised the configured port. The disabled configuration kept WebSocket relay working."
+              },
+              {
+                "criterion": "The browser upgrades to unordered, zero-retransmit WebRTC and automatically falls back to WSS.",
+                "passed": true,
+                "evidence": "The mocked browser tests verified channel options, packet routing, and same-WebSocket fallback after a three-second timeout, ICE failure, and channel closure. Go integration tests verified SDP and ICE signaling with Pion peers and preserved the IPC session during fallback. Browser verification used mocks."
+              },
+              {
+                "criterion": "Join-token authentication, per-IP rate limits, and the 1024-byte bound apply identically to both transports.",
+                "passed": false,
+                "evidence": "Both paths share one authenticated IPC session and one per-IP bucket. Integration tests rejected missing and replayed tokens and a 1025-byte DataChannel packet. Code inspection showed that a full WebRTC ingress queue discards received packets before the size check and rate-violation counter."
+              },
+              {
+                "criterion": "The WebRTC path carries low-latency game traffic alongside reliable WebSocket traffic.",
+                "passed": false,
+                "evidence": "The relay goroutine synchronously writes WebSocket messages with a five-second deadline. During a blocked write, the same goroutine cannot forward WebRTC packets in either direction."
+              },
+              {
+                "criterion": "Go test listeners stay on loopback under the Windows desktop policy.",
+                "passed": true,
+                "evidence": "The WebRTC server, UDP probes, and Pion test peers bind udp4 to 127.0.0.1. Both ICE peers enable loopback candidates and apply net.IP.IsLoopback. The other test listeners use loopback TCP, loopback-only httptest listeners, or Unix sockets."
+              },
+              {
+                "criterion": "Go race tests, the gateway build, the Emscripten build, and Node tests pass for D1X and D2X.",
+                "passed": true,
+                "evidence": "The full Go race suite, ten consecutive WebRTC race-test runs, the gateway build, and all six Node suites passed. SCons reported both Emscripten targets up to date. Both generated launchers passed syntax checks and contained the linked transport and HUD code, and both WASM headers were valid."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/webrtc/webrtc.go",
+                "description": "The gateway runs ICE Lite and accepts client SDP that also declares ICE Lite. The pinned Pion implementation can then select a signaled remote address without a connectivity check, allowing the gateway to initiate UDP traffic toward an unvalidated address.",
+                "required_fix": "Require full ICE on the browser side. Reject remote ICE Lite offers before passing them to Pion, preserve WSS relay on rejection, and add a loopback regression test for that fallback."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/bridge/relay.go",
+                "description": "The DataChannel callback drops packets when its 64-entry ingress queue is full. Those packets bypass the size check and rate-violation accounting, so sustained WebRTC traffic can avoid the policy close that equivalent WebSocket traffic would trigger.",
+                "required_fix": "Apply the shared size and rate policy before a received datagram can be dropped for queue backpressure, and preserve the session close for policy violations even when the queue is full. Add tests for saturation, oversized messages, and a burst split across both transports."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/bridge/relay.go",
+                "description": "WebSocket writes run on the same goroutine that forwards WebRTC traffic and handles peer state. A slow WebSocket reader can stall DataChannel traffic and fill its ingress queue even while the UDP path is healthy.",
+                "required_fix": "Move WebSocket writes to a bounded, ordered writer independent of DataChannel forwarding. Add a regression test that holds up a WebSocket write and verifies that WebRTC datagrams continue to relay."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T19:31:18Z",
+          "finished_at": "2026-12-07T19:40:01Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-01\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 278.58,
+            "status": "DONE",
+            "summary": "Completed P5-01 for D1X and D2X. The gateway uses one UDP port for unordered WebRTC game datagrams and keeps the authenticated WebSocket open for signaling, reliable traffic, and automatic fallback. It rejects ICE Lite offers while preserving WSS, enforces the shared per-IP rate limit and 1024-byte cap before WebRTC queue drops, and keeps WebRTC traffic moving during blocked WebSocket writes. The in-game HUD shows the active transport, RTT, and jitter. Verification used loopback Go tests and mocked browser tests.",
+            "files_changed": [
+              "contrib/emscripten/net_transport.js",
+              "contrib/emscripten/test_net_transport.js",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/go.mod",
+              "gateway/go.sum",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/bridge/webrtc_test.go",
+              "gateway/internal/webrtc/webrtc.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Passed from gateway after correcting the saturation test fixture."
+              },
+              {
+                "command": "go test -race -count=8 ./internal/bridge -run 'TestWebRTC|TestRTCIngressPolicyWithFullQueue'",
+                "passed": true,
+                "notes": "Eight loopback runs passed, including ICE Lite fallback, queue saturation, shared rate limits, and bidirectional relay during a blocked WebSocket write."
+              },
+              {
+                "command": "go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway build passed from gateway."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Relinked both clients and confirmed the WebRTC transport in both generated JavaScript files."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five web suites passed, including the in-game transport badge."
+              },
+              {
+                "command": "node contrib/emscripten/test_net_transport.js",
+                "passed": true,
+                "notes": "Covered browser upgrade and WSS fallback on timeout, ICE failure, and channel closure."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 245.11,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The required Go, gateway, WASM, and Node checks passed. Two additional loopback checks found that the DataChannel advertises a receive limit above 1024 bytes and that a brief WSS write stall can disconnect a fallback session.",
+            "acceptance_checks": [
+              {
+                "criterion": "Pion WebRTC uses a single configurable UDP port suitable for Docker.",
+                "passed": true,
+                "evidence": "The gateway shares one UDPMux. The D1X and D2X loopback integration tests relayed DataChannel traffic and confirmed that every answer candidate used the configured port. Port zero preserved WebSocket relay."
+              },
+              {
+                "criterion": "The browser upgrades to unordered, zero-retransmit WebRTC and falls back cleanly to WSS.",
+                "passed": false,
+                "evidence": "Mocked browser tests verified automatic upgrade and same-WebSocket fallback after timeout, ICE failure, and channel closure. An independent loopback test paused one WSS write, delivered 65 unreliable updates, and observed the gateway reset the fallback connection."
+              },
+              {
+                "criterion": "Join-token authentication, per-IP limits, and the 1024-byte datagram bound apply identically on both transports.",
+                "passed": false,
+                "evidence": "Integration tests rejected missing and replayed tokens, verified the shared rate budget, and rejected a 1025-byte binary datagram. An independent loopback SDP exchange showed that the gateway advertised a DataChannel receive limit of 1073741823 bytes. Pion reassembles messages before the bridge size check, and DataChannel text skips that check."
+              },
+              {
+                "criterion": "Go tests use loopback listeners and observe the Windows desktop policy.",
+                "passed": true,
+                "evidence": "The server mux, probes, and test peer muxes use udp4 on 127.0.0.1. Both ICE peers enable loopback candidates and filter with net.IP.IsLoopback. The remaining socket fixtures use loopback TCP or Unix sockets. Verification used silent CLI and mocked browser tests."
+              },
+              {
+                "criterion": "The in-game HUD shows transport, RTT, and jitter without intercepting clicks.",
+                "passed": true,
+                "evidence": "The Node tests verified HUD updates and reset. CSS hides the badge outside the in-game state and sets pointer-events to none."
+              },
+              {
+                "criterion": "The Go race suite, gateway build, Emscripten build, and Node suites pass for D1X and D2X.",
+                "passed": true,
+                "evidence": "The full Go race suite, eight focused race runs, gateway build, and all six Node suites passed. SCons confirmed both Emscripten targets were current. Both generated launchers passed syntax checks and contained the linked WebRTC transport, and both WASM headers were valid."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/webrtc/webrtc.go",
+                "description": "The DataChannel keeps Pion's roughly 1 GiB advertised message limit. Pion can reassemble and copy messages larger than the game datagram limit before the bridge sees them. The callback also discards text before applying size or rate policy.",
+                "required_fix": "Advertise and enforce the 1024-byte DataChannel limit at the SCTP boundary. Bound receive buffering, reject unsupported text, and report oversized messages through the same session policy as oversized WSS datagrams. Add loopback coverage for the advertised limit and over-limit handling."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/bridge/relay.go",
+                "description": "Unreliable game traffic sent over WSS fills the same 64-entry queue as signaling and reliable traffic. A full queue immediately terminates the relay, so a brief blocked write can disconnect a WSS fallback session before the write deadline expires.",
+                "required_fix": "Drop or coalesce unreliable WSS datagrams under backpressure while preserving ordered delivery for signaling and reliable traffic. Add a loopback regression test that pauses a WSS write, fills the queue with unreliable updates, resumes writes, and verifies that the same session remains usable."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T19:40:01Z",
+          "finished_at": "2026-12-07T19:47:04Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-01\\attempt_3",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 207.02,
+            "status": "DONE",
+            "summary": "Completed P5-01 for D1X and D2X. The single-port WebRTC path advertises and enforces a 1024-byte SCTP message limit, bounds receive buffering, and applies the shared session policy to oversized and unsupported messages. During WSS write stalls, the gateway drops excess unreliable updates while preserving capacity for ordered control traffic. Loopback Go tests and mocked browser tests verified the relay, fallback, and transport HUD. Both WASM clients were relinked.",
+            "files_changed": [
+              "gateway/internal/webrtc/webrtc.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/bridge/webrtc_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Run from gateway. Covered loopback signaling, shared authentication and rate limits, SCTP message limits, channel closure, and WSS backpressure."
+              },
+              {
+                "command": "go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Run from gateway."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Relinked both clients and confirmed the WebRTC transport in both generated JavaScript files."
+              },
+              {
+                "command": "node gateway/web/zip_test.js; node gateway/web/play_test.js; node gateway/web/play_shell_test.js; node gateway/web/play_join_test.js; node gateway/web/render_test.js; node contrib/emscripten/test_net_transport.js",
+                "passed": true,
+                "notes": "All six suites passed, including mocked upgrade, timeout, ICE failure, channel closure, and HUD coverage."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 215.52,
+            "verdict": "APPROVE",
+            "summary": "All P5-01 acceptance criteria passed independent review. Headless Chromium verified the real browser transport against the gateway using a loopback IPC fixture. Retail gameplay was outside that smoke test.",
+            "acceptance_checks": [
+              {
+                "criterion": "Pion WebRTC uses one configurable UDP port suitable for Docker deployment.",
+                "passed": true,
+                "evidence": "The gateway shares one UDP mux across peers. D1X and D2X signaling tests confirmed that every advertised ICE candidate used the configured port. Port zero preserved WebSocket relay."
+              },
+              {
+                "criterion": "The browser upgrades automatically to unordered, zero-retransmit WebRTC and falls back to WSS.",
+                "passed": true,
+                "evidence": "Headless Chromium exchanged unreliable datagrams over WebRTC while reliable traffic stayed on WSS. Channel closure and ICE timeout restored unreliable traffic to the original WSS connection. Node tests also covered ICE failure."
+              },
+              {
+                "criterion": "Join-token authentication, per-IP rate limits, and the 1024-byte datagram bound apply to both transports.",
+                "passed": true,
+                "evidence": "Go tests rejected missing and replayed tokens, exhausted a shared rate budget across both transports, and verified that a full WebRTC ingress queue still enforces policy. Tests covered 1024-byte delivery and oversized-message rejection. Chromium confirmed the negotiated SCTP limit of 1024 bytes."
+              },
+              {
+                "criterion": "Go tests use loopback-only network listeners under the Windows desktop policy.",
+                "passed": true,
+                "evidence": "The server mux, UDP probes, and Go test peer muxes bind udp4 on 127.0.0.1. Both ICE peers enable loopback candidates and use net.IP.IsLoopback filters. Other test listeners use loopback TCP, loopback-only httptest listeners, or Unix-domain sockets."
+              },
+              {
+                "criterion": "The in-game HUD displays transport, RTT, and jitter without intercepting input.",
+                "passed": true,
+                "evidence": "Chromium produced WebRTC RTT and jitter samples. The mocked shell tests verified badge labels and reset behavior. CSS hides the badge outside the in-game state and sets pointer-events to none."
+              },
+              {
+                "criterion": "The Go race suite, gateway build, Emscripten build, and Node tests pass for D1X and D2X.",
+                "passed": true,
+                "evidence": "The full Go race suite, ten focused bridge race runs, gateway build, SCons command, and all six Node suites passed. SCons reported both targets current. Both generated JavaScript launchers passed syntax checks and contain the WebRTC transport, and both WASM headers are valid."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1347.96
     },
     {
       "id": "P5-02",

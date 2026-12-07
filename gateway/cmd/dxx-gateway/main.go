@@ -27,6 +27,7 @@ import (
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
+	"github.com/dxx-rebirth/dxx-gateway/internal/webrtc"
 	"github.com/dxx-rebirth/dxx-gateway/internal/webshell"
 	"github.com/dxx-rebirth/dxx-gateway/web"
 )
@@ -37,6 +38,8 @@ import (
 //	  "listen": "127.0.0.1:8080",
 //	  "missions_dir": "/data/missions",
 //	  "public_ws_base": "wss://play.example.com",
+//	  "webrtc_udp_port": 8443,
+//	  "webrtc_public_ip": "203.0.113.10",
 //	  "allowed_origins": ["play.example.com"],
 //	  "trusted_proxies": ["127.0.0.1/32"],
 //	  "heartbeat_token_env": "DXX_GATEWAY_HEARTBEAT_TOKEN",
@@ -61,6 +64,8 @@ type fileConfig struct {
 	MissionsDir       string                  `json:"missions_dir"`
 	MaxMissionBytes   int64                   `json:"max_mission_file_bytes"`
 	PublicWSBase      string                  `json:"public_ws_base"`
+	WebRTCUDPPort     int                     `json:"webrtc_udp_port"`  // zero disables WebRTC
+	WebRTCPublicIP    string                  `json:"webrtc_public_ip"` // optional advertised address for NAT
 	AllowedOrigins    []string                `json:"allowed_origins"`
 	AllowEmptyOrigin  bool                    `json:"allow_empty_origin"`
 	TrustedProxies    []string                `json:"trusted_proxies"`
@@ -152,6 +157,7 @@ func main() {
 		log.Fatal(err)
 	}
 	handler, reg := app.public, app.reg
+	defer app.webrtc.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go reg.Run(ctx)
@@ -208,6 +214,7 @@ type app struct {
 	admin  http.Handler // non-nil only when served on admin.listen
 	reg    *registry.Registry
 	rooms  *rooms.Manager // nil unless rooms are enabled
+	webrtc *webrtc.Server
 }
 
 // build wires the catalog, registry and bridge into one handler.
@@ -219,7 +226,7 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 	return a.public, a.reg, nil
 }
 
-func buildApp(cfg fileConfig) (*app, error) {
+func buildApp(cfg fileConfig) (result *app, err error) {
 	cat, err := missions.Scan(cfg.MissionsDir, missions.Options{MaxFileSize: cfg.MaxMissionBytes})
 	if err != nil {
 		return nil, fmt.Errorf("scan missions: %w", err)
@@ -280,6 +287,16 @@ func buildApp(cfg fileConfig) (*app, error) {
 		}
 	}
 	bc.Auth = auth
+	rtc, err := webrtc.Listen(webrtc.Config{Port: cfg.WebRTCUDPPort, PublicIP: cfg.WebRTCPublicIP})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if result == nil {
+			_ = rtc.Close()
+		}
+	}()
+	bc.WebRTC = rtc
 	br := bridge.New(bc, targets)
 	clientIP := func(r *http.Request) string {
 		if ip, ok := br.ClientIP(r); ok {
@@ -303,7 +320,7 @@ func buildApp(cfg fileConfig) (*app, error) {
 	reg.Register(mux)
 	br.Register(mux)
 
-	out := &app{public: mux, reg: reg}
+	out := &app{public: mux, reg: reg, webrtc: rtc}
 	if cfg.Rooms != nil && cfg.Rooms.Enabled {
 		roomCfg := *cfg.Rooms
 		if roomCfg.MissionsDir == "" {

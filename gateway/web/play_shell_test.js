@@ -625,6 +625,14 @@ setImmediate(async () => {
 	assert.strictEqual(typeof M.dxxDownloadMission, 'function');
 	assert.strictEqual(typeof M.dxxPollMission, 'function');
 	assert.strictEqual(typeof M.dxxOnVoteState, 'function');
+	const transportHUD = el('transport-hud');
+	M.dxxOnTransport({transport: 'WebRTC', rtt: 31.6, jitter: 3.4});
+	assert.strictEqual(transportHUD.hidden, false);
+	assert.strictEqual(transportHUD.textContent, 'WebRTC · RTT 32 ms · Jitter 3 ms');
+	M.dxxOnTransport({transport: 'WSS', rtt: null, jitter: null});
+	assert.strictEqual(transportHUD.textContent, 'WSS · RTT — · Jitter —');
+	M.dxxOnTransport(null);
+	assert.strictEqual(transportHUD.hidden, true);
 	// Engine exit reloads back to the server browser; abort must not.
 	M.dxxGameplayActive = true;
 	let flushes = 0;

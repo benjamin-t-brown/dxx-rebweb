@@ -45,7 +45,7 @@ class MockWebSocket {
 }
 MockWebSocket.instances = [];
 
-function load(extraModule) {
+function load(extraModule, globals) {
 	const library = {};
 	const heap = new Uint8Array(1 << 16);
 	const table = new Map();
@@ -62,6 +62,9 @@ function load(extraModule) {
 		},
 		Module: Object.assign({}, extraModule),
 		WebSocket: MockWebSocket,
+		URL,
+		clearTimeout,
+		clearInterval,
 		// Buffers made by this test belong to the outer realm; make the
 		// instanceof check in the library see them as ArrayBuffers.
 		ArrayBuffer,
@@ -80,9 +83,10 @@ function load(extraModule) {
 		_free: () => {},
 		dynCall: (ptr) => table.get(ptr),
 		console: {error: () => {}},
+		...globals,
 	};
 	vm.runInNewContext(source, context);
-	const url = 'wss://play.example.test/game';
+	const url = 'wss://play.example.test/game?token=one-use';
 	const urlPtr = 100;
 	for (let i = 0; i < url.length; ++i)
 		heap[urlPtr + i] = url.charCodeAt(i);
@@ -102,7 +106,7 @@ test('open reports connecting, then open, and binary type is arraybuffer', () =>
 	const t = load();
 	assert.strictEqual(t.lib.dxx_js_ws_open(t.urlPtr, 1, 2), 1);
 	const ws = MockWebSocket.instances[0];
-	assert.strictEqual(ws.url, t.url);
+	assert.strictEqual(ws.url, t.url + '&dxx_transport=1');
 	assert.strictEqual(ws.binaryType, 'arraybuffer');
 	assert.deepStrictEqual(t.calls.states, [1]);
 	ws.open();
@@ -120,15 +124,19 @@ test('incoming binary messages reach C++ as datagrams in order', () => {
 	assert.deepStrictEqual(t.calls.messages, [[1, 2, 3], [9], []]);
 });
 
-test('large datagrams grow the scratch buffer', () => {
+test('datagrams have a 1024-byte bound in both directions', () => {
 	const t = load();
 	t.lib.dxx_js_ws_open(t.urlPtr, 1, 2);
 	const ws = MockWebSocket.instances[0];
 	ws.open();
-	const big = new Uint8Array(3000).map((_, i) => i & 0xff);
-	ws.onmessage({data: big.buffer});
-	assert.strictEqual(t.calls.messages[0].length, 3000);
+	const max = new Uint8Array(1024).map((_, i) => i & 0xff);
+	ws.onmessage({data: max.buffer});
+	ws.onmessage({data: new ArrayBuffer(1025)});
+	assert.strictEqual(t.calls.messages.length, 1);
+	assert.strictEqual(t.calls.messages[0].length, 1024);
 	assert.strictEqual(t.calls.messages[0][255], 255);
+	assert.strictEqual(t.lib.dxx_js_ws_send(5000, 1024), 1);
+	assert.strictEqual(t.lib.dxx_js_ws_send(5000, 1025), 0);
 });
 
 test('text messages are not datagrams', () => {
@@ -211,19 +219,6 @@ test('opening again replaces the previous connection', () => {
 	assert.ok(!MockWebSocket.instances[1].closed);
 });
 
-test('a webrtc channel is preferred when enabled and falls back to websocket', () => {
-	const t = load({dxxNetPreferWebRTC: true});
-	t.channels.webrtc = {open: () => { throw new Error('no ice'); }};
-	assert.strictEqual(t.lib.dxx_js_ws_open(t.urlPtr, 1, 2), 1);
-	assert.strictEqual(MockWebSocket.instances.length, 1);
-	const t2 = load({dxxNetPreferWebRTC: true});
-	let used = false;
-	t2.channels.webrtc = {open: () => { used = true; return {send: () => true, close: () => {}}; }};
-	assert.strictEqual(t2.lib.dxx_js_ws_open(t2.urlPtr, 1, 2), 1);
-	assert.ok(used);
-	assert.strictEqual(MockWebSocket.instances.length, 1);	// still the first test's socket
-});
-
 test('open fails cleanly when the WebSocket constructor throws', () => {
 	const t = load();
 	t.channels.websocket.open = () => { throw new Error('SecurityError'); };
@@ -231,4 +226,137 @@ test('open fails cleanly when the WebSocket constructor throws', () => {
 	assert.strictEqual(t.lib.dxx_js_ws_send(5000, 1), 0);
 });
 
-console.log('all net_transport.js tests passed');
+test('WSS RTT sampling recovers from an unanswered ping', () => {
+	const hud = [];
+	let now = 0, measure;
+	const t = load({dxxOnTransport: (info) => hud.push(info)}, {
+		performance: {now: () => now},
+		setInterval: (fn) => { measure = fn; return 1; },
+	});
+	t.lib.dxx_js_ws_open(t.urlPtr, 1, 2);
+	const ws = MockWebSocket.instances[0];
+	ws.open();
+	ws.onmessage({data: '{"type":"transport-ready"}'});
+	now = 2000;
+	measure();
+	assert.strictEqual(ws.sent.length, 1);
+	now = 6000;
+	measure();
+	assert.deepStrictEqual(ws.sent.map(JSON.parse), [{type: 'ping'}, {type: 'ping'}]);
+	now = 6020;
+	ws.onmessage({data: '{"type":"pong"}'});
+	assert.strictEqual(hud.at(-1).rtt, 20);
+	t.lib.dxx_js_ws_close();
+});
+
+async function exerciseUpgrade(failure) {
+	const hud = [], sent = [];
+	let now = 0, timeout, measure, current;
+	const dc = {
+		readyState: 'connecting', bufferedAmount: 0,
+		send: (pkt) => sent.push(Array.from(pkt)),
+	};
+	class Peer {
+		constructor() { current = this; }
+		createDataChannel(label, options) {
+			assert.strictEqual(label, 'dxx-unreliable');
+			assert.deepStrictEqual({...options}, {negotiated: true, id: 0, ordered: false, maxRetransmits: 0});
+			return dc;
+		}
+		async createOffer() { return {type: 'offer', sdp: 'local'}; }
+		async setLocalDescription() {
+			this.onicecandidate({candidate: {toJSON: () => ({candidate: 'local ICE'})}});
+		}
+		async setRemoteDescription(answer) { this.answer = answer; }
+		async getStats() {
+			return new Map([
+				['transport', {type: 'transport', selectedCandidatePairId: 'pair'}],
+				['pair', {currentRoundTripTime: now / 1000}],
+			]);
+		}
+		close() { this.closed = true; dc.onclose(); }
+	}
+	const t = load({dxxOnTransport: (info) => hud.push(info && {...info})}, {
+		RTCPeerConnection: Peer,
+		performance: {now: () => now},
+		setTimeout: (fn, ms) => { assert.strictEqual(ms, 3000); timeout = fn; return 1; },
+		clearTimeout: () => { timeout = null; },
+		setInterval: (fn) => { measure = fn; return 2; },
+		clearInterval: () => { measure = null; },
+	});
+	t.lib.dxx_js_ws_open(t.urlPtr, 1, 2);
+	const ws = MockWebSocket.instances.at(-1);
+	const signal = (type, fields) => ws.onmessage({data: JSON.stringify({type, ...fields})});
+	const send = (id) => {
+		t.heap[5000] = id;
+		assert.strictEqual(t.lib.dxx_js_ws_send(5000, 1), 1);
+	};
+	ws.open();
+	assert.deepStrictEqual(hud.at(-1), {transport: 'WSS', rtt: null, jitter: null});
+	send(16);
+	assert.deepStrictEqual(Array.from(ws.sent.pop()), [16]);
+	signal('webrtc-ready');
+	await new Promise(setImmediate);
+	assert.deepStrictEqual(ws.sent.splice(0).map(JSON.parse), [
+		{type: 'ping'},
+		{type: 'webrtc-offer', sdp: 'local'},
+		{type: 'webrtc-candidate', candidate: {candidate: 'local ICE'}},
+	]);
+	now = 50;
+	signal('pong');
+	assert.deepStrictEqual(hud.at(-1), {transport: 'WSS', rtt: 50, jitter: null});
+	signal('webrtc-answer', {sdp: 'remote'});
+	assert.strictEqual(current.answer.sdp, 'remote');
+	if (failure === 'timeout') {
+		timeout();
+	} else {
+		dc.readyState = 'open';
+		dc.onopen();
+		assert.strictEqual(JSON.parse(ws.sent.pop()).type, 'webrtc-active');
+		send(16);
+		assert.deepStrictEqual(Array.from(ws.sent.pop()), [16], 'waits for activation acknowledgment');
+		signal('webrtc-active');
+		assert.strictEqual(timeout, null);
+		await new Promise(setImmediate);
+		assert.deepStrictEqual(hud.at(-1), {transport: 'WebRTC', rtt: 50, jitter: null});
+		now = 64;
+		await measure();
+		assert.deepStrictEqual(hud.at(-1), {transport: 'WebRTC', rtt: 64, jitter: 14});
+		send(16);
+		send(17);
+		send(18);
+		assert.deepStrictEqual(sent, [[16], [17]]);
+		assert.deepStrictEqual(Array.from(ws.sent.pop()), [18], 'reliable datagrams stay on WSS');
+		dc.onmessage({data: new Uint8Array([16, 22]).buffer});
+		dc.onmessage({data: new Uint8Array([18, 22]).buffer});
+		const oversize = new Uint8Array(1025);
+		oversize[0] = 16;
+		dc.onmessage({data: oversize.buffer});
+		assert.deepStrictEqual(t.calls.messages, [[16, 22]]);
+		if (failure === 'ICE failed') {
+			current.iceConnectionState = 'failed';
+			current.oniceconnectionstatechange();
+		} else {
+			dc.onclose();
+		}
+	}
+	assert.ok(current.closed);
+	assert.strictEqual(JSON.parse(ws.sent.pop()).type, 'webrtc-stop');
+	assert.deepStrictEqual(hud.at(-1), {transport: 'WSS', rtt: null, jitter: null});
+	send(16);
+	assert.deepStrictEqual(Array.from(ws.sent.pop()), [16]);
+	assert.deepStrictEqual(t.calls.states, [1, 2], 'fallback leaves WASM connected');
+	t.lib.dxx_js_ws_close();
+	assert.strictEqual(hud.at(-1), null);
+	assert.strictEqual(measure, null);
+	console.log('ok - WebRTC signaling and WSS fallback on ' + failure);
+}
+
+(async () => {
+	for (const failure of ['timeout', 'ICE failed', 'channel close'])
+		await exerciseUpgrade(failure);
+	console.log('all net_transport.js tests passed');
+})().catch((err) => {
+	console.error(err);
+	process.exitCode = 1;
+});

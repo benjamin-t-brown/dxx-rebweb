@@ -578,6 +578,8 @@
 				Module._dxx_web_vote_cast(i);
 		});
 		const toast = DxxVote.createToaster(document, $('toasts'));
+		const transportHUD = $('transport-hud');
+		const ms = (value) => Number.isFinite(value) ? Math.round(value) + ' ms' : '—';
 		let missions = null;
 		const manager = function () {
 			if (!missions)
@@ -606,6 +608,10 @@
 			dxxOnFocusChange: function (wanted) { captureWanted = !!wanted; updateHint(); },
 			dxxOnVoteState: function (s) { vote.update(s); },
 			dxxOnServerNotice: function (severity, text) { toast(severity, text); },
+			dxxOnTransport: function (info) {
+				transportHUD.hidden = !info;
+				transportHUD.textContent = info ? info.transport + ' · RTT ' + ms(info.rtt) + ' · Jitter ' + ms(info.jitter) : '';
+			},
 			dxxDownloadMission: function (slug, sha) { return manager().ensure(slug, sha); },
 			dxxPollMission: function (slug, sha) { return manager().poll(slug, sha); },
 			postRun: [function () {

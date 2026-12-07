@@ -1,7 +1,7 @@
-// Package bridge carries binary WebSocket datagrams between browsers and the
-// dxx-dedicated gateway IPC socket.
+// Package bridge relays WebSocket and WebRTC datagrams between browsers and
+// the dxx-dedicated gateway IPC socket.
 //
-// Each WebSocket message is one game datagram.  The bridge wraps it in an IPC
+// The bridge wraps each game datagram in an IPC
 // frame that names a gateway-assigned session and the client's verified IP so
 // dxx-dedicated applies bans and rate limits to the real address.
 package bridge
@@ -24,6 +24,7 @@ import (
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
+	"github.com/dxx-rebirth/dxx-gateway/internal/webrtc"
 )
 
 // Config controls bridge limits and policy.  Zero values pick safe defaults.
@@ -52,6 +53,8 @@ type Config struct {
 	// a live, unspent ?token= minted for that server.  Nil admits everyone.
 	Auth *joinauth.Store
 
+	WebRTC *webrtc.Server // optional shared UDP mux
+
 	Now func() time.Time // test hook
 }
 
@@ -62,8 +65,8 @@ func (c *Config) defaults() {
 	if c.MaxConnsPerIP <= 0 {
 		c.MaxConnsPerIP = 8
 	}
-	if c.MaxFrame <= 0 || c.MaxFrame > MaxIPCPayload {
-		c.MaxFrame = 1024
+	if c.MaxFrame <= 0 || c.MaxFrame > webrtc.MaxDatagramSize {
+		c.MaxFrame = webrtc.MaxDatagramSize
 	}
 	if c.PacketsPerSecond <= 0 {
 		c.PacketsPerSecond = 200
@@ -272,66 +275,7 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(int64(b.cfg.MaxFrame))
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go func() { // session ended from the server side
-		select {
-		case <-s.done:
-			c.Close(websocket.StatusGoingAway, "session closed")
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	go func() { // server -> client datagrams
-		for {
-			select {
-			case pkt := <-s.out:
-				wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
-				err := c.Write(wctx, websocket.MessageBinary, pkt)
-				wcancel()
-				if err != nil {
-					cancel()
-					return
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
-	violations := 0
-	for {
-		rctx, rcancel := context.WithTimeout(ctx, b.cfg.IdleTimeout)
-		typ, data, err := c.Read(rctx)
-		rcancel()
-		if err != nil {
-			return
-		}
-		if typ != websocket.MessageBinary {
-			c.Close(websocket.StatusUnsupportedData, "binary frames only")
-			return
-		}
-		if len(data) == 0 {
-			continue
-		}
-		if !bucket.allow() {
-			if violations++; violations > b.cfg.MaxViolations {
-				c.Close(websocket.StatusPolicyViolation, "rate limit exceeded")
-				return
-			}
-			continue
-		}
-		frame, err := EncodeFrame(FrameData, s.id, ip, s.port, data)
-		if err != nil {
-			continue
-		}
-		if err := l.send(frame); err != nil {
-			c.Close(websocket.StatusInternalError, "game server unavailable")
-			return
-		}
-	}
+	b.relay(r.Context(), l, s, c, bucket, r.URL.Query().Get("dxx_transport") == "1")
 }
 
 // session is one browser connection.
@@ -410,11 +354,12 @@ func (l *link) detach(s *session) {
 	}
 }
 
-func (l *link) send(frame []byte) error {
+func (l *link) send(s *session, frame []byte) error {
 	l.mu.Lock()
 	conn := l.conn
+	live := l.sessions[s.id] == s
 	l.mu.Unlock()
-	if conn == nil {
+	if conn == nil || !live {
 		return errNoLink
 	}
 	return l.write(conn, frame)
