@@ -10912,10 +10912,85 @@
         "rationale": "Small, surgical menu-index reorder with E2E menu navigation updates."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T12:53:36Z",
+          "finished_at": "2026-12-07T12:58:00Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-15\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 241.01,
+            "status": "DONE",
+            "summary": "Moved 'Abort Game' to the bottom of the in-game Escape Game Menu in similar/main/gamecntl.cpp for both D1X and D2X (shared source). Emscripten and native lists are reordered as specified, with the fullscreen and abort indices computed per mode. Each choice maps to its original action: Options -> F2, Save -> Alt+F2, Load -> Alt+F3, Fullscreen -> toggle, Abort -> window close. verify_web_join.mjs now presses ArrowDown 3 times to reach Abort in the multiplayer WASM menu. verify_wasm_headless.mjs now uses 4 ArrowDowns for Fullscreen, 5 for Abort (singleplayer, save/load available), and 1 for Options. Both WASM builds and both native SDL2 builds compiled with no warnings in gamecntl.cpp. verify_wasm_headless.mjs exited 0 with no failing checks. verify_web_join.mjs passed all D2 checks, including quit_reloads_to_server_browser, which exercises the Abort index. D1 browser join was skipped by design because no local D1 retail data exists; D1 is covered by the D1X native and WASM builds.",
+            "files_changed": [
+              "similar/main/gamecntl.cpp",
+              "scratch/verify_web_join.mjs",
+              "scratch/verify_wasm_headless.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0. build-wasm/d1x-rebirth/d1x-rebirth.js and build-wasm/d2x-rebirth/d2x-rebirth.js regenerated."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Exit 0. D1X and D2X gamecntl objects compiled with no warnings; log in scratch/build_native.log."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "D2 retail end-to-end: ALL WEB JOIN CHECKS PASSED. D1 skipped (no local retail D1 data). Log in scratch/p415-webjoin.log."
+              },
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": true,
+                "notes": "Exit 0, zero failing checks, including escape_menu_resume, backquote_opens_and_closes_menu, escape_menu_fullscreen_enter/exit, and options_reset_menu_returns. Log in scratch/p415-wasmheadless.log."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 22.57,
+            "verdict": "APPROVE",
+            "summary": "The git diff of similar/main/gamecntl.cpp shows 'Abort Game' moved to the last position in all four menu variants. Because the file is shared source, D1X and D2X get the same change. Each choice index maps to the correct action. The two verification scripts were updated to match the new indices. I did not rerun the builds or scripts myself. I checked the implementor's saved logs instead. The WASM build output is newer than the last source edit. The web-join log shows all D2 checks passed, including quit_reloads_to_server_browser, which exercises the Abort index. The headless log has no failures. D1 live browser join is skipped by design because no local D1 retail data exists.",
+            "acceptance_checks": [
+              {
+                "criterion": "'Abort Game' is the bottom-most item in the in-game Escape Game Menu across Emscripten and native builds, singleplayer and multiplayer, D1X and D2X.",
+                "passed": true,
+                "evidence": "The diff lists Abort Game last in all four lists. Emscripten with saveload: Resume, Options, Save, Load, Fullscreen, Abort. Emscripten multiplayer: Resume, Options, Fullscreen, Abort. Native with saveload: Resume, Options, Save, Load, Abort. Native multiplayer: Resume, Options, Abort. gamecntl.cpp is in similar/main, so it is shared by D1X and D2X."
+              },
+              {
+                "criterion": "Every menu item (Resume, Options, Save Game, Load Game, Enter/Exit Fullscreen, Abort Game) dispatches to the exact right action with no off-by-one mismatch.",
+                "passed": true,
+                "evidence": "Fullscreen is index 4 with saveload and 2 without (Emscripten only). abort_choice is 5/3 on Emscripten and 4/2 on native, and it returns window_event_result::close. In the switch, 0 is Resume, 1 is F2 (Options), 2 is Alt+F2 (Save) and 3 is Alt+F3 (Load). Save and Load are only reachable when allow_saveload is true, because in the non-saveload lists indices 2 and 3 are fullscreen/abort and are handled before the switch. A cancelled menu falls through to handled."
+              },
+              {
+                "criterion": "Emscripten WASM, native SDL2, verify_web_join.mjs, and verify_wasm_headless.mjs all pass cleanly for D1X and D2X.",
+                "passed": true,
+                "evidence": "I did not rerun these. The build-wasm d2x-rebirth.js (05:54:27) is newer than the last gamecntl.cpp edit (05:53:56). p415-webjoin.log reports ALL WEB JOIN CHECKS PASSED for D2, including quit_reloads_to_server_browser, and skips D1 only because no local retail data exists. p415-wasmheadless.log has no failures. The script changes match the new indices: 3 ArrowDowns to Abort in multiplayer, 4 ArrowDowns to Fullscreen, and 1 ArrowDown to Options in singleplayer. I did not check the D1X WASM output or the native build log's timestamps or contents."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 263.95
     },
     {
       "id": "P4-16",

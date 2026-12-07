@@ -825,26 +825,28 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 				const bool allow_saveload{!(Game_mode & GM_MULTI) || (+(Game_mode & GM_MULTI_COOP) && Player_num == 0)};
 #ifdef __EMSCRIPTEN__
 				const char *const fullscreen_label = gr_check_fullscreen() ? "Exit Fullscreen" : "Enter Fullscreen";
-				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", "Abort Game", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label) : nm_messagebox_tie("Resume", "Abort Game", TXT_OPTIONS_, fullscreen_label), menu_subtitle{"Game Menu"});
-				if (choice == (allow_saveload ? 5 : 3))
+				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label, "Abort Game") : nm_messagebox_tie("Resume", TXT_OPTIONS_, fullscreen_label, "Abort Game"), menu_subtitle{"Game Menu"});
+				if (choice == (allow_saveload ? 4 : 2))
 				{
 					gr_toggle_fullscreen();
 					return window_event_result::handled;
 				}
+				const int abort_choice{allow_saveload ? 5 : 3};
 #else
-				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", "Abort Game", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME) : nm_messagebox_tie("Resume", "Abort Game", TXT_OPTIONS_), menu_subtitle{"Game Menu"});
+				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, "Abort Game") : nm_messagebox_tie("Resume", TXT_OPTIONS_, "Abort Game"), menu_subtitle{"Game Menu"});
+				const int abort_choice{allow_saveload ? 4 : 2};
 #endif
+				if (choice == abort_choice)
+					return window_event_result::close;
 				switch(choice)
 				{
 					case 0:
 						return window_event_result::handled;
 					case 1:
-						return window_event_result::close;
-					case 2:
 						return HandleSystemKey(KEY_F2, {});
-					case 3:
+					case 2:
 						return HandleSystemKey(KEY_ALTED | KEY_F2, {});
-					case 4:
+					case 3:
 						return HandleSystemKey(KEY_ALTED | KEY_F3, {});
 				}
 				return window_event_result::handled;

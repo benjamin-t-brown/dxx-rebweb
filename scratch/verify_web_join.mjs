@@ -513,7 +513,8 @@ async function main() {
 				// Redundant Game filter/column are gone; the active top-bar tab is the filter.
 				check('no_game_filter_or_column', await ev(`!document.getElementById('f-game') && ![...document.querySelectorAll('#server-table th')].some(th => th.textContent === 'Game')`), 'f-game or Game column still present');
 
-				// Quit through the in-game menu: backtick -> Abort Game.  The engine must
+				// Quit through the in-game menu: backtick -> Abort Game (index 3 in the multiplayer menu:
+				// Resume, Options, Fullscreen, Abort Game).  The engine must
 				// exit cleanly (main menu closes) and the page must reload back to the
 				// server browser with no beforeunload prompt.
 				await ev(`window.__preReload = true; window.__dxxExitCode = null; const o = Module.onExit; Module.onExit = function (c) { window.__dxxExitCode = c; return o.apply(this, arguments); }; true`);
@@ -530,7 +531,8 @@ async function main() {
 						await wait(2000);
 						await tap('`', 'Backquote', 192);
 						await wait(500);
-						await tap('ArrowDown', 'ArrowDown', 40);
+						for (let i = 0; i < 3; i++)
+							await tap('ArrowDown', 'ArrowDown', 40);
 						await tap('Enter', 'Enter', 13);
 						reloaded = await waitUntil(async () => {
 							try { return await ev(`!window.__preReload && !!window.DxxShell && !window.Module`); } catch { return false; }

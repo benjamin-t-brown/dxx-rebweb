@@ -776,8 +776,9 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('resize_while_paused_resumes', !afterResizeResume.fatal && afterResizeResume.active && afterResizeResume.wanted === !noGrab, JSON.stringify(afterResizeResume));
 
 
-		// 4c. The Escape Game Menu has Resume at the top (index 0) and a diegetic
-		// Fullscreen toggle at the bottom (index 5 with Save/Load available).
+		// 4c. The Escape Game Menu has Resume at the top (index 0), Abort Game at the
+		// bottom (index 5 with Save/Load available), and the diegetic Fullscreen toggle
+		// just above it (index 4).
 		const arrowDown = () => sendKey('ArrowDown', 'ArrowDown', 40);
 		await sendKey('Escape', 'Escape', 27);
 		await wait(250);
@@ -809,7 +810,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		const escapeMenuToggleFullscreen = async () => {
 			await sendKey('Escape', 'Escape', 27);
 			await wait(250);
-			for (let i = 0; i < 5; ++i)
+			for (let i = 0; i < 4; ++i)
 				await arrowDown();
 			await sendKey('Enter', 'Enter', 13);
 			await wait(300);
@@ -818,12 +819,11 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('escape_menu_fullscreen_enter', await ev('document.fullscreenElement?.id === "viewport" && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Fullscreen item requests fullscreen');
 		await escapeMenuToggleFullscreen();
 		assert('escape_menu_fullscreen_exit', await ev('!document.fullscreenElement && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Exit Fullscreen item leaves fullscreen');
-		// Options (index 2) -> Reset Web Data... asks inside the game, then calls the
+		// Options (index 1) -> Reset Web Data... asks inside the game, then calls the
 		// page's reset hook (stubbed here so the test never reloads).
 		await ev(`window.__resetCalls = []; window.dxxResetGameData = function (c) { window.__resetCalls.push(c); }`);
 		await sendKey('Escape', 'Escape', 27);
 		await wait(250);
-		await arrowDown();
 		await arrowDown();
 		await sendKey('Enter', 'Enter', 13);
 		await wait(250);
