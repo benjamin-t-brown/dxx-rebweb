@@ -11021,10 +11021,99 @@
         "rationale": "Targeted async gesture ordering fix in shell.js with explicit mock-DOM regression tests."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T12:58:00Z",
+          "finished_at": "2026-12-07T13:02:16Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-16\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 224.4,
+            "status": "DONE",
+            "summary": "Fixed the fullscreen flash on a wrong join password (and on a refused Create Game). In gateway/web/play/shell.js, submitPassword() and submitCreate() no longer call gestureSetup(launchFullscreen()) before the awaited server request. Fullscreen and keyboard lock are now requested only after DxxBrowser.authenticate() or DxxBrowser.createRoom() succeeds and the data-still-ready check passes, and only on the boot path. Lobby paths never request fullscreen. audioSetup() remains where it was (inside bootAfterGesture). On a wrong password or failed request, requestFullscreen is never called and the password modal stays open with the inline error. Updated the join tests that asserted the old synchronous fullscreen request, and added regression assertions: a wrong password gives 0 requestFullscreen calls and 0 exitFullscreen calls; a correct password requests fullscreen only after the auth reply resolves; a failed create gives 0 requests; the create path requests fullscreen only after the room is accepted. Caveat: the 5-second transient user-activation window still applies after a slow server reply. If the server takes longer, requestFullscreen fails silently (its promise is swallowed) and the game boots windowed. Verification: node play_join_test.js, play_shell_test.js and play_test.js all pass; go test -race -count=1 ./internal/webshell/... passes; full go test -race -count=1 ./... passes; node scratch/verify_web_join.mjs passes (D2 live, D1 skipped as expected).",
+            "files_changed": [
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "Includes new 0-fullscreen wrong-password assertions and post-auth fullscreen assertions"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Unchanged, passes"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "Unchanged, passes"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/...",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok"
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "ALL WEB JOIN CHECKS PASSED for D2; D1 live skipped (no local retail D1 data)"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 31.22,
+            "verdict": "APPROVE",
+            "summary": "submitPassword() and submitCreate() no longer call gestureSetup(launchFullscreen()) before the awaited request. Fullscreen and keyboard lock are now requested only after DxxBrowser.authenticate() or DxxBrowser.createRoom() succeeds, the data-still-ready check passes, and the path boots the game. Lobby paths never request fullscreen. On a wrong password or a failed create, requestFullscreen is never called. The password modal stays open and the inline error is shown. The Node tests pass. I could not re-run the Go webshell tests here (go is not on this shell's PATH), so I am relying on the implementor's report that they pass; the change touches only JS and its test.",
+            "acceptance_checks": [
+              {
+                "criterion": "Entering a wrong password with Join Fullscreen enabled never invokes requestFullscreen or flashes the screen; the Password modal remains cleanly visible with the inline error.",
+                "passed": true,
+                "evidence": "The diff removes the pre-auth gestureSetup call. The updated test asserts stub.fullscreen === 0 and stub.exits === 0 after a wrong password, 'Wrong password.' in #pw-error, and the modal not hidden. play_join_test.js passes. I did not check #pw-input focus."
+              },
+              {
+                "criterion": "Entering the correct password with Join Fullscreen enabled enters fullscreen and boots straight into the server after auth succeeds.",
+                "passed": true,
+                "evidence": "The new test holds the auth reply pending and asserts no fullscreen request. After the reply resolves it asserts exactly one fullscreen request and that the engine boots. In shell.js, gestureSetup(launchFullscreen()) now runs in the non-lobby branch right before bootAfterGesture."
+              },
+              {
+                "criterion": "Create Game errors similarly never flash fullscreen before failing.",
+                "passed": true,
+                "evidence": "gestureSetup now runs only after createRoom succeeds and only on the non-lobby branch. The failure test asserts stub.fullscreen === 0. The create-success test asserts no fullscreen while pending and one request after the room is accepted."
+              },
+              {
+                "criterion": "Node tests (including regression test asserting 0 requestFullscreen calls on wrong password) and webshell Go tests pass cleanly.",
+                "passed": true,
+                "evidence": "I ran play_join_test.js, play_shell_test.js and play_test.js; all print ok. The Go webshell race test passed per the implementor's report. I could not re-run it here because go is not on this shell's PATH."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 255.82
     }
   ]
 }

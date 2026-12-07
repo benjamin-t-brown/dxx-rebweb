@@ -183,7 +183,8 @@ async function passwordScenarios() {
 	assert.strictEqual(el('pw-error').text, 'Wrong password.', 'inline message: ' + el('pw-error').text);
 	assert.strictEqual(scripts.length, 0, 'a wrong password does not boot the engine');
 	assert.strictEqual(el('password-modal').hidden, false, 'the modal stays open for another try');
-	assert.ok(stub.exits >= 1, 'fullscreen is released after a refused join');
+	assert.strictEqual(stub.fullscreen, 0, 'a wrong password never requests fullscreen, so nothing flashes');
+	assert.strictEqual(stub.exits, 0, 'and there is no fullscreen to leave');
 	const authCall = net.filter((c) => /\/auth$/.test(c.url)).pop();
 	assert.strictEqual(authCall.method, 'POST');
 	assert.strictEqual(authCall.url, '/api/servers/vault/auth');
@@ -196,15 +197,19 @@ async function passwordScenarios() {
 	await wait();
 	assert.ok(/Too many attempts/.test(el('pw-error').text), el('pw-error').text);
 
-	// Right password: fullscreen is asked for inside the submit, then the join boots
-	// with the single-use token in the query string and the field is cleared.
-	replies.auth = () => ({status: 200, body: {token: 'tok-1'}});
+	// Right password: the join boots with the single-use token in the query string and the field is cleared.
+	// Fullscreen is requested only once the server has accepted the password, never while it is pending.
 	el('pw-input').value = 'open-sesame';
 	const requestsBefore = stub.fullscreen;
+	let answer;
+	replies.auth = () => new Promise((r) => { answer = r; });
 	const pending = el('pw-form').listeners.submit({preventDefault() {}});
-	assert.strictEqual(stub.fullscreen, requestsBefore + 1, 'fullscreen requested synchronously in the submit click');
+	await wait();
+	assert.strictEqual(stub.fullscreen, requestsBefore, 'no fullscreen while the password is being checked');
+	answer({status: 200, body: {token: 'tok-1'}});
 	await pending;
 	await wait();
+	assert.strictEqual(stub.fullscreen, requestsBefore + 1, 'fullscreen requested once the password is accepted');
 	assert.strictEqual(scripts.length, 1, 'the engine boots after the right password');
 	assert.strictEqual(el('pw-input').value, '', 'the password field is cleared on success');
 	assert.strictEqual(el('password-modal').hidden, true, 'the modal closes when the game starts');
@@ -254,11 +259,15 @@ async function createScenarios() {
 	el('cg-kills').value = '15';
 	el('cg-time').value = '10';
 	el('cg-password').value = 'sesame';
-	replies.rooms = () => ({status: 200, body: {id: 'room-ab12cd34', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-ab12cd34', password_required: true, token: 'room-tok'}});
+	let answer;
+	replies.rooms = () => new Promise((r) => { answer = r; });
 	const pending = el('create-form').listeners.submit({preventDefault() {}});
-	assert.strictEqual(stub.fullscreen, 1, 'fullscreen requested inside the Create click');
+	await wait();
+	assert.strictEqual(stub.fullscreen, 0, 'no fullscreen while the room is being created');
+	answer({status: 200, body: {id: 'room-ab12cd34', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-ab12cd34', password_required: true, token: 'room-tok'}});
 	await pending;
 	await wait();
+	assert.strictEqual(stub.fullscreen, 1, 'fullscreen requested once the room is accepted');
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.strictEqual(post.method, 'POST');
 	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false});
@@ -413,7 +422,7 @@ async function createFailureScenario() {
 	await wait();
 	assert.strictEqual(el('cg-error').text, 'you already have the maximum number of rooms', 'the gateway message shows inline');
 	assert.strictEqual(scripts.length, 0, 'a failed create never boots the engine');
-	assert.ok(stub.exits >= 1, 'fullscreen released after a failed create');
+	assert.strictEqual(stub.fullscreen, 0, 'a failed create never requests fullscreen');
 	assert.strictEqual(el('cg-submit').disabled, false, 'the submit button is usable again');
 
 	// Open room: no token, so the plain URL is used.
@@ -635,14 +644,14 @@ async function delayedAnswerScenarios() {
 		let answer;
 		replies.auth = () => new Promise((r) => { answer = r; });
 		const pending = el('pw-form').listeners.submit({preventDefault() {}});
-		assert.strictEqual(stub.fullscreen, 1, 'fullscreen is requested in the password submit');
+		assert.strictEqual(stub.fullscreen, 0, 'no fullscreen while the password is checked');
 		await wait();
 		await clearInOtherTab(shell);
 		answer({status: 200, body: {token: 'tok-late'}});
 		await pending;
 		await wait();
 		assert.strictEqual(scripts.length, 0, 'a password join does not boot once its data is gone');
-		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(stub.fullscreen, 0, 'fullscreen is never requested for it');
 		assert.strictEqual(el('password-modal').hidden, true, 'the password form closes');
 		assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens');
 		assert.ok(/Load your Descent 2 game data first/.test(el('data-detail').text), el('data-detail').text);
@@ -667,7 +676,7 @@ async function delayedAnswerScenarios() {
 		let answer;
 		replies.rooms = () => new Promise((r) => { answer = r; });
 		const pending = el('create-form').listeners.submit({preventDefault() {}});
-		assert.strictEqual(stub.fullscreen, 1, 'fullscreen is requested in the Create click');
+		assert.strictEqual(stub.fullscreen, 0, 'no fullscreen while the room is created');
 		await wait();
 		await clearInOtherTab(shell);
 		answer({status: 200, body: {id: 'room-late', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-late', password_required: false}});
@@ -675,7 +684,7 @@ async function delayedAnswerScenarios() {
 		await wait();
 		assert.strictEqual(net.filter((c) => c.url === '/api/rooms').length, 1, 'the room request itself was sent before the check');
 		assert.strictEqual(scripts.length, 0, 'Create Game does not boot once its data is gone');
-		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(stub.fullscreen, 0, 'fullscreen is never requested for it');
 		assert.strictEqual(el('data-modal').hidden, false, 'Game Data opens');
 		assert.ok(/Load your Descent 2 game data first/.test(el('data-detail').text), el('data-detail').text);
 	}
@@ -701,7 +710,7 @@ async function switchedGameScenarios() {
 		await pending;
 		await wait();
 		assert.strictEqual(scripts.length, 0, 'a Descent 2 join answered after the switch to Descent 1 boots nothing');
-		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(stub.fullscreen, 0, 'fullscreen is never requested for it');
 	}
 	{
 		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
@@ -721,7 +730,7 @@ async function switchedGameScenarios() {
 		await pending;
 		await wait();
 		assert.strictEqual(scripts.length, 0, 'a Descent 2 room answered after the switch to Descent 1 boots nothing');
-		assert.strictEqual(stub.exits, 1, 'fullscreen is released');
+		assert.strictEqual(stub.fullscreen, 0, 'fullscreen is never requested for it');
 	}
 }
 

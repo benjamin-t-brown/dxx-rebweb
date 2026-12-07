@@ -737,8 +737,8 @@
 		$(id).textContent = message;
 	}
 
-	// Fullscreen and keyboard lock are requested inside the submit click, before
-	// the server answers.  When the join does not happen they are released again.
+	// Fullscreen and keyboard lock are released when a join or start does not happen.  Password and Create
+	// requests take them only once the server has accepted them, so a refused request never enters fullscreen.
 	function leaveFullscreen() {
 		try {
 			if (document.fullscreenElement && document.exitFullscreen) {
@@ -779,8 +779,6 @@
 			setFormError('pw-error', 'Game data is missing; load it from Game Data first.');
 			return;
 		}
-		// A lobby waits for its host, so only a join that boots the game asks for fullscreen here.
-		gestureSetup(!DxxBrowser.isLobby(s) && launchFullscreen());
 		$('pw-submit').disabled = true;
 		try {
 			const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
@@ -791,8 +789,12 @@
 			if (DxxBrowser.isLobby(s)) {
 				closeModals();
 				openLobbyWindow(s, token);
-			} else
+			} else {
+				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
+				// A lobby waits for its host, whose Start click takes fullscreen.
+				gestureSetup(launchFullscreen());
 				bootAfterGesture(DxxBrowser.joinUrl(s, location, token));
+			}
 		} catch (err) {
 			leaveFullscreen();
 			setFormError('pw-error', err && err.message || String(err));
@@ -912,8 +914,6 @@
 			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value,
 			wait_in_lobby: $('cg-lobby').checked};
-		// A lobby waits for its host, whose Start click takes fullscreen; only a room that starts at once asks for it here.
-		gestureSetup(!req.wait_in_lobby && launchFullscreen());
 		$('cg-submit').disabled = true;
 		setFormError('cg-error', req.wait_in_lobby ? 'Opening the lobby...' : 'Starting your game... this takes a few seconds.');
 		try {
@@ -924,8 +924,11 @@
 			if (room.lobby) {
 				closeModals();
 				openLobbyWindow(room, room.token, room.host_token);
-			} else
+			} else {
+				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
+				gestureSetup(launchFullscreen());
 				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token));
+			}
 		} catch (err) {
 			leaveFullscreen();
 			setFormError('cg-error', err && err.message || String(err));
