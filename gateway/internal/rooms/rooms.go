@@ -1,0 +1,889 @@
+// Package rooms lets players create on-demand dedicated game rooms.  Each room
+// is a d1x-dedicated or d2x-dedicated process the gateway starts with a
+// generated server.json, registers with the server browser and bridge, and
+// reaps once nobody has been in it for long enough.
+//
+// Nothing here runs a shell.  The binary is executed directly with
+// "-server-config <path>" and fixed flags; every player-supplied value is
+// checked against an allowlist or a numeric range before it reaches a file.
+package rooms
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
+	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
+	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
+)
+
+// Config is the "rooms" block of the gateway configuration.  Zero numbers take
+// their defaults.  A game is offered only when both its binary and its data
+// directory are set.
+type Config struct {
+	Enabled         bool   `json:"enabled"`
+	MaxRooms        int    `json:"max_rooms"`
+	MaxRoomsPerIP   int    `json:"max_rooms_per_ip"`
+	IdleTimeoutSec  int    `json:"idle_timeout_sec"`
+	StartupGraceSec int    `json:"startup_grace_sec"`
+	D1XBin          string `json:"d1x_bin"`
+	D2XBin          string `json:"d2x_bin"`
+	D1DataDir       string `json:"d1_data_dir"`
+	D2DataDir       string `json:"d2_data_dir"`
+	// D1Retail and D2Retail run the room with retail data (data_mode retail)
+	// instead of shareware.
+	D1Retail bool `json:"d1_retail"`
+	D2Retail bool `json:"d2_retail"`
+	// MissionsDir is passed to the dedicated server as -add-missions-dir.
+	// Empty uses the gateway's own missions directory.
+	MissionsDir string `json:"missions_dir"`
+	WorkDir     string `json:"work_dir"`
+}
+
+// Deps are the gateway services a room needs, plus test hooks.
+type Deps struct {
+	Registry *registry.Registry
+	Bridge   *bridge.Bridge
+	Auth     *joinauth.Store
+	// Missions returns the validated catalog; rooms may only use its entries.
+	Missions func() []*missions.Mission
+	// PublicWSBase is the browser-facing base, e.g. "wss://play.example.com".
+	PublicWSBase string
+	// ClientIP names the requester for per-IP limits.
+	ClientIP func(*http.Request) string
+	Now      func() time.Time
+
+	// Command builds the process to run.  Nil uses exec.Command.  Tests
+	// substitute a fast fake server.
+	Command func(name string, args ...string) *exec.Cmd
+	// ReapEvery, ReadyTimeout override the built-in polling and startup
+	// timings (tests).  Zero keeps the defaults.
+	ReapEvery    time.Duration
+	ReadyTimeout time.Duration
+}
+
+// GameOptions is what a player may choose for one game.
+type GameOptions struct {
+	Modes    []string        `json:"modes"`
+	Missions []MissionOption `json:"missions"`
+}
+
+// MissionOption is one catalog mission offered in the Create Game form.
+type MissionOption struct {
+	Slug  string `json:"slug"`
+	Title string `json:"title"`
+}
+
+// Request is the body of POST /api/rooms.
+type Request struct {
+	Game       string `json:"game"`
+	Name       string `json:"name"`
+	Mode       string `json:"mode"`
+	Mission    string `json:"mission,omitempty"`
+	MaxPlayers int    `json:"max_players"`
+	KillGoal   int    `json:"kill_goal"`
+	TimeLimit  int    `json:"time_limit"`
+	Password   string `json:"password,omitempty"`
+}
+
+// Response is the reply to a successful POST /api/rooms.  Token is set only
+// for a passworded room: the creator joins with it without re-entering the
+// password.
+type Response struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Game             string `json:"game"`
+	WSURL            string `json:"ws_url"`
+	PasswordRequired bool   `json:"password_required"`
+	Token            string `json:"token,omitempty"`
+}
+
+// Error is a request failure with the HTTP status it maps to.
+type Error struct {
+	Status int
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+var (
+	errClosed = &Error{http.StatusServiceUnavailable, "rooms are shutting down"}
+	errFull   = &Error{http.StatusServiceUnavailable, "all rooms are in use, try again later"}
+	errPerIP  = &Error{http.StatusTooManyRequests, "you already have the maximum number of rooms"}
+	errRate   = &Error{http.StatusTooManyRequests, "too many rooms requested, wait a minute"}
+	errStart  = &Error{http.StatusServiceUnavailable, "the room failed to start"}
+	// errIncompatible is the engine refusing a mission its game data cannot run.
+	errIncompatible = errors.New("mission does not run with this game data")
+)
+
+func invalid(format string, args ...any) *Error {
+	return &Error{http.StatusBadRequest, fmt.Sprintf(format, args...)}
+}
+
+const (
+	defaultMaxRooms  = 8
+	defaultMaxPerIP  = 2
+	defaultIdle      = 120 * time.Second
+	defaultGrace     = 60 * time.Second
+	defaultReady     = 8 * time.Second
+	defaultReap      = 5 * time.Second
+	createsPerMinute = 6
+	engineNameMax    = 24 // the engine's NETGAME_NAME_LEN minus its terminator
+	minPlayers       = 2
+	maxPlayers       = 8
+	maxKillGoal      = 100
+	maxTimeLimitMin  = 60
+	maxPasswordLen   = joinauth.MaxPasswordLen
+	minNameLen       = 2
+	maxNameLen       = 32
+	maxRequestBytes  = 4 << 10
+	statusTimeout    = 2 * time.Second
+	stopTimeout      = 3 * time.Second
+	logTailBytes     = 8 << 10
+)
+
+// modeTable maps the API mode names to engine mode names, per game.
+var modeTable = map[string]map[string]string{
+	"d1": {"anarchy": "anarchy", "team_anarchy": "team_anarchy", "coop": "cooperative"},
+	"d2": {
+		"anarchy": "anarchy", "team_anarchy": "team_anarchy", "coop": "cooperative",
+		"capture_flag": "capture_flag", "hoard": "bounty",
+	},
+}
+
+type game struct {
+	key    string // registry game id: "d1x" or "d2x"
+	bin    string
+	data   string
+	retail bool
+}
+
+// room is one running dedicated server.  Fields below mu are guarded by
+// Manager.mu.
+type room struct {
+	id    string
+	name  string
+	game  string
+	owner string // requester IP; never shown to clients
+	dir   string
+	rpc   rpcclient.Endpoint
+	ipc   rpcclient.Endpoint
+
+	started    time.Time
+	exited     chan struct{} // closed once the process has exited
+	proc       *exec.Cmd
+	logFile    *os.File
+	registered bool
+	occupied   bool
+	lastSeen   time.Time // last time players were observed (occupied rooms)
+}
+
+// Manager owns the spawned rooms.
+type Manager struct {
+	cfg   Config
+	deps  Deps
+	games map[string]game
+	modes map[string]map[string]string
+	ready time.Duration
+	reap  time.Duration
+	idle  time.Duration
+	grace time.Duration
+
+	limiter  *joinauth.Limiter
+	missions map[string]*missions.Mission
+
+	mu     sync.Mutex
+	closed bool
+	rooms  map[string]*room
+}
+
+// New validates cfg and prepares the work directory.  It does not start any
+// process.  cfg.Enabled must be true.
+func New(cfg Config, deps Deps) (*Manager, error) {
+	if deps.Registry == nil || deps.Bridge == nil || deps.Auth == nil {
+		return nil, errors.New("rooms: registry, bridge and auth are required")
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.ClientIP == nil {
+		deps.ClientIP = remoteHost
+	}
+	if deps.Command == nil {
+		deps.Command = exec.Command
+	}
+	if cfg.MaxRooms <= 0 {
+		cfg.MaxRooms = defaultMaxRooms
+	}
+	if cfg.MaxRoomsPerIP <= 0 {
+		cfg.MaxRoomsPerIP = defaultMaxPerIP
+	}
+	m := &Manager{
+		cfg:      cfg,
+		deps:     deps,
+		games:    map[string]game{},
+		modes:    modeTable,
+		ready:    pick(deps.ReadyTimeout, defaultReady),
+		reap:     pick(deps.ReapEvery, defaultReap),
+		idle:     seconds(cfg.IdleTimeoutSec, defaultIdle),
+		grace:    seconds(cfg.StartupGraceSec, defaultGrace),
+		limiter:  joinauth.NewLimiter(createsPerMinute, time.Minute, deps.Now),
+		missions: map[string]*missions.Mission{},
+		rooms:    map[string]*room{},
+	}
+	if cfg.D1XBin != "" && cfg.D1DataDir != "" {
+		m.games["d1"] = game{key: "d1x", bin: cfg.D1XBin, data: cfg.D1DataDir, retail: cfg.D1Retail}
+	}
+	if cfg.D2XBin != "" && cfg.D2DataDir != "" {
+		m.games["d2"] = game{key: "d2x", bin: cfg.D2XBin, data: cfg.D2DataDir, retail: cfg.D2Retail}
+	}
+	if len(m.games) == 0 {
+		return nil, errors.New("rooms: enabled but no game has both a binary and a data directory")
+	}
+	for g, gm := range m.games {
+		if _, err := os.Stat(gm.bin); err != nil {
+			return nil, fmt.Errorf("rooms: %s binary: %w", g, err)
+		}
+		if st, err := os.Stat(gm.data); err != nil || !st.IsDir() {
+			return nil, fmt.Errorf("rooms: %s data dir %s is not a directory", g, gm.data)
+		}
+	}
+	// Community missions need retail data: the shareware packs refuse them, so
+	// a shareware game offers only its built-in campaign.
+	if deps.Missions != nil {
+		for _, mi := range deps.Missions() {
+			if gm, ok := m.games[mi.Game]; ok && gm.retail {
+				m.missions[mi.Slug] = mi
+			}
+		}
+	}
+	if m.cfg.WorkDir == "" {
+		m.cfg.WorkDir = filepath.Join(os.TempDir(), "dxx-gateway-rooms")
+	}
+	if err := os.MkdirAll(m.cfg.WorkDir, 0o700); err != nil {
+		return nil, fmt.Errorf("rooms: work_dir: %w", err)
+	}
+	// Directories left by an earlier gateway that was killed before it could
+	// clean up.  Files still held open by a surviving process are skipped.
+	if entries, err := os.ReadDir(m.cfg.WorkDir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "room-") {
+				_ = os.RemoveAll(filepath.Join(m.cfg.WorkDir, e.Name()))
+			}
+		}
+	}
+	return m, nil
+}
+
+func pick(d, fallback time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return fallback
+}
+
+func seconds(n int, fallback time.Duration) time.Duration {
+	if n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	return fallback
+}
+
+func remoteHost(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+// Options reports the games, modes and missions a player can pick.  Only
+// enabled games appear.
+func (m *Manager) Options() map[string]GameOptions {
+	out := map[string]GameOptions{}
+	for g := range m.games {
+		var modes []string
+		for api := range m.modes[g] {
+			modes = append(modes, api)
+		}
+		sort.Strings(modes)
+		var missions []MissionOption
+		for _, mi := range m.sortedMissions() {
+			if mi.Game == g {
+				missions = append(missions, MissionOption{Slug: mi.Slug, Title: mi.Title})
+			}
+		}
+		out[g] = GameOptions{Modes: modes, Missions: missions}
+	}
+	return out
+}
+
+func (m *Manager) sortedMissions() []*missions.Mission {
+	list := make([]*missions.Mission, 0, len(m.missions))
+	for _, mi := range m.missions {
+		list = append(list, mi)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Slug < list[j].Slug })
+	return list
+}
+
+// Register mounts POST /api/rooms on mux.
+func (m *Manager) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/rooms", m.handleCreate)
+}
+
+// Run reaps empty rooms until ctx is cancelled, then stops every room.
+func (m *Manager) Run(ctx context.Context) {
+	t := time.NewTicker(m.reap)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			m.Close()
+			return
+		case <-t.C:
+			m.reapOnce(m.deps.Now())
+		}
+	}
+}
+
+// Servers lists the running rooms for the Web Admin: id, name, game and the
+// RPC endpoint.
+type Server struct {
+	ID   string
+	Name string
+	Game string
+	RPC  rpcclient.Endpoint
+}
+
+// Servers returns the running rooms.
+func (m *Manager) Servers() []Server {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Server, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		out = append(out, Server{ID: r.id, Name: r.name, Game: m.games[r.game].key, RPC: r.rpc})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Close stops every room, waits for their processes to exit and removes their
+// files.  Later creates are refused.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	list := make([]*room, 0, len(m.rooms))
+	for id, r := range m.rooms {
+		list = append(list, r)
+		delete(m.rooms, id)
+	}
+	m.mu.Unlock()
+	for _, r := range list {
+		m.teardown(r)
+	}
+}
+
+func (m *Manager) handleCreate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var req Request
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, invalid("bad request body"))
+		return
+	}
+	resp, err := m.Create(r.Context(), m.deps.ClientIP(r), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var e *Error
+	if !errors.As(err, &e) {
+		e = &Error{http.StatusInternalServerError, "internal error"}
+		log.Printf("rooms: %v", err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(e.Status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Msg})
+}
+
+// Create validates req, starts a room for ip and registers it.  The room is
+// running and joinable when Create returns.
+func (m *Manager) Create(ctx context.Context, ip string, req Request) (Response, error) {
+	if !m.limiter.Allow(ip) {
+		return Response{}, errRate
+	}
+	v, err := m.validate(req)
+	if err != nil {
+		return Response{}, err
+	}
+	r, err := m.reserve(ip, v)
+	if err != nil {
+		return Response{}, err
+	}
+	if err := m.spawn(ctx, r, v); err != nil {
+		log.Printf("rooms: %s (%s) failed to start: %v", r.id, v.game, err)
+		m.remove(r)
+		if errors.Is(err, errIncompatible) {
+			return Response{}, &Error{http.StatusUnprocessableEntity, "that mission does not run with this server's game data"}
+		}
+		return Response{}, errStart
+	}
+	m.mu.Lock()
+	ok := !m.closed && m.rooms[r.id] == r
+	m.mu.Unlock()
+	if !ok {
+		m.remove(r)
+		return Response{}, errClosed
+	}
+	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.wsURL(r.id), PasswordRequired: v.password != ""}
+	if v.password != "" {
+		tok, err := m.deps.Auth.Issue(r.id)
+		if err != nil {
+			m.remove(r)
+			return Response{}, fmt.Errorf("rooms: issue token: %w", err)
+		}
+		resp.Token = tok
+	}
+	return resp, nil
+}
+
+// validated is a Request after every check passed.
+type validated struct {
+	game       string
+	name       string
+	mode       string // engine name
+	mission    string
+	maxPlayers int
+	killGoal   int
+	timeLimit  int
+	password   string
+}
+
+func printable(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) validate(req Request) (validated, error) {
+	var v validated
+	v.game = req.Game
+	if _, ok := m.games[v.game]; !ok {
+		return v, invalid("game must be d1 or d2, and that game must be enabled on this gateway")
+	}
+	v.name = strings.TrimSpace(req.Name)
+	if len(v.name) < minNameLen || len(v.name) > maxNameLen || !printable(v.name) {
+		return v, invalid("name must be %d to %d printable ASCII characters", minNameLen, maxNameLen)
+	}
+	mode, ok := m.modes[v.game][req.Mode]
+	if !ok {
+		return v, invalid("unsupported mode for %s", v.game)
+	}
+	v.mode = mode
+	if req.Mission != "" {
+		if !missions.ValidSlug(req.Mission) {
+			return v, invalid("mission must be a valid mission slug")
+		}
+		mi, ok := m.missions[req.Mission]
+		if !ok || mi.Game != v.game {
+			return v, invalid("unknown mission for %s", v.game)
+		}
+		v.mission = req.Mission
+	}
+	if req.MaxPlayers < minPlayers || req.MaxPlayers > maxPlayers {
+		return v, invalid("max_players must be %d to %d", minPlayers, maxPlayers)
+	}
+	if req.KillGoal < 0 || req.KillGoal > maxKillGoal {
+		return v, invalid("kill_goal must be 0 to %d", maxKillGoal)
+	}
+	if req.TimeLimit < 0 || req.TimeLimit > maxTimeLimitMin {
+		return v, invalid("time_limit must be 0 to %d minutes", maxTimeLimitMin)
+	}
+	if len(req.Password) > maxPasswordLen || !printable(req.Password) {
+		return v, invalid("password must be up to %d printable characters", maxPasswordLen)
+	}
+	v.maxPlayers, v.killGoal, v.timeLimit, v.password = req.MaxPlayers, req.KillGoal, req.TimeLimit, req.Password
+	return v, nil
+}
+
+// reserve claims a room slot for ip.  It fails when shutting down, when the
+// server is full, or when this address already holds its share of rooms.
+func (m *Manager) reserve(ip string, v validated) (*room, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, errClosed
+	}
+	if len(m.rooms) >= m.cfg.MaxRooms {
+		return nil, errFull
+	}
+	owned := 0
+	for _, r := range m.rooms {
+		if r.owner == ip {
+			owned++
+		}
+	}
+	if owned >= m.cfg.MaxRoomsPerIP {
+		return nil, errPerIP
+	}
+	id := newID()
+	r := &room{id: id, name: v.name, game: v.game, owner: ip, started: m.deps.Now(), exited: make(chan struct{})}
+	m.rooms[id] = r
+	return r, nil
+}
+
+func newID() string {
+	id, err := randomHex(4)
+	if err != nil {
+		panic(err)
+	}
+	return "room-" + id
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (m *Manager) wsURL(id string) string {
+	path := "/ws/game/" + id
+	if m.deps.PublicWSBase == "" {
+		return path
+	}
+	return strings.TrimRight(m.deps.PublicWSBase, "/") + path
+}
+
+// serverConfig is the server.json a room starts with.  Keys follow the
+// dedicated server's -server-config reader.
+type serverConfig struct {
+	GameName     string   `json:"game_name"`
+	Mode         string   `json:"mode"`
+	DataMode     string   `json:"data_mode"`
+	MaxPlayers   int      `json:"max_players"`
+	PPS          int      `json:"pps"`
+	PlaytimeSec  int      `json:"playtime_seconds"`
+	KillGoal     int      `json:"kill_goal"`
+	Intermission int      `json:"intermission_seconds"`
+	VoteSec      int      `json:"intermission_vote_sec"`
+	UDPPort      int      `json:"udp_port"`
+	RPCPort      int      `json:"admin_rpc_port"`
+	IPCPort      int      `json:"gateway_ipc_port"`
+	AdminPass    string   `json:"admin_password"`
+	StateDir     string   `json:"state_dir"`
+	MissionPool  []string `json:"mission_pool,omitempty"`
+}
+
+// spawn writes the room's files, starts the process and waits until its RPC
+// answers.  On success the room is registered with the registry and bridge.
+func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
+	g := m.games[v.game]
+	rpcPort, err := freeTCPPort()
+	if err != nil {
+		return err
+	}
+	ipcPort, err := freeTCPPort()
+	if err != nil {
+		return err
+	}
+	udpPort, err := freeUDPPort()
+	if err != nil {
+		return err
+	}
+	pass, err := randomHex(16)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(m.cfg.WorkDir, r.id)
+	state := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return err
+	}
+	dataMode := "shareware"
+	if g.retail {
+		dataMode = "retail"
+	}
+	sc := serverConfig{
+		GameName: engineName(v.name), Mode: v.mode, DataMode: dataMode,
+		MaxPlayers: v.maxPlayers, PPS: 20, PlaytimeSec: v.timeLimit * 60, KillGoal: v.killGoal,
+		Intermission: 20, VoteSec: 15, UDPPort: udpPort, RPCPort: rpcPort, IPCPort: ipcPort,
+		AdminPass: pass, StateDir: state,
+	}
+	if v.mission != "" {
+		sc.MissionPool = []string{v.mission}
+	}
+	cfgPath := filepath.Join(dir, "server.json")
+	b, err := json.MarshalIndent(sc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(cfgPath, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	args := []string{"-hogdir", g.data, "-server-config", cfgPath}
+	if dir := m.missionsDir(); dir != "" {
+		args = append(args, "-add-missions-dir", dir)
+	}
+	m.mu.Lock()
+	r.dir, r.rpc, r.ipc = dir, rpcEndpoint(rpcPort), rpcEndpoint(ipcPort)
+	m.mu.Unlock()
+	if err := m.start(r, g.bin, args); err != nil {
+		return err
+	}
+	if err := m.waitReady(ctx, r); err != nil {
+		return err
+	}
+	if err := m.deps.Bridge.AddServer(r.id, r.ipc); err != nil {
+		return err
+	}
+	cfg := registry.ServerConfig{
+		ID: r.id, Game: g.key, Name: v.name, RPC: r.rpc, IPC: r.ipc,
+		Shareware: !g.retail, JoinPassword: v.password,
+	}
+	if err := m.deps.Registry.AddServer(cfg); err != nil {
+		m.deps.Bridge.RemoveServer(r.id)
+		return err
+	}
+	m.mu.Lock()
+	r.registered = true
+	m.mu.Unlock()
+	return nil
+}
+
+// missionsDir is the -add-missions-dir for rooms.
+func (m *Manager) missionsDir() string {
+	if m.cfg.MissionsDir != "" {
+		return m.cfg.MissionsDir
+	}
+	return ""
+}
+
+// engineName is the name the engine stores, which holds 24 characters.  The
+// browser shows the full name, which the registry takes from the room config.
+func engineName(name string) string {
+	if len(name) > engineNameMax {
+		return name[:engineNameMax]
+	}
+	return name
+}
+
+func rpcEndpoint(port int) rpcclient.Endpoint {
+	return rpcclient.Endpoint(fmt.Sprintf("tcp:127.0.0.1:%d", port))
+}
+
+// start launches the process.  Its output goes to server.log in the room dir.
+func (m *Manager) start(r *room, bin string, args []string) error {
+	logf, err := os.Create(filepath.Join(r.dir, "server.log"))
+	if err != nil {
+		return err
+	}
+	cmd := m.deps.Command(bin, args...)
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "SDL_VIDEODRIVER=dummy", "SDL_AUDIODRIVER=dummy")
+	cmd.Stdout = logf
+	cmd.Stderr = logf
+	if err := cmd.Start(); err != nil {
+		logf.Close()
+		return err
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		logf.Close()
+		return errClosed
+	}
+	r.proc, r.logFile = cmd, logf
+	m.mu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		close(r.exited)
+	}()
+	return nil
+}
+
+// waitReady polls the room's RPC until it answers status.
+func (m *Manager) waitReady(ctx context.Context, r *room) error {
+	deadline := time.Now().Add(m.ready)
+	client := rpcclient.New(r.rpc)
+	for {
+		var st struct{}
+		callCtx, cancel := context.WithTimeout(ctx, statusTimeout)
+		err := client.Call(callCtx, "status", nil, &st)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-r.exited:
+			tail := m.logTail(r)
+			if strings.Contains(tail, "No compatible levels") {
+				return errIncompatible
+			}
+			return errors.New("process exited during startup: " + tail)
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			return errors.New("RPC not ready within " + m.ready.String())
+		}
+	}
+}
+
+func (m *Manager) logTail(r *room) string {
+	b, err := os.ReadFile(filepath.Join(r.dir, "server.log"))
+	if err != nil {
+		return ""
+	}
+	if len(b) > logTailBytes {
+		b = b[len(b)-logTailBytes:]
+	}
+	return string(bytes.TrimSpace(b))
+}
+
+// remove stops a room and forgets it.  It is safe to call more than once.
+func (m *Manager) remove(r *room) {
+	m.mu.Lock()
+	if m.rooms[r.id] != r {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.rooms, r.id)
+	m.mu.Unlock()
+	m.teardown(r)
+}
+
+// teardown unregisters the room, kills its process and deletes its files.
+// The room must already be out of m.rooms.
+func (m *Manager) teardown(r *room) {
+	m.mu.Lock()
+	registered, proc, logf, dir := r.registered, r.proc, r.logFile, r.dir
+	m.mu.Unlock()
+	if registered {
+		m.deps.Registry.RemoveServer(r.id)
+	}
+	m.deps.Bridge.RemoveServer(r.id)
+	if proc != nil {
+		_ = proc.Process.Kill()
+		select {
+		case <-r.exited:
+		case <-time.After(stopTimeout):
+			log.Printf("rooms: %s did not exit after kill", r.id)
+		}
+	}
+	if logf != nil {
+		_ = logf.Close()
+	}
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// reapOnce polls every room and removes those that are empty past their
+// grace period (never occupied) or idle timeout (occupied before).
+func (m *Manager) reapOnce(now time.Time) {
+	type target struct {
+		r   *room
+		rpc rpcclient.Endpoint
+	}
+	m.mu.Lock()
+	list := make([]target, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		list = append(list, target{r, r.rpc})
+	}
+	m.mu.Unlock()
+	for _, t := range list {
+		r := t.r
+		select {
+		case <-r.exited:
+			m.remove(r)
+			continue
+		default:
+		}
+		players, err := m.players(t.rpc)
+		if err != nil {
+			continue
+		}
+		m.mu.Lock()
+		if players > 0 {
+			r.occupied = true
+			r.lastSeen = now
+		}
+		expired := false
+		if players == 0 {
+			if r.occupied {
+				expired = now.Sub(r.lastSeen) > m.idle
+			} else {
+				expired = now.Sub(r.started) > m.grace
+			}
+		}
+		m.mu.Unlock()
+		if expired {
+			log.Printf("rooms: reaping empty room %s", r.id)
+			m.remove(r)
+		}
+	}
+}
+
+// players asks a room's RPC how many players it has.
+func (m *Manager) players(ep rpcclient.Endpoint) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	var st struct {
+		Players int `json:"players"`
+	}
+	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
+		return 0, err
+	}
+	return st.Players, nil
+}
+
+func freeTCPPort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func freeUDPPort() (int, error) {
+	c, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port, nil
+}

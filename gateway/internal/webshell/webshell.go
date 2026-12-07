@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
 )
 
 // SharewareFile is one file of a shareware pack as the shell sees it.
@@ -36,6 +38,9 @@ type Config struct {
 	SharewareDir string
 	// SharewareURLs overrides SharewareDir with explicit (CDN) files per game.
 	SharewareURLs map[string][]SharewareFile
+	// Rooms lists the games, modes and missions players can pick when they
+	// create a room.  Empty disables the Create Game button.
+	Rooms map[string]rooms.GameOptions
 }
 
 // SharewareNames lists the files each game needs in /data.
@@ -45,8 +50,10 @@ var SharewareNames = map[string][]string{
 }
 
 type webConfig struct {
-	Shareware map[string][]SharewareFile `json:"shareware"`
-	GameBase  string                     `json:"game_base,omitempty"`
+	Shareware    map[string][]SharewareFile   `json:"shareware"`
+	GameBase     string                       `json:"game_base,omitempty"`
+	RoomsEnabled bool                         `json:"rooms_enabled"`
+	Rooms        map[string]rooms.GameOptions `json:"rooms,omitempty"`
 }
 
 func hashFile(path string) (string, int64, error) {
@@ -86,7 +93,7 @@ func Scan(dir string) (map[string][]SharewareFile, error) {
 
 // Register adds the shell routes to mux.
 func Register(mux *http.ServeMux, cfg Config) error {
-	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}}
+	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}, RoomsEnabled: len(cfg.Rooms) > 0, Rooms: cfg.Rooms}
 	if cfg.SharewareDir != "" {
 		scanned, err := Scan(cfg.SharewareDir)
 		if err != nil {

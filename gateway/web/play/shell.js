@@ -62,6 +62,7 @@
 		renderKeyTable();
 		refreshData();
 		renderServers();
+		updateCreateButton();
 		loadFonts();
 	}
 
@@ -187,6 +188,15 @@
 
 	function rttClass(ms) { return ms < 60 ? 'rtt-good' : ms < 150 ? 'rtt-ok' : 'rtt-bad'; }
 
+	// Padlock drawn in CSS (.lock) beside the name of a password-protected server.
+	function lockIcon() {
+		const lock = document.createElement('span');
+		lock.className = 'lock';
+		lock.title = 'Password required';
+		lock.setAttribute('aria-label', 'Password required');
+		return lock;
+	}
+
 	function filters() {
 		return {text: $('f-text').value, game: game, mode: $('f-mode').value, players: $('f-players').value};
 	}
@@ -217,11 +227,13 @@
 			tr.className = 'server';
 			const cells = [s.name, s.mode || '-',
 				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
-			for (const c of cells) {
+			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
 				td.textContent = c;
+				if (i === 0 && s.password_required)
+					td.appendChild(lockIcon());
 				tr.appendChild(td);
-			}
+			});
 			const rttCell = document.createElement('td');
 			if (rtt !== null) {
 				const total = rtt + (s.ping_ms || 0);
@@ -459,13 +471,22 @@
 		} catch (e) {}
 	}
 
+	function dataMissing() {
+		return !!DxxShareware.missingFiles(game, cached).length && !dataFiles();
+	}
+
 	function start(fullscreen, join) {
-		if (DxxShareware.missingFiles(game, cached).length && !dataFiles()) {
+		if (dataMissing()) {
 			$('data-detail').textContent = 'Game data is missing; it cannot be started yet.';
 			$('data-detail').className = 'err';
 			return;
 		}
 		gestureSetup(fullscreen);
+		bootAfterGesture(join);
+	}
+
+	// Boots straight into a server URL once the gesture setup has run.
+	function bootAfterGesture(join) {
 		audioSetup();
 		boot({join: join});
 	}
@@ -480,12 +501,154 @@
 		}
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
+		if (s.password_required) {
+			openPassword(s);
+			return;
+		}
 		start(launchFullscreen(), DxxBrowser.joinUrl(s, location));
+	}
+
+	/* ---- join passwords & Create Game ---- */
+
+	let pendingServer = null;
+
+	function netDeps() {
+		return {fetch: window.fetch.bind(window)};
+	}
+
+	function setFormError(id, message) {
+		$(id).textContent = message;
+	}
+
+	// Fullscreen and keyboard lock are requested inside the submit click, before
+	// the server answers.  When the join does not happen they are released again.
+	function leaveFullscreen() {
+		try {
+			if (document.fullscreenElement && document.exitFullscreen) {
+				const p = document.exitFullscreen();
+				if (p && p.catch)
+					p.catch(function () {});
+			}
+		} catch (e) { /* ignore */ }
+		try {
+			const k = navigator.keyboard;
+			if (k && k.unlock)
+				k.unlock();
+		} catch (e) { /* ignore */ }
+	}
+
+	function openPassword(s) {
+		pendingServer = s;
+		$('pw-server').textContent = s.name + ' is password protected.';
+		$('pw-input').value = '';
+		setFormError('pw-error', '');
+		openModal('password-modal');
+		$('pw-input').focus();
+	}
+
+	async function submitPassword(e) {
+		e.preventDefault();
+		const s = pendingServer;
+		if (!s || booted)
+			return;
+		const password = $('pw-input').value;
+		if (!password) {
+			setFormError('pw-error', 'Enter the server password.');
+			return;
+		}
+		if (dataMissing()) {
+			setFormError('pw-error', 'Game data is missing; it cannot be started yet.');
+			return;
+		}
+		gestureSetup(launchFullscreen());
+		$('pw-submit').disabled = true;
+		try {
+			const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
+			$('pw-input').value = '';
+			pendingServer = null;
+			bootAfterGesture(DxxBrowser.joinUrl(s, location, token));
+		} catch (err) {
+			leaveFullscreen();
+			setFormError('pw-error', err && err.message || String(err));
+		} finally {
+			$('pw-submit').disabled = false;
+		}
+	}
+
+	const MODE_LABELS = {anarchy: 'Anarchy', team_anarchy: 'Team Anarchy', coop: 'Cooperative',
+		capture_flag: 'Capture the Flag', hoard: 'Hoard'};
+	const ROOM_PLAYERS = [2, 3, 4, 5, 6, 7, 8];
+
+	function roomOptions() {
+		return (webConfig.rooms && webConfig.rooms[game]) || {modes: [], missions: []};
+	}
+
+	// Create Game is offered only when the gateway lists rooms for this game.
+	function updateCreateButton() {
+		$('btn-create').hidden = !(webConfig.rooms_enabled && roomOptions().modes.length);
+	}
+
+	function fillSelect(select, pairs) {
+		while (select.options.length)
+			select.remove(0);
+		for (const [label, value] of pairs)
+			select.add(new Option(label, value));
+	}
+
+	function openCreate() {
+		const opts = roomOptions();
+		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
+		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
+		$('cg-players').value = '8';
+		$('cg-name').value = '';
+		$('cg-kills').value = '20';
+		$('cg-time').value = '0';
+		$('cg-password').value = '';
+		setFormError('cg-error', '');
+		openModal('create-modal');
+		$('cg-name').focus();
+	}
+
+	async function submitCreate(e) {
+		e.preventDefault();
+		if (booted)
+			return;
+		// The same callsign rule as joining: a room is made for a named pilot.
+		const cs = checkCallsign(store.getItem('dxx.callsign') || '');
+		if (!cs.ok) {
+			setFormError('cg-error', cs.message);
+			$('s-callsign').focus();
+			return;
+		}
+		const name = $('cg-name').value.trim();
+		if (name.length < 2 || name.length > 32) {
+			setFormError('cg-error', 'Server name must be 2 to 32 characters.');
+			return;
+		}
+		if (dataMissing()) {
+			setFormError('cg-error', 'Game data is missing; it cannot be started yet.');
+			return;
+		}
+		const req = {game: game, name: name, mode: $('cg-mode').value, max_players: Number($('cg-players').value),
+			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value};
+		gestureSetup(launchFullscreen());
+		$('cg-submit').disabled = true;
+		setFormError('cg-error', 'Starting your game... this takes a few seconds.');
+		try {
+			const room = await DxxBrowser.createRoom(netDeps(), base, req);
+			$('cg-password').value = '';
+			bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token));
+		} catch (err) {
+			leaveFullscreen();
+			setFormError('cg-error', err && err.message || String(err));
+		} finally {
+			$('cg-submit').disabled = false;
+		}
 	}
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['singleplayer-modal', 'settings-modal'];
+	const MODALS = ['singleplayer-modal', 'settings-modal', 'password-modal', 'create-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -660,6 +823,9 @@
 	$('data-download').addEventListener('click', installData);
 	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
+	$('btn-create').addEventListener('click', openCreate);
+	$('create-form').addEventListener('submit', submitCreate);
+	$('pw-form').addEventListener('submit', submitPassword);
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-singleplayer').addEventListener('click', function () { openModal('singleplayer-modal'); });
 	for (const btn of document.querySelectorAll('.modal-close'))

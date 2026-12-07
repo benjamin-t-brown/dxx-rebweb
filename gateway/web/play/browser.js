@@ -73,17 +73,62 @@
 		return Array.isArray(body.servers) ? body.servers : [];
 	}
 
-	// Absolute ws:// or wss:// URL for dxx_web_connect_server.
-	function joinUrl(server, location) {
+	// Absolute ws:// or wss:// URL for dxx_web_connect_server.  A join token, when
+	// the server needs one, goes in the query string; the password never does.
+	function joinUrl(server, location, token) {
 		const u = String(server.ws_url || '');
+		let url;
 		if (/^wss?:\/\//.test(u))
-			return u;
-		const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-		return scheme + location.host + (u.startsWith('/') ? u : '/' + u);
+			url = u;
+		else {
+			const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+			url = scheme + location.host + (u.startsWith('/') ? u : '/' + u);
+		}
+		if (!token)
+			return url;
+		return url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(token);
+	}
+
+	async function postJson(deps, base, path, body) {
+		const r = await deps.fetch((base || '') + path, {
+			method: 'POST', headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify(body), cache: 'no-store',
+		});
+		let reply = {};
+		try {
+			reply = await r.json();
+		} catch (e) { /* not JSON: keep the status */ }
+		return {status: r.status, ok: r.ok, body: reply || {}};
+	}
+
+	/*
+	 * POST /api/servers/{id}/auth.  Resolves with the single-use join token, or
+	 * rejects with a message fit to show inline in the Password modal.
+	 */
+	async function authenticate(deps, base, id, password) {
+		const res = await postJson(deps, base, '/api/servers/' + encodeURIComponent(id) + '/auth', {password: password});
+		if (res.status === 401)
+			throw new Error('Wrong password.');
+		if (res.status === 429)
+			throw new Error('Too many attempts. Wait a minute and try again.');
+		if (!res.ok || !res.body.token)
+			throw new Error(res.body.error || 'Could not check the password (HTTP ' + res.status + ').');
+		return res.body.token;
+	}
+
+	/*
+	 * POST /api/rooms.  Resolves with {id, name, game, ws_url, password_required,
+	 * token?}; rejects with the gateway's message.
+	 */
+	async function createRoom(deps, base, req) {
+		const res = await postJson(deps, base, '/api/rooms', req);
+		if (!res.ok)
+			throw new Error(res.body.error || 'Could not create the game (HTTP ' + res.status + ').');
+		return res.body;
 	}
 
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
-		fetchServers: fetchServers, joinUrl: joinUrl};
+		fetchServers: fetchServers, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

@@ -90,6 +90,7 @@
     const sel = $("server-select");
     sel.replaceChildren();
     for (const sv of s.servers) sel.append(el("option", { value: sv.id, text: sv.name || sv.id }));
+    servers = s.servers || [];
     serverId = sel.value;
     try { catalog = (await api("maps")).missions || []; } catch (e) { catalog = []; }
     renderMaps();
@@ -120,7 +121,33 @@
     showLogin();
   });
 
-  $("server-select").addEventListener("change", (ev) => { serverId = ev.target.value; rulesDirty = false; rotation = []; rotation._editing = false; connect(); });
+  $("server-select").addEventListener("change", (ev) => { serverId = ev.target.value; rulesDirty = false; rotation = []; rotation._editing = false; renderPasswordStatus(); connect(); });
+
+  // ---- join password --------------------------------------------------
+  // Only whether a password is set is ever shown; the value goes out once, in the POST body.
+  let servers = [];
+
+  function renderPasswordStatus() {
+    const sv = servers.find((x) => x.id === serverId);
+    const set = !!(sv && sv.password_required);
+    $("pw-status").textContent = !sv ? "" : set ? "Password set: browser players must enter it to join." : "No password: anyone can join.";
+    $("pw-clear").disabled = !set;
+  }
+
+  async function refreshServers() {
+    try { servers = (await api("servers")).servers || []; renderPasswordStatus(); } catch (e) { /* retried on the next action */ }
+  }
+
+  $("pw-set-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const pw = $("pw-set").value;
+    if (!pw) { toast("Enter a password to set, or use Clear.", true); return; }
+    if (await act("password", { password: pw }, "join password set")) { $("pw-set").value = ""; refreshServers(); }
+  });
+
+  $("pw-clear").addEventListener("click", async () => {
+    if (await act("password", { password: "" }, "join password cleared")) refreshServers();
+  });
 
   // ---- live updates (SSE with polling fallback) -----------------------
   function closeStream() {

@@ -37,10 +37,22 @@ type Server struct {
 	Caller Caller `json:"-"`
 }
 
+// Passwords manages per-server join passwords (see joinauth.Store).
+type Passwords interface {
+	Required(id string) bool
+	SetPassword(id, password string) error
+}
+
 // Config configures the admin handler.  At least one of PasswordHash and
 // APIToken must be set.
 type Config struct {
 	Servers []Server
+	// Source lists servers added at runtime (spawned rooms).  It is consulted
+	// on every request, so servers appear and disappear without a restart.
+	Source func() []Server
+	// Passwords exposes and changes join passwords.  Nil disables the
+	// password endpoint.
+	Passwords Passwords
 	// Missions returns the validated mission catalog.
 	Missions func() []*missions.Mission
 	// PasswordHash is an Argon2id PHC string (see HashPassword).
@@ -189,6 +201,7 @@ func (a *Admin) routes() {
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/state", a.guard(a.handleState))
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/stream", a.guard(a.handleStream))
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/maps", a.guard(a.handleServerMaps))
+	a.mux.HandleFunc("POST /admin/api/servers/{id}/password", a.guard(a.handlePassword))
 	a.mux.HandleFunc("POST /admin/api/servers/{id}/{action}", a.guard(a.handleAction))
 	// Anything else under the API is an authenticated 404, never a static file.
 	a.mux.HandleFunc("/admin/api/", a.guard(func(w http.ResponseWriter, r *http.Request, p *principal) {

@@ -22,8 +22,10 @@ import (
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/admin"
 	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
+	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 	"github.com/dxx-rebirth/dxx-gateway/internal/webshell"
 	"github.com/dxx-rebirth/dxx-gateway/web"
@@ -45,7 +47,10 @@ import (
 //	  "web": {"wasm_dir": "build-wasm", "shareware_dir": "shareware-data",
 //	          "shareware_urls": {"d1": [{"name":"descent.hog","url":"https://cdn.example/descent.hog","sha256":"..."}]}},
 //	  "servers": [{"id":"d2-1","game":"d2x","name":"D2 FFA","shareware":true,
-//	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock"}]
+//	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock",
+//	               "join_password_env":"DXX_D2_JOIN_PASSWORD"}],
+//	  "rooms": {"enabled": true, "d1x_bin": "/opt/dxx/d1x-dedicated", "d2x_bin": "/opt/dxx/d2x-dedicated",
+//	            "d1_data_dir": "/data/d1", "d2_data_dir": "/data/d2", "work_dir": "/var/lib/dxx/rooms"}
 //	}
 //
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
@@ -65,6 +70,8 @@ type fileConfig struct {
 	PacketsPerSecond  float64                 `json:"packets_per_second"`
 	PacketBurst       int                     `json:"packet_burst"`
 	Servers           []registry.ServerConfig `json:"servers"`
+	// Rooms enables player-created dedicated rooms (see rooms.Config).
+	Rooms *rooms.Config `json:"rooms,omitempty"`
 }
 
 // adminConfig enables the Web Admin dashboard under /admin/.  When Listen is
@@ -145,6 +152,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go reg.Run(ctx)
+	if app.rooms != nil {
+		go app.rooms.Run(ctx)
+		// Rooms are child processes: stop them even if the HTTP servers exit first.
+		defer app.rooms.Close()
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -192,6 +204,7 @@ type app struct {
 	public http.Handler
 	admin  http.Handler // non-nil only when served on admin.listen
 	reg    *registry.Registry
+	rooms  *rooms.Manager // nil unless rooms are enabled
 }
 
 // build wires the catalog, registry and bridge into one handler.
@@ -227,6 +240,8 @@ func buildApp(cfg fileConfig) (*app, error) {
 	}
 	targets := map[string]rpcclient.Endpoint{}
 	seen := map[string]bool{}
+	auth := joinauth.New(joinauth.Options{})
+	servers := make([]registry.ServerConfig, 0, len(cfg.Servers))
 	for _, s := range cfg.Servers {
 		if s.ID == "" || seen[s.ID] {
 			return nil, fmt.Errorf("server id %q is empty or duplicated", s.ID)
@@ -243,6 +258,16 @@ func buildApp(cfg fileConfig) (*app, error) {
 		if s.IPC != "" {
 			targets[s.ID] = s.IPC
 		}
+		if s.JoinPasswordEnv != "" {
+			s.JoinPassword = os.Getenv(s.JoinPasswordEnv)
+			if len(s.JoinPassword) > joinauth.MaxPasswordLen {
+				return nil, fmt.Errorf("server %s: join password exceeds %d characters", s.ID, joinauth.MaxPasswordLen)
+			}
+			if s.JoinPassword == "" {
+				log.Printf("server %s: %s is empty; the server is open", s.ID, s.JoinPasswordEnv)
+			}
+		}
+		servers = append(servers, s)
 	}
 
 	var token string
@@ -251,8 +276,17 @@ func buildApp(cfg fileConfig) (*app, error) {
 			log.Printf("heartbeat token variable %s is empty; heartbeats disabled", cfg.HeartbeatTokenEnv)
 		}
 	}
+	bc.Auth = auth
+	br := bridge.New(bc, targets)
+	clientIP := func(r *http.Request) string {
+		if ip, ok := br.ClientIP(r); ok {
+			return ip.String()
+		}
+		return r.RemoteAddr
+	}
 	reg := registry.New(registry.Options{
-		Servers: cfg.Servers, PublicWSBase: cfg.PublicWSBase, HeartbeatToken: token,
+		Servers: servers, PublicWSBase: cfg.PublicWSBase, HeartbeatToken: token,
+		Auth: auth, ClientIP: clientIP,
 		MissionSHA: func(slug string) (string, bool) {
 			if m, ok := cat.Get(slug); ok {
 				return m.SHA256, true
@@ -264,25 +298,44 @@ func buildApp(cfg fileConfig) (*app, error) {
 	mux := http.NewServeMux()
 	cat.Register(mux)
 	reg.Register(mux)
-	br := bridge.New(bc, targets)
 	br.Register(mux)
+
+	out := &app{public: mux, reg: reg}
+	if cfg.Rooms != nil && cfg.Rooms.Enabled {
+		roomCfg := *cfg.Rooms
+		if roomCfg.MissionsDir == "" {
+			roomCfg.MissionsDir = cfg.MissionsDir
+		}
+		rm, err := rooms.New(roomCfg, rooms.Deps{
+			Registry: reg, Bridge: br, Auth: auth, PublicWSBase: cfg.PublicWSBase, ClientIP: clientIP,
+			Missions: cat.List,
+		})
+		if err != nil {
+			return nil, err
+		}
+		rm.Register(mux)
+		out.rooms = rm
+	}
 
 	if cfg.Web != nil && cfg.Web.Enabled {
 		assets, err := fs.Sub(web.Play, "play")
 		if err != nil {
 			return nil, err
 		}
-		if err := webshell.Register(mux, webshell.Config{
+		wc := webshell.Config{
 			Assets: assets, WasmDir: cfg.Web.WasmDir,
 			SharewareDir: cfg.Web.SharewareDir, SharewareURLs: cfg.Web.SharewareURLs,
-		}); err != nil {
+		}
+		if out.rooms != nil {
+			wc.Rooms = out.rooms.Options()
+		}
+		if err := webshell.Register(mux, wc); err != nil {
 			return nil, fmt.Errorf("web shell: %w", err)
 		}
 	}
 
-	out := &app{public: mux, reg: reg}
 	if cfg.Admin != nil && cfg.Admin.Enabled {
-		ah, err := buildAdmin(cfg, cat, br)
+		ah, err := buildAdmin(cfg, cat, br, auth, out.rooms)
 		if err != nil {
 			return nil, err
 		}
@@ -297,17 +350,27 @@ func buildApp(cfg fileConfig) (*app, error) {
 	return out, nil
 }
 
-func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge) (*admin.Admin, error) {
+func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, rm *rooms.Manager) (*admin.Admin, error) {
 	ac := cfg.Admin
 	acfg := admin.Config{
 		Missions:      cat.List,
 		SecureCookies: ac.SecureCookies,
+		Passwords:     auth,
 		ClientIP: func(r *http.Request) string {
 			if ip, ok := br.ClientIP(r); ok {
 				return ip.String()
 			}
 			return r.RemoteAddr
 		},
+	}
+	if rm != nil {
+		acfg.Source = func() []admin.Server {
+			var out []admin.Server
+			for _, s := range rm.Servers() {
+				out = append(out, admin.Server{ID: s.ID, Name: s.Name, Game: s.Game, Caller: rpcclient.New(s.RPC)})
+			}
+			return out
+		}
 	}
 	if ac.PasswordHashEnv != "" {
 		acfg.PasswordHash = os.Getenv(ac.PasswordHashEnv)

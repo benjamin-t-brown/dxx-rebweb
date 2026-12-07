@@ -90,6 +90,16 @@ body.capture-wanted #capture-hint { display: block; }
 /* Fixed outer size: switching tabs only swaps the scrolling .set-body, never the modal. */
 .set-box { width: min(680px, 100%); height: min(560px, 90vh); display: flex; flex-direction: column; overflow: hidden; }
 .set-box > h2, #settings-tabs { flex: 0 0 auto; }
+/* Password and Create Game forms: a fixed width, one labelled field per row. */
+.pw-box { width: min(420px, 100%); }
+.cg-box { width: min(480px, 100%); }
+.pw-box label, .cg-box label { display: block; margin: 8px 0; }
+.pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
+.pw-box p { margin: 0 0 6px; color: #ddd; }
+#pw-form button[type="submit"], #create-form button[type="submit"] { margin-top: 12px; }
+/* Padlock beside the name of a password-protected server. */
+.lock { position: relative; display: inline-block; width: 10px; height: 8px; margin-left: 8px; vertical-align: 1px; border: 2px solid #ffb020; border-radius: 1px; background: #ffb020; }
+.lock::before { content: ""; position: absolute; left: 1px; top: -7px; width: 8px; height: 7px; border: 2px solid #ffb020; border-bottom: none; border-radius: 5px 5px 0 0; box-sizing: border-box; }
 #settings-tabs { display: flex; gap: 6px 16px; margin-bottom: 10px; flex-wrap: wrap; }
 .set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-right: 4px; }
 .set-pane { display: none; flex-direction: column; gap: 10px; color: #bbb; }

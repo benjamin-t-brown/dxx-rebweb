@@ -8,6 +8,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,10 +20,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
 
-// ServerConfig describes one statically configured dxx-dedicated.
+// ServerConfig describes one dxx-dedicated: a statically configured one, or a
+// room the gateway spawned (see AddServer).
 type ServerConfig struct {
 	ID        string             `json:"id"`
 	Game      string             `json:"game"` // "d1x" or "d2x"; learned from status if empty
@@ -28,6 +34,11 @@ type ServerConfig struct {
 	IPC       rpcclient.Endpoint `json:"ipc"`              // gateway IPC socket (used by the bridge)
 	Shareware bool               `json:"shareware"`        // runs shareware data
 	WSURL     string             `json:"ws_url,omitempty"` // overrides PublicWSBase
+	// JoinPasswordEnv names the environment variable holding the join password
+	// (static configuration).  The password itself is never serialized.
+	JoinPasswordEnv string `json:"join_password_env,omitempty"`
+	// JoinPassword sets the join password in code (rooms).  Never serialized.
+	JoinPassword string `json:"-"`
 }
 
 // Player is the public view of a connected player (never includes the IP).
@@ -61,6 +72,9 @@ type Server struct {
 	UptimeSec     int64     `json:"uptime_sec,omitempty"`
 	Source        string    `json:"source"` // "poll" or "heartbeat"
 	UpdatedAt     time.Time `json:"updated_at"`
+	// PasswordRequired is true when joining needs a token from POST
+	// /api/servers/{id}/auth.  The password itself is never reported.
+	PasswordRequired bool `json:"password_required"`
 }
 
 // Caller is the part of rpcclient.Client the registry needs.
@@ -80,24 +94,40 @@ type Options struct {
 	// NewCaller overrides how RPC clients are built (tests).
 	NewCaller func(rpcclient.Endpoint) Caller
 	Now       func() time.Time
+	// Auth holds join passwords and tokens.  Nil gets a private store.  Share
+	// it with the bridge so tokens minted here are honoured there.
+	Auth *joinauth.Store
+	// ClientIP returns the address used to rate-limit password attempts.  Nil
+	// uses the peer address.
+	ClientIP func(*http.Request) string
 }
 
 const maxHeartbeatServers = 64
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
-// Registry is the server browser state.
-type Registry struct {
-	opts    Options
-	callers map[string]Caller
+// entry is one server the registry polls: configured at startup or added live.
+type entry struct {
+	cfg    ServerConfig
+	caller Caller
+}
 
-	mu     sync.RWMutex
-	polled map[string]*Server
-	beats  map[string]*Server
-	static map[string]bool
+// Registry is the server browser state.  Servers may be added and removed
+// while it serves requests.
+type Registry struct {
+	opts Options
+	auth *joinauth.Store
+
+	mu      sync.RWMutex
+	servers map[string]*entry
+	order   []string // ids in add order; configured servers keep config order
+	polled  map[string]*Server
+	beats   map[string]*Server
 }
 
 // New builds a registry.  Static server ids must be unique and well formed.
+// It panics on a join password longer than joinauth.MaxPasswordLen, which is
+// a configuration error caught before the gateway serves anything.
 func New(o Options) *Registry {
 	if o.HeartbeatTTL <= 0 {
 		o.HeartbeatTTL = 30 * time.Second
@@ -111,12 +141,78 @@ func New(o Options) *Registry {
 	if o.NewCaller == nil {
 		o.NewCaller = func(e rpcclient.Endpoint) Caller { return rpcclient.New(e) }
 	}
-	r := &Registry{opts: o, callers: map[string]Caller{}, polled: map[string]*Server{}, beats: map[string]*Server{}, static: map[string]bool{}}
+	if o.Auth == nil {
+		o.Auth = joinauth.New(joinauth.Options{Now: o.Now})
+	}
+	r := &Registry{opts: o, auth: o.Auth, servers: map[string]*entry{}, polled: map[string]*Server{}, beats: map[string]*Server{}}
 	for _, s := range o.Servers {
-		r.static[s.ID] = true
-		r.callers[s.ID] = o.NewCaller(s.RPC)
+		if err := r.addLocked(s); err != nil {
+			panic(fmt.Sprintf("registry: server %q: %v", s.ID, err))
+		}
 	}
 	return r
+}
+
+// Auth returns the join password store.
+func (r *Registry) Auth() *joinauth.Store { return r.auth }
+
+// AddServer registers a server at runtime and polls it once, so it is listed
+// as soon as this returns.  The id must be unused.
+func (r *Registry) AddServer(cfg ServerConfig) error {
+	r.mu.Lock()
+	if err := r.addLocked(cfg); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	e := r.servers[cfg.ID]
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r.storePoll(e, r.poll(ctx, e))
+	return nil
+}
+
+// addLocked validates cfg and records it.  r.mu must be held (New runs before
+// the registry is shared, so it needs no lock).
+func (r *Registry) addLocked(cfg ServerConfig) error {
+	if !idRe.MatchString(cfg.ID) {
+		return fmt.Errorf("bad id %q", cfg.ID)
+	}
+	if _, dup := r.servers[cfg.ID]; dup {
+		return fmt.Errorf("id %q already registered", cfg.ID)
+	}
+	if cfg.RPC != "" {
+		if _, _, err := cfg.RPC.Parse(); err != nil {
+			return err
+		}
+	}
+	if cfg.JoinPassword != "" {
+		if err := r.auth.SetPassword(cfg.ID, cfg.JoinPassword); err != nil {
+			return err
+		}
+	}
+	r.servers[cfg.ID] = &entry{cfg: cfg, caller: r.opts.NewCaller(cfg.RPC)}
+	r.order = append(r.order, cfg.ID)
+	return nil
+}
+
+// RemoveServer unregisters a server, drops its listing and forgets its join
+// password and tokens.  Unknown ids are ignored.
+func (r *Registry) RemoveServer(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.servers[id]; !ok {
+		return
+	}
+	delete(r.servers, id)
+	delete(r.polled, id)
+	for i, o := range r.order {
+		if o == id {
+			r.order = append(r.order[:i], r.order[i+1:]...)
+			break
+		}
+	}
+	r.auth.Forget(id)
 }
 
 // Register mounts the browser API on mux.
@@ -124,6 +220,7 @@ func (r *Registry) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/servers", r.handleServers)
 	mux.HandleFunc("GET /api/ping", r.handlePing)
 	mux.HandleFunc("POST /api/heartbeat", r.handleHeartbeat)
+	mux.HandleFunc("POST /api/servers/{id}/auth", r.handleAuth)
 }
 
 // Run polls until ctx is cancelled.
@@ -141,20 +238,32 @@ func (r *Registry) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce queries every configured server concurrently.
+// PollOnce queries every registered server concurrently.
 func (r *Registry) PollOnce(ctx context.Context) {
+	r.mu.RLock()
+	entries := make([]*entry, 0, len(r.order))
+	for _, id := range r.order {
+		entries = append(entries, r.servers[id])
+	}
+	r.mu.RUnlock()
 	var wg sync.WaitGroup
-	for _, cfg := range r.opts.Servers {
+	for _, e := range entries {
 		wg.Add(1)
-		go func(cfg ServerConfig) {
+		go func(e *entry) {
 			defer wg.Done()
-			s := r.poll(ctx, cfg)
-			r.mu.Lock()
-			r.polled[cfg.ID] = s
-			r.mu.Unlock()
-		}(cfg)
+			r.storePoll(e, r.poll(ctx, e))
+		}(e)
 	}
 	wg.Wait()
+}
+
+// storePoll records a poll result, unless the server was removed meanwhile.
+func (r *Registry) storePoll(e *entry, s *Server) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.servers[e.cfg.ID] == e {
+		r.polled[e.cfg.ID] = s
+	}
 }
 
 type statusReply struct {
@@ -189,10 +298,10 @@ func (r *Registry) wsURL(cfg ServerConfig) string {
 	return strings.TrimRight(r.opts.PublicWSBase, "/") + "/ws/game/" + cfg.ID
 }
 
-func (r *Registry) poll(ctx context.Context, cfg ServerConfig) *Server {
+func (r *Registry) poll(ctx context.Context, e *entry) *Server {
+	cfg, c := e.cfg, e.caller
 	now := r.opts.Now()
 	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}}
-	c := r.callers[cfg.ID]
 	var st statusReply
 	start := time.Now()
 	if err := c.Call(ctx, "status", nil, &st); err != nil {
@@ -259,9 +368,11 @@ func (r *Registry) Servers() []Server {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]Server, 0, len(r.polled)+len(r.beats))
-	for _, cfg := range r.opts.Servers {
-		if s := r.polled[cfg.ID]; s != nil {
-			out = append(out, *s)
+	for _, id := range r.order {
+		if s := r.polled[id]; s != nil {
+			v := *s
+			v.PasswordRequired = r.auth.Required(id)
+			out = append(out, v)
 		}
 	}
 	var extra []Server
@@ -340,7 +451,7 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.static[hb.ID] {
+	if _, owned := r.servers[hb.ID]; owned {
 		http.Error(w, "id belongs to a configured server", http.StatusConflict)
 		return
 	}
@@ -368,4 +479,62 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 	}
 	r.beats[hb.ID] = s
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// clientIP names the client for rate limiting.
+func (r *Registry) clientIP(req *http.Request) string {
+	if r.opts.ClientIP != nil {
+		return r.opts.ClientIP(req)
+	}
+	h, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		return req.RemoteAddr
+	}
+	return h
+}
+
+// handleAuth exchanges a join password for a single-use, server-scoped token:
+// POST /api/servers/{id}/auth with {"password": "..."}.
+func (r *Registry) handleAuth(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
+	r.mu.RLock()
+	_, known := r.servers[id]
+	r.mu.RUnlock()
+	w.Header().Set("Cache-Control", "no-store")
+	if !known {
+		writeJSONError(w, http.StatusNotFound, "unknown server")
+		return
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, 1<<10)
+	var body struct {
+		Password string `json:"password"`
+	}
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	tok, err := r.auth.Login(r.clientIP(req), id, body.Password)
+	switch {
+	case err == nil:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"token": tok})
+	case errors.Is(err, joinauth.ErrRateLimited):
+		w.Header().Set("Retry-After", "60")
+		writeJSONError(w, http.StatusTooManyRequests, "too many attempts, wait a minute")
+	case errors.Is(err, joinauth.ErrNotProtected):
+		writeJSONError(w, http.StatusBadRequest, "server does not require a password")
+	case errors.Is(err, joinauth.ErrBadPassword):
+		writeJSONError(w, http.StatusUnauthorized, "wrong password")
+	default:
+		log.Printf("registry: auth %s: %v", id, err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }

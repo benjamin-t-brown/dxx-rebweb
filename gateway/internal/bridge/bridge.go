@@ -22,6 +22,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
 
@@ -46,6 +47,10 @@ type Config struct {
 
 	// TrustedProxies are peers whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
+
+	// Auth gates servers that have a join password: their WebSocket must carry
+	// a live, unspent ?token= minted for that server.  Nil admits everyone.
+	Auth *joinauth.Store
 
 	Now func() time.Time // test hook
 }
@@ -80,12 +85,15 @@ func (c *Config) defaults() {
 	}
 }
 
-// Bridge serves /ws/game/{server_id}.
+// Bridge serves /ws/game/{server_id}.  Servers may be added and removed while
+// it serves connections.
 type Bridge struct {
 	cfg    Config
-	links  map[string]*link
 	limits *ipLimiter
 	total  atomic.Int64
+
+	mu    sync.RWMutex
+	links map[string]*link
 }
 
 // New creates a bridge for the given server id -> IPC endpoint map.
@@ -96,6 +104,39 @@ func New(cfg Config, targets map[string]rpcclient.Endpoint) *Bridge {
 		b.links[id] = &link{b: b, id: id, ep: ep, sessions: map[uint32]*session{}}
 	}
 	return b
+}
+
+// AddServer makes /ws/game/{id} route to the IPC socket ep.  The id must be
+// unused.  The IPC connection itself is dialled lazily on the first join.
+func (b *Bridge) AddServer(id string, ep rpcclient.Endpoint) error {
+	if _, _, err := ep.Parse(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, dup := b.links[id]; dup {
+		return errors.New("bridge: server " + id + " already routed")
+	}
+	b.links[id] = &link{b: b, id: id, ep: ep, sessions: map[uint32]*session{}}
+	return nil
+}
+
+// RemoveServer stops routing to id and ends every session riding on it.
+// Unknown ids are ignored.
+func (b *Bridge) RemoveServer(id string) {
+	b.mu.Lock()
+	l := b.links[id]
+	delete(b.links, id)
+	b.mu.Unlock()
+	if l != nil {
+		l.close()
+	}
+}
+
+func (b *Bridge) link(id string) *link {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.links[id]
 }
 
 // Register mounts the WebSocket endpoint on mux.
@@ -164,7 +205,7 @@ func (b *Bridge) trusted(a netip.Addr) bool {
 }
 
 func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
-	l := b.links[r.PathValue("server_id")]
+	l := b.link(r.PathValue("server_id"))
 	if l == nil {
 		http.NotFound(w, r)
 		return
@@ -190,6 +231,13 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+
+	// The token is spent here, before the upgrade, so a replay never gets a
+	// second session even if the attach below fails.
+	if b.cfg.Auth != nil && b.cfg.Auth.Required(l.id) && !b.cfg.Auth.Consume(l.id, r.URL.Query().Get("token")) {
+		http.Error(w, "join token missing, invalid, expired or already used", http.StatusForbidden)
+		return
+	}
 
 	s := &session{ip: ip, out: make(chan []byte, 64), done: make(chan struct{})}
 	if err := l.attach(r.Context(), s); err != nil {
@@ -290,6 +338,7 @@ type link struct {
 	ep rpcclient.Endpoint
 
 	mu       sync.Mutex
+	closed   bool // set by close; a removed server accepts no new sessions
 	conn     net.Conn
 	sessions map[uint32]*session
 	next     uint32
@@ -302,6 +351,9 @@ var errNoLink = errors.New("bridge: no IPC connection")
 func (l *link) attach(ctx context.Context, s *session) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return errNoLink
+	}
 	if l.conn == nil {
 		conn, err := rpcclient.Dial(ctx, l.ep, l.b.cfg.DialTimeout)
 		if err != nil {
@@ -371,6 +423,16 @@ func (l *link) writeLocked(conn net.Conn, frame []byte) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	_, err := conn.Write(frame)
 	return err
+}
+
+// close drops the IPC connection and every session on it.
+func (l *link) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	if l.conn != nil {
+		l.dropLocked(l.conn)
+	}
 }
 
 // dropLocked tears down conn and every session riding on it.  l.mu is held.

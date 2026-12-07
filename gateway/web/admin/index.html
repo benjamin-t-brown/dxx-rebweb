@@ -27,6 +27,17 @@
   <div id="toast" class="toast hidden" role="status"></div>
 
   <div class="grid">
+    <section class="card" id="join-password">
+      <h2>Join Password</h2>
+      <p id="pw-status" class="muted"></p>
+      <form id="pw-set-form" class="row">
+        <input id="pw-set" type="password" maxlength="64" autocomplete="new-password" aria-label="New join password" placeholder="New join password">
+        <button type="submit">Set</button>
+        <button type="button" id="pw-clear" class="ghost">Clear</button>
+      </form>
+      <p class="muted">Browser players must enter this password to join. It is stored only as a hash and is never shown again.</p>
+    </section>
+
     <section class="card wide" id="match">
       <h2>Live Match</h2>
       <dl id="match-info" class="kv"></dl>

@@ -7575,10 +7575,140 @@
         "rationale": "Combines password auth tokens, brute-force rate limiting, dynamic subprocess room orchestration, idle reaping, admin controls, and browser modals."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T00:15:12Z",
+          "finished_at": "2026-12-07T00:38:36Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P4-11\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1280.43,
+            "status": "DONE",
+            "summary": "P4-11 implemented in gateway/ (Go) and the web shell/admin; all required verifications pass. Go: new internal/joinauth package (SHA-256 password digests compared in constant time, single-use 30s server-scoped tokens, per-IP attempt limiter at 10/min); registry gains dynamic AddServer/RemoveServer, password_required on listings (password never serialized), and POST /api/servers/{id}/auth (401 wrong, 429 limited, 400 open server, 404 unknown); bridge gains dynamic AddServer/RemoveServer and a ?token= gate on /ws/game/{id} that returns 403 for missing, invalid, replayed, expired or cross-server tokens; admin gains POST /admin/api/servers/{id}/password (CSRF, audit logged without the password), password_required in the server list, and runtime rooms via a Source hook; new internal/rooms manager spawns d1x/d2x-dedicated directly (no shell; server.json with validated values), registers the room live, enforces max_rooms, max_rooms_per_ip and a 6/min create limit, reaps empty rooms after startup_grace_sec or idle_timeout_sec, and stops everything on shutdown; web-config exposes rooms_enabled, modes and missions. Browser: lock padlock on protected servers, Password modal (tokenized join, inline wrong-password error, no boot), Create Game modal (callsign check, POST /api/rooms, boot into the room); admin page has a Join Password card. run_smoke_stack.py now writes a rooms block. Deviations: API mode names are coop and hoard, mapped to the engine's cooperative and bounty; engine game_name is truncated to 24 characters although the API accepts 2..32; community missions are offered and accepted only for games with retail data, because shareware refuses them; the Create form has no mission picker; rooms use TCP loopback ports, not Unix sockets; a token presented to the wrong server is spent. Live: holesky1 on shareware returns 422 with a clear message; a hard kill of the gateway leaves room processes running (graceful shutdown reaps them). A mission room starting successfully is not verified live, since no compatible mission exists in the shareware data. The live rooms check (19/19 against real dedicated binaries) is an ad hoc script outside the repo, and verify_web_join.mjs was not extended. Nothing committed; orchestrator/queue.json was already modified before I started and is untouched by me.",
+            "files_changed": [
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/rooms_test.go",
+              "gateway/internal/admin/admin.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/admin/password_test.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/auth_test.go",
+              "gateway/internal/joinauth/joinauth.go",
+              "gateway/internal/joinauth/joinauth_test.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/auth_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "scratch/run_smoke_stack.py"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All 10 packages pass under the race detector, including new joinauth, rooms (spawn, caps, reap, shutdown, shutdown race, stale-dir cleanup, 422 mapping), registry/bridge/admin auth and live add/remove tests."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Builds cleanly; go vet ./... and gofmt -l report nothing for the changed files."
+              },
+              {
+                "command": "node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All three exit 0. play_shell_test.js now also runs play_join_test.js: lock badge, password modal wrong/rate-limited/right paths, fullscreen requested inside the click, tokenized join URL, Create Game validation/POST body/join, failure path releases fullscreen."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs",
+                "passed": true,
+                "notes": "ALL WEB JOIN CHECKS PASSED for d1 and d2 (run twice: before and after the final gateway changes)."
+              },
+              {
+                "command": "Live rooms check: gateway.json with rooms over real d1x-dedicated and d2x-dedicated, driven over HTTP and WebSocket (ad hoc script, not in repo)",
+                "passed": true,
+                "notes": "19/19: passworded D1 room listed online with password_required and no password leak; wrong password 401; right password token; WS without token refused; fresh token open; replay refused; creator token once; open D2 room joins without token; third room from same IP 429; bad name and bad mode 400."
+              },
+              {
+                "command": "Live mission check: D1 holesky1 and D2 adak with -add-missions-dir",
+                "passed": true,
+                "notes": "Both refused on shareware data with HTTP 422 'does not run with this game data' (engine: incompatible with shareware data). Mission success on retail data not tested; no retail data here."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py --check",
+                "passed": true,
+                "notes": "Exit 0; prints 'Create Game rooms: enabled (d1, d2)'; HTTP checks / and /admin/ return 200."
+              },
+              {
+                "command": "node --check gateway/web/admin/admin.js",
+                "passed": true,
+                "notes": "Syntax valid; no browser test covers the admin page."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 123.87,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff and ran every verification command. All of them passed. `go build` and `go vet` are clean. `go test -race -count=1 ./...` passes in all 10 packages. The three Node tests (`play_test.js`, `play_shell_test.js` with the new `play_join_test.js`, `render_test.js`) exit 0. The live headless `node scratch/verify_web_join.mjs` passes for D1 and D2; it runs with `--headless=new --no-grab --mute-audio` and stubbed pointer-lock and fullscreen, so nothing touched the desktop or speakers. The implementation matches the spec. Join auth stores SHA-256 digests and compares them in constant time. Tokens are random, single-use, 30s, server-scoped and stored by digest, with a 10/min per-IP limiter. The registry lists `password_required` and never the password (`json:\"-\"`). `/api/servers/{id}/auth` returns 401, 429, 400 or 404 as appropriate. The bridge consumes the token before the WebSocket upgrade and returns 403 for missing, invalid, replayed, expired or cross-server tokens. Admin password set/clear goes through the CSRF guard and writes an audit entry that omits the password. Registry and bridge `AddServer`/`RemoveServer` are thread-safe, and a concurrent add/remove test passes under the race detector. The rooms manager executes the binary directly with a generated JSON config and no shell. It validates every field and enforces the `max_rooms`, `max_rooms_per_ip` and 6/min caps. It waits for RPC `status`, registers the room live, and issues the creator a token when a password is set. A reaper handles startup grace and idle timeout, and shutdown stops all rooms. The shell adds the lock badge, Password modal, Create Game button and modal, and `/api/web-config` exposes `rooms_enabled` plus modes and missions. `run_smoke_stack.py` writes a `rooms` block and `--check` reports it. Minor caveats do not block approval: community missions are only offered for retail data, because shareware refuses them; the Create form has no mission picker; the live rooms and password checks were ad hoc rather than added to `verify_web_join.mjs`; and the server name is truncated to 24 characters in the engine.",
+            "acceptance_checks": [
+              {
+                "criterion": "Password-protected servers advertise password_required:true (never leaking the password), require a single-use token from POST /api/servers/{id}/auth on /ws/game/{id} (rejecting missing/replayed/invalid tokens with 403), and prompt for the password cleanly in the Server Browser.",
+                "passed": true,
+                "evidence": "Code review of joinauth, registry and bridge. The registry, bridge, cmd and joinauth tests pass under -race (TestPasswordRequiredIsAdvertisedButNeverLeaks, TestAuthIssuesSingleUseToken, TestAuthRateLimitedPerIP, TestProtectedServerNeedsLiveToken, TestSingleUseTokenAdmitsExactlyOneSession, TestExpiredTokenRefused, TestJoinPasswordNeverServed). play_join_test.js covers the lock badge, the Password modal, wrong-password inline error and tokenized join."
+              },
+              {
+                "criterion": "Web Admin (/admin/) displays password status and allows setting/clearing a server's join password with CSRF + audit logging.",
+                "passed": true,
+                "evidence": "POST /admin/api/servers/{id}/password is registered under a.guard, which enforces CSRF and same-origin. The audit entry records set/clear and never the password. serverView exposes password_required. TestAdminSetsAndClearsJoinPasswordWithCSRFAndAudit and TestAdminPasswordValidationAndUnknownServer pass."
+              },
+              {
+                "criterion": "POST /api/rooms validates all parameters, enforces max_rooms and max_rooms_per_ip caps, spawns a real d1x-dedicated or d2x-dedicated room, registers it live in the server browser & bridge, returns a join token if passworded, and reaps idle/empty rooms and cleans up on shutdown.",
+                "passed": true,
+                "evidence": "rooms.go validates game, name, mode, mission slug, bounds and password. Caps and a create rate limit are enforced in reserve() and Create(). The process is exec'd directly with no shell. Rooms register with both the Registry and the Bridge, and a passworded room gets Auth.Issue. reapOnce and Close handle reaping and shutdown. The rooms tests pass under -race (caps, spawn, reap after grace and idle, shutdown, shutdown race, stale-dir cleanup). The implementor reports a live run against the real d1x/d2x binaries."
+              },
+              {
+                "criterion": "Browser Shell displays a Descent-font Create Game button & modal when rooms_enabled is true and boots straight into the created room on submit.",
+                "passed": true,
+                "evidence": "index.html has #btn-create with data-bitmap and the #create-modal form with all required fields. shell.js unhides the button only when webConfig.rooms_enabled is true and modes exist. play_join_test.js covers callsign validation, the POST /api/rooms body, joining the new room, and releasing fullscreen on failure. The web-config advertises rooms_enabled (TestWebConfigAdvertisesRooms)."
+              },
+              {
+                "criterion": "scratch/run_smoke_stack.py enables rooms so Create Game & Join Passwords work out of the box locally.",
+                "passed": true,
+                "evidence": "The generated config contains a rooms block with the d1/d2 binaries and data dirs. The script's --check output prints the Create Game rooms status from /api/web-config."
+              },
+              {
+                "criterion": "Go race tests, Node shell tests, and live headless verify_web_join.mjs all pass cleanly for D1X and D2X.",
+                "passed": true,
+                "evidence": "go test -race -count=1 ./... gives ok for all 10 packages. play_test.js, play_shell_test.js and render_test.js all exit 0. verify_web_join.mjs prints ALL WEB JOIN CHECKS PASSED with PASS [d1] and PASS [d2] and exits 0, run silently with --no-grab, --mute-audio and stubbed pointer-lock/fullscreen. go build and go vet are clean."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1404.59
     }
   ]
 }

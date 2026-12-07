@@ -143,6 +143,21 @@ def main() -> int:
             "wasm_dir": str(ROOT / "build-wasm"),
             "shareware_dir": str(ROOT / "shareware-data"),
         },
+        # Create Game: the gateway spawns d1x/d2x-dedicated rooms from these binaries.
+        "rooms": {
+            "enabled": True,
+            "max_rooms": 8,
+            "max_rooms_per_ip": 2,
+            "idle_timeout_sec": 120,
+            "startup_grace_sec": 60,
+            "d1x_bin": str(d1_exe),
+            "d2x_bin": str(d2_exe),
+            "d1_data_dir": str(ROOT / "shareware-data" / "d1"),
+            "d2_data_dir": str(d2_retail if d2_retail else ROOT / "shareware-data" / "d2"),
+            "d2_retail": bool(d2_retail),
+            "missions_dir": str(missions_dir),
+            "work_dir": str(run_dir / "rooms"),
+        },
         "servers": [
             {
                 "id": "d1-local",
@@ -238,6 +253,9 @@ def main() -> int:
         print(f"  Missions API:       {base}/api/missions  ({len(missions.get('missions', missions))} missions)", flush=True)
         print(f"  In-game /admin pwd: {args.admin_password}", flush=True)
         print(f"  HTTP checks:        /={shell_status}, /admin/={admin_status}", flush=True)
+        web_cfg = json.loads(urllib.request.urlopen(f"{base}/api/web-config", timeout=3).read())
+        room_games = ", ".join(sorted(web_cfg.get("rooms", {}))) or "none"
+        print(f"  Create Game rooms:  {'enabled (' + room_games + ')' if web_cfg.get('rooms_enabled') else 'disabled'}", flush=True)
         print("  Live servers:", json.dumps(servers, indent=2), flush=True)
 
         if args.check:

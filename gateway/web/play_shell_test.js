@@ -53,6 +53,19 @@ assert.ok(!/position:\s*fixed[^}]*bottom/.test(css.split('#launch')[0] + ''), 'n
 assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js));
 assert.ok(/d1-mega-missile\.gif/.test(html) && /d2-earthshaker\.gif/.test(html), 'tabs carry the animated missile icons');
 
+// ---- join passwords & Create Game: hidden until needed, forms carry their fields ----
+assert.ok(/id="btn-create"[^>]*\bhidden\b/.test(html), 'Create Game button starts hidden');
+assert.ok(/id="password-modal" class="modal" hidden/.test(html) && /id="create-modal" class="modal" hidden/.test(html), 'join and create modals start hidden');
+const pwModal = html.slice(at('id="password-modal"'), at('id="create-modal"'));
+for (const id of ['pw-form', 'pw-input', 'pw-error', 'pw-submit', 'pw-server'])
+	assert.ok(pwModal.includes('id="' + id + '"'), 'password modal has #' + id);
+const cgModal = html.slice(at('id="create-modal"'), at('<script src="/missions.js">'));
+for (const id of ['create-form', 'cg-name', 'cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-error', 'cg-submit'])
+	assert.ok(cgModal.includes('id="' + id + '"'), 'create modal has #' + id);
+for (const label of ['Server Name', 'Mode', 'Max Players', 'Kill Goal', 'Time Limit', 'Optional Join Password'])
+	assert.ok(cgModal.includes(label), 'Create Game asks for ' + label);
+assert.ok(/\.lock\s*\{/.test(css) && /\.lock::before/.test(css), 'padlock drawn in CSS');
+
 // ---- callsign fields accept up to 20 characters ----
 for (const id of ['s-callsign', 'set-callsign'])
 	assert.ok(new RegExp('id="' + id + '"[^>]*maxlength="20"').test(html), '#' + id + ' has maxlength 20');
@@ -73,6 +86,9 @@ const BITMAP_CONTROLS = [
 	{attr: 'data-tab="controls"', label: 'Controls &amp; Mouse', scale: '2'},
 	{attr: 'data-tab="network"', label: 'Network', scale: '2'},
 	{attr: 'id="keys-reset"', label: 'Reset to Defaults', scale: '2'},
+	{attr: 'id="btn-create"', label: 'Create Game', scale: '2'},
+	{attr: 'id="pw-submit"', label: 'Join Server', scale: '3'},
+	{attr: 'id="cg-submit"', label: 'Create Game', scale: '3'},
 ];
 for (const c of BITMAP_CONTROLS) {
 	const i = at(c.attr);
@@ -529,6 +545,7 @@ setImmediate(async () => {
 	assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace_pilot_');
 	sandbox.localStorage.getItem = (k) => (k === 'dxx.callsign' ? 'abcdefghijklmnopqrstuvwxyz' : null);
 	assert.strictEqual(sandbox.DxxShell.pilotName(), 'abcdefghijklmnopqrst', 'pilot names keep 20 characters');
+	await require('./play_join_test.js').run();
 	console.log('play_shell_test.js ok');
 	process.exit(0);
 });

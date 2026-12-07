@@ -1,0 +1,614 @@
+package rooms
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
+	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
+	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
+)
+
+// fakeMarker as the first argument makes the test binary act as a dedicated
+// server: it answers status/players on the admin_rpc_port of its -server-config.
+// The second argument is the mode ("serve" or "silent", which never answers).
+const fakeMarker = "-rooms-fake-server"
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == fakeMarker {
+		fakeServer(os.Args[2], os.Args[3:])
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// fakeServer plays a dxx-dedicated well enough for the room manager.
+func fakeServer(mode string, args []string) {
+	if mode == "incompatible" {
+		// The engine's refusal for a mission the shareware data cannot run.
+		fmt.Println("Dedicated server: No compatible levels in mission_pool")
+		os.Exit(1)
+	}
+	cfgPath := flagValue(args, "-server-config")
+	dir := filepath.Dir(cfgPath)
+	_ = os.WriteFile(filepath.Join(dir, "args.txt"), []byte(strings.Join(args, "\n")), 0o600)
+	if mode == "silent" {
+		select {}
+	}
+	var sc struct {
+		RPCPort    int      `json:"admin_rpc_port"`
+		GameName   string   `json:"game_name"`
+		Mode       string   `json:"mode"`
+		MaxPlayers int      `json:"max_players"`
+		Missions   []string `json:"mission_pool"`
+	}
+	b, err := os.ReadFile(cfgPath)
+	if err != nil || json.Unmarshal(b, &sc) != nil {
+		os.Exit(3)
+	}
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", sc.RPCPort))
+	if err != nil {
+		os.Exit(4)
+	}
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			os.Exit(0)
+		}
+		go fakeConn(c, dir, sc.GameName, sc.Mode, sc.MaxPlayers, sc.Missions)
+	}
+}
+
+func flagValue(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []string) {
+	defer c.Close()
+	line, err := bufio.NewReader(c).ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	_ = json.Unmarshal(line, &req)
+	players := 0
+	if b, err := os.ReadFile(filepath.Join(dir, "players")); err == nil {
+		players, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	res := "null"
+	switch req.Method {
+	case "status":
+		mission := ""
+		if len(missions) > 0 {
+			mission = missions[0]
+		}
+		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": "waiting_for_players",
+			"mission": mission, "title": mission, "level": 1, "players": players, "max_players": maxPlayers}
+		b, _ := json.Marshal(st)
+		res = string(b)
+	case "players":
+		list := make([]map[string]any, 0, players)
+		for i := 0; i < players; i++ {
+			list = append(list, map[string]any{"slot": i + 1, "name": "pilot", "state": "playing", "kills": 0, "deaths": 0})
+		}
+		b, _ := json.Marshal(list)
+		res = string(b)
+	}
+	_, _ = c.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":` + res + "}\n"))
+}
+
+// fakeCommand runs this test binary as the dedicated server.
+func fakeCommand(mode string) func(name string, args ...string) *exec.Cmd {
+	return func(name string, args ...string) *exec.Cmd {
+		return exec.Command(os.Args[0], append([]string{fakeMarker, mode, name}, args...)...)
+	}
+}
+
+type harness struct {
+	t    *testing.T
+	m    *Manager
+	reg  *registry.Registry
+	auth *joinauth.Store
+	work string
+}
+
+func testMissions() []*missions.Mission {
+	return []*missions.Mission{
+		{Slug: "adak", Title: "Adak", Game: "d2"},
+		{Slug: "holesky1", Title: "Holesky", Game: "d1"},
+	}
+}
+
+// newHarness builds a manager whose games run the test binary, with shareware
+// data unless cfg says retail.
+func newHarness(t *testing.T, cfg Config, mut func(*Deps)) *harness {
+	t.Helper()
+	work := t.TempDir()
+	data := t.TempDir()
+	bin := os.Args[0]
+	cfg.Enabled = true
+	cfg.WorkDir = work
+	cfg.D1XBin, cfg.D2XBin = bin, bin
+	cfg.D1DataDir, cfg.D2DataDir = data, data
+	auth := joinauth.New(joinauth.Options{})
+	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth})
+	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}}, nil)
+	deps := Deps{
+		Registry: reg, Bridge: br, Auth: auth, Missions: testMissions,
+		PublicWSBase: "wss://play.example.test", Command: fakeCommand("serve"),
+		ReapEvery: 20 * time.Millisecond, ReadyTimeout: 5 * time.Second,
+	}
+	if mut != nil {
+		mut(&deps)
+	}
+	m, err := New(cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, m: m, reg: reg, auth: auth, work: work}
+	t.Cleanup(m.Close)
+	return h
+}
+
+func sampleRequest() Request {
+	return Request{Game: "d2", Name: "Lab Arena", Mode: "anarchy", MaxPlayers: 4, KillGoal: 15, TimeLimit: 10}
+}
+
+func requireStatus(t *testing.T, err error, status int) {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || e.Status != status {
+		t.Fatalf("want HTTP %d, got %v", status, err)
+	}
+}
+
+func TestCreateStartsRegistersAndIssuesToken(t *testing.T) {
+	h := newHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, D2Retail: true}, nil)
+	req := sampleRequest()
+	req.Name = "  Lab Arena  "
+	req.Mode = "coop"
+	req.Mission = "adak"
+	req.KillGoal = 15
+	req.TimeLimit = 10
+	req.Password = "sesame"
+	resp, err := h.m.Create(t.Context(), "198.51.100.1", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Game != "d2x" || resp.Name != "Lab Arena" || !resp.PasswordRequired || resp.Token == "" {
+		t.Fatalf("bad response: %+v", resp)
+	}
+	if want := "wss://play.example.test/ws/game/" + resp.ID; resp.WSURL != want {
+		t.Fatalf("ws_url %q, want %q", resp.WSURL, want)
+	}
+
+	var listed registry.Server
+	for _, s := range h.reg.Servers() {
+		if s.ID == resp.ID {
+			listed = s
+		}
+	}
+	if !listed.Online || listed.Name != "Lab Arena" || !listed.PasswordRequired || listed.Mission != "adak" {
+		t.Fatalf("room not live in the browser: %+v", listed)
+	}
+	if !h.auth.Consume(resp.ID, resp.Token) {
+		t.Fatal("creator token not accepted by the bridge")
+	}
+	if h.auth.Consume(resp.ID, resp.Token) {
+		t.Fatal("creator token replayed")
+	}
+
+	dir := filepath.Join(h.work, resp.ID)
+	raw, err := os.ReadFile(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc map[string]any
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string]any{"game_name": "Lab Arena", "mode": "cooperative", "data_mode": "retail",
+		"max_players": 4.0, "kill_goal": 15.0, "playtime_seconds": 600.0}
+	for k, want := range checks {
+		if sc[k] != want {
+			t.Errorf("server.json %s = %v, want %v", k, sc[k], want)
+		}
+	}
+	if pool, _ := sc["mission_pool"].([]any); len(pool) != 1 || pool[0] != "adak" {
+		t.Errorf("mission_pool = %v", sc["mission_pool"])
+	}
+	if _, has := sc["admin_password"]; !has {
+		t.Error("server.json has no admin password")
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	if !strings.Contains(string(args), "-server-config\n"+filepath.Join(dir, "server.json")) || !strings.Contains(string(args), "-hogdir") {
+		t.Errorf("unexpected argv: %q", args)
+	}
+
+	h.m.Close()
+	for _, s := range h.reg.Servers() {
+		t.Fatalf("room %s still listed after shutdown", s.ID)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("room files survived shutdown")
+	}
+}
+
+func TestOpenRoomHasNoToken(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.2", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.PasswordRequired || resp.Token != "" {
+		t.Fatalf("open room issued a token: %+v", resp)
+	}
+}
+
+func TestValidationRejectsBadParameters(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	base := sampleRequest()
+	cases := map[string]func(*Request){
+		"unknown game":        func(r *Request) { r.Game = "d3" },
+		"short name":          func(r *Request) { r.Name = "a" },
+		"control character":   func(r *Request) { r.Name = "bad\x01name" },
+		"long name":           func(r *Request) { r.Name = strings.Repeat("n", 33) },
+		"unknown mode":        func(r *Request) { r.Mode = "chaos" },
+		"d1 capture flag":     func(r *Request) { r.Game = "d1"; r.Mode = "capture_flag" },
+		"d1 hoard":            func(r *Request) { r.Game = "d1"; r.Mode = "hoard" },
+		"too few players":     func(r *Request) { r.MaxPlayers = 1 },
+		"too many players":    func(r *Request) { r.MaxPlayers = 9 },
+		"negative kill goal":  func(r *Request) { r.KillGoal = -1 },
+		"kill goal too big":   func(r *Request) { r.KillGoal = 101 },
+		"time limit too big":  func(r *Request) { r.TimeLimit = 61 },
+		"long password":       func(r *Request) { r.Password = strings.Repeat("p", 65) },
+		"control in password": func(r *Request) { r.Password = "a\nb" },
+		"traversal mission":   func(r *Request) { r.Mission = "../../etc/passwd" },
+		"unknown mission":     func(r *Request) { r.Mission = "nope" },
+		"wrong game mission":  func(r *Request) { r.Game = "d1"; r.Mode = "anarchy"; r.Mission = "adak" },
+	}
+	for name, mut := range cases {
+		r := base
+		mut(&r)
+		if _, err := h.m.validate(r); err == nil {
+			t.Errorf("%s: accepted %+v", name, r)
+		}
+	}
+	if _, err := h.m.validate(base); err != nil {
+		t.Fatalf("valid request refused: %v", err)
+	}
+	r := base
+	r.Name, r.Password = "  ok ", ""
+	if v, err := h.m.validate(r); err != nil || v.name != "ok" {
+		t.Fatalf("trimmed name: %+v %v", v, err)
+	}
+	if n := len(h.reg.Servers()); n != 0 {
+		t.Fatalf("validation started %d rooms", n)
+	}
+}
+
+func TestDisabledGamesRefused(t *testing.T) {
+	h := newHarness(t, Config{}, func(d *Deps) {})
+	h.m.games = map[string]game{"d1": h.m.games["d1"]}
+	r := sampleRequest()
+	if _, err := h.m.validate(r); err == nil {
+		t.Fatal("d2 accepted although it is not enabled")
+	}
+}
+
+func TestOptionsDescribeModesAndMissions(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	opts := h.m.Options()
+	d1, d2 := opts["d1"], opts["d2"]
+	if strings.Join(d1.Modes, ",") != "anarchy,coop,team_anarchy" {
+		t.Fatalf("d1 modes %v", d1.Modes)
+	}
+	if strings.Join(d2.Modes, ",") != "anarchy,capture_flag,coop,hoard,team_anarchy" {
+		t.Fatalf("d2 modes %v", d2.Modes)
+	}
+	if len(d1.Missions) != 0 || len(d2.Missions) != 0 {
+		t.Fatalf("shareware games offer community missions: d1=%v d2=%v", d1.Missions, d2.Missions)
+	}
+	if _, err := h.m.validate(func() Request { r := sampleRequest(); r.Mission = "adak"; return r }()); err == nil {
+		t.Fatal("shareware game accepted a community mission")
+	}
+
+	retail := newHarness(t, Config{D1Retail: true, D2Retail: true}, nil).m.Options()
+	if len(retail["d1"].Missions) != 1 || retail["d1"].Missions[0].Slug != "holesky1" || len(retail["d2"].Missions) != 1 || retail["d2"].Missions[0].Slug != "adak" {
+		t.Fatalf("retail missions d1=%v d2=%v", retail["d1"].Missions, retail["d2"].Missions)
+	}
+}
+
+func TestPerIPAndTotalCapsEnforced(t *testing.T) {
+	h := newHarness(t, Config{MaxRooms: 2, MaxRoomsPerIP: 1}, nil)
+	first, err := h.m.Create(t.Context(), "198.51.100.3", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.m.Create(t.Context(), "198.51.100.3", sampleRequest())
+	requireStatus(t, err, http.StatusTooManyRequests)
+	second, err := h.m.Create(t.Context(), "198.51.100.4", sampleRequest())
+	if err != nil {
+		t.Fatalf("second address refused: %v", err)
+	}
+	_, err = h.m.Create(t.Context(), "198.51.100.5", sampleRequest())
+	requireStatus(t, err, http.StatusServiceUnavailable)
+
+	// Reaping one room frees its slot.
+	h.m.remove(h.m.rooms[first.ID])
+	if _, err := h.m.Create(t.Context(), "198.51.100.3", sampleRequest()); err != nil {
+		t.Fatalf("slot not freed: %v", err)
+	}
+	_ = second
+}
+
+func TestCreatesRateLimitedPerIP(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	bad := sampleRequest()
+	bad.Game = "d9"
+	for i := 0; i < createsPerMinute; i++ {
+		_, err := h.m.Create(t.Context(), "198.51.100.6", bad)
+		requireStatus(t, err, http.StatusBadRequest)
+	}
+	_, err := h.m.Create(t.Context(), "198.51.100.6", bad)
+	requireStatus(t, err, http.StatusTooManyRequests)
+}
+
+func TestEmptyRoomReapedAfterStartupGrace(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 1, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.7", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := h.m.rooms[resp.ID]
+	h.m.reapOnce(time.Now())
+	if _, ok := h.m.rooms[resp.ID]; !ok {
+		t.Fatal("room reaped inside its startup grace")
+	}
+	h.m.reapOnce(time.Now().Add(2 * time.Second))
+	if _, ok := h.m.rooms[resp.ID]; ok || len(h.reg.Servers()) != 0 {
+		t.Fatal("empty room not reaped after startup grace")
+	}
+	select {
+	case <-room.exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reaped room's process still running")
+	}
+}
+
+func TestOccupiedRoomReapedAfterIdleTimeout(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 30, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.8", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	players := filepath.Join(dir, "players")
+	if err := os.WriteFile(players, []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h.m.reapOnce(now) // occupied: the grace no longer applies
+	if err := os.WriteFile(players, []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.m.reapOnce(now.Add(500 * time.Millisecond))
+	if _, ok := h.m.rooms[resp.ID]; !ok {
+		t.Fatal("room reaped before its idle timeout")
+	}
+	h.m.reapOnce(now.Add(3 * time.Second))
+	if _, ok := h.m.rooms[resp.ID]; ok {
+		t.Fatal("idle room not reaped")
+	}
+}
+
+func TestCrashedRoomIsForgotten(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.9", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.rooms[resp.ID].proc.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "crashed room removed", func() bool {
+		h.m.reapOnce(time.Now())
+		_, ok := h.m.rooms[resp.ID]
+		return !ok && len(h.reg.Servers()) == 0
+	})
+}
+
+func TestStartFailuresLeaveNothingBehind(t *testing.T) {
+	h := newHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4}, func(d *Deps) {
+		d.Command = func(name string, args ...string) *exec.Cmd {
+			return exec.Command(filepath.Join(os.TempDir(), "no-such-dxx-binary"))
+		}
+	})
+	_, err := h.m.Create(t.Context(), "198.51.100.10", sampleRequest())
+	requireStatus(t, err, http.StatusServiceUnavailable)
+	if len(h.m.rooms) != 0 || len(h.reg.Servers()) != 0 {
+		t.Fatal("failed start left a room behind")
+	}
+	if entries, _ := os.ReadDir(h.work); len(entries) != 0 {
+		t.Fatalf("failed start left files: %d entries", len(entries))
+	}
+}
+
+func TestIncompatibleMissionReportedAs422(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, func(d *Deps) { d.Command = fakeCommand("incompatible") })
+	req := sampleRequest()
+	req.Mission = "adak"
+	_, err := h.m.Create(t.Context(), "198.51.100.12", req)
+	requireStatus(t, err, http.StatusUnprocessableEntity)
+	if len(h.m.rooms) != 0 || len(h.reg.Servers()) != 0 {
+		t.Fatal("refused mission left a room behind")
+	}
+}
+
+func TestSilentRoomTimesOutAndIsCleanedUp(t *testing.T) {
+	h := newHarness(t, Config{}, func(d *Deps) {
+		d.Command = fakeCommand("silent")
+		d.ReadyTimeout = 300 * time.Millisecond
+	})
+	_, err := h.m.Create(t.Context(), "198.51.100.11", sampleRequest())
+	requireStatus(t, err, http.StatusServiceUnavailable)
+	if len(h.m.rooms) != 0 || len(h.reg.Servers()) != 0 {
+		t.Fatal("unready room left behind")
+	}
+}
+
+func TestShutdownStopsRoomsAndRefusesNewOnes(t *testing.T) {
+	h := newHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4}, nil)
+	var exits []chan struct{}
+	for i := 0; i < 2; i++ {
+		resp, err := h.m.Create(t.Context(), fmt.Sprintf("198.51.100.2%d", i), sampleRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		exits = append(exits, h.m.rooms[resp.ID].exited)
+	}
+	h.m.Close()
+	if len(h.reg.Servers()) != 0 || len(h.m.rooms) != 0 {
+		t.Fatal("rooms survived Close")
+	}
+	for _, exited := range exits {
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			t.Fatal("room process still running after Close")
+		}
+	}
+	_, err := h.m.Create(t.Context(), "198.51.100.30", sampleRequest())
+	requireStatus(t, err, http.StatusServiceUnavailable)
+}
+
+// Creates racing with shutdown must either finish or fail cleanly, and leave
+// no process or registry entry behind.  Run under -race.
+func TestCreatesRaceWithShutdown(t *testing.T) {
+	h := newHarness(t, Config{MaxRooms: 8, MaxRoomsPerIP: 8}, nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _ = h.m.Create(t.Context(), fmt.Sprintf("203.0.113.%d", 40+i), sampleRequest())
+		}(i)
+	}
+	time.Sleep(50 * time.Millisecond)
+	h.m.Close()
+	wg.Wait()
+	if len(h.reg.Servers()) != 0 || len(h.m.rooms) != 0 {
+		t.Fatal("room survived a create that raced with shutdown")
+	}
+}
+
+func TestHTTPCreateEndpoint(t *testing.T) {
+	h := newHarness(t, Config{D1Retail: true}, nil)
+	mux := http.NewServeMux()
+	h.m.Register(mux)
+
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/rooms", strings.NewReader(body)))
+		return rec
+	}
+	rec := post(`{"game":"d1","name":"Holesky Fun","mode":"team_anarchy","mission":"holesky1","max_players":3,"kill_goal":0,"time_limit":0,"password":"open-sesame"}`)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var out Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" || out.Token == "" || out.Game != "d1x" || !out.PasswordRequired {
+		t.Fatalf("response: %s", rec.Body)
+	}
+	if rec := post(`{"game":"d1","name":"x","mode":"anarchy","max_players":2,"bogus":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d", rec.Code)
+	}
+	if rec := post(`{"game":"d1","name":"x","mode":"anarchy","max_players":2}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "name") {
+		t.Fatalf("short name: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(`{not json`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed body: %d", rec.Code)
+	}
+	get := httptest.NewRecorder()
+	mux.ServeHTTP(get, httptest.NewRequest("GET", "/api/rooms", nil))
+	if get.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/rooms: %d", get.Code)
+	}
+}
+
+func TestNewRequiresAGameWithBinaryAndData(t *testing.T) {
+	work := t.TempDir()
+	auth := joinauth.New(joinauth.Options{})
+	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth})
+	br := bridge.New(bridge.Config{}, nil)
+	deps := Deps{Registry: reg, Bridge: br, Auth: auth}
+	if _, err := New(Config{Enabled: true, WorkDir: work}, deps); err == nil {
+		t.Fatal("no games configured, yet New succeeded")
+	}
+	if _, err := New(Config{Enabled: true, WorkDir: work, D1XBin: filepath.Join(work, "missing"), D1DataDir: work}, deps); err == nil {
+		t.Fatal("missing binary accepted")
+	}
+}
+
+// waitUntil polls cond for up to five seconds.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// A gateway killed mid-run leaves room directories behind; the next start
+// clears them but leaves unrelated files alone.
+func TestNewClearsStaleRoomDirectories(t *testing.T) {
+	work := t.TempDir()
+	stale := filepath.Join(work, "room-0badf00d")
+	keep := filepath.Join(work, "notes")
+	for _, d := range []string{stale, keep} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auth := joinauth.New(joinauth.Options{})
+	deps := Deps{
+		Registry: registry.New(registry.Options{PollInterval: time.Hour, Auth: auth}),
+		Bridge:   bridge.New(bridge.Config{}, nil),
+		Auth:     auth,
+	}
+	if _, err := New(Config{Enabled: true, WorkDir: work, D1XBin: os.Args[0], D1DataDir: work}, deps); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("stale room directory survived startup")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal("unrelated directory was removed")
+	}
+}

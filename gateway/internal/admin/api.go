@@ -75,12 +75,39 @@ func (s actionSpec) build(body []byte) (map[string]json.RawMessage, error) {
 	return params, nil
 }
 
+// allServers lists configured servers followed by runtime-added ones.
+func (a *Admin) allServers() []Server {
+	out := append([]Server(nil), a.cfg.Servers...)
+	if a.cfg.Source != nil {
+		out = append(out, a.cfg.Source()...)
+	}
+	return out
+}
+
+func (a *Admin) lookup(id string) (Server, bool) {
+	if s, ok := a.servers[id]; ok {
+		return s, true
+	}
+	if a.cfg.Source != nil {
+		for _, s := range a.cfg.Source() {
+			if s.ID == id {
+				return s, true
+			}
+		}
+	}
+	return Server{}, false
+}
+
 func (a *Admin) server(w http.ResponseWriter, r *http.Request) (Server, bool) {
-	s, ok := a.servers[r.PathValue("id")]
+	s, ok := a.lookup(r.PathValue("id"))
 	if !ok {
 		writeErr(w, http.StatusNotFound, "unknown server")
 	}
 	return s, ok
+}
+
+func (a *Admin) passwordRequired(id string) bool {
+	return a.cfg.Passwords != nil && a.cfg.Passwords.Required(id)
 }
 
 // rpcStatus maps an RPC failure to an HTTP status.
@@ -148,10 +175,64 @@ func compact(b []byte) json.RawMessage {
 	return out.Bytes()
 }
 
+// serverView is one row of GET /admin/api/servers.  It never carries a
+// password, only whether one is set.
+type serverView struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Game             string `json:"game,omitempty"`
+	PasswordRequired bool   `json:"password_required"`
+}
+
 func (a *Admin) handleServers(w http.ResponseWriter, r *http.Request, p *principal) {
-	out := make([]Server, 0, len(a.cfg.Servers))
-	out = append(out, a.cfg.Servers...)
+	all := a.allServers()
+	out := make([]serverView, 0, len(all))
+	for _, s := range all {
+		out = append(out, serverView{ID: s.ID, Name: s.Name, Game: s.Game, PasswordRequired: a.passwordRequired(s.ID)})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": out})
+}
+
+// handlePassword sets or clears a server's join password:
+// POST /admin/api/servers/{id}/password with {"password": "..."}; an empty
+// password clears it.  The audit entry records the action only, never the
+// password.
+func (a *Admin) handlePassword(w http.ResponseWriter, r *http.Request, p *principal) {
+	srv, ok := a.server(w, r)
+	if !ok {
+		return
+	}
+	if a.cfg.Passwords == nil {
+		writeErr(w, http.StatusNotImplemented, "join passwords are not configured")
+		return
+	}
+	body, err := readBody(w, r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "request body too large or unreadable")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "body must be a JSON object with a password string")
+		return
+	}
+	action := "set"
+	if req.Password == "" {
+		action = "clear"
+	}
+	entry := AuditEntry{Time: a.cfg.Now(), Actor: p.actor, Auth: p.kind, IP: p.ip, Server: srv.ID, Action: "password",
+		Params: json.RawMessage(`{"action":"` + action + `"}`)}
+	if err := a.cfg.Passwords.SetPassword(srv.ID, req.Password); err != nil {
+		entry.Result, entry.Error = "denied", err.Error()
+		a.audit.write(entry)
+		writeErr(w, http.StatusBadRequest, "password must be 1 to 64 characters, or empty to clear")
+		return
+	}
+	entry.Result = "ok"
+	a.audit.write(entry)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "password_required": a.passwordRequired(srv.ID)})
 }
 
 func (a *Admin) handleCatalog(w http.ResponseWriter, r *http.Request, p *principal) {
