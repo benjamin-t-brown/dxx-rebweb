@@ -1,0 +1,563 @@
+"""Run the protocol-17 integration suite against fresh, loopback-only fixtures.
+
+Build both dedicated binaries with SCons dedicated=1 before running this file.
+DXX_DEDICATED_DIR overrides build-dedicated. DXX_D2_RETAIL_DIR optionally adds
+retail D2 mission rotation coverage. Python uses only its standard library.
+"""
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from hashlib import sha1, sha256
+from http.cookiejar import CookieJar
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import select
+import socket
+import struct
+import subprocess
+import tempfile
+from threading import Event
+import time
+import urllib.error
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "shareware-data"
+LOOPBACK = "127.0.0.1"
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+PASSWORD = "loopback-fixture-password"
+GAMES = {"d1x": "descent", "d2x": "d2demo"}
+VERSION = (0, 61, 0, 17)
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def wait_for(label, probe, timeout=10):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            result = probe()
+            if result:
+                return result
+        except (OSError, urllib.error.URLError) as error:
+            last_error = error
+        time.sleep(0.08)
+    raise AssertionError(f"Timed out waiting for {label}. Last connection error: {last_error}")
+
+
+class HTTP:
+    def __init__(self, port):
+        self.origin = f"http://{LOOPBACK}:{port}"
+        self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(CookieJar())
+        )
+        self.csrf = None
+
+    def request(self, path, body=None, expected=200, authenticated=True):
+        headers = {"Origin": self.origin}
+        if authenticated and self.csrf:
+            headers["X-CSRF-Token"] = self.csrf
+        payload = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            payload = json.dumps(body).encode()
+        request = urllib.request.Request(self.origin + path, data=payload, headers=headers)
+        try:
+            response = self.opener.open(request, timeout=3)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            data = response.read()
+            require(response.code == expected,
+                    f"{path} returned {response.code}, expected {expected}: {data[:400]!r}")
+            return data
+
+    def read(self, path, **kwargs):
+        return json.loads(self.request(path, **kwargs))
+
+    def login(self):
+        self.request("/admin/api/servers", expected=401)
+        self.request("/admin/api/login", {"password": "incorrect"}, expected=401)
+        result = json.loads(self.request("/admin/api/login", {"password": PASSWORD}))
+        self.csrf = result["csrf"]
+        require(bool(self.csrf), "Admin login failed to issue a CSRF token")
+        self.request("/admin/api/servers/d1x/end_level", {}, expected=403, authenticated=False)
+
+
+class WebSocket:
+    """Minimal masked binary-frame client for the local protocol fixture."""
+
+    def __init__(self, port, game):
+        self.connection = http.client.HTTPConnection(LOOPBACK, port, timeout=3)
+        self.path = f"/ws/game/{game}"
+        self.response = None
+
+    def __enter__(self):
+        connection = self.connection
+        try:
+            connection.connect()
+            self.sock = connection.sock
+            key = base64.b64encode(secrets.token_bytes(16)).decode()
+            connection.request("GET", self.path, headers={
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Version": "13",
+                "Sec-WebSocket-Key": key,
+                "Origin": f"http://{connection.host}:{connection.port}",
+            })
+            # Keep the response's buffered reader for any immediately queued frames.
+            self.response = http.client.HTTPResponse(self.sock)
+            self.response.begin()
+            require(self.response.status == 101, f"WebSocket upgrade returned {self.response.status}")
+            guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            accept = base64.b64encode(sha1((key + guid).encode()).digest()).decode()
+            require(self.response.getheader("Sec-WebSocket-Accept") == accept, "Invalid WebSocket accept")
+            self.stream = self.response.fp
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def __exit__(self, *_):
+        if self.response:
+            self.response.close()
+        self.connection.close()
+
+    def send(self, payload, opcode=2):
+        require(len(payload) < 126, "Fixture frame exceeds short-frame size")
+        mask = secrets.token_bytes(4)
+        masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
+        self.sock.sendall(bytes((0x80 | opcode, 0x80 | len(payload))) + mask + masked)
+
+    def receive(self):
+        while True:
+            first, second = self.stream.read(2)
+            size = second & 127
+            if size >= 126:
+                size = int.from_bytes(self.stream.read(2 if size == 126 else 8), "big")
+            require(first & 0x80 and not second & 0x80 and size <= 1024,
+                    "Unexpected game WebSocket frame")
+            payload = self.stream.read(size)
+            require(len(payload) == size, "Incomplete WebSocket frame")
+            opcode = first & 15
+            if opcode == 9:
+                self.send(payload, opcode=10)
+            else:
+                require(opcode == 2, f"Unexpected WebSocket opcode {opcode}: {payload!r}")
+                return payload
+
+
+def game_info_query(game, lite=False):
+    return bytes((4 if lite else 2,)) + game[:2].upper().encode() + b"XR" + struct.pack("<4H", *VERSION)
+
+
+class UDPPlayer:
+    def __init__(self, sock, callsign):
+        self.sock = sock
+        self.callsign = callsign
+        self.slot = None
+        self.last_keepalive = 0.0
+
+    def request_join(self, level):
+        self.sock.send(bytes((8,)) + self.callsign.encode().ljust(21, b"\0") + bytes((level, 0)))
+
+    def reply_to_ping(self, packet):
+        if packet and packet[0] == 12 and self.slot is not None:
+            self.sock.send(bytes((13, self.slot)) + packet[1:9])
+
+    def ack_mdata(self, packet):
+        # The host retransmits reliable multiplayer buffers and disconnects a
+        # peer that never acknowledges them, so answer like a real client.
+        if packet and packet[0] == 18 and self.slot is not None and len(packet) >= 6:
+            self.sock.send(bytes((19, self.slot, packet[1])) + packet[2:6])
+
+    def keepalive(self):
+        # The dedicated server resets every idle timer when an intermission
+        # opens, so a synthetic pong keeps the fixture connected through a
+        # ballot window that is close to the five second packet timeout.
+        if self.slot is not None and time.monotonic() - self.last_keepalive >= 1.0:
+            self.last_keepalive = time.monotonic()
+            self.sock.send(bytes((13, self.slot)) + bytes(8))
+
+    def service(self):
+        # Reply to queued pings while the control-plane test is polling match state.
+        for _ in range(64):
+            if not select.select([self.sock], [], [], 0)[0]:
+                break
+            packet = self.sock.recv(1024)
+            self.reply_to_ping(packet)
+            self.ack_mdata(packet)
+        self.keepalive()
+
+    def receive(self, opcodes, timeout=5):
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.sock.settimeout(remaining)
+            try:
+                packet = self.sock.recv(1024)
+            except TimeoutError:
+                break
+            self.reply_to_ping(packet)
+            self.ack_mdata(packet)
+            if packet and packet[0] in opcodes:
+                return packet
+        raise TimeoutError(f"{self.callsign} timed out waiting for UDP opcode(s) {opcodes}")
+
+    def join(self, level):
+        # Fresh loopback sockets share the server's per-IP join budget.
+        def synced():
+            self.request_join(level)
+            return self.receive({6, 10}, timeout=1.1)
+
+        packet = wait_for(f"{self.callsign} sync", synced)
+        require(packet[0] == 10, f"{self.callsign} join was refused: {packet!r}")
+        self.slot = packet[7]
+        require(0 < self.slot <= 8, f"Invalid player slot {self.slot}")
+        # Confirm sync with a valid identity quaternion in segment zero.
+        self.sock.send(struct.pack("<BBB4h3ih6iHI", 16, self.slot, 1, 32767, 0, 0, 0,
+                                   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1))
+
+    def chat(self, message):
+        command = bytes((6, self.slot)) + message.encode().ljust(35, b"\0")
+        self.sock.send(bytes((17, self.slot)) + command)
+
+
+def verify_catalog(http, sources, outside):
+    catalog = {item["slug"]: item for item in http.read("/api/missions")["missions"]}
+    require(catalog.keys() == sources.keys(), f"Mission catalog differs from fixture: {catalog.keys()}")
+    for slug, expected_dir in sources.items():
+        entry = catalog[slug]
+        manifest = http.read(entry["manifest_url"])
+        require(manifest["slug"] == slug and manifest["game"] == entry["game"],
+                f"Incorrect manifest metadata for {slug}")
+        require(len(manifest["files"]) == 2, f"Incomplete file pair for {slug}")
+        for file in manifest["files"]:
+            blob = http.request(file["url"])
+            disk = (expected_dir / file["name"]).read_bytes()
+            digest = sha256(disk).hexdigest()
+            require(len(blob) == file["size"] and sha256(blob).hexdigest() == file["sha256"] == digest,
+                    f"Size or digest mismatch for {file['name']}")
+            if file["name"].endswith(".hog"):
+                require(manifest["sha256"] == entry["sha256"] == digest,
+                        f"Incorrect mission hash for {slug}")
+
+    slug = next(iter(sources))
+    # The sentinel lives beside, not inside, the catalog.  A handler that
+    # resolves paths without restricting them to the catalog would return its
+    # contents, so a bare 404 for a missing target is not sufficient.
+    sentinel = "outside-sentinel-" + secrets.token_hex(8)
+    outside.write_text(sentinel, encoding="utf-8")
+    for probe in (
+        f"/api/missions/{slug}/files/..%2f..%2f{outside.name}",
+        f"/api/missions/{slug}/files/%2e%2e%2f%2e%2e%2f{outside.name}",
+        f"/api/missions/{slug}/files/../{outside.name}",
+    ):
+        body = http.request(probe, expected=404)
+        require(sentinel.encode() not in body, f"Path traversal leaked the outside sentinel: {probe}")
+    http.request(f"/api/missions/..%2f/files/{slug}.hog", expected=404)
+    print("Both catalogs and staged mission SHA-256 downloads passed", flush=True)
+
+
+def state(http, game):
+    result = http.read(f"/admin/api/servers/{game}/state")
+    require(result["online"] and not result["errors"], f"{game} RPC failures: {result['errors']}")
+    return result
+
+
+def action(http, game, name, **body):
+    return http.request(f"/admin/api/servers/{game}/{name}", body)
+
+
+def match_at(snapshot, slug, level):
+    match = snapshot["status"]
+    return (match["mission"], match["level"]) == (slug, level) and match["state"] in {
+        "playing", "waiting_for_players",
+    }
+
+
+def verify_admin_and_vote(http, game, udp_port, maps):
+    def connect(stack, name):
+        sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        sock.connect((LOOPBACK, udp_port))
+        return UDPPlayer(sock, name)
+
+    before = state(http, game)["status"]
+    other_map = next(((m["slug"], m["levels"][0]) for m in maps if m["slug"] != before["mission"]), None)
+    if other_map is None:
+        levels = next(m["levels"] for m in maps if m["slug"] == before["mission"])
+        other_map = (before["mission"], next(level for level in levels if level != before["level"]))
+    slug, level = other_map
+    action(http, game, "switch_map", slug=slug, level=level)
+    wait_for(f"{game} admin switch to {slug}/{level}", lambda: match_at(state(http, game), slug, level))
+
+    with ExitStack() as stack:
+        first = connect(stack, "kicktest")
+        first.join(level)
+        wait_for(f"{game} accepted player", lambda: state(http, game)["status"]["players"] == 1)
+        action(http, game, "kick", slot_or_name=first.callsign, reason="fixture kick")
+        require(first.receive({6}) == b"\x06\x07", "Kick did not send the kicked reason")
+        wait_for(f"{game} empty after kick", lambda: state(http, game)["status"]["players"] == 0)
+
+        second = connect(stack, "bantest")
+        second.join(level)
+        action(http, game, "ban", slot_or_ip=str(second.slot), duration_sec=60, reason="fixture ban")
+        require(second.receive({6}) == b"\x06\x07", "Ban did not evict the player")
+        retry = connect(stack, "retrytest")
+        retry.request_join(level)
+        require(retry.receive({6, 10}) == b"\x06\x07", "Banned loopback IP was able to reconnect")
+        require(state(http, game)["status"]["players"] == 0, "Banned player remains in the game")
+        action(http, game, "unban", ip=LOOPBACK)
+
+        voter = connect(stack, "voter")
+        voter.join(level)
+        observer = connect(stack, "observer")
+        observer.join(level)
+        wait_for(f"{game} two active voters", lambda: state(http, game)["status"]["players"] == 2)
+        voter.chat("/rtv")
+
+        def voting_state():
+            voter.service()
+            observer.service()
+            return state(http, game)
+
+        def ballot():
+            snapshot = voting_state()
+            if snapshot["status"]["state"] == "intermission" and snapshot["vote"]["phase"] == "voting":
+                return snapshot["vote"]["ballot"]
+
+        options = wait_for(f"{game} RTV intermission and ballot", ballot)
+        choice = options[-1]
+        voter.chat(f"/vote {choice['option']}")
+
+        def voted():
+            snapshot = voting_state()
+            return any(option["option"] == choice["option"] and option["votes"] == 1
+                       for option in snapshot["vote"]["ballot"])
+
+        wait_for(f"{game} chat vote tallied", voted)
+        wait_for(f"{game} finished intermission on the voted map",
+                 lambda: match_at(voting_state(), choice["slug"], choice["level"]), timeout=15)
+    print(f"{game} admin switch, kick, ban/reconnect and RTV/vote passed", flush=True)
+
+
+def verify_bursts(http, port, udp_ports):
+    # Fixed fixture sizes and private loopback endpoints keep the load bounded.
+    for game in GAMES:
+        stop = Event()
+        started = Event()
+        level = state(http, game)["status"]["level"]
+
+        with ExitStack() as stack:
+            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            sock.connect((LOOPBACK, udp_ports[game]))
+            player = UDPPlayer(sock, "bursttest")
+            player.join(level)
+            wait_for(f"{game} burst player joined",
+                     lambda: state(http, game)["status"]["players"] == 1)
+
+            def burst():
+                packet = game_info_query(game)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                    while not stop.is_set():
+                        try:
+                            with WebSocket(port, game) as ws:
+                                while not stop.is_set():
+                                    for _ in range(24):
+                                        udp.sendto(packet, (LOOPBACK, udp_ports[game]))
+                                        ws.send(b"\xff")
+                                    started.set()
+                                    stop.wait(0.02)
+                        except (OSError, AssertionError, http.client.HTTPException):
+                            if stop.is_set():
+                                break
+                            time.sleep(0.05)
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                traffic = executor.submit(burst)
+                require(started.wait(timeout=5), f"{game} burst did not start")
+                try:
+                    # The gateway must keep serving the browser while the
+                    # loopback flood is demonstrably still in flight.
+                    require(not traffic.done(), f"{game} burst ended before checks began")
+                    live = {entry["id"] for entry in http.read("/api/servers")["servers"] if entry["online"]}
+                    require(live == GAMES.keys(), "Server list unavailable during burst")
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                        udp.connect((LOOPBACK, udp_ports[game]))
+                        udp.send(game_info_query(game, lite=True))
+                        UDPPlayer(udp, "query").receive({5}, timeout=2)
+                    require(not traffic.done(), f"{game} burst ended during UDP query")
+                    # A legitimate browser query must complete while the burst
+                    # is active, not merely after it stops.
+                    with WebSocket(port, game) as ws:
+                        for _ in range(3):
+                            ws.send(game_info_query(game, lite=True))
+                            require(ws.receive()[0] == 5,
+                                    f"{game} legitimate WebSocket query failed during burst")
+                            require(not traffic.done(), f"{game} burst ended during WebSocket query")
+                    # An established gameplay client must keep receiving
+                    # server pings under the same load.
+                    ping = player.receive({12}, timeout=3)
+                    player.reply_to_ping(ping)
+                    require(not traffic.done(), f"{game} burst ended before gameplay check")
+                finally:
+                    stop.set()
+                traffic.result(timeout=10)
+
+            action(http, game, "kick", slot_or_name=player.callsign, reason="burst fixture cleanup")
+            wait_for(f"{game} empty after burst cleanup",
+                     lambda: state(http, game)["status"]["players"] == 0)
+    print("UDP/WebSocket burst resilience and live gameplay passed", flush=True)
+
+
+def run(work):
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    flags = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
+    binaries = ROOT / os.environ.get("DXX_DEDICATED_DIR", "build-dedicated")
+    retail = os.environ.get("DXX_D2_RETAIL_DIR")
+    d2_data = Path(retail).resolve() if retail else DATA / "d2"
+    gateway = work / f"dxx-gateway{EXE}"
+    subprocess.run(["go", "build", "-o", str(gateway), "./cmd/dxx-gateway"], cwd=ROOT / "gateway",
+                   env=env, creationflags=flags, check=True, timeout=180)
+    password_hash = subprocess.run([str(gateway), "-hash-password"], input=PASSWORD + "\n",
+                                   text=True, capture_output=True, env=env, creationflags=flags,
+                                   check=True, timeout=30).stdout.strip()
+    catalog = work / "missions"
+    catalog.mkdir()
+    outside = work / "outside.txt"
+    sources = {}
+    for game, suffix in (("d1", ".msn"), ("d2", ".mn2")):
+        folder = DATA / "missions" / game
+        for descriptor in folder.glob(f"*{suffix}"):
+            hog = descriptor.with_suffix(".hog")
+            require(hog.is_file(), f"Missing staged map archive {hog}")
+            sources[descriptor.stem] = folder
+            for source in (descriptor, hog):
+                (catalog / source.name).write_bytes(source.read_bytes())
+    require("holesky1" in sources and "minerva" in sources, "Staged D1 and D2 missions are required")
+
+    def config(path, content):
+        path.write_text(json.dumps(content), encoding="utf-8")
+        return str(path)
+
+    processes = []
+    try:
+        with ExitStack() as reservations:
+            def reserve(kind=socket.SOCK_STREAM):
+                sock = reservations.enter_context(socket.socket(socket.AF_INET, kind))
+                sock.bind((LOOPBACK, 0))
+                return sock.getsockname()[1], sock
+
+            port, http_reservation = reserve()
+            servers, udp_ports, startup = [], {}, {}
+            for game, builtin in GAMES.items():
+                server_dir = work / game
+                server_dir.mkdir()
+                path = binaries / f"{game}-rebirth" / f"{game}-dedicated{EXE}"
+                require(path.is_file(), f"Missing dedicated executable {path}")
+                data = DATA / "d1" if game == "d1x" else d2_data
+                is_retail = game == "d2x" and bool(retail)
+                require(data.is_dir(), f"Missing game data directory {data}")
+                pool = ["descent", "holesky1"] if game == "d1x" else (
+                    ["minerva", "athena2"] if is_retail else [builtin]
+                )
+                udp_port, udp_reservation = reserve(socket.SOCK_DGRAM)
+                udp_ports[game] = udp_port
+                settings = {
+                    "game_name": f"{game} E2E", "data_mode": "retail" if is_retail else "shareware",
+                    "mission_pool": pool, "udp_port": udp_port, "max_players": 2,
+                    "state_dir": str(server_dir), "playtime_seconds": 0, "kill_goal": 0,
+                    "intermission_seconds": 2, "intermission_vote_sec": 4,
+                    "rtv_threshold": 0.5, "early_lock_threshold": 1.0,
+                    # Shareware rotations can have only one compatible mission slug.
+                    "allow_extend_current": not is_retail,
+                }
+                registered = {"game": game, "id": game, "name": f"{game} E2E", "shareware": not is_retail}
+                held = [udp_reservation]
+                for field, name in (("rpc", "admin_rpc"), ("ipc", "gateway_ipc")):
+                    if WINDOWS:
+                        endpoint_port, sock = reserve()
+                        held.append(sock)
+                        settings[name + "_port"] = endpoint_port
+                        registered[field] = f"tcp:{LOOPBACK}:{endpoint_port}"
+                    else:
+                        endpoint = str(work / f"{game}-{field}.sock")
+                        settings[name + "_socket"] = endpoint
+                        registered[field] = f"unix:{endpoint}"
+                servers.append(registered)
+                startup[game] = ([str(path), "-hogdir", str(data), "-add-missions-dir", str(catalog),
+                                  "-server-config", config(server_dir / "server.json", settings)], held)
+
+            def start(name, argv, extra_env, cwd):
+                log = work / f"{name}.log"
+                with log.open("wb") as output:
+                    process = subprocess.Popen(argv, cwd=cwd, env=env | extra_env, creationflags=flags,
+                                               stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+                processes.append((name, process, log))
+
+            for game, (argv, held) in startup.items():
+                for sock in held:
+                    sock.close()
+                start(game, argv, {f"{game.upper()}_REBIRTH_HOME": str(work / game)}, work / game)
+
+            gateway_config = config(work / "gateway.json", {
+                "listen": f"{LOOPBACK}:{port}", "public_ws_base": f"ws://{LOOPBACK}:{port}",
+                "allowed_origins": [f"{LOOPBACK}:{port}"], "missions_dir": str(catalog),
+                # The suite floods a single loopback address; raise the gateway's
+                # per-IP budget so the test exercises the dedicated servers rather
+                # than the gateway's own rate limiter.  Limiter behavior has its own
+                # Go tests.
+                "packets_per_second": 100000, "packet_burst": 50000,
+                "servers": servers, "admin": {"enabled": True, "password_hash_env": "DXX_E2E_PASSWORD_HASH"},
+            })
+            http_reservation.close()
+            start("gateway", [str(gateway), "-config", gateway_config],
+                  {"DXX_E2E_PASSWORD_HASH": password_hash}, work)
+
+        http = HTTP(port)
+
+        def online_servers():
+            for name, process, _ in processes:
+                require(process.poll() is None, f"{name} exited with code {process.returncode}")
+            result = http.read("/api/servers")["servers"]
+            if {entry["id"] for entry in result if entry["online"]} == GAMES.keys():
+                return result
+
+        live = wait_for("both dedicated games to appear online", online_servers, timeout=30)
+        for entry in live:
+            require(entry["game"] == entry["id"] and entry["ws_url"].endswith(f"/ws/game/{entry['id']}"),
+                    f"Incorrect server metadata: {entry}")
+        verify_catalog(http, sources, outside)
+        http.login()
+        verify_bursts(http, port, udp_ports)
+        for game in GAMES:
+            maps = http.read(f"/admin/api/servers/{game}/maps")["maps"]
+            verify_admin_and_vote(http, game, udp_ports[game], maps)
+    except BaseException:
+        for name, _, log in processes:
+            print(f"{name} log tail:\n{log.read_text(errors='replace')[-5000:]}", flush=True)
+        raise
+    finally:
+        for _, process, _ in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+        for _, process, _ in reversed(processes):
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="dxx-e2e-") as directory:
+        run(Path(directory))

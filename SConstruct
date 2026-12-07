@@ -5214,6 +5214,8 @@ class DXXArchive(DXXCommon):
 			)),
 		RuntimeTest('test-net-udp-packet-d1x', ('common/unittest/net_udp_packet.cpp',), descent=1),
 		RuntimeTest('test-net-udp-packet-d2x', ('common/unittest/net_udp_packet.cpp',), descent=2),
+		RuntimeTest('test-net-fuzz-d1x', ('common/unittest/net_fuzz.cpp',), descent=1),
+		RuntimeTest('test-net-fuzz-d2x', ('common/unittest/net_fuzz.cpp',), descent=2),
 		RuntimeTest('test-net-udp-authorization-d1x', ('common/unittest/net_udp_authorization.cpp',), descent=1),
 		RuntimeTest('test-net-udp-authorization-d2x', ('common/unittest/net_udp_authorization.cpp',), descent=2),
 		RuntimeTest('test-net-udp-v17-d1x', ('common/unittest/net_udp_v17.cpp',), descent=1),

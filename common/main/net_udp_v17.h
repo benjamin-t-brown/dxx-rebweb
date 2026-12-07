@@ -19,8 +19,10 @@
 
 #include "net_udp_packet.h"
 #include "object.h"
+#include "fwd-player.h"
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string>
@@ -75,6 +77,45 @@ enum class upid : uint8_t
 	vote_cast,	// Packet from client choosing an option in the current map vote.
 	server_notice,	// Packet from host containing a message for display.
 };
+
+inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
+{
+	switch (cmd)
+	{
+		case static_cast<uint8_t>(upid::version_deny):
+		case static_cast<uint8_t>(upid::game_info_req):
+		case static_cast<uint8_t>(upid::game_info):
+		case static_cast<uint8_t>(upid::game_info_lite_req):
+		case static_cast<uint8_t>(upid::game_info_lite):
+		case static_cast<uint8_t>(upid::dump):
+		case static_cast<uint8_t>(upid::addplayer):
+		case static_cast<uint8_t>(upid::request):
+		case static_cast<uint8_t>(upid::quit_joining):
+		case static_cast<uint8_t>(upid::sync):
+		case static_cast<uint8_t>(upid::object_data):
+		case static_cast<uint8_t>(upid::ping):
+		case static_cast<uint8_t>(upid::pong):
+		case static_cast<uint8_t>(upid::endlevel_h):
+		case static_cast<uint8_t>(upid::endlevel_c):
+		case static_cast<uint8_t>(upid::pdata):
+		case static_cast<uint8_t>(upid::mdata_pnorm):
+		case static_cast<uint8_t>(upid::mdata_pneedack):
+		case static_cast<uint8_t>(upid::mdata_ack):
+		case static_cast<uint8_t>(upid::change_mission):
+		case static_cast<uint8_t>(upid::vote_state):
+		case static_cast<uint8_t>(upid::vote_cast):
+		case static_cast<uint8_t>(upid::server_notice):
+#if DXX_USE_TRACKER
+		case static_cast<uint8_t>(upid::tracker_gameinfo):
+		case static_cast<uint8_t>(upid::tracker_ack):
+		case static_cast<uint8_t>(upid::tracker_holepunch):
+#endif
+			return static_cast<upid>(cmd);
+		default:
+			return std::nullopt;
+	}
+}
+
 
 }
 
@@ -595,6 +636,122 @@ struct server_notice_packet
 	if (!input.done() || !valid_display_text(p.text, server_notice_max_length))
 		return std::nullopt;
 	return p;
+}
+
+}
+
+namespace dcx {
+
+template <upid>
+[[deprecated("only explicit specializations can be used")]]
+inline constexpr std::size_t upid_length
+#ifdef __clang__
+/* clang raises an error if upid_length is not initialized, even if the generic
+ * case is never referenced.
+ *
+ * gcc permits the generic case to be uninitialized if it is never referenced.
+ * Therefore, leave it uninitialized when possible, so that any erroneous use
+ * triggers an error.
+ */
+= std::dynamic_extent
+#endif
+;
+
+template <>
+inline constexpr std::size_t upid_length<upid::version_deny> = 9;
+
+template <>
+inline constexpr std::size_t upid_length<upid::game_info_req> = 13;
+
+template <>
+inline constexpr std::size_t upid_length<upid::game_info> =
+	8 +  // type, version, recipient slot
+	MAX_PLAYERS * (callsign_t::array_length + 2) +
+	4 + 9 + 8 + 1 +  // level and game options
+#if DXX_BUILD_DESCENT == 1
+	2 +  // granted items and duplicate powerups
+#else
+	8 +  // granted items, duplicate powerups and D2 game options
+#endif
+	3 + 2 * callsign_t::array_length +
+	MAX_PLAYERS * (4 + 2 * MAX_PLAYERS + 2 + 2 + 4 + 1) +  // locations and player stats
+	6 + 20 + 6 +  // checksum, team kills and remaining game options
+	NETGAME_NAME_LEN + MISSION_NAME_LEN + MISSION_SLUG_MAX_LENGTH + MISSION_HASH_SIZE;
+// Game info and sync share the same encoder and wire layout.
+static_assert(upid_length<upid::game_info> <= UPID_MAX_SIZE);
+
+template <>
+inline constexpr std::size_t upid_length<upid::game_info_lite_req> = 13;
+
+template <>
+inline constexpr std::size_t upid_length<upid::game_info_lite> = sizeof(UDP_netgame_info_lite);
+
+template <>
+inline constexpr std::size_t upid_length<upid::dump> = 2;
+
+template <>
+inline constexpr std::size_t upid_length<upid::addplayer> = udp_packet::sequence_packet_size;
+
+template <>
+inline constexpr std::size_t upid_length<upid::request> = upid_length<upid::addplayer>;
+
+template <>
+inline constexpr std::size_t upid_length<upid::ping> = 1 + sizeof(fix64) + (MAX_PLAYERS - 1) * sizeof(int32_t);
+
+template <>
+inline constexpr std::size_t upid_length<upid::pong> = 10;
+
+template <>
+inline constexpr std::size_t upid_length<upid::pdata> = udp_packet::pdata_v2_size;
+
+template <upid id>
+using upid_rspan = std::span<const uint8_t, upid_length<id>>;
+
+template <upid id, typename R = upid_rspan<id>>
+inline std::optional<R> build_upid_rspan(const std::span<const uint8_t> buf)
+{
+	if (buf.size() != R::extent)
+		return std::nullopt;
+	return buf.template first<R::extent>();
+}
+
+/*
+ * Field decoders for the ping and pong headers.  The runtime handlers and the
+ * deterministic network corpus both call these, so the corpus cannot stop
+ * testing the production layout.
+ */
+struct ping_packet_fields
+{
+	fix64 time{};
+	per_player_array<int32_t> player_pings{};
+};
+
+[[nodiscard]] inline ping_packet_fields read_ping_packet(const upid_rspan<upid::ping> wire)
+{
+	static_assert(upid_length<upid::ping> == 1 + sizeof(fix64) + (MAX_PLAYERS - 1) * sizeof(int32_t));
+	ping_packet_fields out;
+	std::memcpy(&out.time, &wire[1], sizeof(fix64));
+	std::size_t offset = 1 + sizeof(fix64);
+	for (unsigned i = 1; i < MAX_PLAYERS; ++i)
+	{
+		out.player_pings[i] = GET_INTEL_INT(&wire[offset]);
+		offset += sizeof(int32_t);
+	}
+	return out;
+}
+
+struct pong_packet_fields
+{
+	uint8_t player{};
+	fix64 time{};
+};
+
+[[nodiscard]] inline pong_packet_fields read_pong_packet(const upid_rspan<upid::pong> wire)
+{
+	pong_packet_fields out;
+	out.player = wire[1];
+	std::memcpy(&out.time, &wire[2], sizeof(fix64));
+	return out;
 }
 
 }

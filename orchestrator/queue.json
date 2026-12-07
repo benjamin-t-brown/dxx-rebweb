@@ -11789,10 +11789,448 @@
         "rationale": "Fuzzing, adversarial security verification, and quantitative smoothing benchmarks; Sol Medium implementor with Sol High review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T20:10:10Z",
+          "finished_at": "2026-12-07T20:16:56Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 1,
+            "duration_sec": 405.28,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T20:16:56Z",
+          "finished_at": "2026-12-07T20:18:51Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 1,
+            "duration_sec": 115.22,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T20:18:51Z",
+          "finished_at": "2026-12-07T20:27:05Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_3",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 1,
+            "duration_sec": 494.59,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-07T20:31:28Z",
+          "note": "Previous implementor (Sol Medium) already created common/unittest/net_fuzz.cpp, common/main/net_udp_game_info.h, updated common/unittest/net_smooth.cpp, SConstruct, and created tests/e2e_server_test.py in the working tree before Codex hit an automated filter false positive. Please inspect the working-tree diff, fix anything remaining (and ensure all verification commands pass cleanly for both D1X and D2X), then return DONE.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T20:37:51Z",
+          "finished_at": "2026-12-07T21:03:41Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1319.12,
+            "status": "DONE",
+            "summary": "Completed P5-03 on top of the previous implementor's working tree. Extracted the untrusted game-info decoders into common/main/net_udp_game_info.h and promoted the upid table/validators and immutable-enum helpers into headers so the same bounds-checked parsers are reachable from unit tests for both games. Added common/unittest/net_fuzz.cpp (deterministic seeded corpus covering every outer upid and every inner multiplayer_command_t parser; static asserts enforce >=10,000 mutations, with 15,872 outer-opcode mutations alone) and a quantitative RMS jerk benchmark in net_smooth.cpp proving RemoteShipSmoother reduces position and orientation jerk under 30-60 ms jitter plus 3% loss while never clipping the wall plane. Added tests/e2e_server_test.py, a loopback-only Windows/Linux harness that boots both dedicated servers and the Go gateway, verifies /api/servers, /api/missions SHA-256 downloads and path-traversal rejection, exercises admin auth/kick/ban/reconnect/switch_map, RTV + /vote intermission transitions, and UDP/WebSocket flood resilience while legitimate queries stay responsive. Root-caused and fixed the remaining e2e failure: the synthetic UDP fixture did not acknowledge reliable mdata, so the dedicated server's packet-loss-prevention timer kicked the voter during the ballot; the fixture now ACKs mdata_pneedack and sends intermission keepalives. All verification commands pass, including D1X/D2X builds and tests and an extra D2 retail run.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/multi.h",
+              "common/main/net_udp_game_info.h",
+              "common/main/net_udp_v17.h",
+              "common/unittest/net_fuzz.cpp",
+              "common/unittest/net_smooth.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0. Rebuilt d1x-dedicated.exe and d2x-dedicated.exe with the final sources for the integration harness."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0. 27 test binaries reported 'No errors detected', including test-net-fuzz-d1x, test-net-fuzz-d2x, and test-net-smooth."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Exit 0. All gateway packages passed under the race detector."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Exit 0 in three consecutive runs. Both catalogs and SHA-256 downloads, path traversal rejection, UDP/WS burst resilience, and D1/D2 admin switch, kick, ban/reconnect and RTV//vote intermission transitions all passed."
+              },
+              {
+                "command": "DXX_D2_RETAIL_DIR=C:/Games/d2x-rebirth python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Exit 0. Optional retail D2 coverage (data_mode retail, staged D2 missions) also passed end to end."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 230.18,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All three supplied verification commands exited successfully. The smoothing benchmark met its targets, and the Python suite ran successfully on Windows and Linux. Two acceptance gaps remain: the corpus skips production packet decoders, and the flood test checks legitimate WebSocket traffic only after the burst.",
+            "acceptance_checks": [
+              {
+                "criterion": "Run at least 10,000 deterministic mutations through all outer and inner parsers for D1X and D2X without crashes or out-of-bounds traps.",
+                "passed": false,
+                "evidence": "Both corpus binaries passed on Windows and under Linux ASan and UBSan. Each variant ran 15,872 outer corpus cases plus the inner command corpus. Several outer cases stop at length validation, and the inner corpus stops at framing and authorization before reaching command-specific decoders."
+              },
+              {
+                "criterion": "Verify server discovery, mission downloads, traversal rejection, admin auth and actions, map voting, and flood resilience end to end.",
+                "passed": false,
+                "evidence": "The Windows TCP and Linux Unix-socket runs passed for both games, including SHA-256 downloads, admin auth, switch, kick, ban and blocked reconnect, and RTV and vote completion. The optional Windows D2 retail run also passed. During the burst, the test checks HTTP and a UDP discovery query. Its WebSocket query runs after the burst, and no joined client is checked under load."
+              },
+              {
+                "criterion": "Quantitatively reduce RMS position and orientation jerk at 30–60 ms jitter and 3% packet loss without wall clipping.",
+                "passed": true,
+                "evidence": "The benchmark passed at 30, 45, and 60 ms jitter. Smoothed RMS jerk was 4.43–4.64% of raw snapping for position and 2.14–2.39% for orientation. Wall traces registered hits, and both the rendered and target positions stayed inside the wall plane."
+              },
+              {
+                "criterion": "All specified C++, Go, and Python tests pass.",
+                "passed": true,
+                "evidence": "The specified SCons check, Go race suite, and Windows Python integration command exited 0. The Python suite also exited 0 against Linux dedicated binaries rebuilt from the reviewed sources."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "common/unittest/net_fuzz.cpp",
+                "description": "The outer corpus skips production field decoding for several opcodes. For example, ping reaches only the fixed-length check, and tracker hole-punch has an empty test branch even though the production handler parses address and port fields. The inner corpus never reaches command-specific field decoding, such as the position fields read by multi_do_position.",
+                "required_fix": "Exercise the production field decoders for every supported opcode in both variants. Share side-effect-free decoders with runtime handlers where needed, assert that valid seeds reach each decoder, and rerun the expanded corpus under ASan and UBSan."
+              },
+              {
+                "severity": "major",
+                "file": "tests/e2e_server_test.py",
+                "description": "verify_bursts waits for the traffic worker to finish before opening the legitimate WebSocket session. A service that stalls WebSocket clients for the entire burst can therefore pass. The test also leaves joined gameplay clients out of the burst scenario.",
+                "required_fix": "For each game, assert that a legitimate WebSocket query and an established gameplay client receive expected responses within a bounded deadline while the loopback burst is demonstrably still active. Retain the HTTP and UDP discovery assertions."
+              },
+              {
+                "severity": "minor",
+                "file": "tests/e2e_server_test.py",
+                "description": "The traversal probe requests outside.txt without staging that file. A 404 can result from a missing target even if a handler resolves the path outside the catalog.",
+                "required_fix": "Stage a sentinel outside the temporary mission catalog and assert that the traversal request is rejected without returning its contents."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-07T21:03:41Z",
+          "finished_at": "2026-12-07T21:25:17Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 903.42,
+            "status": "DONE",
+            "summary": "Addressed the reviewer's two major gaps. Added common/main/multi_command_decode.h: a side-effect-free field decoder covering every inner multiplayer_command_t in both variants, now used by production dispatch in multi_process_bigdata() as a pre-handler validation gate and by the deterministic corpus. multi_do_position() now consumes the shared decoded position fields; ping/pong use shared read_ping_packet()/read_pong_packet() decoders, and tracker hole-punch uses a shared bounds-checked parser instead of an empty test branch. The expanded corpus asserts every mutated frame is fully consumed and every unmutated seed reaches its decoder in accepted state, and adds direct field-recovery assertions for position, message, ping, pong, and hole-punch fields. The fuzz decoder also exposed and fixed a real out-of-bounds seed read in multi_do_drop_flag() (read at buf[6], wire stores it at buf[4]). In tests/e2e_server_test.py, verify_bursts now runs a continuous flood while asserting HTTP /api/servers, UDP discovery, repeated legitimate WebSocket queries, and an already-joined gameplay client receiving server pings within bounded deadlines; the flood is stopped only afterward. The traversal probe now stages a unique sentinel outside the mission catalog and asserts three encoded traversal paths return 404 without leaking it. Login is performed before the burst checks so the joined client and admin state can be verified. All required verification commands and the dedicated binary build pass cleanly.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/multi.h",
+              "common/main/multi_command_decode.h",
+              "common/main/net_tracker_holepunch.h",
+              "common/main/net_udp_game_info.h",
+              "common/main/net_udp_v17.h",
+              "common/unittest/net_fuzz.cpp",
+              "common/unittest/net_smooth.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0; all 27 runtime test programs reported no errors, including test-net-fuzz-d1x, test-net-fuzz-d2x, and test-net-smooth."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; rebuilt d1x-dedicated.exe and d2x-dedicated.exe with the decoder and handler changes for the integration harness."
+              },
+              {
+                "command": "./build-tests/common/test-net-fuzz-d1x.exe",
+                "passed": true,
+                "notes": "3 test cases passed; deterministic outer and inner corpora plus direct field-layout assertions."
+              },
+              {
+                "command": "./build-tests/common/test-net-fuzz-d2x.exe",
+                "passed": true,
+                "notes": "3 test cases passed; same corpus under the D2X wire layout."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed with the race detector."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Both catalogs and SHA-256 downloads passed; concurrent UDP/WebSocket burst resilience with a live joined client passed; D1X and D2X admin switch, kick, ban/reconnect, RTV and vote passed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 392.78,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-07T21:25:17Z",
+          "finished_at": "2026-12-07T21:36:45Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 569.12,
+            "status": "DONE",
+            "summary": "Completed P5-03 by validating and finishing the prior working tree. The deterministic fuzz corpus covers every outer upid and every inner multiplayer_command_t through shared production decoders: multi_decode::decode_command (now also a pre-dispatch validation gate in multi_process_bigdata), read_ping_packet/read_pong_packet, tracker read_holepunch_request, udp_game_info decoders, object/pdata/endlevel/vote/notice parsers, and the inner mdata command stream (mdata seeds now also assert their embedded command is accepted). The corpus mutates well over 10,000 frames per game with exact-sized buffers so OOB reads are detectable. The smoothing benchmark proves RemoteShipSmoother reduces RMS position and orientation jerk to ~4.4-4.6% and ~2.1-2.4% of raw snapping under 30/45/60 ms jitter plus 3% loss while the render and target poses stay behind the wall plane and wall traces register hits. The Python e2e harness boots both dedicated servers plus the Go gateway, verifies /api/servers, /api/missions SHA-256 downloads, staged sentinel path-traversal rejection, admin auth/CSRF, switch_map, kick, ban and blocked reconnect, RTV + /vote intermission transitions, and a continuous UDP/WebSocket flood during which HTTP, UDP discovery, repeated legitimate WebSocket queries, and an already-joined gameplay client all remain responsive. Verification: Windows SCons check, dedicated build, full SDL2 desktop build, Go race suite, Windows e2e, optional D2 retail e2e, direct fuzz binaries, and a Linux ASan+UBSan build/run of both fuzz corpus binaries all passed cleanly.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/multi.h",
+              "common/main/multi_command_decode.h",
+              "common/main/net_tracker_holepunch.h",
+              "common/main/net_udp_game_info.h",
+              "common/main/net_udp_v17.h",
+              "common/unittest/net_fuzz.cpp",
+              "common/unittest/net_smooth.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0; all runtime test programs reported no errors, including test-net-fuzz-d1x, test-net-fuzz-d2x, and test-net-smooth."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Catalogs and SHA-256 downloads, traversal sentinel rejection, concurrent UDP/WebSocket burst with live client, and D1X/D2X admin switch/kick/ban/reconnect and RTV/vote transitions all passed."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; d1x-dedicated.exe and d2x-dedicated.exe current for the e2e harness."
+              },
+              {
+                "command": "./build-tests/common/test-net-fuzz-d1x && ./build-tests/common/test-net-fuzz-d2x",
+                "passed": true,
+                "notes": "3 test cases per game passed: deterministic inner command corpus, outer opcode corpus, and direct field-recovery assertions."
+              },
+              {
+                "command": "docker run debian:trixie-slim ... scons dedicated=1 'CXXFLAGS=-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all' 'LINKFLAGS=-fsanitize=address,undefined' ... && test-net-fuzz-d1x && test-net-fuzz-d2x",
+                "passed": true,
+                "notes": "Linux ASan+UBSan build and both corpus binaries exited 0 with no sanitizer traps or OOB reports."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 builddir=build",
+                "passed": true,
+                "notes": "Full non-dedicated D1X/D2X SDL2 desktop build linked successfully, confirming the header/decoder refactors do not regress desktop builds."
+              },
+              {
+                "command": "DXX_D2_RETAIL_DIR=C:/Games/d2x-rebirth python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Optional retail D2 coverage passed end to end alongside D1X."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 118.31,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-07T21:54:51Z",
+          "note": "Previous attempt completed all P5-03 implementation and verification cleanly in the working tree, but the Codex reviewer failed due to a false-positive cyber filter and usage cap. Switching reviewer to Claude Sonnet. Implementor: inspect the existing working tree diff, confirm all acceptance criteria and verification commands pass (do not redo passing work unnecessarily), and hand off to Reviewer.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T21:55:08Z",
+          "finished_at": "2026-12-07T21:58:57Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P5-03\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 103.69,
+            "status": "DONE",
+            "summary": "Verified and finalized the existing P5-03 working tree. The deterministic fuzz corpus in common/unittest/net_fuzz.cpp (registered as test-net-fuzz-d1x/d2x in SConstruct) drives all outer upid opcode decoders and the entire inner multiplayer_command_t stream through shared production decoders: multi_decode::decode_command (also the pre-dispatch validation gate in multi_process_bigdata), read_ping_packet/read_pong_packet, tracker read_holepunch_request, udp_game_info read_game_info/read_game_info_lite, object/pdata/endlevel/vote/notice parsers, and the embedded mdata command stream. Each binary exercises 512 mutations per opcode (>10,000 total per game: 15,872 outer cases plus the inner command corpus) with exact-sized heap buffers so any out-of-bounds read is an allocator/sanitizer trap; every mutated frame must be fully consumed by the decoder and every unmutated seed must reach its decoder in accepted state, with direct field-recovery assertions. The net_smooth.cpp benchmark proves RemoteShipSmoother reduces RMS jerk versus raw snapping: position ratios ~4.4-4.6% and orientation ratios ~2.1-2.4% under 30/45/60 ms jitter plus 3% loss, while render and target poses stay behind the wall plane and wall traces register hits. tests/e2e_server_test.py boots both dedicated servers and the Go gateway over loopback TCP (Windows) / Unix sockets (Linux), verifies /api/servers, /api/missions SHA-256 downloads, staged outside-catalog sentinel path-traversal rejection, admin auth/CSRF, switch_map, kick, ban with blocked reconnect, RTV + /vote intermission transition, and a continuous UDP/WebSocket flood during which HTTP, UDP discovery, repeated legitimate WebSocket queries and an already-joined gameplay client pings all remain responsive. All required verification commands pass for both D1X and D2X.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/multi.h",
+              "common/main/multi_command_decode.h",
+              "common/main/net_tracker_holepunch.h",
+              "common/main/net_udp_game_info.h",
+              "common/main/net_udp_v17.h",
+              "common/unittest/net_fuzz.cpp",
+              "common/unittest/net_smooth.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0. All C++ Boost.Test targets built and passed with '*** No errors detected', including test-net-fuzz-d1x, test-net-fuzz-d2x and test-net-smooth."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Exit 0. All gateway packages (admin, bridge, joinauth, missions, registry, rooms, rpcclient, webshell, web, cmd) passed under the race detector."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Exit 0. Printed: both catalogs and staged mission SHA-256 downloads passed; UDP/WebSocket burst resilience and live gameplay passed; d1x and d2x admin switch, kick, ban/reconnect and RTV/vote passed."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; incremental build reports the dedicated d1x/d2x binaries are up to date with the current sources."
+              },
+              {
+                "command": "./build-tests/common/test-net-fuzz-d1x && ./build-tests/common/test-net-fuzz-d2x",
+                "passed": true,
+                "notes": "Both exit 0. Three cases each (multiplayer_command_corpus, udp_opcode_corpus, decoded_fields_match_wire) report no errors; >10,000 exact-sized mutated frames per game through every outer and inner decoder."
+              },
+              {
+                "command": "./build-tests/common/test-net-smooth --log_level=message",
+                "passed": true,
+                "notes": "Exit 0. Logged RMS jerk ratios (position, orientation) of 0.0462/0.0214, 0.0443/0.0225, 0.0464/0.0239 for 30/45/60 ms jitter with 3% loss; wall clipping assertions held."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 125.98,
+            "verdict": "APPROVE",
+            "summary": "I ran all three verification commands myself and each passed. The scons `check` target built and ran every Boost.Test binary, including `test-net-fuzz-d1x`, `test-net-fuzz-d2x` and `test-net-smooth`, and exited 0 with 27 'No errors detected' reports. The Go suite passed under `-race`. `python tests/e2e_server_test.py` printed all four pass lines (catalogs and downloads, flood resilience, d1x and d2x admin and vote) and exited 0. The fuzz harness routes mutated frames through the same decoders production uses. D1X and D2X are registered in lockstep. The smoothing benchmark shows a large RMS jerk reduction without wall clipping. The flood in the E2E test is modest, and the gateway's per-IP rate limit was raised for it. That is documented in the script and does not block approval.",
+            "acceptance_checks": [
+              {
+                "criterion": "Packet fuzz/corpus test runs >= 10,000 mutated packets through all parsers for D1X and D2X with zero crashes or out-of-bounds traps.",
+                "passed": true,
+                "evidence": "`common/unittest/net_fuzz.cpp` is registered as `test-net-fuzz-d1x` and `test-net-fuzz-d2x` in SConstruct. Each binary uses a fixed seed and 512 mutations per opcode. Static asserts require at least 10,000 cases: one over the multiplayer command table and one over the upid opcodes up to `server_notice`. Frames are allocated at their exact wire length with `make_unique_for_overwrite`, so a read past the end faults. The corpus covers the outer decoders: game_info/sync, game_info_lite, ping/pong, object_data, endlevel, pdata, mdata, mission, vote and notice, tracker holepunch and the fixed-size packets. It also covers the inner commands through `multi_decode::decode_command`, which `multi_process_bigdata` uses to drop malformed commands before dispatch. Both binaries ran in the check build and reported no errors. There is no ASAN build, so the safety guarantee comes from exact-size allocation and bounded readers."
+              },
+              {
+                "criterion": "E2E integration test passes for server browser, map downloads, admin auth/kick/ban/switch_map, map voting, and flood resilience.",
+                "passed": true,
+                "evidence": "Ran `python tests/e2e_server_test.py` and it exited 0 with these lines: 'Both catalogs and staged mission SHA-256 downloads passed', 'UDP/WebSocket burst resilience and live gameplay passed', and 'd1x admin switch, kick, ban/reconnect and RTV/vote passed' for both d1x and d2x. The script checks `/api/servers`, `/api/missions` with SHA-256 and size on each file, and path traversal using a sentinel file outside the catalog. It covers admin login with a wrong password, no CSRF token, switch_map, kick, ban with a rejected reconnect and unban, then `/rtv`, `/vote` and the intermission transition to the voted map. The flood sends UDP game-info queries and WebSocket frames while HTTP, a UDP lite query, three WebSocket queries and an already-joined player's pings all stay responsive. The server executables were already built and newer than the sources. The test uses TCP loopback on Windows and Unix sockets on Linux. It sets `SDL_VIDEODRIVER` and `SDL_AUDIODRIVER` to `dummy`."
+              },
+              {
+                "criterion": "Smoothing benchmark quantitatively demonstrates reduced position/orientation jerk under simulated jitter and packet loss without wall clipping.",
+                "passed": true,
+                "evidence": "The new test `smoothing_reduces_rms_jerk_near_a_wall` in `common/unittest/net_smooth.cpp` uses 30, 45 and 60 ms jitter with 3% loss. It compares third-difference RMS jerk of the smoothed pose against raw snapping. The assertions are linear ratio < 0.65 and angular ratio < 0.65. The implementor logged position ratios of roughly 0.044-0.046 and orientation ratios of roughly 0.021-0.024. I did not re-run the logging mode, but the test is part of the passing `check` target. Every frame requires render and target x to stay below the wall plane, requires the render segment to match the raw segment, and requires `wall_hits > 0` so the wall is actually exercised."
+              },
+              {
+                "criterion": "All C++, Go, and Python tests pass cleanly.",
+                "passed": true,
+                "evidence": "The scons `check` command exited 0 and ran every runtime test binary, with 27 'No errors detected' lines. `go test -race -count=1 ./...` in `gateway` passed for all packages with tests: cmd, admin, bridge, joinauth, missions, registry, rooms, rpcclient, webshell and web. The Python E2E script exited 0."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 4778.62
     }
   ]
 }

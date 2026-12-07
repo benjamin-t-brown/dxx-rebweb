@@ -630,7 +630,21 @@ enum class network_state : uint8_t
 	endlevel,
 };
 
-std::optional<network_state> build_network_state_from_untrusted(uint8_t untrusted);
+inline std::optional<network_state> build_network_state_from_untrusted(const uint8_t untrusted)
+{
+	switch (untrusted)
+	{
+		case static_cast<uint8_t>(network_state::menu):
+		case static_cast<uint8_t>(network_state::playing):
+		case static_cast<uint8_t>(network_state::browsing):
+		case static_cast<uint8_t>(network_state::waiting):
+		case static_cast<uint8_t>(network_state::starting):
+		case static_cast<uint8_t>(network_state::endlevel):
+			return network_state{untrusted};
+		default:
+			return std::nullopt;
+	}
+}
 
 extern network_state Network_status;
 
@@ -1019,7 +1033,25 @@ namespace dcx {
 using rank_strings_type = enumerated_array<char[16], 10, netplayer_info::player_rank>;
 extern const rank_strings_type RankStrings;
 
-netplayer_info::player_rank build_rank_from_untrusted(uint8_t untrusted);
+inline netplayer_info::player_rank build_rank_from_untrusted(const uint8_t untrusted)
+{
+	switch (untrusted)
+	{
+		case static_cast<uint8_t>(netplayer_info::player_rank::None):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Cadet):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Ensign):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Lieutenant):
+		case static_cast<uint8_t>(netplayer_info::player_rank::LtCommander):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Commander):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Captain):
+		case static_cast<uint8_t>(netplayer_info::player_rank::ViceAdmiral):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Admiral):
+		case static_cast<uint8_t>(netplayer_info::player_rank::Demigod):
+			return netplayer_info::player_rank{untrusted};
+		default:
+			return netplayer_info::player_rank::None;
+	}
+}
 }
 
 #define PUT_INTEL_SEGNUM(D,S)	( DXX_BEGIN_COMPOUND_STATEMENT {	\

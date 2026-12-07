@@ -5,6 +5,7 @@
 
 #include "net_smooth.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <ostream>
@@ -691,6 +692,102 @@ BOOST_AUTO_TEST_CASE(smoother_survives_an_impaired_stream)
 	BOOST_TEST(s.stats().accepted > 100u);
 	BOOST_TEST(s.stats().accepted + s.stats().rejected == queue.size());
 	BOOST_TEST(s.jitter_ms() > 0.0);
+}
+
+BOOST_AUTO_TEST_CASE(smoothing_reduces_rms_jerk_near_a_wall)
+{
+	// Sample at 100 Hz and estimate jerk with the third finite difference.
+	struct jerk_meter
+	{
+		std::array<smooth_vec3, 4> positions{};
+		std::array<double, 4> angles{};
+		unsigned frames{};
+		double linear_squared{}, angular_squared{};
+
+		void add(const smooth_pose &pose)
+		{
+			// The fixture rotates only around Y and stays within +/- pi.
+			const auto angle = 2 * std::atan2(pose.orientation.y, pose.orientation.w);
+			std::rotate(positions.begin(), positions.begin() + 1, positions.end());
+			std::rotate(angles.begin(), angles.begin() + 1, angles.end());
+			positions.back() = pose.position;
+			angles.back() = angle;
+			if (++frames < 4)
+				return;
+			const auto linear = (positions[3] - positions[0] - (positions[2] - positions[1]) * 3.0).length() * 1e6;
+			const auto angular = (angles[3] - angles[0] - 3 * (angles[2] - angles[1])) * 1e6;
+			linear_squared += linear * linear;
+			angular_squared += angular * angular;
+		}
+	};
+
+	for (const double jitter_ms : {30.0, 45.0, 60.0})
+	{
+		BOOST_TEST_CONTEXT("jitter amplitude " << jitter_ms << " ms")
+		{
+			PacketImpairment impairment({.lag_ms = 60, .jitter_ms = jitter_ms, .loss_percent = 3}, 99);
+			RemoteShipSmoother smoother;
+			const plane_world wall{5.0};
+			unsigned wall_hits = 0;
+			const auto trace = [&](const auto &from, const auto segment, const auto &to) {
+				const auto result = wall(from, segment, to);
+				wall_hits += result.hit_wall;
+				return result;
+			};
+			struct event
+			{
+				double arrival;
+				smooth_sample sample;
+			};
+			std::vector<event> arrivals;
+			const auto pose_at = [](const unsigned sequence) {
+				const auto t = sequence * 0.05;
+				// Reverse just before the wall. A delayed reversal leaves the
+				// predictor temporarily heading toward the wall.
+				const auto approach = std::fmod(t + 0.025, 4.0) - 2.0;
+				auto sample = make_sample(static_cast<uint16_t>(sequence), sequence * 50,
+					{4.99 - 2 * std::abs(approach), t * 2, 0}, {approach < 0 ? 2.0 : -2.0, 2, 0},
+					quat_from_axis_angle({0, 1, 0}, std::sin(t * 1.3)));
+				sample.angular_velocity = {0, 1.3 * std::cos(t * 1.3), 0};
+				return sample;
+			};
+			constexpr unsigned packets = 600;
+			for (unsigned i = 0; i < packets; ++i)
+				if (const auto arrival = impairment.schedule(i * 0.05))
+					arrivals.push_back({*arrival, pose_at(i)});
+			BOOST_REQUIRE_LT(arrivals.size(), packets);
+			std::ranges::sort(arrivals, {}, &event::arrival);
+
+			jerk_meter smooth, snap;
+			smooth_pose raw{};
+			auto next = arrivals.begin();
+			for (unsigned frame = 0; frame < 3000; ++frame)
+			{
+				const auto time = frame * 0.01;
+				while (next != arrivals.end() && next->arrival <= time)
+				{
+					const auto &sample = next->sample;
+					if (smoother.on_packet(sample, next->arrival, trace) != smooth_packet_result::rejected)
+						raw = {sample.position, sample.orientation, sample.segment};
+					++next;
+				}
+				smoother.update(time, trace);
+				if (frame < 100)
+					continue;
+				BOOST_REQUIRE_LT(smoother.render().position.x, wall.wall_x);
+				BOOST_REQUIRE_LT(smoother.target().position.x, wall.wall_x);
+				BOOST_REQUIRE_EQUAL(smoother.render().segment, raw.segment);
+				smooth.add(smoother.render());
+				snap.add(raw);
+			}
+			BOOST_TEST(wall_hits > 0u);
+			const auto linear_rms_ratio = std::sqrt(smooth.linear_squared / snap.linear_squared);
+			const auto angular_rms_ratio = std::sqrt(smooth.angular_squared / snap.angular_squared);
+			BOOST_TEST_MESSAGE("RMS jerk ratios (position, orientation): " << linear_rms_ratio << ", " << angular_rms_ratio);
+			BOOST_TEST(linear_rms_ratio < 0.65);
+			BOOST_TEST(angular_rms_ratio < 0.65);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

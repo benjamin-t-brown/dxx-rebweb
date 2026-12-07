@@ -42,6 +42,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "game.h"
 #include "multi.h"
 #include "multi_authorize.h"
+#include "multi_command_decode.h"
 #include "multiinternal.h"
 #include "net_udp_v17.h"
 #include "dedicated.h"
@@ -123,7 +124,7 @@ namespace {
 static void MultiLevelInv_Repopulate(fix frequency);
 void multi_new_bounty_target_with_sound(playernum_t, const char *callsign);
 static void multi_reset_object_texture(object_base &objp);
-static void multi_process_data(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, playernum_t pnum, std::span<const uint8_t> data, multiplayer_command_t type);
+static void multi_process_data(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, playernum_t pnum, std::span<const uint8_t> data, multiplayer_command_t type, const multi_decode::decoded_command &decoded);
 static void multi_update_objects_for_non_cooperative();
 static void multi_restore_game(unsigned slot, unsigned id);
 static void multi_save_game(unsigned slot, unsigned id, const d_game_unique_state::savegame_description &desc);
@@ -219,21 +220,6 @@ constexpr vms_matrix build_native_endian_matrix_from_little_endian(const vms_mat
 }
 DEFINE_SERIAL_UDT_TO_MESSAGE(shortpos, s, (s.bytemat, s.xo, s.yo, s.zo, s.segment, s.velx, s.vely, s.velz));
 
-std::optional<network_state> build_network_state_from_untrusted(const uint8_t untrusted)
-{
-	switch (untrusted)
-	{
-		case static_cast<uint8_t>(network_state::menu):
-		case static_cast<uint8_t>(network_state::playing):
-		case static_cast<uint8_t>(network_state::browsing):
-		case static_cast<uint8_t>(network_state::waiting):
-		case static_cast<uint8_t>(network_state::starting):
-		case static_cast<uint8_t>(network_state::endlevel):
-			return network_state{untrusted};
-		default:
-			return std::nullopt;
-	}
-}
 
 vms_vector multi_get_vector(const std::span<const uint8_t, 12> buf)
 {
@@ -405,25 +391,6 @@ constexpr rank_strings_type RankStrings{{{
 	"Demigod"
 }}};
 
-netplayer_info::player_rank build_rank_from_untrusted(const uint8_t untrusted)
-{
-	switch (untrusted)
-	{
-		case static_cast<uint8_t>(netplayer_info::player_rank::None):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Cadet):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Ensign):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Lieutenant):
-		case static_cast<uint8_t>(netplayer_info::player_rank::LtCommander):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Commander):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Captain):
-		case static_cast<uint8_t>(netplayer_info::player_rank::ViceAdmiral):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Admiral):
-		case static_cast<uint8_t>(netplayer_info::player_rank::Demigod):
-			return netplayer_info::player_rank{untrusted};
-		default:
-			return netplayer_info::player_rank::None;
-	}
-}
 }
 
 namespace dsx {
@@ -1771,34 +1738,31 @@ static void multi_do_message(const playernum_t pnum, const multiplayer_rspan<mul
 	multi_sending_message[pnum] = msgsend_state::none;
 }
 
-static void multi_do_position(object_array &Objects, const playernum_t pnum, const multiplayer_rspan<multiplayer_command_t::MULTI_POSITION> buf)
+static void multi_do_position(object_array &Objects, const playernum_t pnum, const multi_decode::position_fields &fields)
 {
 	auto &vmobjptridx{Objects.vmptridx};
 	const auto &&obj = vmobjptridx(vcplayerptr(pnum)->objnum);
-        std::size_t count{1};
-
-        quaternionpos qpp{};
-	qpp.orient.w = GET_INTEL_SHORT(&buf[count]);					count += 2;
-	qpp.orient.x = GET_INTEL_SHORT(&buf[count]);					count += 2;
-	qpp.orient.y = GET_INTEL_SHORT(&buf[count]);					count += 2;
-	qpp.orient.z = GET_INTEL_SHORT(&buf[count]);					count += 2;
-	qpp.pos = multi_get_vector(buf.subspan<9, 12>());
-	count += 12;
-	const auto segment = GET_INTEL_SHORT(&buf[count]);
+	const auto segment = fields.segment;
+	quaternionpos qpp{};
+	qpp.orient.w = fields.orient[0];
+	qpp.orient.x = fields.orient[1];
+	qpp.orient.y = fields.orient[2];
+	qpp.orient.z = fields.orient[3];
+	qpp.pos.x = fields.pos[0];
+	qpp.pos.y = fields.pos[1];
+	qpp.pos.z = fields.pos[2];
 	if (const auto s = vmsegidx_t::check_nothrow_index(segment); s && segment < Segments.get_count())
-	{
 		qpp.segment = *s;
-		count += 2;
-	}
 	else
 		return;
-	qpp.vel = multi_get_vector(buf.subspan<9 + 12 + 2, 12>());
-	count += 12;
-	qpp.rotvel = multi_get_vector(buf.subspan<9 + 12 + 2 + 12, 12>());
-	count += 12;
-	const auto sequence = GET_INTEL_INT(&buf[count]);
-	count += sizeof(sequence);
-	const auto update = ship_position_update{buf[count]};
+	qpp.vel.x = fields.vel[0];
+	qpp.vel.y = fields.vel[1];
+	qpp.vel.z = fields.vel[2];
+	qpp.rotvel.x = fields.rotvel[0];
+	qpp.rotvel.y = fields.rotvel[1];
+	qpp.rotvel.z = fields.rotvel[2];
+	const auto sequence = fields.sequence;
+	const auto update = ship_position_update{fields.update};
 	if (update != ship_position_update::regular && update != ship_position_update::reappear)
 		return;
 	if (!multi_accept_position(pnum, sequence, update))
@@ -2555,7 +2519,17 @@ void multi_process_bigdata(const d_level_shared_robot_info_state &LevelSharedRob
 	if (pnum >= N_players || pnum == Player_num || !vcplayerptr.check_untrusted(pnum))
 		return;
 	while (const auto command = read_multiplayer_command(buf))
-		multi_process_data(LevelSharedRobotInfoState, pnum, command->bytes, command->type);
+	{
+		/* Decode the command fields once, before dispatch.  The same
+		 * side-effect-free decoder runs in the fuzz corpus, so malformed
+		 * field values cannot reach a handler without being exercised by
+		 * the deterministic corpus first.
+		 */
+		const auto decoded = multi_decode::decode_command(*command);
+		if (!decoded.well_formed)
+			continue;
+		multi_process_data(LevelSharedRobotInfoState, pnum, command->bytes, command->type, decoded);
+	}
 }
 
 //
@@ -4625,7 +4599,7 @@ static void multi_do_drop_flag(const playernum_t pnum, const multiplayer_rspan<m
 	if (remote_objnum >= MAX_OBJECTS || underlying_value(powerup_id) >= MAX_POWERUP_TYPES ||
 		underlying_value(powerup_id) >= N_powerup_types)
 		return;
-	const auto seed{GET_INTEL_INT<int32_t>(&buf[6])};
+	const auto seed{GET_INTEL_INT<int32_t>(&buf[4])};
 
 	auto &plrobj{*vmobjptr(vcplayerptr(pnum)->objnum)};
 
@@ -5827,7 +5801,7 @@ void save_hoard_data(void)
 
 namespace {
 
-static void multi_process_data(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, const playernum_t pnum, const std::span<const uint8_t> data, const multiplayer_command_t type)
+static void multi_process_data(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, const playernum_t pnum, const std::span<const uint8_t> data, const multiplayer_command_t type, const multi_decode::decoded_command &decoded)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &imobjptridx = Objects.imptridx;
@@ -5840,7 +5814,7 @@ static void multi_process_data(const d_level_shared_robot_info_state &LevelShare
 	switch (type)
 	{
 		case multiplayer_command_t::MULTI_POSITION:
-			multi_do_position(Objects, pnum, multi_subspan_first<multiplayer_command_t::MULTI_POSITION>(data));
+			multi_do_position(Objects, pnum, decoded.position);
 			break;
 		case multiplayer_command_t::MULTI_REAPPEAR:
 			multi_do_reappear(pnum, multi_subspan_first<multiplayer_command_t::MULTI_REAPPEAR>(data));
