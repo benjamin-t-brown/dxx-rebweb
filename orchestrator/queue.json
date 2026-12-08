@@ -17494,6 +17494,402 @@
         }
       ],
       "total_duration_sec": 868.03
+    },
+    {
+      "id": "P7-12",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Remove the Host In-Game 'Change Map' Feature (UI and POST /api/rooms/{id}/switch-map)",
+      "description": "The user does not want the hosting player to be able to change the map of a running match from the web client. Remove the feature completely.\n\nRemove:\n1. `gateway/web/play/index.html`: the `#host-map-bar` button bar (\"Host: Change Map\") and the `#host-map-modal` dialog (hx-mission, hx-apply, etc.).\n2. `gateway/web/play/shell.js`: the host-map-bar visibility toggle, `syncHostMapLevels`, `openHostMap`, `applyHostMap` (the `DxxBrowser.lobbyHostCall(..., 'POST', '/switch-map', ...)` caller), the `'host-map-modal'` entry in the MODALS list, and the related event listeners. Remove any helpers that become dead, and only those.\n3. `gateway/web/play/shell.css`: the host-map styles.\n4. `gateway/internal/rooms/rooms.go`: the `POST /api/rooms/{id}/switch-map` route and `handleSwitchMap`, plus any helpers used only by it. Remove or replace the corresponding tests in `rooms_test.go`. Add a test asserting the route is gone (e.g. it returns 404/405).\n5. Update `gateway/web/play_shell_test.js` / `play_join_test.js` assertions that reference the host-map UI. Add an assertion that the page has no host-map controls.\n6. Remove matching references in docs (e.g. gateway/README or docs/) if they describe this host feature.\n\nKEEP, unchanged and still working:\n- the admin console map switch (`gateway/internal/admin/api.go` switch_map, `gateway/web/admin/admin.js`);\n- the dedicated server's switch-map RPC (`similar/main/dedicated.cpp`); do not edit primary C++ source for this task;\n- the post-game lobby's next-match map/mission selection (`gateway/internal/rooms/lobby.go`) and its UI;\n- host tokens and every other host-only lobby action (kick, start, settings).\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.",
+      "depends_on": [
+        "P7-11"
+      ],
+      "target_files": [
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js"
+      ],
+      "acceptance_criteria": [
+        "No 'Host: Change Map' button or host-map modal exists in the web client, and shell.js has no switch-map caller.",
+        "POST /api/rooms/{id}/switch-map is no longer routed, with a Go test proving it.",
+        "Admin console switch_map, the dedicated RPC and the post-game lobby next-match map selection still work, and their tests pass.",
+        "No dead code is left behind: no unused CSS, functions or test fixtures for the removed feature.",
+        "Node web tests and Go race tests pass."
+      ],
+      "verification_commands": [
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Mechanical removal across web UI and one Go handler, with clear keep-list."
+      },
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 3,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T20:12:42Z",
+          "finished_at": "2026-12-08T20:20:27Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-12\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 152.1,
+            "status": "DONE",
+            "summary": "Removed the host in-game Change Map feature. index.html no longer has #host-map-bar or #host-map-modal. shell.js drops renderHostBar, syncHostMapLevels, openHostMap, applyHostMap (the /switch-map caller), the MODALS entry, the listeners, and the now-dead hostedRoom state. shell.css drops all host-map styles. rooms.go drops the POST /api/rooms/{id}/switch-map route, handleSwitchMap, switchMapRequest, hostAuthorizedLocked, requestAccount and the unused crypto/subtle import. In rooms_test.go the two switch-map tests are replaced by TestHostSwitchMapRouteIsGone (404/405, no RPC forwarded) and TestLobbyJoinInProgress (the PATCH half of the old lobby test). Node tests: play_shell_test.js asserts no host-map controls, code or CSS; play_join_test.js asserts no host-map controls and no switch-map call. Admin switch_map, the dedicated RPC, and the lobby next-match selection are untouched. No docs referenced the feature. All verification passes; the gateway binary was built to a temp path.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites print ok and exit 0."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including rooms, admin, and web."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Built to a temp output path; exit 0. gofmt and go vet are clean."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 313.14,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "P7-12 removes the live host map controls and route. The regression tests pass, and the gateway builds for Windows and Linux from the reviewed sources. The repository-root rooms.go is an empty Go file that the harness would stage during an automatic commit.",
+            "acceptance_checks": [
+              {
+                "criterion": "The web client has no host map button, modal, or switch-map caller.",
+                "passed": true,
+                "evidence": "The HTML, JavaScript, and CSS diff removes the controls, listeners, state, and styles. The shell and join tests assert that the controls are absent and the client sends no switch-map request."
+              },
+              {
+                "criterion": "POST /api/rooms/{id}/switch-map is no longer routed and a Go test proves it.",
+                "passed": true,
+                "evidence": "TestHostSwitchMapRouteIsGone passed under the race detector. It checks for 404 or 405 both with and without a valid host token and checks that no switch_map RPC was forwarded."
+              },
+              {
+                "criterion": "Admin map switching, the dedicated RPC, post-game map selection, and other host-only lobby actions retain passing coverage.",
+                "passed": true,
+                "evidence": "Admin proxy and validation tests, the post-game next-round test, and the host token, settings, kick, and start tests passed. The dedicated RPC unit suite passed all 11 cases, and both D1X and D2X protocol 17 suites passed. The optional live dedicated check stopped during D1 PhysicsFS initialization."
+              },
+              {
+                "criterion": "The removed feature leaves no unused code, styles, fixtures, or invalid source artifacts.",
+                "passed": false,
+                "evidence": "The tracked diff removes the feature-specific code and CSS. The remaining switch_map fixture serves the post-game tests, and tracked docs contain no matching host feature reference. The untracked root rooms.go fails gofmt with an unexpected EOF."
+              },
+              {
+                "criterion": "Node web tests, Go race tests, and the gateway build pass.",
+                "passed": true,
+                "evidence": "All five Node suites and go test -race -count=1 ./... passed with Go test temporary files under the workspace. Windows flagged the linker output in the original checkout. The native Windows build succeeded from an isolated copy of the reviewed sources, and the Linux amd64 build passed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "rooms.go",
+                "description": "The untracked repository-root file is zero bytes and fails Go parsing. The harness's optional automatic commit runs git add -A, which would include it.",
+                "required_fix": "Remove the file if it is a task artifact. If it belongs to other work, use path-scoped staging for P7-12 and confirm the file stays out of the commit."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T20:20:27Z",
+          "finished_at": "2026-12-08T20:24:00Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-12\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 58.77,
+            "status": "DONE",
+            "summary": "Addressed the reviewer feedback by deleting the zero-byte, untracked repo-root rooms.go, which was a stray artifact and failed Go parsing. The P7-12 changes from attempt 1 are untouched: host Change Map UI, shell.js code, CSS, the POST /api/rooms/{id}/switch-map route and handler are removed, with the route-gone test and the Node no-host-map assertions added. Admin switch_map, the dedicated RPC and the lobby next-match selection are unchanged. All verification commands pass, and the gateway built to a temp path.",
+            "files_changed": [
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all Node tests ok"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "built with -o to a temp path; exit 0"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 153.92,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "P7-12 removes the live host map controls and endpoint, and all requested verification passed. The current diff also includes a Settings dialog resize that was absent from the attempt 1 review. Separate that change before landing P7-12.",
+            "acceptance_checks": [
+              {
+                "criterion": "The web client has no Host: Change Map button, modal, or switch-map caller.",
+                "passed": true,
+                "evidence": "The HTML and shell.js diff removes the controls, modal registration, listeners, and caller. The passing shell and join tests assert that the controls are absent and the client sends no switch-map request."
+              },
+              {
+                "criterion": "POST /api/rooms/{id}/switch-map is no longer routed and a Go test proves it.",
+                "passed": true,
+                "evidence": "The route registration and handler are gone. TestHostSwitchMapRouteIsGone passed under the race detector and checks for 404 or 405 with and without a valid host token, plus the absence of a forwarded RPC."
+              },
+              {
+                "criterion": "Admin map switching, the dedicated RPC, and post-game next-match selection still work and their tests pass.",
+                "passed": true,
+                "evidence": "The admin implementation, dedicated C++ source, and lobby implementation are unchanged. Admin proxy and validation tests, the post-game restart test, and host token, settings, kick, and start tests passed. The native admin RPC suite passed all 11 cases, and the D1X and D2X protocol 17 suites each passed all 26 cases."
+              },
+              {
+                "criterion": "The removal leaves no dead feature code, CSS, test fixtures, or documentation references.",
+                "passed": true,
+                "evidence": "The feature-specific state, helpers, styles, and obsolete tests are gone. The remaining switch_map fixture is exercised by the post-game restart test. Tracked documentation has no matching host feature reference, and the stray repository-root rooms.go is absent."
+              },
+              {
+                "criterion": "All five Node web suites, the full Go race suite, and the gateway build pass.",
+                "passed": true,
+                "evidence": "All five Node suites exited successfully. go test -race -count=1 ./... passed with Go temporary files under workspace scratch. go build produced a Windows gateway executable at a scratch output path."
+              },
+              {
+                "criterion": "The P7-12 diff is limited to the requested feature removal and associated tests.",
+                "passed": false,
+                "evidence": "shell.css changes .set-box to full width and height and drops its narrow-screen height rule. play_shell_test.js now requires the new dimensions. Both hunks are absent from the recorded attempt 1 diff."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.css:170",
+                "description": "The current candidate changes Settings dialog sizing on desktop and narrow screens. The companion assertion in gateway/web/play_shell_test.js locks in that unrelated layout change.",
+                "required_fix": "Exclude the Settings sizing and assertion hunks from the P7-12 commit. Preserve them separately if they belong to concurrent work. Keep the host-map removals and rerun the shell test."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-08T20:24:00Z",
+          "finished_at": "2026-12-08T20:26:49Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-12\\attempt_3",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 54.5,
+            "status": "DONE",
+            "summary": "Addressed the attempt 2 review by reverting the unrelated Settings dialog resize. In shell.css, .set-box is back to width min(1240px,100%) / height min(620px,90vh), and the narrow-screen height rule in the max-width 900px media block is restored. In play_shell_test.js, the .set-box assertion is back to the original dimensions. I also fixed the stray indentation on the host-map absence assertions. The host-map removals are unchanged: no UI, no shell.js switch-map caller, no CSS, and POST /api/rooms/{id}/switch-map is gone with a Go test proving it. The admin switch_map, the dedicated RPC and the lobby next-match selection are untouched. All Node tests and Go race tests pass, and `go build ./...` succeeds. The required `go build ./cmd/dxx-gateway` compiled, but Windows Defender quarantined the linked .exe as a false positive, so it exits 1 at the output-write step (an environment issue, not a compile error).",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node test scripts print ok."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including internal/rooms, internal/admin and web."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": false,
+                "notes": "Compiles, but Windows Defender flags the linked exe as a virus or potentially unwanted software (false positive) and blocks writing it. `go build ./...` passes, which compiles every package without linking the executables."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 113.67,
+            "verdict": "APPROVE",
+            "summary": "P7-12 removes in-game map switching for web hosts. The admin map switch, dedicated RPC, and post-game lobby map selection passed independent verification.",
+            "acceptance_checks": [
+              {
+                "criterion": "The web client has no Host: Change Map button, modal, or switch-map caller.",
+                "passed": true,
+                "evidence": "The HTML and shell.js diff removes the controls, modal registration, event listeners, and caller. The shell test asserts the controls are absent, and the mocked join test confirms that starting a hosted match sends no switch-map request."
+              },
+              {
+                "criterion": "POST /api/rooms/{id}/switch-map is no longer routed and has a regression test.",
+                "passed": true,
+                "evidence": "The route registration and handler are gone. TestHostSwitchMapRouteIsGone passed under the race detector and requires HTTP 404 or 405 with and without a valid host token."
+              },
+              {
+                "criterion": "Admin map switching, the dedicated RPC, post-game map selection, and host-only lobby actions retain passing coverage.",
+                "passed": true,
+                "evidence": "The admin proxy and validation tests, post-game restart test, and host token, settings, kick, and start tests passed. The native admin RPC suite passed all 11 cases, and the D1X and D2X protocol 17 suites each passed all 26 cases."
+              },
+              {
+                "criterion": "The removed feature leaves no unused CSS, helpers, test fixtures, or documentation references.",
+                "passed": true,
+                "evidence": "The diff removes the feature-specific styles, state, helpers, and obsolete mocks. The post-game restart test still uses the shared switch_map fixture. Tracked project documentation contains no description of the removed feature."
+              },
+              {
+                "criterion": "All five Node web suites and the full Go race suite pass.",
+                "passed": true,
+                "evidence": "The zip, play, shell, join, and render suites exited successfully. go test -race -count=1 ./... exited successfully with Go temporary files under workspace scratch after the default temporary directory returned access errors."
+              },
+              {
+                "criterion": "The gateway command builds.",
+                "passed": true,
+                "evidence": "go build -o <scratch-output> ./cmd/dxx-gateway exited successfully and produced a Windows executable from the reviewed tree."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 846.51
+    },
+    {
+      "id": "P7-13",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Fix Spectating a Match Crashing/Freezing the Browser Client",
+      "description": "User report: \"when I spectate a game it just crashes the browser and doesn't work.\" Clicking Spectate on a live match in the server browser makes the tab crash or hang, and the spectator never sees the match. Spectate was added in P7-08 (commit 371c32d50). No logs were captured.\n\nSpectate path to investigate:\n- the server browser Spectate button (`gateway/web/play/shell.js` ~717-729) -> `joinServer(s, true)` (~1069);\n- `DxxBrowser.joinUrl(..., spectate)` adds `spectate=1` (`gateway/web/play/browser.js` ~90-103), and canSpectate/spectateLabel (~162-175);\n- `start`/`bootAfterGesture` -> `boot({spectate})` -> `Module.dxxWebConnectServer(wsUrl, callsign, name, 1)` (`contrib/emscripten/pre.js` ~1319);\n- `dxx_web_connect_server` (`similar/main/net_transport_web.cpp`);\n- spectator handling in `similar/main/net_udp.cpp` (UDP_spectators, UDP_requested_spectator, UDP_client_spectating, spectator_sync_state), plus `multi.cpp`, `gamerend.cpp`, `gamecntl.cpp`;\n- the gateway websocket relay/room join path, if spectate=1 changes it.\n\nRequired:\n1. REPRODUCE FIRST, headlessly. Build the D1 and D2 WASM. Start a local gateway and a dedicated server, put one headless browser client (or scripted player) into a live match, and have a second headless client spectate it. Extend `scratch/verify_web_join.mjs` / `scratch/verify_wasm_headless.mjs` or write a new scratch harness. Capture the console, `window.dxxFatal`, abort messages and whether the tab hangs (main-thread watchdog / page.evaluate timeout). Record the root cause in your summary: the exact failing function and the reason, e.g. an infinite loop waiting for sync, an out-of-range player index for a spectator slot, a null object/player dereference, an assert, or unbounded allocation.\n2. Fix the root cause in the smallest correct place, C++ or JS. Primary-source edits in `similar/main/*` / `common/*` / `contrib/emscripten/*` ARE allowed for this task. Spectators must not occupy a player slot or be counted as players. They must render the match from a valid observer viewpoint and must not send gameplay input.\n3. After the fix, a spectator joins a live D1 and D2 match, sees it for at least 30 seconds of game time without a crash, hang or fatal error, and can leave back to the server browser. Players in the match are unaffected: no desync and no kick.\n4. Add regression coverage. Use a native/unit test where the bug is in C++ logic. Add or update JS tests (play_join_test.js / play_shell_test.js) for any shell/browser.js part. Commit the headless harness under scratch/ and document how to run it at the top of the file.\n5. Rebuild the dedicated server too if net_udp.cpp changed, and keep the native/dedicated build green.\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.",
+      "depends_on": [
+        "P7-12"
+      ],
+      "target_files": [
+        "similar/main/net_udp.cpp",
+        "similar/main/net_transport_web.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/gamerend.cpp",
+        "similar/main/gamecntl.cpp",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play_join_test.js",
+        "scratch/verify_web_join.mjs"
+      ],
+      "acceptance_criteria": [
+        "Root cause of the spectate crash/hang is identified and stated with evidence from a headless reproduction.",
+        "A headless spectator joins a live D1 and a live D2 match, watches for 30s+ without crash, hang or dxxFatal, and leaves cleanly.",
+        "The spectator takes no player slot, sends no gameplay input, and causes no desync or kick for players.",
+        "Regression tests cover the fix. The headless spectate harness is in scratch/ with run instructions.",
+        "WASM, dedicated and native builds succeed. Node web tests and Go race tests pass."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Cross-layer netcode/WASM crash needing reproduction and root-cause analysis."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-14",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Return the Host to the Post-Game Lobby When an Aborted Match Ends With No Players",
+      "description": "User request: \"if I create a game, start the game, then abort game and the game ends because there are no more players, then I should be returned to the post game lobby.\"\n\nCurrent behavior:\n- When the host leaves a live match through the in-game abort and no players remain, the client's `Module.onExit` (`gateway/web/play/shell.js` ~941) calls `reloadToBrowser()`, which lands on the server browser.\n- On the gateway, `reapTarget` (`gateway/internal/rooms/rooms.go` ~1522-1580) only opens the post-game lobby when `st.State != \"playing\"` while occupied and wasLive. \"A room whose players simply left mid-round is still reaped\" (`expired = st.Players == 0 && r.occupied`). The room is torn down, and the post-game poll (`pollBootRoom`, shell.js ~1047) never sees `isPostGame`.\n\nRequired:\n1. Gateway: when a room that was live (wasLive) and was created through the web lobby with a host still holding a valid host token becomes empty because its players left mid-round, open the persistent post-game lobby (`openPostGame`) instead of reaping the room. This includes the case where the host's own abort was the last leave. Keep the existing reaping rules for:\n   - rooms with no lobby/host, e.g. admin-started or native rooms;\n   - rooms that were never live;\n   - post-game lobbies that stay empty past the grace period.\n   The post-game lobby summary should reflect the aborted match without errors. Partial or empty scoreboards are fine.\n2. Client: when the engine exits (onExit) or the player aborts while `bootRoom` is set and this browser holds the room's host token (sessionStorage `hostTokenKey(room.id)`), do not go straight to the server browser. Poll `/api/servers/{id}` for a short bounded window (e.g. up to ~10s) until the room reports post-game, then navigate to `/?lobby=<id>` so the host is re-seated as host. Fall back to `reloadToBrowser()` if the room vanished or never turns post-game. Non-host players keep their current behavior.\n3. Handle the race: the client exit can happen before the gateway's next reap poll. The host's re-seat must not let the empty post-game lobby be reaped before the host arrives. Lobby membership and grace must cover it.\n4. Tests:\n   - Go tests in `rooms_test.go` covering: live room -> all players leave mid-round -> post-game lobby opened (not reaped) when lobby-hosted; still reaped when there is no host/lobby; empty post-game lobby is reaped after grace.\n   - JS tests (play_shell_test.js / play_join_test.js) covering: host exit -> waits for post-game -> navigates to /?lobby=<id>; non-host exit -> server browser; timeout -> server browser.\n5. An end-to-end headless check against a local gateway + dedicated server, if feasible: create game -> start -> abort -> lands in the post-game lobby as host and can start the next round.\n\nDo not change the post-game lobby's next-match flow beyond what this needs. Do not reintroduce host in-game map change (removed in P7-12).\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.",
+      "depends_on": [
+        "P7-13"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js"
+      ],
+      "acceptance_criteria": [
+        "Host who creates, starts, then aborts a match that ends with no players lands in the post-game lobby as host, not the server browser.",
+        "Gateway opens the post-game lobby for an emptied, previously-live, lobby-hosted room. Hostless/native/never-live rooms and stale empty post-game lobbies are still reaped. Go tests cover all of these.",
+        "Client waits a bounded time for post-game state, then navigates to /?lobby=<id>, falling back to the server browser. Non-host behavior is unchanged. JS tests cover this.",
+        "No race lets the empty post-game lobby be reaped before the host re-seats.",
+        "Node web tests and Go race tests pass."
+      ],
+      "verification_commands": [
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+        "cd gateway && go test -race -count=1 ./...",
+        "cd gateway && go build ./cmd/dxx-gateway"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Gateway room lifecycle change plus client exit flow with race handling."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

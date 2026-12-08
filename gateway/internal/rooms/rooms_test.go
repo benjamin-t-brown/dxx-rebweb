@@ -1016,7 +1016,7 @@ func postRoom(t *testing.T, srv *httptest.Server, path, hostToken, body string) 
 }
 
 // The creator needs a host token for a room that starts at once: the token is
-// what authorises a live map switch.
+// what authorises the host-only lobby actions.
 func TestLiveRoomIssuesHostToken(t *testing.T) {
 	h := newHarness(t, Config{D2Retail: true}, nil)
 	resp, err := h.m.Create(t.Context(), "198.51.100.9", sampleRequest())
@@ -1162,80 +1162,28 @@ func TestSpectateAdmitsLiveMatchWithoutOpeningThePlayerGate(t *testing.T) {
 	}
 }
 
-// The creator switches mission and level on a live room through the host
-// action API; the request is forwarded to the dedicated server's switch_map.
-func TestHostSwitchMapLiveRoom(t *testing.T) {
+// The creator no longer changes the map of a running match from the web
+// client: the host switch-map route is gone, whatever the method or token.
+func TestHostSwitchMapRouteIsGone(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	resp, err := h.m.Create(t.Context(), "198.51.100.9", sampleRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/rooms/" + resp.ID + "/switch-map"
-	if r := postRoom(t, srv, path, "", `{"mission":"adak","level":2}`); r.StatusCode != http.StatusForbidden {
-		t.Fatalf("unauthenticated switch: %d", r.StatusCode)
+	for _, token := range []string{"", resp.HostToken} {
+		r := postRoom(t, srv, path, token, `{"mission":"adak","level":2}`)
+		if r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("switch-map with token %q: %d, want 404/405", token, r.StatusCode)
+		}
 	}
-	if r := postRoom(t, srv, path, "wrong-token", `{"mission":"adak","level":2}`); r.StatusCode != http.StatusForbidden {
-		t.Fatalf("wrong host token switch: %d", r.StatusCode)
-	}
-	if r := postRoom(t, srv, path, resp.HostToken, `{"mission":"nope","level":2}`); r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unknown mission switch: %d", r.StatusCode)
-	}
-	if r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":9}`); r.StatusCode != http.StatusBadRequest {
-		t.Fatalf("out-of-range level switch: %d", r.StatusCode)
-	}
-	r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":2}`)
-	if r.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(r.Body)
-		t.Fatalf("host switch: %d %s", r.StatusCode, body)
-	}
-	dir := filepath.Join(h.work, resp.ID)
-	raw, err := os.ReadFile(filepath.Join(dir, "switch_map.json"))
-	if err != nil {
-		t.Fatalf("switch_map RPC not forwarded: %v", err)
-	}
-	var call struct {
-		Method string `json:"method"`
-		Params struct {
-			Slug  string `json:"slug"`
-			Level int    `json:"level"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(raw, &call); err != nil {
-		t.Fatal(err)
-	}
-	if call.Method != "switch_map" || call.Params.Slug != "adak" || call.Params.Level != 2 {
-		t.Fatalf("unexpected switch_map RPC: %s", raw)
-	}
-
-	// Switching back to the Built-in Campaign sends the engine's built-in
-	// slug, and an API mode name is translated to the engine's name.
-	r = postRoom(t, srv, path, resp.HostToken, `{"mission":"","level":3,"mode":"coop"}`)
-	if r.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(r.Body)
-		t.Fatalf("built-in switch: %d %s", r.StatusCode, body)
-	}
-	raw, err = os.ReadFile(filepath.Join(dir, "switch_map.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var builtin struct {
-		Params struct {
-			Slug  string `json:"slug"`
-			Level int    `json:"level"`
-			Mode  string `json:"mode"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(raw, &builtin); err != nil {
-		t.Fatal(err)
-	}
-	if builtin.Params.Slug != "d2" || builtin.Params.Level != 3 || builtin.Params.Mode != "cooperative" {
-		t.Fatalf("built-in/mode switch forwarded wrongly: %s", raw)
+	if _, err := os.Stat(filepath.Join(h.work, resp.ID, "switch_map.json")); err == nil {
+		t.Fatal("a removed route still forwarded a switch_map RPC")
 	}
 }
 
-// In a staging lobby the creator switches the map before the game starts and
-// controls whether latecomers may join.
-func TestLobbySwitchMapAndJoinInProgress(t *testing.T) {
+// In a staging lobby the creator controls whether latecomers may join.
+func TestLobbyJoinInProgress(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	req := lobbyRequest()
 	req.AllowJoinInProgress = boolPtr(false)
@@ -1245,24 +1193,6 @@ func TestLobbySwitchMapAndJoinInProgress(t *testing.T) {
 	}
 	if !resp.Lobby || resp.HostToken == "" || resp.AllowJoinInProgress {
 		t.Fatalf("bad lobby response: %+v", resp)
-	}
-	path := "/api/rooms/" + resp.ID + "/switch-map"
-	r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":3}`)
-	if r.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(r.Body)
-		t.Fatalf("lobby switch: %d %s", r.StatusCode, body)
-	}
-	var reply struct {
-		OK      bool       `json:"ok"`
-		Mission string     `json:"mission"`
-		Level   int        `json:"level"`
-		Lobby   lobbyState `json:"lobby"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
-		t.Fatal(err)
-	}
-	if !reply.OK || reply.Lobby.Mission != "adak" || reply.Lobby.Level != 3 || reply.Lobby.AllowJoinInProgress {
-		t.Fatalf("lobby did not accept the switch: %+v", reply)
 	}
 
 	// The host re-enables join-in-progress from the lobby settings form.
@@ -1285,7 +1215,7 @@ func TestLobbySwitchMapAndJoinInProgress(t *testing.T) {
 	if err := json.NewDecoder(pr.Body).Decode(&st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Mission != "adak" || st.Level != 3 || !st.AllowJoinInProgress {
+	if !st.AllowJoinInProgress {
 		t.Fatalf("lobby patch did not stick: %+v", st)
 	}
 }

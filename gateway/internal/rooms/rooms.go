@@ -13,7 +13,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -479,7 +478,6 @@ func (m *Manager) sortedMissions() []*missions.Mission {
 func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rooms", m.handleCreate)
 	mux.HandleFunc("PATCH /api/rooms/{id}", m.handleLobbyPatch)
-	mux.HandleFunc("POST /api/rooms/{id}/switch-map", m.handleSwitchMap)
 	mux.HandleFunc("POST /api/rooms/{id}/start", m.handleLobbyStart)
 	mux.HandleFunc("POST /api/rooms/{id}/kick", m.handleLobbyKick)
 	mux.HandleFunc("POST /api/rooms/{id}/close", m.handleLobbyClose)
@@ -707,124 +705,6 @@ func (m *Manager) handleJoinCheck(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]bool{"admitted": true})
-}
-
-// requestAccount returns the verified account ID of req, when login is on.
-func (m *Manager) requestAccount(req *http.Request) string {
-	if m.deps.Login == nil {
-		return ""
-	}
-	if login, ok := m.deps.Login.Verified(req); ok {
-		return login.UserID
-	}
-	return ""
-}
-
-// hostAuthorizedLocked accepts the creator's host token or, when signed in,
-// the creator account.  m.mu must be held.
-func (m *Manager) hostAuthorizedLocked(req *http.Request, r *room) bool {
-	if token := req.Header.Get("X-Host-Token"); token != "" {
-		digest := sha256.Sum256([]byte(token))
-		if subtle.ConstantTimeCompare(digest[:], r.hostDigest[:]) == 1 {
-			return true
-		}
-	}
-	account := m.requestAccount(req)
-	return account != "" && account == r.hostAccount
-}
-
-// switchMapRequest is the body of POST /api/rooms/{id}/switch-map.
-type switchMapRequest struct {
-	Mission string  `json:"mission"`
-	Level   *int    `json:"level"`
-	Mode    *string `json:"mode"`
-}
-
-// handleSwitchMap lets the room's creator change mission and level, before the
-// game starts (through the staging lobby) or during a live match (through the
-// dedicated server's switch_map RPC).
-func (m *Manager) handleSwitchMap(w http.ResponseWriter, req *http.Request) {
-	var body switchMapRequest
-	if err := decodeBody(w, req, &body); err != nil {
-		writeError(w, err)
-		return
-	}
-	/* An empty mission is the Built-in Campaign, which is also a valid target
-	 * for a live server (it maps to the game's built-in mission slug). */
-	if body.Mission != "" && !missions.ValidSlug(body.Mission) {
-		writeError(w, invalid("mission must be a valid mission slug"))
-		return
-	}
-	m.mu.Lock()
-	r := m.rooms[req.PathValue("id")]
-	if r == nil {
-		m.mu.Unlock()
-		writeError(w, &Error{http.StatusNotFound, "no such room"})
-		return
-	}
-	if !m.hostAuthorizedLocked(req, r) {
-		m.mu.Unlock()
-		writeError(w, &Error{http.StatusForbidden, "only the room host can switch the map"})
-		return
-	}
-	next := r.req
-	next.Mission = body.Mission
-	if body.Mode != nil {
-		next.Mode = *body.Mode
-	}
-	level := 1
-	if body.Level != nil {
-		level = *body.Level
-	}
-	next.Level = &level
-	v, err := m.validate(next)
-	if err != nil {
-		m.mu.Unlock()
-		writeError(w, err)
-		return
-	}
-	if r.lobby != nil {
-		p := lobbyPatch{Mission: &body.Mission, Level: &level, Mode: body.Mode}
-		err = m.patchLobbyLocked(r, p)
-		var st lobbyState
-		if err == nil {
-			st = m.lobbyStateLocked(r)
-		}
-		m.mu.Unlock()
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, map[string]any{"ok": true, "id": r.id, "mission": body.Mission, "level": level, "lobby": st})
-		return
-	}
-	rpcEp := r.rpc
-	game := r.game
-	m.mu.Unlock()
-	/* The dedicated server's switch_map takes the resolved mission slug.  An
-	 * empty slug is the Built-in Campaign in the room API, but the live RPC
-	 * needs the engine's built-in name. */
-	slug := m.engineMissionSlug(game, body.Mission)
-	params := map[string]any{"slug": slug, "level": level}
-	if body.Mode != nil {
-		/* v.mode is the engine name (cooperative/bounty); body.Mode is the
-		 * API name (coop/hoard). */
-		params["mode"] = v.mode
-	}
-	callCtx, cancel := context.WithTimeout(req.Context(), statusTimeout)
-	defer cancel()
-	var out json.RawMessage
-	if err := rpcclient.New(rpcEp).Call(callCtx, "switch_map", params, &out); err != nil {
-		writeError(w, &Error{http.StatusBadGateway, "the server refused the map change: " + err.Error()})
-		return
-	}
-	/* Record the new settings only after the dedicated server accepted them. */
-	m.mu.Lock()
-	if m.rooms[r.id] == r {
-		r.req, r.v = next, v
-	}
-	m.mu.Unlock()
-	writeJSON(w, map[string]any{"ok": true, "id": r.id, "mission": body.Mission, "level": level, "result": out})
 }
 
 // Close stops every room, waits for their processes to exit and removes their

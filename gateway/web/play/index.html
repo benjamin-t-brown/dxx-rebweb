@@ -14,27 +14,10 @@
 	<div id="transport-hud" hidden title="Round-trip time and smoothed variation in round-trip time"></div>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 	<div id="vote" hidden></div>
-	<div id="host-map-bar" hidden><button type="button" id="host-map-open" data-bitmap="2">Host: Change Map</button></div>
 	<div id="toasts"></div>
 	<div id="mission-overlay" hidden>
 		<div id="mission-text"></div>
 		<div class="bar"><div id="mission-fill"></div></div>
-	</div>
-</div>
-
-<div id="host-map-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Change Map">
-	<div class="modal-box cg-box">
-		<button type="button" class="modal-close" data-close="host-map-modal" aria-label="Close">&times;</button>
-		<h2 data-bitmap="3">Change Map</h2>
-		<p class="host-map-note">Switch this live game to another mission or level. Players are moved at the next safe point.</p>
-		<div class="mission-filter">
-			<label>Mission Pack <select id="hx-pack" aria-label="Mission pack"></select></label>
-			<label>Search Maps <input id="hx-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
-		</div>
-		<label>Map / Mission <select id="hx-mission"></select></label>
-		<label id="hx-level-row">Starting Level <select id="hx-level"></select></label>
-		<div id="hx-error" class="field-msg" role="alert"></div>
-		<div class="modal-actions"><button type="button" id="hx-apply" data-bitmap="3">Switch Map</button></div>
 	</div>
 </div>
 

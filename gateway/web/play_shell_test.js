@@ -338,18 +338,10 @@ assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lo
 assert.ok(/DxxBrowser\.isPostGame\(s\)/.test(js) && /location\.assign\('\/\?lobby='/.test(js), 'a finished match returns the player to the persistent lobby');
 assert.ok(/ev\.badge/.test(js) && /\[In-Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'In-Game'})),
 	'bridge chat lines carry their origin badge');
-// A room creator can switch the live match's mission and level as well as the staging lobby.
-assert.ok(/id="host-map-bar"[^>]*\bhidden\b/.test(html) && /id="host-map-open"/.test(html), 'the in-game host map control starts hidden');
-assert.ok(/id="host-map-modal" class="modal" hidden/.test(html), 'the live host map window starts hidden');
-const hostMapHtml = html.slice(at('id="host-map-modal"'), at('<div id="launch">'));
-for (const id of ['hx-pack', 'hx-mission-search', 'hx-mission', 'hx-level', 'hx-error', 'hx-apply'])
-	assert.ok(hostMapHtml.includes('id="' + id + '"'), 'live host map window has #' + id);
-assert.ok(/function openHostMap\(\)/.test(js) && /function applyHostMap\(\)/.test(js) && /'\/switch-map'/.test(js),
-	'shell.js wires the live host map window to POST /switch-map');
-assert.ok(/hostedRoom = \{id: room\.id, hostToken: room\.host_token/.test(js),
-	'a direct-start room keeps its host token for live map switches');
-assert.ok(/hostedRoom = \{id: lobby\.id, hostToken: lobby\.hostToken/.test(js),
-	'a lobby transition keeps the host token for live map switches');
+// The host cannot change a live match's map from the web client; the admin console and the post-game lobby still can.
+assert.ok(!/host-map|hx-(pack|mission|level|apply|error)|Change Map/.test(html), 'the page has no host map controls');
+assert.ok(!/host-map|hx-(pack|mission|level|apply)|switch-map|hostedRoom/.test(js), 'shell.js has no host map switch code');
+assert.ok(!/host-map/.test(css), 'shell.css has no host map styles');
 
 // browser.js: the lobby helpers the page builds on.  Loaded by Node as a CommonJS module.
 async function lobbyHelperChecks() {	const DxxBrowser = require('./play/browser.js');

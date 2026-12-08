@@ -772,8 +772,6 @@
 	// Called when the engine exits cleanly (match over, quit, or singleplayer
 	// Quit).  Fatal boot errors go through onAbort and never reach this.
 	function reloadToBrowser() {
-		hostedRoom = null;
-		renderHostBar();
 		const M = window.Module;
 		if (M) {
 			M.dxxGameplayActive = false;
@@ -900,7 +898,6 @@
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		closeModals();
-		renderHostBar();
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
 			.concat(DxxShareware.engineArgs(game, cachedSizes));
 		// Joining a server goes straight into the match: no intro screens or
@@ -1753,8 +1750,6 @@
 				closeModals();
 				openLobbyWindow(room, room.token, room.host_token);
 			} else {
-				hostedRoom = {id: room.id, hostToken: room.host_token || '', game: reqGame,
-					mission: req.mission || '', level: req.level || 1, name: room.name};
 				if (room.invite_url)
 					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
@@ -1773,10 +1768,6 @@
 
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
 	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
-	// The room this browser created and still hosts.  Its host token stays in
-	// memory after the lobby closes, so the creator can change the map during
-	// the live match as well as before it starts.
-	let hostedRoom = null;
 	const lobbyToast = DxxVote.createToaster(document, $('toasts'));
 
 	// Opens the lobby window on a room: a listing (or create reply) with id, name and ws_url.  token is the join
@@ -1866,71 +1857,12 @@
 
 	// The game started: leave the lobby and boot into the new server with this player's own join token.
 	function startedLobby(lobby, ev) {
-		if (lobby.hostToken) {
-			const st = lobby.state || {};
-			hostedRoom = {id: lobby.id, hostToken: lobby.hostToken, game: lobby.reqGame,
-				mission: st.mission || '', level: st.level || 1, name: lobby.name};
-		}
 		const url = DxxBrowser.joinUrl({ws_url: ev.ws_url}, location, ev.token);
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
 				bootAfterGesture(url, lobby.name, {id: lobby.id, game: lobby.reqGame});
 		});
-	}
-
-	// The creator's live map control only exists while this browser is in a
-	// game it hosts.  A guest never sees it (it has no host token).
-	function renderHostBar() {
-		$('host-map-bar').hidden = !(booted && hostedRoom && hostedRoom.hostToken);
-	}
-
-	function syncHostMapLevels() {
-		const mission = missionFor('hx-mission');
-		const levels = Math.max(1, mission.levels | 0);
-		if ($('hx-level').options.length !== levels)
-			fillSelect($('hx-level'), Array.from({length: levels}, function (_, i) { return ['Level ' + (i + 1), String(i + 1)]; }));
-		$('hx-level').value = '1';
-		$('hx-level-row').hidden = levels <= 1;
-	}
-
-	function openHostMap() {
-		if (!hostedRoom || !hostedRoom.hostToken)
-			return;
-		if (!$('hx-pack').options.length)
-			fillPackSelect($('hx-pack'));
-		const current = roomOptions().missions.find(function (m) { return m.slug === hostedRoom.mission; });
-		$('hx-pack').value = current && current.pack ? current.pack : 'default';
-		$('hx-mission-search').value = '';
-		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', hostedRoom.mission || '');
-		syncHostMapLevels();
-		if (hostedRoom.level)
-			$('hx-level').value = String(hostedRoom.level);
-		setFormError('hx-error', '');
-		openModal('host-map-modal');
-	}
-
-	async function applyHostMap() {
-		const room = hostedRoom;
-		if (!room || !room.hostToken)
-			return;
-		const mission = $('hx-mission').value;
-		const level = Number($('hx-level').value) || 1;
-		setFormError('hx-error', 'Switching map...');
-		try {
-			const res = await DxxBrowser.lobbyHostCall(netDeps(), base, room.id, room.hostToken, 'POST', '/switch-map',
-				{mission: mission, level: level});
-			if (!res.ok) {
-				setFormError('hx-error', res.body.error || 'The gateway refused that (HTTP ' + res.status + ').');
-				return;
-			}
-			room.mission = mission;
-			room.level = level;
-			$('host-map-modal').hidden = true;
-			lobbyToast(1, 'Map switch requested: ' + (mission || 'Built-in Campaign') + ' level ' + level + '.');
-		} catch (e) {
-			setFormError('hx-error', e && e.message || String(e));
-		}
 	}
 
 	function renderLobby() {
@@ -2086,7 +2018,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal', 'replays-modal', 'invite-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal','replays-modal', 'invite-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -3345,17 +3277,6 @@
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
 	$('about-ok').addEventListener('click', closeModals);
-	$('host-map-open').addEventListener('click', openHostMap);
-	$('hx-pack').addEventListener('change', function () {
-		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', '');
-		syncHostMapLevels();
-	});
-	$('hx-mission-search').addEventListener('input', function () {
-		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', '');
-		syncHostMapLevels();
-	});
-	$('hx-mission').addEventListener('change', syncHostMapLevels);
-	$('hx-apply').addEventListener('click', applyHostMap);
 	for (const tab of document.querySelectorAll('.mode-tab'))
 		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
 	setMode(mode);

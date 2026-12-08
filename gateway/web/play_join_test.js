@@ -108,7 +108,7 @@ function makeShell(cfg, pathname, data, search) {
 			return found ? reply({status: 200, body: found}) : reply({status: 404, body: {error: 'unknown server'}});
 		}
 		if (url === '/api/rooms') return reply(await replies.rooms(body));
-		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close|switch-map))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
@@ -324,24 +324,8 @@ async function createScenarios() {
 	sandbox.Module.postRun[0]();
 	assert.deepStrictEqual(joined, ['wss://play.test/ws/game/room-ab12cd34?token=room-tok']);
 
-	// The creator's host token survives the start of a direct-start room, so
-	// the live match still offers the host map/level control.
-	assert.strictEqual(el('host-map-bar').hidden, false, 'the creator sees the live host map control');
-	const switched = [];
-	replies.lobby = (url, opts, body) => {
-		switched.push({url, method: opts.method, host: opts.headers['X-Host-Token'], body});
-		return {status: 200, body: {ok: true, mission: body.mission, level: body.level, result: {slug: body.mission, level: body.level}}};
-	};
-	el('host-map-open').listeners.click();
-	assert.strictEqual(el('host-map-modal').hidden, false, 'the live host map window opens');
-	el('hx-mission').value = 'adak';
-	el('hx-mission').listeners.change();
-	el('hx-level').value = '2';
-	el('hx-apply').listeners.click();
-	await wait();
-	assert.deepStrictEqual(switched, [{url: '/api/rooms/room-ab12cd34/switch-map', method: 'POST', host: 'host-tok',
-		body: {mission: 'adak', level: 2}}], 'the live host map switch uses the host action API');
-	assert.strictEqual(el('host-map-modal').hidden, true, 'a successful switch closes the window');
+	// A room creator gets no in-game map control: the live match's map is only changed from the admin console.
+	assert.ok(!net.some((c) => /switch-map/.test(c.url)), 'the client never calls switch-map');
 }
 
 async function sharewareRoomCreateIsBlocked() {
