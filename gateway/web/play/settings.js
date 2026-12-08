@@ -213,8 +213,10 @@
 	 * The ten direct weapon keys live in PlayerCfg.KeySettingsRebirth, whose
 	 * keyboard entries sit every third slot (0, 3, 6 ... 27) in the engine's
 	 * generated kconfig table (dxx_kconfig_ui_kc_rebirth).  They are bound like
-	 * any other action in the modal.  They are not part of the boot payload:
-	 * the native pilot file (.plx) owns them and pilot export/import carries them.
+	 * any other action in the modal.  The keyboard entries go out as wsb<slot>
+	 * in the boot payload (0xff when cleared or displaced) because keyboard
+	 * bindings are shell-authoritative; the joystick and mouse weapon buttons
+	 * stay with the native pilot file (.plx).
 	 */
 	const WEAPON_ACTIONS = [
 		'1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
@@ -1105,7 +1107,8 @@
 	/*
 	 * Flat numeric payload read by dxx_web_setting_int().  `kb<index>` holds the
 	 * Descent scancode for a Keyboard slot (0xff = unbound).  Direct weapon
-	 * bindings are not emitted; they are preserved in the pilot file.  D2-only
+	 * keyboard shortcuts are emitted as `wsb<slot>`; the joystick/mouse weapon
+	 * buttons (wsj/wsm) are preserved in the pilot file.  D2-only
 	 * options are emitted for D2.
 	 *
 	 * Only the pilot-facing parts of the native control tables travel here:
@@ -1198,6 +1201,11 @@
 			if (!a.singleSlot)
 				out['kb' + (index + 1)] = scancode(alt);
 		}
+		// Direct weapon keyboard shortcuts: wsb<slot> is the KeySettingsRebirth
+		// slot (i * 3).  Only the keyboard entry travels; the joystick/mouse
+		// weapon buttons stay with the pilot file.
+		for (const a of WEAPON_ACTIONS)
+			out['wsb' + a.slot] = scancode(s.controls.keys[a.id]);
 		return out;
 	}
 

@@ -17273,6 +17273,227 @@
       ],
       "total_duration_sec": 1914.76,
       "facilitator_note": "Marked done by Facilitator at user direction: native control restore approved in substance; lobby-installer finding waived (intentional user redesign); keyboard weapon-key regression follows in P7-11."
+    },
+    {
+      "id": "P7-11",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Restore Browser-Edited Keyboard Weapon-Select Shortcuts (wsb) in the Boot Payload, Keep Mouse/Joystick Weapon Buttons Native",
+      "description": "Fix a regression left by P7-10: direct weapon-select KEYBOARD shortcuts edited in the browser Settings modal no longer reach the engine.\n\nBackground: P7-10 removed every `wsb<slot>` / `wsj<slot>` / `wsm<slot>` key from the boot payload (`toEngine()` in `gateway/web/play/settings.js`) and stopped `apply_web_player_settings()` in `similar/main/playsave.cpp` from writing `PlayerCfg.KeySettingsRebirth`. Mouse and joystick weapon buttons belonging to the pilot file is correct. Dropping the keyboard ones is not, because the Settings modal still edits them and keyboard bindings (`kb<i>`) are shell-authoritative. Example: rebinding `Digit1` to Flare clears weapon 1 in the UI, but the native shortcut stays active, so `1` fires both.\n\nRequired:\n1. `settings.js` `toEngine()`: emit `wsb<slot>` again for every direct weapon action (slot = 0,3,6,...,27 in `KeySettingsRebirth`), using the same scancode mapping as `kb*`, and send the unbound value (0xff) for a cleared or displaced binding so a removal reaches the engine. Do NOT re-add `wsj*` / `wsm*` or any other key removed by P7-10.\n2. `playsave.cpp` `apply_web_player_settings()`: apply only the keyboard entries (`wsb<slot>` -> `PlayerCfg.KeySettingsRebirth[slot]`, slot = i*3) with the existing 0..0xff bounds. Leave the joystick (slot+1) and mouse (slot+2) entries untouched so the pilot file's mouse/joystick weapon buttons survive boot. Update the nearby comments to match.\n3. Keep every other P7-10 behavior: no flight/mouse/joystick tuning overrides, KeyboardSens default 16, joystickEnabled default false.\n4. Tests (`gateway/web/play_shell_test.js`, `gateway/web/play_test.js`): for D1 and D2, assert the payload contains `wsb*` for all ten weapon slots, including 0xff for a cleared or displaced binding (e.g. rebinding Digit1 to Flare sends wsb0=0xff), and contains no `wsj*` / `wsm*` keys. Update any P7-10 assertions that expected `wsb*` to be absent.\n\nOut of scope: the lobby / Create Game layout and the removed in-lobby retail installer (intentional user redesign, do not restore it). Don't touch unrelated files. Browser checks must be headless only.",
+      "depends_on": [
+        "P7-10"
+      ],
+      "target_files": [
+        "gateway/web/play/settings.js",
+        "similar/main/playsave.cpp",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_test.js"
+      ],
+      "acceptance_criteria": [
+        "toEngine() emits wsb<slot> for all ten direct weapon actions in D1 and D2, with 0xff for cleared or displaced bindings, and emits no wsj*/wsm* keys.",
+        "apply_web_player_settings() writes only the keyboard KeySettingsRebirth entries from wsb<slot> and leaves joystick/mouse weapon entries native.",
+        "Rebinding a weapon key to another action in the browser Settings clears the native weapon shortcut on the next boot, with test coverage.",
+        "All other P7-10 control-restore behavior is unchanged; the lobby redesign is untouched.",
+        "Emscripten WASM build, Node shell/play tests and Go race tests pass."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "node gateway/web/play_shell_test.js",
+        "node gateway/web/play_test.js",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Small, targeted payload/apply fix across settings.js and playsave.cpp with test updates."
+      },
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 2,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T19:56:55Z",
+          "finished_at": "2026-12-08T20:05:58Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-11\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 158.79,
+            "status": "DONE",
+            "summary": "toEngine() in settings.js now emits wsb<slot> (slots 0,3,...,27) for all ten direct weapon actions in D1 and D2, using the same scancode mapping as kb*. A cleared or displaced binding sends 0xff. wsj*/wsm* stay absent. apply_web_player_settings() in playsave.cpp now applies only wsb<slot> to PlayerCfg.KeySettingsRebirth[slot] with the 0..0xff bounds check; joystick (slot+1) and mouse (slot+2) entries are untouched, and the comments are updated. All other P7-10 behavior is unchanged. play_test.js asserts the wsb0/wsb27 defaults, all ten wsb slots present, no wsj/wsm, and wsb0=0xff after rebinding Digit1 to Flare. It also asserts that a cleared weapon_10 binding sends wsb27=0xff (D2 only). play_shell_test.js asserts the same wsb/wsj/wsm presence rules for both games and covers the Digit1-to-Flare rebind in the settings model and in the boot payload. The two P7-10 assertions that expected wsb* to be absent were replaced. All four verification commands pass. No browser was launched.",
+            "files_changed": [
+              "gateway/web/play/settings.js",
+              "similar/main/playsave.cpp",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "d1x-rebirth.js and d2x-rebirth.js built; scons reported done building targets. I only read the tail of the output, so I did not scan the full log for warnings."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok after replacing the two P7-10 assertions that expected wsb* to be absent."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok, including the new wsb assertions."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including gateway/web. An earlier run failed on a stale shell-test assertion, which was fixed before this passing run."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 384.8,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The keyboard weapon shortcut fix works in D1 and D2, and the engine preserves the pilot’s mouse and joystick weapon buttons. The checked-in tests still miss a regression that drops the cleared shortcut during boot.",
+            "acceptance_checks": [
+              {
+                "criterion": "Both games emit all ten keyboard weapon slots, use 0xff for cleared or displaced bindings, and omit wsj and wsm keys.",
+                "passed": true,
+                "evidence": "Both Node suites passed. An independent Node check verified all ten default scancodes, an explicit clear, and a displaced Digit1 binding in both games. Configured mouse and joystick weapon buttons stayed out of the payload."
+              },
+              {
+                "criterion": "The engine applies only keyboard entries in KeySettingsRebirth and preserves native joystick and mouse entries.",
+                "passed": true,
+                "evidence": "The shared loader reads wsb0 through wsb27 in steps of three, accepts values from 0 through 0xff, and writes only those array indices. Both pilot-load paths apply the settings after reading the pilot file and refresh the active controls."
+              },
+              {
+                "criterion": "Rebinding Digit1 to Flare clears weapon 1 on the next boot, with regression coverage.",
+                "passed": false,
+                "evidence": "An in-memory extension to the mocked D2 shell test verified that the Settings edit reached Module.dxxWebSettings as wsb0=0xff. The checked-in shell test still passed when a temporary boot-path change replaced that value with KEY_1. The added assertion caught the regression."
+              },
+              {
+                "criterion": "Other P7-10 control behavior and the lobby redesign are preserved.",
+                "passed": true,
+                "evidence": "The settings changes add only keyboard weapon slots. The diff preserves the keyboard sensitivity default of 16 and joystickEnabled default of false, adds no flight-control overrides, and leaves the lobby and Create Game sources untouched."
+              },
+              {
+                "criterion": "Emscripten WASM build outputs, Node shell and play tests, and Go race tests are verified.",
+                "passed": true,
+                "evidence": "Both Node commands and the full Go race suite passed. Go used a workspace-local temp directory. SCons recompiled both playsave objects but hit a Windows access error on the existing output path. Both Emscripten link commands then exited zero with isolated output paths, and both new WASM modules validated and contained the wsb key format."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play_shell_test.js",
+                "description": "The mocked boot checks that weapon slots contain bytes but never boots after displacing a weapon binding. The suite therefore accepts a boot payload that restores KEY_1 over the player's clear.",
+                "required_fix": "In the existing mocked Settings-to-boot flow, rebind Digit1 to Flare through the modal and assert that Module.dxxWebSettings.wsb0 equals 0xff after boot. Keep the existing D1 and D2 payload assertions."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/settings.js",
+                "description": "The comment above WEAPON_ACTIONS still says keyboard weapon shortcuts are absent from the boot payload.",
+                "required_fix": "Update the comment to describe the keyboard wsb payload and the pilot file’s ownership of mouse and joystick weapon buttons."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T20:05:58Z",
+          "finished_at": "2026-12-08T20:11:23Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-11\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 128.35,
+            "status": "DONE",
+            "summary": "Addressed the reviewer feedback. Attempt-1 code was kept: toEngine() emits wsb<slot> for all ten weapon slots with 0xff for cleared or displaced bindings, no wsj/wsm; playsave.cpp applies only wsb<slot> to KeySettingsRebirth[slot]. New this attempt: (1) play_shell_test.js now rebinds Digit1 to Flare through the Settings modal (keyButton('flare') click + press Digit1) in the mocked Settings-to-boot flow, asserts weapon_1 is cleared in the saved profile, and asserts Module.dxxWebSettings.wsb0 === 0xff after boot. The existing D1/D2 payload assertions are kept. (2) Updated the stale comment above WEAPON_ACTIONS in settings.js to describe the wsb keyboard payload and the pilot file's ownership of mouse/joystick weapon buttons. All four verification commands pass. No browser was launched.",
+            "files_changed": [
+              "gateway/web/play/settings.js",
+              "similar/main/playsave.cpp",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1 and D2 WASM built and linked, exit 0"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok, including the new boot-path wsb0=0xff assertion"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 195.83,
+            "verdict": "APPROVE",
+            "summary": "P7-11 restores browser-edited keyboard weapon shortcuts in D1 and D2 while preserving the pilot file’s mouse and joystick weapon buttons. All four verification commands passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "D1 and D2 emit all ten keyboard weapon slots, encode cleared or displaced bindings as 0xff, and omit wsj and wsm keys.",
+                "passed": true,
+                "evidence": "An independent Node check verified all ten default scancodes from wsb0 through wsb27 in both games. An explicit clear and a displaced Digit1 each produced 0xff. Configured mouse and joystick weapon buttons produced no payload keys."
+              },
+              {
+                "criterion": "The engine applies only keyboard entries in KeySettingsRebirth and preserves the pilot file’s mouse and joystick entries.",
+                "passed": true,
+                "evidence": "The shared C++ loader applies settings after reading the pilot file. Its loop writes only indices 0, 3, through 27 in the 30-entry array, accepts values from 0 through 0xff, and refreshes the active controls."
+              },
+              {
+                "criterion": "Rebinding Digit1 to Flare clears the native weapon shortcut on the next boot, with regression coverage.",
+                "passed": true,
+                "evidence": "The mocked D2 Settings-to-boot test checks that the modal saves weapon_1 as null and boot passes wsb0=0xff to the engine. Replacing that byte with KEY_1 in memory made the test fail at the new assertion. The D1 payload test covers the same displacement."
+              },
+              {
+                "criterion": "Other P7-10 control behavior and the lobby redesign are preserved.",
+                "passed": true,
+                "evidence": "The production diff adds only keyboard weapon keys and their loader. Existing tests still check that the removed control overrides stay out of the payload. Independent checks confirmed keyboard sensitivity defaults to 16 and joystickEnabled defaults to false. The lobby and Create Game sources are unchanged."
+              },
+              {
+                "criterion": "The Emscripten WASM build, both Node suites, and the Go race suite pass.",
+                "passed": true,
+                "evidence": "The requested SCons command exited zero with normal toolchain access and reported both targets current. Both WASM binaries validated and contained the wsb key format. Both Node suites passed, and the full Go race suite passed with a workspace-local temporary directory. No browser was launched."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 868.03
     }
   ]
 }

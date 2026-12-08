@@ -376,8 +376,21 @@ function el(tag) {
 		assert.strictEqual(p2.kb50, 0x34, 'D2 cycle secondary = KEY_PERIOD');
 		assert.strictEqual(p2.kb52, 0x23, 'D2 headlight = KEY_H');
 		assert.strictEqual(p2.kb54, 0x14, 'D2 energy-to-shield = KEY_T');
-		assert.strictEqual(p1.wsb0, undefined, 'weapon bindings stay with the pilot file');
-		assert.strictEqual(p2.wsb27, undefined, 'weapon bindings stay with the pilot file');
+		for (const p of [p1, p2]) {
+			for (let slot = 0; slot < 30; slot += 3) {
+				assert.ok(Number.isInteger(p['wsb' + slot]), 'wsb' + slot + ' is emitted');
+				assert.strictEqual(p['wsj' + (slot + 1)], undefined, 'no wsj in the payload');
+				assert.strictEqual(p['wsm' + (slot + 2)], undefined, 'no wsm in the payload');
+			}
+			assert.strictEqual(p.wsb0, 0x02, 'default weapon 1 = KEY_1');
+			assert.strictEqual(p.wsb27, 0x0b, 'default weapon 10 = KEY_0');
+		}
+		const w = Settings.defaults();
+		Settings.rebind(w, 'flare', 'Digit1');
+		for (const g of ['d1', 'd2'])
+			assert.strictEqual(Settings.toEngine(w, g).wsb0, 0xff, g + ': Digit1 taken by Flare clears weapon 1');
+		w.controls.keys.weapon_10 = null;
+		assert.strictEqual(Settings.toEngine(w, 'd2').wsb27, 0xff, 'cleared weapon 10 is unbound');
 		assert.strictEqual(p2.hudMode, 0);
 		assert.strictEqual(p2.reverseStereo, 0);
 		// P7-10: the boot payload carries only the pre-P7-02 control set, so the

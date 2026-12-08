@@ -504,8 +504,17 @@ async function settingsModelChecks() {
 	assert.strictEqual(engineD1.bombGauge, 1, 'the D1 bomb counter is on by default');
 	assert.strictEqual(engineD2.guidedInBigWindow, 0, 'the guided-missile display starts off');
 	assert.strictEqual(engineD2.escortHotKeys, 1, 'escort hot keys are on by default');
-	for (const key of Object.keys(engineD1).concat(Object.keys(engineD2)))
-		assert.ok(!/^ws[bjm]\d+$/.test(key), 'weapon bindings stay with the pilot file: ' + key);
+	for (const [game, engine] of [['d1', engineD1], ['d2', engineD2]]) {
+		for (const key of Object.keys(engine))
+			assert.ok(!/^ws[jm]\d+$/.test(key), 'joystick/mouse weapon buttons stay with the pilot file: ' + key);
+		for (let slot = 0; slot < 30; slot += 3)
+			assert.ok(Number.isInteger(engine['wsb' + slot]), game + ' payload carries wsb' + slot);
+		assert.strictEqual(engine.wsb0, 0x02, game + ' default weapon 1 = KEY_1');
+	}
+	const rebound = S.defaults();
+	S.rebind(rebound, 'flare', 'Digit1');
+	assert.strictEqual(S.toEngine(rebound, 'd1').wsb0, 0xff, 'D1 rebinding Digit1 to Flare clears weapon 1');
+	assert.strictEqual(S.toEngine(rebound, 'd2').wsb0, 0xff, 'D2 rebinding Digit1 to Flare clears weapon 1');
 	assert.deepStrictEqual([engineD2.reticleR, engineD2.reticleG, engineD2.reticleB], [8, 25, 32], 'the default reticle is 42CAFD on the native 0-32 scale');
 	for (const key of ['hudMode', 'cockpit', 'hudPing', 'reverseStereo',
 		'reticleType', 'reticleSize', 'reticleR', 'reticleG', 'reticleB', 'reticleA', 'autoSelect', 'cycleAutoSelect'])
@@ -3664,6 +3673,10 @@ setImmediate(async () => {
 	const scripts = [];
 	doc.body.appendChild = (s) => scripts.push(s);
 	sandbox.Module = undefined;
+	// Rebinding Digit1 to Flare in the modal displaces weapon 1; the clear must survive boot.
+	keyButton('flare').listeners.click();
+	press('Digit1');
+	assert.strictEqual(saved().controls.keys.weapon_1, null, 'Digit1 moved off weapon 1');
 
 	// Join and boot need retail data cached (a demo-only cache opens Game Data instead, see below).
 	cacheState.files = RETAIL_D2;
@@ -3710,8 +3723,15 @@ setImmediate(async () => {
 	// P7-10: the native control envelope stays with the pilot's .plr/.plx, so a
 	// saved shell profile cannot widen or narrow how the ship feels to fly.
 	for (const gone of ['mouseDead', 'kbSensTurn', 'mouseFlightSim', 'mouseFSIndicator', 'autoLeveling',
-		'mouseSensPitch', 'ma13', 'mi14', 'mb0', 'mo1', 'jb0', 'ja15', 'ji16', 'jsSens0', 'jsLinear0', 'wsb0', 'wsj1', 'wsm2'])
+		'mouseSensPitch', 'ma13', 'mi14', 'mb0', 'mo1', 'jb0', 'ja15', 'ji16', 'jsSens0', 'jsLinear0', 'wsj1', 'wsm2'])
 		assert.strictEqual(sandbox.Module.dxxWebSettings[gone], undefined, 'boot payload leaves ' + gone + ' to the pilot file');
+	for (let slot = 0; slot < 30; slot += 3) {
+		const v = sandbox.Module.dxxWebSettings['wsb' + slot];
+		assert.ok(Number.isInteger(v) && v >= 0 && v <= 0xff, 'boot payload carries wsb' + slot);
+		assert.strictEqual(sandbox.Module.dxxWebSettings['wsj' + (slot + 1)], undefined, 'no wsj in boot payload');
+		assert.strictEqual(sandbox.Module.dxxWebSettings['wsm' + (slot + 2)], undefined, 'no wsm in boot payload');
+	}
+	assert.strictEqual(sandbox.Module.dxxWebSettings.wsb0, 0xff, 'Digit1 rebound to Flare clears native weapon 1 at boot');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.musicType, 0, 'the music type reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.movieSmoothing, 1, 'cutscene smoothing reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.autosaveInterval, 900, 'the autosave interval reaches the engine');

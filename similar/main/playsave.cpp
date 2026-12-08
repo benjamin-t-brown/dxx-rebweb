@@ -480,9 +480,19 @@ void apply_web_player_settings()
 		if (const auto scancode{dxx_web_setting_int(key, -1)}; scancode >= 0 && scancode <= 0xff)
 			keyboard[static_cast<dxx_kconfig_ui_kc_keyboard>(i)] = static_cast<uint8_t>(scancode);
 	}
-	/* The direct weapon bindings (PlayerCfg.KeySettingsRebirth) belong to
-	 * the pilot file and are not touched here.
+	/* Direct weapon keyboard shortcuts: `wsb<slot>` is the keyboard entry of
+	 * PlayerCfg.KeySettingsRebirth (three entries per weapon: keyboard,
+	 * joystick, mouse).  The joystick (slot+1) and mouse (slot+2) entries
+	 * belong to the pilot file and are not touched here.
 	 */
+	for (std::size_t i{0}; i < PlayerCfg.KeySettingsRebirth.size() / 3; ++i)
+	{
+		char key[16];
+		const auto slot{i * 3};
+		std::snprintf(key, sizeof(key), "wsb%zu", slot);
+		if (const auto scancode{dxx_web_setting_int(key, -1)}; scancode >= 0 && scancode <= 0xff)
+			PlayerCfg.KeySettingsRebirth[dxx_kconfig_ui_kc_rebirth{static_cast<unsigned>(slot)}] = static_cast<uint8_t>(scancode);
+	}
 	kc_set_controls();
 }
 
