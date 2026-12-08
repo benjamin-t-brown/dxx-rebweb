@@ -39,6 +39,7 @@
 #include "net_tracker_holepunch.h"
 #include "net_udp_packet.h"
 #include "net_udp_rate_limit.h"
+#include "net_player_rejoin.h"
 #include "net_udp_rejoin.h"
 #include "net_udp_v17.h"
 #include "net_transport.h"
@@ -466,6 +467,13 @@ static unsigned UDP_mdata_queue_highest;
 static std::array<UDP_mdata_store, UDP_MDATA_STOR_QUEUE_SIZE> UDP_mdata_queue;
 static per_player_array<UDP_mdata_check> UDP_mdata_trace;
 static per_player_array<udp_packet::token_bucket> UDP_plp_ingress;
+/* Public always-active servers prune greyed-out disconnected slots; private
+ * and player-created rooms retain them for the match.  Set by the dedicated
+ * server from its configuration.
+ */
+static bool UDP_prune_disconnected_players{true};
+static fix64 UDP_reconnect_grace_ticks{F1_0 * 45};
+static per_player_array<fix64> UDP_disconnected_at;
 static UDP_sequence_syncplayer_packet UDP_sync_player; // For rejoin object syncing
 static fix64 UDP_sync_deadline;
 /* Most recent v17 mission and vote announcements from the host. */
@@ -1989,6 +1997,9 @@ void dispatch_table::disconnect_player(int playernum) const
 	if (Player_joining_extras == playernum)
 		net_udp_cancel_resync();
 
+	if (playernum >= 0 && static_cast<unsigned>(playernum) < MAX_PLAYERS)
+		UDP_disconnected_at[playernum] = timer_query();
+
 	net_udp_noloss_clear_mdata_trace(playernum);
 }
 }
@@ -2019,8 +2030,12 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 	auto &plr = *vmplayerptr(pnum);
 	::dcx::dedicated_gateway_player[pnum] = UDP_sync_player.peer;
 	plr.callsign = their.callsign;
+	plr.vacated = false;
 	Netgame.players[pnum].callsign = their.callsign;
 	Netgame.players[pnum].protocol.udp.addr = peer_addr;
+	Netgame.players[pnum].identity = UDP_Transport.mux.identity_of(UDP_sync_player.peer);
+	Netgame.players[pnum].account = UDP_Transport.mux.account_of(UDP_sync_player.peer);
+	UDP_disconnected_at[pnum] = 0;
 
 	Netgame.players[pnum].rank = their.rank;
 
@@ -2058,6 +2073,45 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 }
 
 namespace {
+
+[[nodiscard]]
+static multi_rejoin::identity build_requester_identity(const callsign_t &callsign, const struct _sockaddr &udp_addr, const net_transport::peer_id peer)
+{
+	multi_rejoin::identity id;
+	id.session = UDP_Transport.mux.identity_of(peer);
+	id.account = UDP_Transport.mux.account_of(peer);
+	if (const auto ip = udp_packet::request_ip(udp_addr))
+	{
+		id.address = *ip;
+		id.has_address = true;
+	}
+	id.callsign = callsign;
+	return id;
+}
+
+[[nodiscard]]
+static multi_rejoin::slot build_slot_view(const unsigned slot)
+{
+	multi_rejoin::slot view;
+	const auto &plr = *vcplayerptr(slot);
+	if (plr.connected == player_connection_status::disconnected)
+		view.state = plr.vacated ? multi_rejoin::slot_state::free : multi_rejoin::slot_state::disconnected;
+	else if (DXX_DEDICATED && plr.connected == player_connection_status::waiting)
+		/* A dedicated server parks players in `waiting` across a level
+		 * change; their next request re-activates the same slot. */
+		view.state = multi_rejoin::slot_state::disconnected;
+	else
+		view.state = multi_rejoin::slot_state::connected;
+	view.id.session = Netgame.players[slot].identity;
+	view.id.account = Netgame.players[slot].account;
+	if (const auto ip = udp_packet::request_ip(Netgame.players[slot].protocol.udp.addr))
+	{
+		view.id.address = *ip;
+		view.id.has_address = true;
+	}
+	view.id.callsign = plr.callsign;
+	return view;
+}
 
 static void net_udp_welcome_player(const UDP_sequence_request_packet &their, const struct _sockaddr &udp_addr)
 {
@@ -2107,17 +2161,46 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 	UDP_sync_player = {};
 	network_player_added = Network_player_added::_0;
 
-	for (unsigned i = 0; i < N_players; i++)
+	const auto requester = build_requester_identity(their.callsign, udp_addr, UDP_CurrentReceivePeer);
+	std::array<multi_rejoin::slot, MAX_PLAYERS> slot_views{};
+	for (unsigned i = 1; i < N_players; ++i)
+		slot_views[i] = build_slot_view(i);
+	const std::span slots{slot_views.data(), N_players};
+
+	const auto reclaim = multi_rejoin::find_reclaim_slot(slots, requester);
+	if (reclaim.conflict)
 	{
-		if (udp_addr != Netgame.players[i].protocol.udp.addr)
-			continue;
-		if (vcplayerptr(i)->connected != player_connection_status::disconnected &&
-			!(DXX_DEDICATED && vcplayerptr(i)->connected == player_connection_status::waiting &&
-				vcplayerptr(i)->callsign == their.callsign))
-			return;
-		if (vcplayerptr(i)->callsign == their.callsign)
+		/* The identity is still actively connected.  Never let a second
+		 * session take over the live player's slot. */
+		return;
+	}
+	if (reclaim)
+	{
+		/* Same player, new address or gateway session: reuse the retained
+		 * slot so the scoreboard keeps one entry and the stats survive. */
+		player_num = reclaim.slot;
+	}
+	else if (!multi_rejoin::has_verified_identity(requester))
+	{
+		/* Preserve the original duplicate-join guard for native clients,
+		 * which carry no signed identity and reconnect from the same
+		 * address.  A client with a stable identity that matches nothing
+		 * must not fall back to a bare callsign match. */
+		for (unsigned i = 0; i < N_players; ++i)
 		{
-			player_num = i;
+			if (udp_addr != Netgame.players[i].protocol.udp.addr)
+				continue;
+			if (vcplayerptr(i)->connected != player_connection_status::disconnected &&
+				!(DXX_DEDICATED && vcplayerptr(i)->connected == player_connection_status::waiting &&
+					vcplayerptr(i)->callsign == their.callsign))
+				return;
+			/* Never let a bare callsign+address match overwrite a retained
+			 * slot that belongs to a verified session/account; only that
+			 * identity may reclaim it. */
+			if (multi_rejoin::has_verified_identity(slots[i].id))
+				continue;
+			if (vcplayerptr(i)->callsign == their.callsign)
+				player_num = i;
 		}
 	}
 
@@ -2131,7 +2214,14 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 			multi::udp::dispatch->kick_player(udp_addr, kick_player_reason::closed);
 			return;
 		}
-		if (N_players < std::min<unsigned>(Netgame.max_numplayers, multi_max_netgame_slots(Netgame)))
+		/* Reuse a pruned slot before extending the roster, so a public server
+		 * does not accumulate empty holes. */
+		if (const auto reuse = multi_rejoin::first_free_slot(slots))
+		{
+			player_num = reuse;
+			network_player_added = Network_player_added::_1;
+		}
+		else if (N_players < std::min<unsigned>(Netgame.max_numplayers, multi_max_netgame_slots(Netgame)))
 		{
 			// Add player in an open slot, game not full yet
 
@@ -2188,12 +2278,26 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 	{
 		// Player is reconnecting
 		
-		auto &plr = *vcplayerptr(player_num);
+		auto &plr = *vmplayerptr(player_num);
 		if (plr.connected != player_connection_status::disconnected &&
 			!(DXX_DEDICATED && plr.connected == player_connection_status::waiting))
 		{
 			return;
 		}
+
+		/* The retained slot now belongs to this connection.  Refresh the
+		 * address, peer and identity so subsequent packets route here, but
+		 * leave the player object and its statistics untouched. */
+		plr.callsign = their.callsign;
+		plr.vacated = false;
+		Netgame.players[player_num].callsign = their.callsign;
+		Netgame.players[player_num].protocol.udp.addr = udp_addr;
+		Netgame.players[player_num].identity = requester.session;
+		Netgame.players[player_num].account = requester.account;
+		Netgame.players[player_num].rank = their.rank;
+		Netgame.players[player_num].LastPacketTime = timer_query();
+		::dcx::dedicated_gateway_player[player_num] = UDP_CurrentReceivePeer;
+		UDP_disconnected_at[player_num] = 0;
 
 		if (Newdemo_state == ND_STATE_RECORDING)
 			newdemo_record_multi_reconnect(player_num);
@@ -2210,7 +2314,11 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 
 	auto &obj = *vmobjptr(vcplayerptr(player_num)->objnum);
 	auto &player_info = obj.ctype.player_info;
-	player_info.KillGoalCount = 0;
+	/* A reclaiming player keeps their kill-goal progress; only a brand-new
+	 * player (including one reusing a pruned slot) starts at zero. */
+	const bool reclaimed_slot = network_player_added == Network_player_added::_0;
+	if (multi_rejoin::activation_resets_kill_goal(reclaimed_slot))
+		player_info.KillGoalCount = 0;
 
 	// Send updated Objects data to the new/returning player
 
@@ -2805,6 +2913,12 @@ void net_udp_send_rejoin_sync(const Network_player_added network_player_added, c
 
 	net_udp_send_game_info(UDP_sync_player.udp_addr, &UDP_sync_player.udp_addr, upid::sync);
 
+	if (network_player_added == Network_player_added::_0)
+		/* A reconnecting player reuses a retained slot, so no addplayer
+		 * packet announces them.  Push the roster so other clients learn the
+		 * reclaimer's (possibly changed) callsign and reactivate the slot. */
+		net_udp_send_netgame_update();
+
 	return;
 }
 
@@ -2870,6 +2984,10 @@ static void net_udp_add_player(const UDP_sequence_request_packet &p, const struc
 	dedicated_match_had_player = true;
 	::dcx::dedicated_gateway_player[N_players] = ::dcx::UDP_CurrentReceivePeer;
 	Netgame.players[N_players].protocol.udp.addr = udp_addr;
+	Netgame.players[N_players].identity = UDP_Transport.mux.identity_of(::dcx::UDP_CurrentReceivePeer);
+	Netgame.players[N_players].account = UDP_Transport.mux.account_of(::dcx::UDP_CurrentReceivePeer);
+	UDP_disconnected_at[N_players] = 0;
+	vmplayerptr(N_players)->vacated = false;
 	Netgame.players[N_players].rank = p.rank;
 	Netgame.players[N_players].connected = player_connection_status::playing;
 	auto &obj = *vmobjptr(vcplayerptr(N_players)->objnum);
@@ -3361,6 +3479,26 @@ static bool net_udp_process_game_info_heavy(const std::span<const uint8_t> data,
 
 	game.protocol.udp.valid = 1;
 	Netgame = game;
+	if (!sync && (Network_status == network_state::playing || Network_status == network_state::endlevel))
+	{
+		/* The host is authoritative for the roster.  Mirror its names and
+		 * vacated flags onto the local player array, which is what
+		 * multi_get_kill_list(), the HUD gauges and the kill matrix render.
+		 * Without this, a pruned ghost would linger on every client except
+		 * the host, and a reconnecting player whose callsign changed would
+		 * keep showing the old name. */
+		const auto limit = std::min<unsigned>(N_players, Netgame.numplayers);
+		for (unsigned i = 1; i < limit; ++i)
+		{
+			auto &plr = *vmplayerptr(i);
+			const auto &netplr = Netgame.players[i];
+			plr.callsign = netplr.callsign;
+			plr.vacated = multi_rejoin::observed_slot_is_vacated(multi_rejoin::roster_source::sync,
+				netplr.connected == player_connection_status::disconnected,
+				netplr.callsign[0u] == '\0');
+		}
+		multi_sort_kill_list();
+	}
 	return true;
 }
 }
@@ -5270,6 +5408,14 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 		auto &plr = *vmplayerptr(i);
 		plr.callsign = Netgame.players[i].callsign;
 		plr.connected = Netgame.players[i].connected;
+		/* The host is authoritative for the roster.  A slot is a compacted
+		 * hole only when it is disconnected *and* its callsign has been
+		 * cleared by pruning.  Sync this here, because a dedicated level
+		 * change does not call multi_new_game() and the slot may have been
+		 * pruned while this client stayed connected across the transition. */
+		plr.vacated = multi_rejoin::observed_slot_is_vacated(multi_rejoin::roster_source::sync,
+			Netgame.players[i].connected == player_connection_status::disconnected,
+			Netgame.players[i].callsign[0u] == '\0');
 		auto &objp = *vmobjptr(plr.objnum);
 		auto &player_info = objp.ctype.player_info;
 		player_info.net_kills_total = Netgame.player_kills[i];
@@ -5277,6 +5423,10 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 		if ((Network_rejoined) || (i != Player_num))
 			player_info.mission.score = Netgame.player_score[i];
 	}
+	/* Slots beyond the transmitted roster are unused; never leave a stale
+	 * compacted-hole flag on them. */
+	for (unsigned i = N_players; i < MAX_PLAYERS; ++i)
+		vmplayerptr(i)->vacated = false;
 	kill_matrix = Netgame.kills;
 
 	if (Player_num >= MAX_PLAYERS)
@@ -6852,6 +7002,10 @@ void net_udp_read_pdata_packet(UDP_frame_info *pd)
 		if (tplr.connected == player_connection_status::disconnected && pd->connected == player_connection_status::playing)
 		{
 			tplr.connected = player_connection_status::playing;
+			/* A pdata frame from a live player proves the slot is no longer
+			 * a compacted hole.  Without this, a slot pruned on a public
+			 * server before a level change could stay hidden forever. */
+			tplr.vacated = multi_rejoin::observed_slot_is_vacated(multi_rejoin::roster_source::live_packet, false, false);
 
 			if (Newdemo_state == ND_STATE_RECORDING)
 				newdemo_record_multi_reconnect(TheirPlayernum);
@@ -7582,9 +7736,61 @@ void dedicated_udp_wait(const int milliseconds)
 		throw std::runtime_error("Dedicated socket poll failed");
 }
 
+void dedicated_udp_configure_disconnected_players(const bool prune, const unsigned grace_seconds)
+{
+	UDP_prune_disconnected_players = prune;
+	UDP_reconnect_grace_ticks = static_cast<fix64>(grace_seconds) * F1_0;
+}
+
+namespace {
+
+/* On a public server, a slot that has stayed disconnected past its grace
+ * window is compacted out of the active scoreboard and becomes reusable by a
+ * new player.  Private rooms never call this.
+ */
+static void net_udp_prune_disconnected_players(const fix64 now)
+{
+	if (!UDP_prune_disconnected_players)
+		return;
+	bool pruned = false;
+	for (unsigned i = 1; i < N_players; ++i)
+	{
+		auto &plr = *vmplayerptr(i);
+		if (plr.vacated || plr.connected != player_connection_status::disconnected)
+			continue;
+		if (UDP_disconnected_at[i] <= 0)
+			UDP_disconnected_at[i] = now;
+		if (!multi_rejoin::prune_disconnected_slot(multi_rejoin::slot_state::disconnected, false,
+			UDP_disconnected_at[i], now, UDP_reconnect_grace_ticks, true))
+			continue;
+		/* The ghost is no longer a retained player: clear the identifying
+		 * data and hide it from the scoreboard.  The slot itself stays
+		 * allocated until a new player reuses it, so object and kill-matrix
+		 * indices remain valid.
+		 */
+		plr.vacated = true;
+		plr.callsign.a = {};
+		Netgame.players[i].callsign.a = {};
+		Netgame.players[i].protocol.udp.addr = {};
+		Netgame.players[i].identity = 0;
+		Netgame.players[i].account = 0;
+		Netgame.players[i].connected = player_connection_status::disconnected;
+		::dcx::dedicated_gateway_player[i] = net_transport::invalid_peer;
+		UDP_disconnected_at[i] = 0;
+		pruned = true;
+	}
+	/* The roster is authoritative on the host.  Push the compacted slot to
+	 * every connected client so their scoreboards drop the ghost too. */
+	if (pruned)
+		net_udp_send_netgame_update();
+}
+
+}
+
 void dedicated_udp_pump()
 {
 	dedicated_votekick_tick();
+	net_udp_prune_disconnected_players(timer_query());
 	multi::udp::dispatch->do_protocol_frame(0, 1);
 }
 

@@ -248,7 +248,8 @@ func TestCreateStartsRegistersAndIssuesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks := map[string]any{"game_name": "Lab Arena", "mode": "cooperative", "data_mode": "retail",
-		"max_players": 4.0, "kill_goal": 15.0, "playtime_seconds": 600.0, "start_level": 1.0}
+		"max_players": 4.0, "kill_goal": 15.0, "playtime_seconds": 600.0, "start_level": 1.0,
+		"visibility": "private", "prune_disconnected_players": false, "reconnect_grace_seconds": 45.0}
 	for k, want := range checks {
 		if sc[k] != want {
 			t.Errorf("server.json %s = %v, want %v", k, sc[k], want)

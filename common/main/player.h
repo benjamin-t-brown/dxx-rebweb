@@ -103,6 +103,11 @@ struct player : public prohibit_void_ptr<>
 	// Who am I data
 	callsign_t callsign;   // The callsign of this player, for net purposes.
 	player_connection_status connected;              // Is the player connected or not?
+	/* The host pruned this disconnected slot from a public server's active
+	 * scoreboard.  The slot stays allocated but is invisible until a new
+	 * player reuses it.  Private rooms never set this.
+	 */
+	bool         vacated;
 	objnum_t     objnum;                 // What object number this player is. (made an int by mk because it's very often referenced)
 
 	//  -- make sure you're 4 byte aligned now!

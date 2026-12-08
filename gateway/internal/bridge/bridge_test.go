@@ -472,8 +472,8 @@ func TestFrameCodec(t *testing.T) {
 	bad := [][]byte{
 		{0xff, 0xff, 1},          // absurd length
 		{5, 0, 1, 1, 0, 0, 0, 0}, // length below header
-		append([]byte{24, 0, 9, 1}, make([]byte, 22)...), // bad type
-		append([]byte{24, 0, 1, 7}, make([]byte, 22)...), // bad family
+		append([]byte{40, 0, 9, 1}, make([]byte, 38)...), // bad type
+		append([]byte{40, 0, 1, 7}, make([]byte, 38)...), // bad family
 	}
 	for i, x := range bad {
 		if _, _, err := Decode(x); err == nil {
@@ -485,8 +485,54 @@ func TestFrameCodec(t *testing.T) {
 // The ipc wire layout must match common/main/net_transport.h byte for byte.
 func TestFrameWireLayout(t *testing.T) {
 	b, _ := EncodeFrame(FrameData, 0x01020304, netip.MustParseAddr("1.2.3.4"), 0x0a0b, []byte{0xaa})
-	want := []byte{25, 0, 1, 1, 4, 3, 2, 1, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b, 0x0a, 0xaa}
+	want := []byte{41, 0, 1, 1, 4, 3, 2, 1, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b, 0x0a,
+		0, 0, 0, 0, 0, 0, 0, 0, // identity
+		0, 0, 0, 0, 0, 0, 0, 0, // account
+		0xaa}
 	if string(b) != string(want) {
 		t.Fatalf("layout:\n got %v\nwant %v", b, want)
+	}
+}
+
+func TestClientIdentityPrefersVerifiedAccount(t *testing.T) {
+	sessOnly, sessAccount := clientIdentity("session-abc", "")
+	if sessOnly == 0 || sessAccount != 0 {
+		t.Fatalf("session identity: %s account %d", identityHex(sessOnly), sessAccount)
+	}
+	signedIn, accountID := clientIdentity("session-abc", "discord-42")
+	if signedIn == 0 || accountID == 0 || accountID == signedIn {
+		t.Fatalf("signed-in identity: %s account %d", identityHex(signedIn), accountID)
+	}
+	// The session half stays stable when the player signs in or out.
+	if signedIn != sessOnly {
+		t.Fatal("signing in changed the session identity")
+	}
+	// An account with no browser session is still a usable identity.
+	accountOnly, accountOnlyID := clientIdentity("", "discord-42")
+	if accountOnly == 0 || accountOnly != accountOnlyID {
+		t.Fatalf("account-only identity: %s account %d", identityHex(accountOnly), accountOnlyID)
+	}
+	if a, b := clientIdentity("", ""); a != 0 || b != 0 {
+		t.Fatalf("anonymous identity: %d %d", a, b)
+	}
+	// The same source of identity is stable across reconnects.
+	same, _ := clientIdentity("session-abc", "")
+	if same != sessOnly {
+		t.Fatal("session identity is not stable")
+	}
+}
+
+func TestFrameCarriesRejoinIdentity(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.7")
+	b, err := EncodeFrameIdentity(FrameOpen, 9, ip, 4242, 0x1122334455667788, 0xaabbccddeeff0011, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, n, err := Decode(b)
+	if err != nil || n != len(b) {
+		t.Fatalf("decode: %d %v", n, err)
+	}
+	if f.Identity != 0x1122334455667788 || f.Account != 0xaabbccddeeff0011 {
+		t.Fatalf("identity: %x %x", f.Identity, f.Account)
 	}
 }

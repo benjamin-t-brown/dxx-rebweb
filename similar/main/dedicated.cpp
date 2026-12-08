@@ -78,6 +78,12 @@ struct server_config
 	::dcx::mapvote::config mapvote;
 	uint16_t udp_port = UDP_PORT_DEFAULT;
 	bool shareware = true;
+	/* Public always-active servers stay clean by pruning stale disconnected
+	 * slots.  Private/player-created rooms retain them as greyed-out entries.
+	 */
+	bool visibility_public = true;
+	bool prune_disconnected_players = true;
+	unsigned reconnect_grace_seconds = 45;
 	std::string admin_socket;
 	std::string admin_rpc_socket;
 	uint16_t admin_rpc_port = 0;
@@ -146,6 +152,14 @@ server_config read_config(const std::string &path)
 			throw std::runtime_error(std::string(key) + " must be a number in (0, 1]");
 		return value.asDouble();
 	};
+	const auto bool_value = [&](const char *key, const bool fallback) {
+		if (!root.isMember(key))
+			return fallback;
+		const auto &value = root[key];
+		if (!value.isBool())
+			throw std::runtime_error(std::string(key) + " must be a boolean");
+		return value.asBool();
+	};
 	const auto string_value = [&](const char *key, const std::string &fallback) {
 		if (!root.isMember(key))
 			return fallback;
@@ -177,6 +191,14 @@ server_config read_config(const std::string &path)
 	if (data_mode != "shareware" && data_mode != "retail")
 		throw std::runtime_error("data_mode must be shareware or retail");
 	config.shareware = data_mode == "shareware";
+
+	const auto visibility = string_value("visibility", "public");
+	if (visibility != "public" && visibility != "private")
+		throw std::runtime_error("visibility must be public or private");
+	config.visibility_public = visibility == "public";
+	config.prune_disconnected_players = bool_value("prune_disconnected_players", config.visibility_public);
+	config.reconnect_grace_seconds = unsigned_value("reconnect_grace_seconds", config.reconnect_grace_seconds, 0, 600);
+
 	config.max_players = unsigned_value("max_players", config.max_players, 1, MAX_PLAYABLE_PLAYERS);
 	config.pps = unsigned_value("pps", config.pps, MIN_PPS, MAX_PPS);
 	config.playtime = unsigned_value("playtime_seconds", config.playtime, 0, std::numeric_limits<fix>::max() / F1_0);
@@ -633,6 +655,9 @@ public:
 		o.set("occupancy_players", dedicated_udp_occupancy_player_count());
 		o.set("ever_occupied", dedicated_udp_match_ever_occupied());
 		o.set("max_players", config.max_players);
+		o.set("visibility", config.visibility_public ? "public" : "private");
+		o.set("prune_disconnected_players", config.prune_disconnected_players);
+		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("udp_port", config.udp_port);
 		o.set("uptime_sec", static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(clock::now() - started).count()));
 		o.set("queued_next", queued ? level_json(*queued) : json_value());
@@ -679,6 +704,9 @@ public:
 		o.set("game_name", config.name);
 		o.set("mode", mode_name(config.mode));
 		o.set("data_mode", config.shareware ? "shareware" : "retail");
+		o.set("visibility", config.visibility_public ? "public" : "private");
+		o.set("prune_disconnected_players", config.prune_disconnected_players);
+		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("max_players", config.max_players);
 		o.set("pps", config.pps);
 		o.set("playtime_seconds", config.playtime);
@@ -824,6 +852,28 @@ public:
 					return admin::result::fail("max_players must be at most " + std::to_string(MAX_PLAYABLE_PLAYERS));
 				next.max_players = integer();
 			}
+			else if (key == "visibility")
+			{
+				if (!v.is_string() || (v.as_string() != "public" && v.as_string() != "private"))
+					return admin::result::fail("visibility must be public or private");
+				next.visibility_public = v.as_string() == "public";
+				/* Unless the caller also sets the flag, follow the visibility:
+				 * public servers prune, private rooms retain. */
+				if (!patch.find("prune_disconnected_players"))
+					next.prune_disconnected_players = next.visibility_public;
+			}
+			else if (key == "prune_disconnected_players")
+			{
+				if (!v.is_bool())
+					return admin::result::fail("prune_disconnected_players must be a boolean");
+				next.prune_disconnected_players = v.as_bool();
+			}
+			else if (key == "reconnect_grace_seconds")
+			{
+				if (!v.is_integer() || v.as_integer() < 0 || v.as_integer() > 600)
+					return admin::result::fail("reconnect_grace_seconds must be an integer in 0..600");
+				next.reconnect_grace_seconds = integer();
+			}
 			else if (key == "playtime_seconds")
 			{
 				if (integer() > std::numeric_limits<fix>::max() / F1_0)
@@ -883,6 +933,7 @@ public:
 			}
 		}
 		config = std::move(next);
+		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		::dcx::anticheat::runtime::configure(config.anticheat);
 		Netgame.game_name.copy_if(config.name.c_str(), config.name.size() + 1);
 		Netgame.max_numplayers = config.max_players + 1;
@@ -1142,6 +1193,7 @@ int run_dedicated_server(char *base_hog)
 	try
 	{
 		auto config = read_config(CGameArg.SysServerConfig);
+		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		const auto base_size = descent_hog_size{PHYSFSX_fsize(base_hog)};
 		if (config.shareware != matches_shareware(base_size))
 			throw std::runtime_error("data_mode does not match the installed base HOG");

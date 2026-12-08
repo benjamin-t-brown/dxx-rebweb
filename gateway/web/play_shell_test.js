@@ -2,7 +2,7 @@
 // layout, the separate Singleplayer launcher, the out-of-game Settings &
 // Controls modal (persistence, click-to-rebind, reset, every D1/D2 control and
 // weapon key), pilot data export/import, the wide single-row Settings tabs, the
-// fixed-width server table with its reserved RTT cell, favicon per game, one
+// fixed-width server table with its reserved RTT cell, one favicon for both games, one
 // shared title, Descent bitmap labels, the Noto Sans UI face, the 2-20 character
 // callsign rule, join wiring into dxx_web_connect_server and the
 // Module.dxxWebSettings payload handed to the engine.  Nothing touches a real
@@ -58,11 +58,15 @@ const spPage = html.slice(at('id="singleplayer"'), at('id="footer-note"'));
 assert.ok(/<h2><img id="sp-title" alt="Singleplayer Descent 1"><\/h2>\s*<img id="sp-icon"/.test(spPage) && spPage.includes('Start Fullscreen') && spPage.includes('Start Windowed'), 'Singleplayer page has the title and launcher buttons');
 assert.ok(spPage.includes('backtick') && spPage.includes('F11') && spPage.includes('Ctrl+W') && spPage.includes('Alt+F1-F11') && spPage.includes('Esc'), 'Singleplayer page note');
 assert.ok(/data-mode="singleplayer"[^>]*>Singleplayer</.test(topbar) && /data-mode="multiplayer"[^>]*>Multiplayer</.test(topbar), 'Singleplayer / Multiplayer tabs in the top bar');
-assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="callsign-field"') && topbar.indexOf('id="callsign-field"') < topbar.indexOf('id="mode-tabs"'), 'game tabs left, callsign centered, mode tabs right');
+assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="mode-tabs"') && !topbar.slice(0, topbar.indexOf('</header>')).includes('id="callsign-field"'), 'game tabs left, mode tabs right, callsign no longer in the top bar');
+assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'About follows the mode tabs, split by a vertical rule');
+assert.ok(html.indexOf('id="create-section"') < html.indexOf('id="callsign-row"') && html.indexOf('id="callsign-row"') < html.indexOf('<h2>Server Browser</h2>') && html.indexOf('id="callsign-field"') > html.indexOf('id="callsign-row"'), 'Callsign has its own row below the settings row and above the Server Browser');
+assert.ok(/#callsign-row\s*\{[^}]*border-bottom:\s*1px solid #555/.test(css), 'the callsign row has the same divider as the settings row');
+assert.ok(/id="about-modal"/.test(html) && html.includes('href="https://github.com/benjamin-t-brown/dxx-rebirth-dedicated"'), 'About opens a modal that links to the GitHub repository');
 assert.ok(/id="topbar-actions">\s*<div id="mode-tabs"/.test(topbar), 'mode tabs sit where Settings used to');
 assert.ok(topbar.indexOf('id="btn-settings"') > topbar.indexOf('</header>') && topbar.indexOf('id="btn-settings"') < topbar.length, 'Settings is outside the top bar');
 assert.ok(html.indexOf('id="btn-settings"') < html.indexOf('<h2>Server Browser</h2>'), 'Settings sits above the Server Browser heading');
-assert.ok(/body\.sp-page #callsign-field[^{]*\{[^}]*display:\s*none/.test(css), 'Callsign only shows on the Multiplayer tab');
+assert.ok(/body\.sp-page #callsign-row[^{]*\{[^}]*display:\s*none/.test(css), 'Callsign only shows on the Multiplayer tab');
 assert.ok(/body\.sp-page[^{]*#btn-settings[^{]*\{[^}]*display:\s*none/.test(css), 'Settings is hidden on the Singleplayer tab');
 assert.ok(/button\[data-bitmap\]:not\(\[role="tab"\]\):disabled\s*\{[^}]*#a07c7c[^}]*opacity:\s*0\.7/.test(css), 'disabled Descent buttons are faded with a red tinge');
 assert.ok(!/#sp-title\s*\{[^}]*(?<![-\w])width:\s*\d/.test(css), 'the splash keeps its native size');
@@ -112,10 +116,10 @@ for (const gone of ['launch-icon', 'launch-title', 'data-download'])
 assert.ok(/d1-mega-missile\.gif/.test(js) && /d2-earthshaker\.gif/.test(js), 'the Singleplayer heading is the per-game GIF');
 assert.ok(!html.includes('mega-missile') && !html.includes('earthshaker'), 'GIFs are chosen by shell.js, not hardcoded in the page');
 assert.ok(!js.includes('Shareware data ready'), 'no "data ready" message');
-assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="callsign-field"') && topbar.indexOf('id="callsign-field"') < topbar.indexOf('id="topbar-actions"'), 'tabs, centered callsign, then actions');
-assert.ok(/#callsign-field\s*\{[^}]*justify-content:\s*center/.test(css), 'callsign is centered');
+assert.ok(/#callsign-field\s*\{[^}]*justify-content:\s*flex-start/.test(css), 'callsign is left aligned');
 
 // ---- join passwords & Create Game: hidden until needed, forms carry their fields ----
+assert.ok(/rel="icon"[^>]*href="\/assets\/dxx-web\.png"/.test(html) && /rel="alternate icon"[^>]*href="\/assets\/dxx-web\.ico"/.test(html), 'one static favicon serves both games');
 assert.ok(/id="btn-create"[^>]*\bhidden\b/.test(html), 'Create Game button starts hidden');
 assert.ok(/id="password-modal" class="modal" hidden/.test(html) && /id="create-modal" class="modal" hidden/.test(html), 'join and create modals start hidden');
 const pwModal = html.slice(at('id="password-modal"'), at('id="create-modal"'));
@@ -429,7 +433,7 @@ async function settingsModelChecks() {
 		assert.strictEqual(engineD1['wsj' + (i + 1)], 0xff, 'weapon joystick slot ' + (i + 1) + ' starts unbound');
 		assert.strictEqual(engineD1['wsm' + (i + 2)], 0xff, 'weapon mouse slot ' + (i + 2) + ' starts unbound');
 	}
-	assert.strictEqual(engineD2.reticleG, 32, 'the default reticle green is native 32');
+	assert.deepStrictEqual([engineD2.reticleR, engineD2.reticleG, engineD2.reticleB], [8, 25, 32], 'the default reticle is 42CAFD on the native 0-32 scale');
 	for (const key of ['hudMode', 'cockpit', 'hudPing', 'reverseStereo', 'mouseDead', 'mouseFlightSim', 'mouseFSIndicator',
 		'reticleType', 'reticleSize', 'reticleR', 'reticleG', 'reticleB', 'reticleA', 'autoSelect', 'cycleAutoSelect', 'autoLeveling',
 		'kbSensTurn', 'kbSensPitch', 'kbSensSlideLr', 'kbSensSlideUd', 'kbSensBank',
@@ -1873,6 +1877,7 @@ const sandbox = {
 	Option: function (a, b) { return {text: a, value: b}; },
 };
 sandbox.window = sandbox;
+sandbox.confirm = () => true;
 sandbox.window.fetch = sandbox.fetch;
 const winListeners = {};
 sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
@@ -1949,8 +1954,6 @@ setImmediate(async () => {
 	assert.strictEqual(el('sp-icon').src, '/assets/d2-earthshaker.gif', 'Singleplayer heading is the D2 GIF');
 	assert.strictEqual(el('sp-title').src, '/assets/d2-splash.png', 'heading is the D2 splash');
 	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 2', 'splash alt text names the game');
-	assert.strictEqual(el('favicon-png').href, '/assets/d2x-rebirth.png');
-	assert.strictEqual(el('favicon-ico').href, '/assets/d2x-rebirth.ico');
 	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'true');
 
 	// Descent menu labels stay plain text (styled by CSS in DescMenu).
@@ -1965,8 +1968,6 @@ setImmediate(async () => {
 	assert.strictEqual(el('sp-icon').src, '/assets/d1-mega-missile.gif', 'Singleplayer heading follows the game');
 	assert.strictEqual(el('sp-title').src, '/assets/d1-splash.png', 'heading splash follows the game');
 	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 1', 'splash alt text follows the game');
-	assert.strictEqual(el('favicon-png').href, '/assets/d1x-rebirth.png');
-	assert.strictEqual(el('favicon-ico').href, '/assets/d1x-rebirth.ico');
 	assert.strictEqual(lists['.game-tab'][0].attrs['aria-selected'], 'true', 'D1 tab selected');
 	assert.strictEqual(lists['.game-tab'][1].attrs['aria-selected'], 'false');
 
@@ -1989,10 +1990,17 @@ setImmediate(async () => {
 	el('btn-settings').listeners.click();
 	lists['.modal-close'][0].listeners.click();
 	assert.strictEqual(el('settings-modal').hidden, true, 'close button closes the modal');
-	// Backdrop clicks close Settings, but never the Create Game window (only its X does).
+	// About opens its own modal; Okay closes it.
+	el('btn-about').listeners.click();
+	assert.strictEqual(el('about-modal').hidden, false, 'About opens its modal');
+	el('about-ok').listeners.click();
+	assert.strictEqual(el('about-modal').hidden, true, 'Okay closes the About modal');
+	// Backdrop clicks never close Settings or the Create Game window (only their X does).
 	el('btn-settings').listeners.click();
-	el('settings-modal').listeners.click({target: el('settings-modal')});
-	assert.strictEqual(el('settings-modal').hidden, true, 'a backdrop click closes Settings');
+	assert.strictEqual(el('settings-modal').listeners.click, undefined, 'the Settings backdrop has no close handler');
+	assert.strictEqual(el('settings-modal').hidden, false, 'Settings stays open');
+	lists['.modal-close'][0].listeners.click();
+	assert.strictEqual(el('settings-modal').hidden, true, 'the X closes Settings');
 	assert.strictEqual(el('create-modal').listeners.click, undefined, 'the Create Game backdrop has no close handler');
 	assert.strictEqual(el('password-modal').listeners.click, undefined, 'the password backdrop has no close handler');
 
@@ -2183,7 +2191,15 @@ setImmediate(async () => {
 	assert.strictEqual(saved().controls.keys.forward, null, 'key moved off Forward');
 	assert.strictEqual(keyButton('forward').text, 'Unbound');
 
-	// Reset to Defaults restores the PLAYER profile bindings.
+	// Reset to Defaults asks with the browser confirm first: cancelling leaves the bindings alone.
+	let resetAsked = '';
+	sandbox.confirm = (msg) => { resetAsked = msg; return false; };
+	el('keys-reset').listeners.click();
+	assert.ok(resetAsked.includes('key bindings'), 'Reset to Defaults asks with the browser confirm: ' + resetAsked);
+	assert.strictEqual(saved().controls.keys.reverse, 'KeyW', 'cancelling keeps the custom bindings');
+	sandbox.confirm = () => true;
+
+	// Accepting restores the PLAYER profile bindings.
 	el('keys-reset').listeners.click();
 	assert.strictEqual(saved().controls.keys.forward, 'KeyW');
 	assert.strictEqual(saved().controls.keys.flare, 'KeyF');

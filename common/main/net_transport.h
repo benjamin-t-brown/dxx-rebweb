@@ -152,6 +152,11 @@ public:
 	{
 		peer_address address{};
 		uint32_t session_id{};
+		/* Stable identity supplied by a session transport (the gateway).
+		 * Stateless transports leave both zero.
+		 */
+		uint64_t identity{};
+		uint64_t account{};
 		uint64_t last_used{};
 		bool in_use{};
 	};
@@ -179,7 +184,7 @@ public:
 	/* Returns the index of the entry for the address, adding it if needed.
 	 * Returns 0 if the table is full and does not evict.
 	 */
-	uint32_t add(const peer_address &a, const uint32_t session_id = 0)
+	uint32_t add(const peer_address &a, const uint32_t session_id = 0, const uint64_t identity = 0, const uint64_t account = 0)
 	{
 		const auto c = key(a);
 		if (const auto existing = find(c))
@@ -203,7 +208,7 @@ public:
 				if (m_entries[i].last_used < m_entries[slot].last_used)
 					slot = i;
 		}
-		m_entries[slot] = {c, session_id, ++m_clock, true};
+		m_entries[slot] = {c, session_id, identity, account, ++m_clock, true};
 		return static_cast<uint32_t>(slot + 1);
 	}
 	void remove(const uint32_t index)
@@ -319,6 +324,20 @@ public:
 	virtual peer_id find_peer(const peer_address &address) const = 0;
 	/* Session transports may report peers that closed asynchronously. */
 	virtual std::optional<peer_id> take_disconnected_peer() { return std::nullopt; }
+	/* A stable identity for a peer, when the transport has one.  The gateway
+	 * supplies a signed browser-session identity and, when the player signed
+	 * in, a verified account id; native UDP has neither.
+	 */
+	[[nodiscard]]
+	virtual uint64_t identity_of(peer_id) const
+	{
+		return 0;
+	}
+	[[nodiscard]]
+	virtual uint64_t account_of(peer_id) const
+	{
+		return 0;
+	}
 	void set_slot(const unsigned slot)
 	{
 		m_slot = slot;
@@ -416,6 +435,18 @@ public:
 	{
 		const auto t = get(slot);
 		return t ? t->take_disconnected_peer() : std::nullopt;
+	}
+	[[nodiscard]]
+	uint64_t identity_of(const peer_id peer) const
+	{
+		const auto t = get(peer_slot(peer));
+		return t && peer != invalid_peer ? t->identity_of(peer) : 0;
+	}
+	[[nodiscard]]
+	uint64_t account_of(const peer_id peer) const
+	{
+		const auto t = get(peer_slot(peer));
+		return t && peer != invalid_peer ? t->account_of(peer) : 0;
 	}
 	/* Fill `out` with the poll descriptors of the open backends and return
 	 * the number written.
@@ -516,11 +547,15 @@ private:
  *   u32  session  gateway-assigned client_session_id
  *   u8[16] ip     client IP address (IPv4 in the first four bytes)
  *   u16  port     client port (or a per-session virtual port), host order
+ *   u64  identity stable signed browser-session identity, 0 when unknown
+ *   u64  account  verified account id, 0 when signed out
  *   u8[] payload  one datagram (data frames only)
  *
  * The gateway sends `open` when a web client connects, `data` for each
  * datagram from that client, and `close` when it disconnects.  The server
  * sends `data` frames addressed by session id, and `close` to kick a session.
+ * `identity` and `account` let the dedicated server reclaim the same player
+ * slot when the player reconnects through a new WebSocket.
  */
 enum class ipc_frame_type : uint8_t
 {
@@ -530,7 +565,7 @@ enum class ipc_frame_type : uint8_t
 };
 
 constexpr std::size_t ipc_length_size{2};
-constexpr std::size_t ipc_header_size{26};
+constexpr std::size_t ipc_header_size{42};
 constexpr std::size_t ipc_max_payload{1500};
 constexpr std::size_t ipc_max_frame_size{ipc_header_size + ipc_max_payload};
 
@@ -538,6 +573,8 @@ struct ipc_frame
 {
 	ipc_frame_type type{};
 	uint32_t session_id{};
+	uint64_t identity{};
+	uint64_t account{};
 	peer_address client{};
 	std::span<const uint8_t> payload{};
 };
@@ -556,6 +593,12 @@ constexpr void put_le32(uint8_t *const p, const uint32_t v)
 		p[i] = static_cast<uint8_t>(v >> (8 * i));
 }
 
+constexpr void put_le64(uint8_t *const p, const uint64_t v)
+{
+	for (unsigned i = 0; i != 8; ++i)
+		p[i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
 [[nodiscard]]
 constexpr uint16_t get_le16(const uint8_t *const p)
 {
@@ -568,13 +611,21 @@ constexpr uint32_t get_le32(const uint8_t *const p)
 	return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
 }
 
+constexpr uint64_t get_le64(const uint8_t *const p)
+{
+	uint64_t v = 0;
+	for (unsigned i = 0; i != 8; ++i)
+		v |= static_cast<uint64_t>(p[i]) << (8 * i);
+	return v;
+}
+
 }
 
 /* Write a frame to `out`.  Returns the number of bytes written, or nullopt if
  * the payload is too large or `out` is too small.
  */
 [[nodiscard]]
-inline std::optional<std::size_t> encode_ipc_frame(const std::span<uint8_t> out, const ipc_frame_type type, const uint32_t session_id, const peer_address &client, const std::span<const uint8_t> payload)
+inline std::optional<std::size_t> encode_ipc_frame(const std::span<uint8_t> out, const ipc_frame_type type, const uint32_t session_id, const peer_address &client, const std::span<const uint8_t> payload, const uint64_t identity = 0, const uint64_t account = 0)
 {
 	if (payload.size() > ipc_max_payload)
 		return std::nullopt;
@@ -588,6 +639,8 @@ inline std::optional<std::size_t> encode_ipc_frame(const std::span<uint8_t> out,
 	detail::put_le32(p + 4, session_id);
 	std::ranges::copy(client.ip, p + 8);
 	detail::put_le16(p + 24, client.port);
+	detail::put_le64(p + 26, identity);
+	detail::put_le64(p + 34, account);
 	std::ranges::copy(payload, p + ipc_header_size);
 	return total;
 }
@@ -630,6 +683,8 @@ inline ipc_decode_result decode_ipc_frame(const std::span<const uint8_t> in)
 	f.session_id = detail::get_le32(p + 4);
 	std::copy_n(p + 8, 16, f.client.ip.begin());
 	f.client.port = detail::get_le16(p + 24);
+	f.identity = detail::get_le64(p + 26);
+	f.account = detail::get_le64(p + 34);
 	f.payload = in.subspan(ipc_header_size, total - ipc_header_size);
 	if (f.type != ipc_frame_type::data && !f.payload.empty())
 		return {ipc_decode_status::error, 0, {}};

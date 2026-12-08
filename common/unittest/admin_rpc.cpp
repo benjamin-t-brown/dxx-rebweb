@@ -493,6 +493,7 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 
 	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"kill_goal":20,"rtv_threshold":0.5,"allow_extend_current":true}}})"));
 	BOOST_TEST(h.match.last.starts_with("rules "));
+	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"visibility":"private","prune_disconnected_players":false,"reconnect_grace_seconds":30}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"kill_goal":-1}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"rtv_threshold":0}}})"));
@@ -500,6 +501,9 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"mode":"anarchy"}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"allow_extend_current":1}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"game_name":""}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"visibility":"friends-only"}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"prune_disconnected_players":"yes"}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"reconnect_grace_seconds":601}}})"));
 
 	// Events record the moderation actions, newest last, and honour the limit.
 	const auto events = h.call(R"({"id":1,"method":"recent_events","params":{"limit":3}})");

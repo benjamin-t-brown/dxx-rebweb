@@ -1,0 +1,226 @@
+/*
+ * This file is part of the DXX-Rebirth project.
+ * See COPYING.txt for license terms.
+ */
+#include "dxxsconf.h"
+#include "fwd-player.h"
+#include "net_player_rejoin.h"
+#include <array>
+#include <string_view>
+
+#undef main
+#define BOOST_TEST_DYN_LINK
+#define BOOST_TEST_MODULE Rebirth player rejoin and disconnected pruning
+#include <boost/test/unit_test.hpp>
+
+using namespace dcx;
+using namespace dcx::multi_rejoin;
+
+namespace {
+
+identity make_identity(const uint64_t session, const uint64_t account, const uint8_t ip_last, const std::string_view name)
+{
+	identity who;
+	who.session = session;
+	who.account = account;
+	who.has_address = true;
+	who.address[10] = who.address[11] = 0xff;
+	who.address[12] = 127;
+	who.address[15] = ip_last;
+	if (!name.empty())
+		(void)who.callsign.copy_pilot_name(std::span{name.data(), name.size()});
+	return who;
+}
+
+slot make_slot(const slot_state state, const identity &who)
+{
+	return {state, who};
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(disconnected_player_reclaims_the_same_slot_by_session_token)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::free, {});
+	slots[2] = make_slot(slot_state::disconnected, make_identity(0x1122334455667788ull, 0, 2, "ace"));
+	slots[3] = make_slot(slot_state::connected, make_identity(3, 0, 3, "bob"));
+
+	const auto who = make_identity(0x1122334455667788ull, 0, 9, "ace-renamed");
+	const auto r = find_reclaim_slot(std::span{slots}.first(4), who);
+	BOOST_REQUIRE(r);
+	BOOST_TEST(r.slot == 2u);
+	BOOST_TEST(static_cast<int>(r.reason) == static_cast<int>(match_reason::session));
+	BOOST_TEST(!r.conflict);
+}
+
+BOOST_AUTO_TEST_CASE(verified_account_is_preferred_over_a_stale_session_token)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0xaa, 0x42, 2, "ace"));
+	slots[2] = make_slot(slot_state::disconnected, make_identity(0xbb, 0x99, 2, "ace"));
+
+	/* The account id names slot 1 even though the request also carries the
+	 * session token stored in slot 2. */
+	const auto r = find_reclaim_slot(std::span{slots}.first(3), make_identity(0xbb, 0x42, 9, "ace"));
+	BOOST_REQUIRE(r);
+	BOOST_TEST(r.slot == 1u);
+	BOOST_TEST(static_cast<int>(r.reason) == static_cast<int>(match_reason::account));
+}
+
+BOOST_AUTO_TEST_CASE(native_client_falls_back_to_normalized_callsign_and_remote_ip)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0, 0, 7, "Ace"));
+
+	const auto r = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 7, "ace"));
+	BOOST_REQUIRE(r);
+	BOOST_TEST(r.slot == 1u);
+	BOOST_TEST(static_cast<int>(r.reason) == static_cast<int>(match_reason::callsign_address));
+}
+
+BOOST_AUTO_TEST_CASE(callsign_from_a_different_address_cannot_take_a_retained_slot)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0, 0, 7, "ace"));
+
+	const auto r = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 8, "ace"));
+	BOOST_TEST(!r);
+	BOOST_TEST(!r.conflict);
+	BOOST_TEST(r.slot == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(an_actively_connected_slot_can_never_be_taken_over)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::connected, make_identity(0x11, 0x42, 7, "ace"));
+
+	const auto by_session = find_reclaim_slot(std::span{slots}.first(2), make_identity(0x11, 0, 9, "ace"));
+	BOOST_TEST(!by_session);
+	BOOST_TEST(by_session.conflict);
+	BOOST_TEST(by_session.slot == 0u);
+
+	const auto by_account = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0x42, 9, "ace"));
+	BOOST_TEST(by_account.conflict);
+
+	/* A bare callsign plus the same IP is also a duplicate join, not a
+	 * takeover.  Different IPs do not match at all. */
+	const auto by_address = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 7, "ace"));
+	BOOST_TEST(by_address.conflict);
+	const auto wrong_address = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 8, "ace"));
+	BOOST_TEST(!wrong_address);
+	BOOST_TEST(!wrong_address.conflict);
+}
+
+BOOST_AUTO_TEST_CASE(unverified_client_cannot_reclaim_a_verified_disconnected_slot)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	/* The retained player connected through the gateway, so the slot carries
+	 * a signed session and a verified account.  Another client on the same
+	 * shared/NAT address types the same callsign but has no identity. */
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0x11, 0x42, 7, "ace"));
+
+	const auto r = find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 7, "ace"));
+	BOOST_TEST(!r);
+	BOOST_TEST(!r.conflict);
+	BOOST_TEST(r.slot == 0u);
+
+	/* A verified session is still the owner; the fallback must not match. */
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0x11, 0, 7, "ace"));
+	BOOST_TEST(!find_reclaim_slot(std::span{slots}.first(2), make_identity(0, 0, 7, "ace")));
+
+	/* A different unverified slot with the same callsign/address is still
+	 * reclaimable; the guard only skips verified owners. */
+	slots[2] = make_slot(slot_state::disconnected, make_identity(0, 0, 7, "ace"));
+	const auto unverified = find_reclaim_slot(std::span{slots}.first(3), make_identity(0, 0, 7, "ace"));
+	BOOST_REQUIRE(unverified);
+	BOOST_TEST(unverified.slot == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(a_stable_identity_never_falls_back_to_a_bare_callsign)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::disconnected, make_identity(0x11, 0, 7, "ace"));
+
+	/* Same callsign and address, but a different verified session: this is
+	 * not the retained player, so the fallback must not hand over the slot. */
+	const auto r = find_reclaim_slot(std::span{slots}.first(2), make_identity(0x22, 0, 7, "ace"));
+	BOOST_TEST(!r);
+	BOOST_TEST(!r.conflict);
+}
+
+BOOST_AUTO_TEST_CASE(pruned_slot_is_free_for_a_brand_new_player)
+{
+	std::array<slot, MAX_PLAYERS> slots{};
+	slots[1] = make_slot(slot_state::free, {});
+	slots[2] = make_slot(slot_state::disconnected, make_identity(0x11, 0, 7, "ace"));
+	const auto free = first_free_slot(std::span{slots}.first(3));
+	BOOST_TEST(free == 1u);
+	/* The pruned slot keeps no identity, so its old token cannot reclaim it. */
+	const auto r = find_reclaim_slot(std::span{slots}.first(3), make_identity(0x11, 0, 7, "ace"));
+	BOOST_REQUIRE(r);
+	BOOST_TEST(r.slot == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(public_server_prunes_after_the_grace_window_only)
+{
+	const int64_t grace = 45;
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 100, 100, grace, true));
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 100, 144, grace, true));
+	BOOST_TEST(prune_disconnected_slot(slot_state::disconnected, false, 100, 145, grace, true));
+	BOOST_TEST(prune_disconnected_slot(slot_state::disconnected, false, 100, 200, 0, true));
+	/* Active, already-pruned, unstamped, and disabled slots never prune. */
+	BOOST_TEST(!prune_disconnected_slot(slot_state::connected, false, 100, 200, grace, true));
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, true, 100, 200, grace, true));
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 0, 200, grace, true));
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 100, 200, grace, false));
+}
+
+BOOST_AUTO_TEST_CASE(connected_clients_compact_only_pruned_roster_holes)
+{
+	/* The host transmits its roster in game_info.  A disconnected slot with a
+	 * callsign is a retained greyed-out player; only a disconnected slot whose
+	 * callsign was cleared is a pruned hole that must vanish from the
+	 * client's scoreboard. */
+	BOOST_TEST(!roster_slot_is_pruned(false, false));
+	BOOST_TEST(!roster_slot_is_pruned(false, true));
+	BOOST_TEST(!roster_slot_is_pruned(true, false));
+	BOOST_TEST(roster_slot_is_pruned(true, true));
+}
+
+BOOST_AUTO_TEST_CASE(a_live_packet_revives_a_stale_compacted_slot)
+{
+	/* An authoritative snapshot marks a disconnected, callsign-cleared slot
+	 * as a compacted hole, while a disconnected slot that still has a
+	 * callsign stays a visible greyed-out player. */
+	BOOST_TEST(observed_slot_is_vacated(roster_source::sync, true, true));
+	BOOST_TEST(!observed_slot_is_vacated(roster_source::sync, true, false));
+	BOOST_TEST(!observed_slot_is_vacated(roster_source::sync, false, false));
+
+	/* A live data frame from that slot proves the player is back, even if
+	 * the stale flag survived a dedicated level change where no
+	 * multi_new_game() ran.  A live player must never stay hidden. */
+	BOOST_TEST(!observed_slot_is_vacated(roster_source::live_packet, true, true));
+	BOOST_TEST(!observed_slot_is_vacated(roster_source::live_packet, false, false));
+}
+
+BOOST_AUTO_TEST_CASE(a_reclaiming_player_keeps_kill_goal_progress)
+{
+	/* Reusing a retained slot is a reconnect, not a new player: the
+	 * KillGoalCount displayed on the HUD and checked for victory survives.
+	 * A brand-new player, including one taking over a pruned slot, starts
+	 * at zero. */
+	BOOST_TEST(!activation_resets_kill_goal(true));
+	BOOST_TEST(activation_resets_kill_goal(false));
+}
+
+BOOST_AUTO_TEST_CASE(private_rooms_retain_disconnected_players_for_the_match)
+{
+	/* The policy default follows visibility: only public always-active
+	 * servers prune.  The private path never calls the pruner, and even a
+	 * forced call with pruning disabled leaves the slot visible. */
+	BOOST_TEST(default_prune_disconnected(server_visibility::public_server));
+	BOOST_TEST(!default_prune_disconnected(server_visibility::private_server));
+	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 100, 100000, 45,
+		default_prune_disconnected(server_visibility::private_server)));
+}

@@ -318,7 +318,7 @@
 		return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 	}
 
-	/* ---- game selection, favicon, title, launch icon ---- */
+	/* ---- game selection, title, launch icon ---- */
 
 	function setGame(g) {
 		// An import is tied to the game and callsign captured when it started;
@@ -331,10 +331,7 @@
 		// profile instead of carrying the last import into the new pilot.  A
 		// profile with no saved values is seeded from the engine's native files.
 		startProfile(game, callsign());
-		const id = g + 'x-rebirth';
 		document.title = 'DXX-Rebirth-Web';
-		$('favicon-png').href = '/assets/' + id + '.png';
-		$('favicon-ico').href = '/assets/' + id + '.ico';
 		// The Singleplayer page is headed by the game's splash logo, then its launch GIF (shown at 2x, crisp).
 		const splash = $('sp-title');
 		splash.alt = 'Singleplayer ' + (g === 'd2' ? 'Descent 2' : 'Descent 1');
@@ -1480,7 +1477,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -2312,6 +2309,8 @@
 		$('set-callsign').addEventListener('input', function () { setCallsign($('set-callsign').value); });
 		$('s-smooth').addEventListener('input', function () { store.setItem('dxx.smooth', $('s-smooth').value); });
 		$('keys-reset').addEventListener('click', function () {
+			if (!window.confirm('Reset all key bindings to their defaults?'))
+				return;
 			listening = null;
 			DxxSettings.resetKeys(settings);
 			persist();
@@ -2379,6 +2378,8 @@
 	$('cs-ok').addEventListener('click', function () { closeModals(); $('s-callsign').focus(); });
 	$('pw-form').addEventListener('submit', submitPassword);
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
+	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
+	$('about-ok').addEventListener('click', closeModals);
 	for (const tab of document.querySelectorAll('.mode-tab'))
 		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
 	setMode(mode);
@@ -2386,10 +2387,10 @@
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const btn of document.querySelectorAll('.modal-close'))
 		btn.addEventListener('click', function () { stopListening(); closeModals(); });
-	// Clicking the backdrop closes a modal, except the Create Game, password and Game Data windows: only their X
-	// (or OK) closes them, so a half-filled form or a running install is not lost.
+	// Clicking the backdrop closes a modal, except the Settings, Create Game, password and Game Data windows: only their X
+	// (or OK) closes them, so a half-filled form, an edit in progress or a running install is not lost.
 	for (const id of MODALS) {
-		if (id === 'create-modal' || id === 'password-modal' || id === 'data-modal')
+		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal')
 			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
 	}

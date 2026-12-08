@@ -5220,6 +5220,8 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-udp-authorization-d2x', ('common/unittest/net_udp_authorization.cpp',), descent=2),
 		RuntimeTest('test-net-udp-v17-d1x', ('common/unittest/net_udp_v17.cpp',), descent=1),
 		RuntimeTest('test-net-udp-v17-d2x', ('common/unittest/net_udp_v17.cpp',), descent=2),
+		RuntimeTest('test-net-rejoin-d1x', ('common/unittest/net_rejoin.cpp',), descent=1),
+		RuntimeTest('test-net-rejoin-d2x', ('common/unittest/net_rejoin.cpp',), descent=2),
 		RuntimeTest('test-net-anticheat-d1x', ('common/unittest/net_anticheat.cpp',), descent=1),
 		RuntimeTest('test-net-anticheat-d2x', ('common/unittest/net_anticheat.cpp',), descent=2),
 		RuntimeTest('test-net-smooth', ('common/unittest/net_smooth.cpp',)),

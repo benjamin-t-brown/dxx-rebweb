@@ -22,6 +22,9 @@
     { key: "rtv_threshold", label: "RTV threshold", type: "float", min: 0.01, max: 1, step: 0.01 },
     { key: "early_lock_threshold", label: "Early lock threshold", type: "float", min: 0.01, max: 1, step: 0.01 },
     { key: "allow_extend_current", label: "Allow extend current map", type: "bool" },
+    { key: "visibility", label: "Visibility", type: "select", options: ["public", "private"] },
+    { key: "prune_disconnected_players", label: "Prune disconnected players", type: "bool" },
+    { key: "reconnect_grace_seconds", label: "Reconnect grace (s)", type: "int", min: 0, max: 600 },
   ];
 
   function el(tag, props, ...kids) {
@@ -264,11 +267,15 @@
     const form = $("rules-form");
     if (!form.dataset.built) {
       for (const r of RULES) {
-        const input = el("input", { id: "rule-" + r.key, "data-key": r.key });
+        const input = el(r.type === "select" ? "select" : "input", { id: "rule-" + r.key, "data-key": r.key });
         if (r.type === "bool") input.type = "checkbox";
         else if (r.type === "text") { input.type = "text"; input.maxLength = r.max; }
+        else if (r.type === "select") {
+          for (const opt of r.options) input.append(el("option", { value: opt, text: opt }));
+        }
         else { input.type = "number"; input.min = r.min; input.max = r.max; input.step = r.type === "int" ? 1 : r.step; }
         input.addEventListener("input", () => { rulesDirty = true; });
+        input.addEventListener("change", () => { rulesDirty = true; });
         form.append(el("label", { class: r.full ? "full" : "" }, r.label, input));
       }
       form.append(el("div", { class: "row full" }, el("button", { type: "submit", text: "Apply rules" })));
@@ -306,7 +313,7 @@
       const input = $("rule-" + r.key);
       let v;
       if (r.type === "bool") v = input.checked;
-      else if (r.type === "text") v = input.value;
+      else if (r.type === "text" || r.type === "select") v = input.value;
       else if (input.value === "") continue;
       else v = r.type === "int" ? parseInt(input.value, 10) : parseFloat(input.value);
       if (lastRules[r.key] !== v) patch[r.key] = v;

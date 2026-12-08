@@ -650,6 +650,7 @@ void multi_new_game()
 	{
 		sorted_kills[i] = i;
 		vmplayerptr(i)->connected = player_connection_status::disconnected;
+		vmplayerptr(i)->vacated = false;
 	}
 	multi_sending_message.fill(msgsend_state::none);
 
@@ -709,12 +710,27 @@ int multi_get_kill_list(playernum_array_t &plist)
 	int n{0};
 
 	range_for (const auto i, partial_const_range(sorted_kills, N_players))
+	{
 		//if (Players[sorted_kills[i]].connected)
-		if (vcplayerptr(i)->connected != player_connection_status::dedicated_host)
-			plist[n++] = i;
+		const auto &plr = *vcplayerptr(i);
+		if (plr.connected == player_connection_status::dedicated_host || plr.vacated)
+			continue;
+		/* Pruned slots are not transmitted as such.  Their callsign is
+		 * cleared on the host, which the game-info roster carries to every
+		 * client, so a disconnected slot without a callsign is a compacted
+		 * hole rather than a retained greyed-out player. */
+		if (plr.connected == player_connection_status::disconnected && plr.callsign[0u] == '\0')
+			continue;
+		plist[n++] = i;
+	}
 
 	if (n == 0)
-		Int3(); // SEE ROB OR MATT
+	{
+		/* Every slot is now the dedicated host or a pruned hole.  Callers
+		 * must use the returned count as their loop bound; returning zero is
+		 * valid (and draw-free) rather than touching an empty array. */
+		return 0;
+	}
 
 	//memcpy(plist, sorted_kills, N_players*sizeof(int));
 
@@ -1438,7 +1454,8 @@ static void multi_send_message_end(const d_robot_info_array &Robot_info, fvmobjp
 
 			if (Show_kill_list == show_kill_list_mode::_1 || Show_kill_list == show_kill_list_mode::efficiency)
 			{
-				if (listpos == 0 || std::cmp_greater_equal(listpos, N_players)) {
+				const auto count = multi_get_kill_list(players);
+				if (listpos == 0 || std::cmp_greater_equal(listpos, count)) {
 					HUD_init_message_literal(HM_MULTI, "Invalid player number for kick.");
 					multi_message_index = 0;
 					multi_sending_message[Player_num] = msgsend_state::none;
@@ -1447,7 +1464,6 @@ static void multi_send_message_end(const d_robot_info_array &Robot_info, fvmobjp
 #endif
 					return;
 				}
-				multi_get_kill_list(players);
 				const auto i = players[listpos];
 				if (i != Player_num && vcplayerptr(i)->connected != player_connection_status::disconnected)
 				{

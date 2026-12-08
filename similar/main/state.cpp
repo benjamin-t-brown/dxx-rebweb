@@ -857,6 +857,7 @@ static void state_player_rw_to_player(const player_rw *pl_rw, player *pl, player
 {
 	pl->callsign.copy(std::span{pl_rw->callsign.a}.first<LEGACY_CALLSIGN_LEN>());
 	pl->connected                 = player_connection_status{pl_rw->connected};
+	pl->vacated                   = false;
 	pl->objnum                    = pl_rw->objnum;
 	pl_info.powerup_flags         = player_flags(pl_rw->flags);
 	pl_info.energy                = pl_rw->energy;

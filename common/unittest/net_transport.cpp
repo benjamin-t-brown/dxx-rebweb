@@ -219,6 +219,26 @@ BOOST_AUTO_TEST_CASE(ipc_frame_roundtrip)
 	BOOST_CHECK(std::ranges::equal(r.frame.payload, payload));
 }
 
+BOOST_AUTO_TEST_CASE(ipc_open_frame_carries_stable_rejoin_identity)
+{
+	const auto client = v4(203, 0, 113, 9, 40000);
+	std::array<uint8_t, ipc_max_frame_size> out;
+	const auto wire = encode_ipc_frame(out, ipc_frame_type::open, 7, client, {}, 0x1122334455667788ull, 0xaabbccddeeff0011ull);
+	BOOST_REQUIRE(wire);
+	const auto r = decode_ipc_frame(std::span{out}.first(*wire));
+	BOOST_REQUIRE(r.status == ipc_decode_status::frame);
+	BOOST_CHECK(r.frame.type == ipc_frame_type::open);
+	BOOST_CHECK_EQUAL(r.frame.identity, 0x1122334455667788ull);
+	BOOST_CHECK_EQUAL(r.frame.account, 0xaabbccddeeff0011ull);
+	/* Defaults keep the older no-identity encoding working. */
+	const auto plain = encode_ipc_frame(out, ipc_frame_type::open, 7, client, {});
+	BOOST_REQUIRE(plain);
+	const auto p = decode_ipc_frame(std::span{out}.first(*plain));
+	BOOST_REQUIRE(p.status == ipc_decode_status::frame);
+	BOOST_CHECK_EQUAL(p.frame.identity, 0ull);
+	BOOST_CHECK_EQUAL(p.frame.account, 0ull);
+}
+
 BOOST_AUTO_TEST_CASE(ipc_frame_roundtrip_ipv6_and_empty_payload)
 {
 	peer_address client{address_family::ipv6, {}, 65535, 0};

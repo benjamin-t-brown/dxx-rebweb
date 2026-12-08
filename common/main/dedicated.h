@@ -44,6 +44,11 @@ void dedicated_udp_wait(int milliseconds);
 void dedicated_udp_close();
 void dedicated_udp_reset_level();
 void dedicated_udp_pump();
+/* Public always-active servers prune stale disconnected slots after
+ * `grace_seconds`; private/player-created rooms pass false and retain them
+ * as greyed-out scoreboard entries for the match.
+ */
+void dedicated_udp_configure_disconnected_players(bool prune, unsigned grace_seconds);
 void dedicated_udp_announce_level();
 bool dedicated_udp_join_in_progress();
 unsigned dedicated_udp_match_player_count();

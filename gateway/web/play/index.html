@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DXX-Rebirth-Web</title>
-<link id="favicon-png" rel="icon" type="image/png" href="/assets/d1x-rebirth.png">
-<link id="favicon-ico" rel="alternate icon" type="image/x-icon" href="/assets/d1x-rebirth.ico">
+<link rel="icon" type="image/png" href="/assets/dxx-web.png">
+<link rel="alternate icon" type="image/x-icon" href="/assets/dxx-web.ico">
 <link rel="stylesheet" href="/shell.css">
 </head>
 <body>
@@ -27,15 +27,13 @@
 			<button type="button" role="tab" data-game="d1" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d1" src="/assets/d1x-rebirth.png" alt="">Descent 1</button>
 			<button type="button" role="tab" data-game="d2" class="game-tab" data-bitmap="2"><img class="tab-icon" data-game="d2" src="/assets/d2x-rebirth.png" alt="">Descent 2</button>
 		</div>
-		<div id="callsign-field">
-			<label>Callsign <input id="s-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
-			<span id="s-callsign-msg" class="field-msg" role="status"></span>
-		</div>
 		<div id="topbar-actions">
 			<div id="mode-tabs" role="tablist">
 				<button type="button" role="tab" data-mode="singleplayer" class="mode-tab">Singleplayer</button>
 				<button type="button" role="tab" data-mode="multiplayer" class="mode-tab">Multiplayer</button>
 			</div>
+			<span class="topbar-sep" aria-hidden="true"></span>
+			<button type="button" id="btn-about" class="about-link">About</button>
 		</div>
 	</header>
 
@@ -44,6 +42,16 @@
 		<div id="data-panel">
 			<button type="button" id="data-open" data-bitmap="2">Game Data</button>
 			<span id="data-status" role="status"></span>
+		</div>
+		<div id="create-section">
+			<button type="button" id="btn-create" data-bitmap="2" hidden>Create Game</button>
+		</div>
+	</div>
+
+	<div id="callsign-row">
+		<div id="callsign-field">
+			<label>Callsign <input id="s-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="s-callsign-msg"></label>
+			<span id="s-callsign-msg" class="field-msg" role="status"></span>
 		</div>
 	</div>
 
@@ -57,7 +65,6 @@
 				<option value="open">Has open slots</option><option value="empty">Empty</option>
 			</select>
 			<label class="fs-join"><input id="join-fullscreen" type="checkbox" checked> Join fullscreen</label>
-				<button type="button" id="btn-create" data-bitmap="2" hidden>Create Game</button>
 		</div>
 		<table id="server-table">
 			<colgroup>
@@ -195,7 +202,7 @@
 					<label id="set-headlight-row"><input id="set-headlight-default" type="checkbox"> Headlight On by Default</label>
 					<label>Reticle <select id="set-reticletype"></select></label>
 					<label>Reticle Size <input id="set-reticlesize" type="range" min="0" max="4" step="1"> <output id="out-reticlesize"></output></label>
-					<label>Reticle Color <input id="set-reticlecolor" type="color" value="#00ff00"></label>
+					<label>Reticle Color <input id="set-reticlecolor" type="color" value="#42cafd"></label>
 					<label>Reticle Alpha <input id="set-reticlealpha" type="range" min="0" max="255" step="1"> <output id="out-reticlealpha"></output></label>
 					<label><input id="set-autoleveling" type="checkbox"> Ship Auto-Leveling</label>
 					<label>Auto-save Interval (seconds, 0 = off) <input id="set-autosave" type="number" min="0" max="65535" step="1"></label>
@@ -313,6 +320,16 @@
 				<button type="button" id="lb-start" data-bitmap="3">Start Game</button>
 				<button type="button" id="lb-cancel" data-bitmap="3">Cancel Lobby</button>
 			</div>
+		</div>
+	</div>
+
+	<div id="about-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="About">
+		<div class="modal-box cs-box">
+			<button type="button" class="modal-close" data-close="about-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">About</h2>
+			<p>DXX-Rebirth-Web runs Descent 1 and Descent 2 in your browser, with dedicated servers you can join or host from this page. It is built on the DXX-Rebirth engine and needs your own copy of the game data.</p>
+			<p><a id="about-link" href="https://github.com/benjamin-t-brown/dxx-rebirth-dedicated" target="_blank" rel="noopener noreferrer">github.com/benjamin-t-brown/dxx-rebirth-dedicated</a></p>
+			<div class="modal-actions"><button type="button" id="about-ok" data-bitmap="3">Okay</button></div>
 		</div>
 	</div>
 

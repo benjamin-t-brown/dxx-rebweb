@@ -1633,6 +1633,7 @@ public:
 		static constexpr int_rule int_rules[] = {
 			{"max_players", 1, 32}, {"playtime_seconds", 0, 1000000}, {"kill_goal", 0, 32767},
 			{"intermission_seconds", 1, 120}, {"vote_seconds", 0, 120}, {"vote_options_count", 1, 8},
+			{"reconnect_grace_seconds", 0, 600},
 		};
 		for (const auto &[key, v] : patch.as_object())
 		{
@@ -1650,11 +1651,17 @@ public:
 				if (!v.is_number() || v.as_number() <= 0.0 || v.as_number() > 1.0)
 					return key + " must be a number in (0, 1]";
 			}
-			else if (key == "allow_extend_current")
+			else if (key == "allow_extend_current" || key == "prune_disconnected_players")
 			{
 				known = true;
 				if (!v.is_bool())
 					return key + " must be a boolean";
+			}
+			else if (key == "visibility")
+			{
+				known = true;
+				if (!v.is_string() || (v.as_string() != "public" && v.as_string() != "private"))
+					return "visibility must be public or private";
 			}
 			else if (key == "game_name")
 			{

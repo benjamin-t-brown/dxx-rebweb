@@ -170,7 +170,7 @@ public:
 		if (!e)
 			return -1;
 		std::array<uint8_t, ipc_max_frame_size> frame;
-		const auto length = encode_ipc_frame(frame, ipc_frame_type::data, e->session_id, e->address, data);
+		const auto length = encode_ipc_frame(frame, ipc_frame_type::data, e->session_id, e->address, data, e->identity, e->account);
 		if (!length)
 			return -1;
 		if (m_output.size() + *length > max_pending_output)
@@ -271,6 +271,18 @@ public:
 		auto peer = m_closed_peers.front();
 		m_closed_peers.erase(m_closed_peers.begin());
 		return peer;
+	}
+	uint64_t identity_of(const peer_id peer) const override
+	{
+		if (const auto e = m_sessions.get(session_index(peer)))
+			return e->identity;
+		return 0;
+	}
+	uint64_t account_of(const peer_id peer) const override
+	{
+		if (const auto e = m_sessions.get(session_index(peer)))
+			return e->account;
+		return 0;
 	}
 private:
 	static native_socket listen_loopback(const uint16_t port)
@@ -407,7 +419,7 @@ private:
 		 */
 		if (m_sessions.find(frame.client))
 			return 0;
-		const auto index = m_sessions.add(frame.client, frame.session_id);
+		const auto index = m_sessions.add(frame.client, frame.session_id, frame.identity, frame.account);
 		if (index)
 			m_peer_tokens[index] = allocate_peer_token();
 		return index;

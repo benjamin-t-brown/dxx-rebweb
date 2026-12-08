@@ -58,12 +58,21 @@ body.capture-wanted #capture-hint { display: block; }
 .mode-tab:hover { color: #fff; }
 .mode-tab:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
 .mode-tab[aria-selected="true"] { color: #fff; text-decoration: underline; }
+/* About sits beside the mode tabs, split from them by a thin vertical rule. */
+.about-link { padding: 4px 6px; font-size: 14px; color: #aaa; background: none; border: none; cursor: pointer; }
+.about-link:hover { color: #fff; }
+.about-link:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
+.topbar-sep { align-self: center; width: 1px; height: 16px; background: #555; }
+#about-link { color: #6cf; }
 #topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; }
 /* Fixed width, so the tabs never shrink with the page and wrap their text. */
 .game-tab { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 150px; width: 150px; white-space: nowrap; }
 .tab-icon { height: 24px; width: auto; }
 /* Game data panel, right of Settings: Game Data opens the modal; the status line only appears while no usable data is cached. */
 #data-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+/* Create Game floats to the right of the Game Data controls; it disappears with its button (rooms disabled) and in Singleplayer. */
+#create-section { margin-left: auto; }
+#create-section:has(#btn-create[hidden]), body.sp-page #create-section { display: none; }
 #data-status:empty { display: none; }
 #data-status { color: #f88; font-size: 14px; }
 .server-edition { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid #555; color: #bbb; font-size: 11px; white-space: nowrap; vertical-align: 1px; }
@@ -71,7 +80,7 @@ body.capture-wanted #capture-hint { display: block; }
 .bar { height: 10px; background: #222; border: 1px solid #444; min-width: 120px; flex: 1 1 120px; }
 .bar[hidden] { display: none; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
-#callsign-field { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 8px; color: #aaa; flex: 0 0 auto; }
+#callsign-field { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; color: #aaa; flex: 0 0 auto; }
 #launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: inherit; }
 #s-callsign, #set-callsign { width: 20ch; }
 .field-msg { color: #f88; }
@@ -80,9 +89,9 @@ body.capture-wanted #capture-hint { display: block; }
 #singleplayer { display: none; flex: 1 1 auto; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; box-sizing: border-box; }
 body.sp-page #singleplayer { display: flex; }
 body.sp-page #servers { display: none; }
-body.sp-page #callsign-field, body.sp-page #btn-settings { display: none; }
+body.sp-page #callsign-row, body.sp-page #btn-settings { display: none; }
 /* Singleplayer: Game Data is centered, with its status text below it. */
-body.sp-page #settings-row { justify-content: center; }
+body.sp-page #settings-row { justify-content: center; border-bottom: none; }
 body.sp-page #data-panel { flex-direction: column; justify-content: center; text-align: center; }
 /* 20px between the splash, the GIF and the buttons (12px column gap + 8px margin); the splash keeps its native size. */
 #singleplayer h2 { margin: 0 0 8px; line-height: 0; }
@@ -182,7 +191,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 	#settings-tabs { flex-wrap: wrap; row-gap: 2px; overflow-x: visible; }
 	.set-box { height: min(560px, 90vh); }
 }
-.set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-right: 4px; }
+/* The top and left padding keep the first control's focus ring from being clipped by the scroll box. */
+.set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding: 4px 4px 0; }
 .set-pane { display: none; flex-direction: column; gap: 10px; color: #bbb; }
 .set-pane.active { display: flex; }
 .set-pane label { display: flex; align-items: center; gap: 8px; }
@@ -203,6 +213,9 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .set-scroll { overflow-x: auto; }
 .set-table, #key-table { border-collapse: collapse; width: 100%; }
 .set-table th, #key-table th { text-align: left; color: #ffb020; border-bottom: 1px solid #555; padding: 3px 4px; }
+/* Controls & Mouse: section titles in Descent's small font (14px); table column headers stay Noto Sans, in white. */
+#tab-controls .set-subhead { font: normal 14px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+#tab-controls .set-table th, #tab-controls #key-table th { color: #fff; }
 .set-table td, #key-table td { padding: 2px 4px; border-bottom: 1px solid #1c1c1c; vertical-align: middle; }
 .set-table select { max-width: 100%; }
 .set-table input[type=range] { width: 110px; }
@@ -245,7 +258,9 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 
 /* Server browser */
 /* Game Data and Settings sit above the Server Browser heading, in the same column; Game Data stays on the Singleplayer tab too. */
-#settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; max-width: 1000px; margin: 0 auto; padding: 12px 16px 0; box-sizing: border-box; }
+#settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; max-width: 1000px; margin: 0 auto; padding: 12px 16px 12px; box-sizing: border-box; border-bottom: 1px solid #555; }
+/* Callsign gets its own row under the settings row, with the same width, gutters and divider. */
+#callsign-row { width: 100%; max-width: 1000px; margin: 0 auto; padding: 12px 16px; box-sizing: border-box; border-bottom: 1px solid #555; }
 #servers { flex: 1 1 auto; width: 100%; max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
 #servers h2 { margin: 0 0 8px; color: #fff; font: normal 24px/1.2 'DescentMedium', 'NotoSans', sans-serif; }
 #server-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -269,7 +284,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 	#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 7rem; }
 	#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 9rem; }
 }
-#server-table th { text-align: center; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
+#server-table th { text-align: center; color: #ffb020; font: normal 12px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
 #server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #server-table th.col-name, #server-table td.col-name { text-align: left; }
 #server-table th.col-rtt, #server-table td.col-rtt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

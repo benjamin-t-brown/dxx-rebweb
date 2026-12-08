@@ -246,7 +246,7 @@ func (b *Bridge) DisconnectMatching(match func(ip netip.Addr, sid, account strin
 				continue
 			}
 			if l.conn != nil {
-				if frame, err := EncodeFrame(FrameClose, s.id, s.ip, s.port, nil); err == nil {
+				if frame, err := EncodeFrameIdentity(FrameClose, s.id, s.ip, s.port, s.identity, s.accountID, nil); err == nil {
 					_ = l.writeLocked(l.conn, frame)
 				}
 			}
@@ -383,7 +383,9 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s := &session{ip: ip, sid: sid, account: account, out: make(chan []byte, 64), done: make(chan struct{})}
+	identity, accountID := clientIdentity(sid, account)
+	s := &session{ip: ip, sid: sid, account: account, identity: identity, accountID: accountID,
+		out: make(chan []byte, 64), done: make(chan struct{})}
 	if err := l.attach(r.Context(), s); err != nil {
 		log.Printf("bridge: %s: attach: %v", l.id, err)
 		http.Error(w, "game server unavailable", http.StatusServiceUnavailable)
@@ -406,14 +408,16 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 
 // session is one browser connection.
 type session struct {
-	id      uint32
-	port    uint16
-	ip      netip.Addr
-	sid     string // signed browser session ID, when the session codec is set
-	account string // verified Discord user ID, when signed in
-	out     chan []byte
-	done    chan struct{}
-	once    sync.Once
+	id        uint32
+	port      uint16
+	ip        netip.Addr
+	sid       string // signed browser session ID, when the session codec is set
+	account   string // verified Discord user ID, when signed in
+	identity  uint64 // stable IPC identity derived from account or session
+	accountID uint64 // verified account id, when signed in
+	out       chan []byte
+	done      chan struct{}
+	once      sync.Once
 }
 
 func (s *session) kill() { s.once.Do(func() { close(s.done) }) }
@@ -459,7 +463,7 @@ func (l *link) attach(ctx context.Context, s *session) error {
 	s.port = uint16(1024 + s.id%64000)
 	l.sessions[s.id] = s
 	conn := l.conn
-	frame, _ := EncodeFrame(FrameOpen, s.id, s.ip, s.port, nil)
+	frame, _ := EncodeFrameIdentity(FrameOpen, s.id, s.ip, s.port, s.identity, s.accountID, nil)
 	if err := l.writeLocked(conn, frame); err != nil {
 		delete(l.sessions, s.id)
 		l.dropLocked(conn)
@@ -476,7 +480,7 @@ func (l *link) detach(s *session) {
 	l.mu.Unlock()
 	s.kill()
 	if live && conn != nil {
-		if frame, err := EncodeFrame(FrameClose, s.id, s.ip, s.port, nil); err == nil {
+		if frame, err := EncodeFrameIdentity(FrameClose, s.id, s.ip, s.port, s.identity, s.accountID, nil); err == nil {
 			_ = l.write(conn, frame)
 		}
 	}

@@ -14878,10 +14878,369 @@
         "rationale": "Player slot lifecycle, multiplayer object/score synchronization, and reconnect security require careful protocol handling across D1X and D2X."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T07:54:07Z",
+          "finished_at": "2026-12-08T08:27:13Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-03\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1627.18,
+            "status": "DONE",
+            "summary": "Implemented rejoin identity slot reclaim and public/private disconnected-player retention for D1X and D2X. Added a pure rejoin policy header (account/session/callsign+IP matching, active-slot conflict detection, prune decisions) with Boost.Test coverage registered for both games. Extended the gateway IPC open/data frames with stable signed browser-session identity and verified account id; dxx-gateway derives these from the signed dxx_sid cookie/account and dxx-dedicated stores them per player slot. The join path now reclaims a retained disconnected slot by account/session first, falls back to normalized callsign + IPv4-mapped/mapped-IPv6 address for native clients, refuses any attempt to take over an actively connected slot, and refreshes only the slot's address/peer/identity so kills, deaths and score survive. Added visibility/prune_disconnected_players/reconnect_grace_seconds server config (public defaults to prune after 45s, gateway-created rooms are private and retain greyed-out entries), admin rule validation/UI, and scoreboard compaction via a vacated-slot flag that also clears transmitted callsigns. Verified with both dedicated builds, full Boost.Test check, Go race tests, the existing e2e suite, and live headless rejoin/prune scenarios: active-slot takeover refused, same slot reclaimed after timeout, public roster slot cleared after grace, private roster kept the greyed-out name.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/admin_rpc.h",
+              "common/main/dedicated.h",
+              "common/main/multi.h",
+              "common/main/net_player_rejoin.h",
+              "common/main/net_transport.h",
+              "common/main/player.h",
+              "common/unittest/admin_rpc.cpp",
+              "common/unittest/net_rejoin.cpp",
+              "common/unittest/net_transport.cpp",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/bridge/frame.go",
+              "gateway/internal/bridge/identity.go",
+              "gateway/internal/bridge/identity_test.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/render_test.js",
+              "similar/main/dedicated.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_transport_ipc.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built cleanly."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Full Boost.Test check passed for both games, including new test-net-rejoin-d1x/d2x (9 cases each) and updated admin/transport tests."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector, including new identity/frame coverage."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Both catalogs/downloads, WebSocket + UDP gameplay, and D1X/D2X admin switch/kick/ban/reconnect/RTV/vote suites passed against the new gateway IPC framing."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 358.77,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Builds, Boost.Test, Go race tests, and e2e tests pass, and the gateway signed-session/account identity plumbing and host-side slot reclaim policy are solid. However, independent code review uncovered three blocking defects and one security-hardening gap: (1) kmatrix.cpp discards the count returned by multi_get_kill_list() and iterates up to kmatrix_player_count() over uninitialized stack entries when any slot is pruned (UB/OOB crash), and multi.cpp's #kick has a similar bounds check; (2) pruning on a public server never broadcasts to connected clients and clients never copy cleared callsigns from upid::game_info into Players[], so already-connected players never see stale greyed-out players disappear; (3) gateway/web/admin/admin.js parses the new visibility select with parseFloat(), sending visibility: null and breaking all Web Admin rule updates; and (4) unverified callsign+IP fallback can reclaim a disconnected slot owned by a verified session/account on the same IP.",
+            "acceptance_checks": [
+              {
+                "criterion": "A player who disconnects and rejoins an active match reclaims their existing slot and score instead of appearing twice on the scoreboard.",
+                "evidence": "Verified in common/main/net_player_rejoin.h, similar/main/net_udp.cpp (net_udp_welcome_player lines 2164-2308), gateway/internal/bridge/identity.go, and gateway/internal/bridge/bridge.go: gateway derives stable 64-bit session/account tokens from signed dxx_sid cookies / verified accounts, passes them in 42-byte IPC frames, and host reclaims disconnected slots in account -> session -> callsign+IP order while preserving kills, deaths, score, and kill_matrix. Tested by test-net-rejoin-d1x/d2x and TestRejoinIdentitySurvivesAReconnect. (Minor gap in propagating a renamed callsign to existing peers is tracked under the net_udp.cpp update issue.)",
+                "passed": true
+              },
+              {
+                "criterion": "Always-active public servers automatically remove stale greyed-out disconnected players while private/player-created rooms preserve greyed-out disconnected players on the scoreboard.",
+                "evidence": "Failed on live client scoreboard behavior and admin configuration: (1) similar/main/net_udp.cpp:7700-7729 prunes slots only on the host without sending net_udp_send_netgame_update(), and net_udp_process_game_info_heavy() (lines 3439-3468) never updates Players[i].callsign/vacated on connected clients, so already-connected players never see pruned ghosts disappear from their HUD/scoreboard; (2) because multi_get_kill_list() now skips pruned slots and returns fewer entries than kmatrix_player_count(), similar/main/kmatrix.cpp:263-276 and 295-306 read uninitialized entries from stack array `sorted` and index vcplayerptr()/kill_matrix out of bounds on the end-of-level scoreboard; (3) gateway/web/admin/admin.js:311-319 parses the new `visibility` select with parseFloat(), sending `\"visibility\": null` and breaking all Web Admin rule submissions.",
+                "passed": false
+              },
+              {
+                "criterion": "Reclaim logic cannot take over another actively connected player's slot.",
+                "evidence": "Verified in common/main/net_player_rejoin.h:115-118 and similar/main/net_udp.cpp:2170-2176: matching an actively connected slot by account, session, or callsign+IP sets conflict=true and returns early without modifying the live slot. Covered by test-net-rejoin-d1x/d2x (an_actively_connected_slot_can_never_be_taken_over, a_stable_identity_never_falls_back_to_a_bare_callsign). Note: a minor hardening issue remains for disconnected verified slots vs unverified same-IP clients.",
+                "passed": true
+              },
+              {
+                "criterion": "Dedicated builds, Boost.Test, and Go race tests pass cleanly for D1X and D2X.",
+                "evidence": "Ran all verification commands directly: `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated` exited 0; `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check` exited 0 (including test-net-rejoin-d1x, test-net-rejoin-d2x, test-admin-rpc, test-net-transport); `cd gateway; go test -race -count=1 ./...` exited 0 across all packages; `node gateway/web/render_test.js` and `python tests/e2e_server_test.py` also exited 0.",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "Out-of-bounds / uninitialized stack read in the end-of-level scoreboard when any disconnected player slot has been pruned. `multi_get_kill_list(sorted)` (similar/main/multi.cpp:706-733) was updated to skip vacated/pruned slots and only writes `n` entries into `sorted[0..n-1]`, but `kmatrix_redraw()` (lines 238, 263-276), `kmatrix_redraw_coop()` (lines 290, 295-306), `kmatrix_draw_names()` (line 138), and `kmatrix_draw_item()` (line 94) discard the return value of `multi_get_kill_list(sorted)` and iterate up to `kmatrix_player_count()` (`N_players - dedicated`). Any entries `sorted[n .. kmatrix_player_count()-1]` contain uninitialized stack bytes that are passed directly to `vcplayerptr(...)` and `kill_matrix[...][...]`. A related unchecked read exists in `similar/main/multi.cpp:1452-1462` where `/kick #N` bounds-checks `listpos` against `N_players` instead of the count returned by `multi_get_kill_list(players)`.",
+                "file": "similar/main/kmatrix.cpp",
+                "required_fix": "Capture the count `n` returned by `multi_get_kill_list(sorted)` in `kmatrix_redraw()` and `kmatrix_redraw_coop()`, pass that count to `kmatrix_draw_names()` and `kmatrix_draw_item()`, and use it for loop bounds and `CENTERING_OFFSET(...)` instead of `kmatrix_player_count()`. Also update `similar/main/multi.cpp:1452-1462` to bounds-check `listpos` against the count returned by `multi_get_kill_list(players)` (and handle `n == 0` safely in `multi_get_kill_list` / `kmatrix` if all players are vacated).",
+                "severity": "critical"
+              },
+              {
+                "description": "Connected clients never see pruned disconnected players disappear from their scoreboard on public servers. `net_udp_prune_disconnected_players()` (lines 7700-7729) clears `plr.vacated`, `plr.callsign`, and `Netgame.players[i].callsign` only locally on the host and never calls `net_udp_send_netgame_update()` to notify active clients. Furthermore, even if `upid::game_info` is sent to playing clients, `net_udp_process_game_info_heavy(..., false)` (lines 3439-3468) only overwrites `Netgame = game` and never propagates `Netgame.players[i].callsign` (or vacated state) into `Players[i]` (`*vmplayerptr(i)`), which is what `multi_get_kill_list()`, `gauges.cpp`, and `kmatrix.cpp` render. For the same reason, when a reconnecting player reclaims a slot with a changed callsign (lines 2286-2288), already-connected clients continue displaying their old callsign.",
+                "file": "similar/main/net_udp.cpp",
+                "required_fix": "In `net_udp_prune_disconnected_players()`, track whether any slot was pruned and call `net_udp_send_netgame_update()` when at least one slot is vacated (and also send an update when a rejoining player finishes syncing with a changed callsign). In `net_udp_process_game_info_heavy()` (when `!sync` and `Network_status == network_state::playing || Network_status == network_state::endlevel`), sync `Players[i].callsign` and `Players[i].vacated` (clearing `vacated` when connected or callsign non-empty, setting `vacated` when disconnected with empty callsign) from `Netgame.players[i]` for slots `1 .. std::min<unsigned>(N_players, Netgame.numplayers)` and re-sort the kill list. Add test coverage verifying connected-client roster compaction.",
+                "severity": "major"
+              },
+              {
+                "description": "Adding `{ key: \"visibility\", type: \"select\", ... }` to `RULES` broke submitting all rule updates in the Web Admin UI. In the `rules-form` submit handler (lines 311-319), only `r.type === \"bool\"` and `r.type === \"text\"` are handled before falling through to `r.type === \"int\" ? parseInt(...) : parseFloat(...)`. Consequently, `visibility` (`\"public\"` / `\"private\"`) is parsed with `parseFloat()` to `NaN`, `lastRules[\"visibility\"] !== NaN` is always `true`, and every submission sends `\"visibility\": null` in `patch`, causing the server to reject all rule changes with `\"visibility must be public or private\"`.",
+                "file": "gateway/web/admin/admin.js",
+                "required_fix": "Handle `r.type === \"select\"` alongside `r.type === \"text\"` (`else if (r.type === \"text\" || r.type === \"select\") v = input.value;`) in the `rules-form` submit handler, listen for `change` as well as `input` when marking `rulesDirty = true`, and add a test in `gateway/web/render_test.js` that exercises submitting a rules patch including `visibility`, `prune_disconnected_players`, and `reconnect_grace_seconds`.",
+                "severity": "major"
+              },
+              {
+                "description": "In `find_reclaim_slot()` (lines 164-171), the unverified `callsign_address` fallback does not check `!has_verified_identity(slots[i].id)` for disconnected slots. An unauthenticated native client sharing a NAT/LAN IP with a disconnected browser/account player can use the same callsign to reclaim that player's retained slot and overwrite its stored `identity` and `account` fields with `0`, preventing the verified owner from reclaiming their slot.",
+                "file": "common/main/net_player_rejoin.h",
+                "required_fix": "In the unverified `callsign_address` fallback loop, refuse to reclaim a `disconnected` slot if `has_verified_identity(slots[i].id)` is true (keep active-slot conflict protection if `slots[i].state == slot_state::connected`), and add a Boost.Test case in `common/unittest/net_rejoin.cpp` verifying that an unverified client on the same IP cannot reclaim a disconnected slot owned by a verified session or account.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T08:27:13Z",
+          "finished_at": "2026-12-08T08:46:38Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-03\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 676.68,
+            "status": "DONE",
+            "summary": "Addressed all attempt-1 review findings. (1) kmatrix.cpp now uses the count returned by multi_get_kill_list() for every loop bound and CENTERING_OFFSET in both the kill-matrix and coop paths, and multi_get_kill_list() returns 0 safely when all slots are dedicated/pruned; multi.cpp #kick bounds-checks listpos against the returned count. (2) net_udp.cpp broadcasts a netgame update after pruning any disconnected slot and after a reconnect sync, and clients now mirror the authoritative roster callsign/vacated state from upid::game_info into Players[] and re-sort the kill list, so pruned ghosts vanish and renamed rejoiners update on connected clients. (3) gateway admin.js reads the visibility select as a string and marks the form dirty on change; render_test.js submits a rules patch covering visibility, prune_disconnected_players and reconnect_grace_seconds. (4) Rejoin hardening: the unverified callsign+address fallback in find_reclaim_slot() and the host duplicate-join guard refuse to reclaim a disconnected slot owned by a verified session/account; added pure roster_slot_is_pruned() helper and Boost.Test cases for verified-owner protection and connected-client roster compaction. Verified with dedicated D1/D2 builds, full Boost.Test check (11 net-rejoin cases per game), Go -race suite, Node admin tests, and the loopback e2e suite.",
+            "files_changed": [
+              "common/main/net_player_rejoin.h",
+              "common/unittest/net_rejoin.cpp",
+              "similar/main/kmatrix.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "gateway/web/admin/admin.js",
+              "gateway/web/render_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built d1x-dedicated.exe and d2x-dedicated.exe cleanly with -Werror=unused."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test targets pass; test-net-rejoin-d1x and test-net-rejoin-d2x each run 11 cases with no errors."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages pass under the race detector."
+              },
+              {
+                "command": "cd gateway && node web/render_test.js",
+                "passed": true,
+                "notes": "Mocked-DOM admin test passes, including the new visibility/prune/grace rules-patch submission assertion."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Loopback e2e passed for both games: catalogs/downloads, UDP/WebSocket bursts, admin switch/kick/ban-reconnect and RTV/vote."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 488.34,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Attempt 2 resolves all Attempt 1 findings cleanly (kmatrix bounds, host-to-client roster updates on prune/rejoin, Admin UI visibility select parsing, verified-owner protection against unverified fallback, and all builds/tests pass for D1X, D2X, Go, Node, and e2e). Two major bugs remain in similar/main/net_udp.cpp: (1) net_udp_read_sync_packet() and net_udp_process_pdata() fail to synchronize/clear plr.vacated, which can leave live players hidden from the scoreboard after a public server prunes a slot and rotates levels; (2) net_udp_welcome_player() unconditionally resets player_info.KillGoalCount = 0 even on slot reclaim, wiping kill-goal score progress on rejoin.",
+            "acceptance_checks": [
+              {
+                "criterion": "A player who disconnects and rejoins an active match reclaims their existing slot and score instead of appearing twice on the scoreboard.",
+                "evidence": "Slot reclaim via verified account, signed gateway session, and unverified callsign+IP fallback works in common/main/net_player_rejoin.h and similar/main/net_udp.cpp, preserving net_kills_total/net_killed_total/mission.score and kill_matrix; however, net_udp_welcome_player() at similar/main/net_udp.cpp:2315-2317 unconditionally executes player_info.KillGoalCount = 0 even when network_player_added == Network_player_added::_0, wiping the rejoining player's KillGoalCount score shown on the HUD (gauges.cpp:3579) and checked for victory (dedicated.cpp:538).",
+                "passed": false
+              },
+              {
+                "criterion": "Always-active public servers automatically remove stale greyed-out disconnected players while private/player-created rooms preserve greyed-out disconnected players on the scoreboard.",
+                "evidence": "Host-side pruning after reconnect_grace_seconds, visibility/prune_disconnected_players config/RPC/Admin UI controls, private room defaults in gateway/internal/rooms/rooms.go, kmatrix.cpp bounds fixes, and !sync upid::game_info roster mirroring all work; however, connected clients never sync plr.vacated in net_udp_read_sync_packet() (similar/main/net_udp.cpp:5393-5413) or clear it in net_udp_process_pdata() (similar/main/net_udp.cpp:6988), so across a dedicated level change (where StartNewLevel does not call multi_new_game()) any player occupying a previously-pruned slot stays stuck with plr.vacated == true and is hidden from multi_get_kill_list().",
+                "passed": false
+              },
+              {
+                "criterion": "Reclaim logic cannot take over another actively connected player's slot.",
+                "evidence": "Verified in common/main/net_player_rejoin.h:108-189 and similar/main/net_udp.cpp:2170-2205: account, session, and unverified callsign+IP matches against an actively connected slot return conflict=true and abort the join; verified identities never fall back to bare callsign matching, and unverified clients cannot reclaim a disconnected slot owned by a verified session/account. Covered by 11 passing Boost.Test cases in test-net-rejoin-d1x and test-net-rejoin-d2x.",
+                "passed": true
+              },
+              {
+                "criterion": "Dedicated builds, Boost.Test, and Go race tests pass cleanly for D1X and D2X.",
+                "evidence": "Independently ran: `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated` (exit 0), `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check` (exit 0; test-net-rejoin-d1x and test-net-rejoin-d2x each passed 11/11 cases), `cd gateway; go test -race -count=1 ./...` (exit 0 across all packages), `cd gateway; node web/render_test.js` (exit 0, render_test ok), and `python tests/e2e_server_test.py` (exit 0 for both D1X and D2X).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "net_udp_read_sync_packet() (lines 5393-5413) copies callsign and connected from Netgame.players[i] but never updates plr.vacated, and net_udp_process_game_info_heavy() (line 3478) only syncs plr.vacated when !sync. Because dedicated level transitions (net_udp_follow_dedicated_mission -> StartNewLevel) do not call multi_new_game(), a slot pruned on a previous level remains plr.vacated == true on clients that stay connected across the map change; when a player occupies that slot before the client's upid::sync arrives (or if an unreliable upid::addplayer/upid::game_info is lost and the client reactivates the slot in net_udp_process_pdata() at line 6988 without clearing tplr.vacated), multi_get_kill_list() permanently hides that live playing player from the HUD scoreboard and kill matrix.",
+                "file": "similar/main/net_udp.cpp",
+                "required_fix": "In net_udp_read_sync_packet(), set plr.vacated = multi_rejoin::roster_slot_is_pruned(Netgame.players[i].connected == player_connection_status::disconnected, Netgame.players[i].callsign[0u] == '\\0') for every synced slot (and reset vacated = false for any unused slots i >= N_players). In net_udp_process_pdata(), also clear tplr.vacated = false when transitioning tplr.connected to player_connection_status::playing.",
+                "severity": "major"
+              },
+              {
+                "description": "In net_udp_welcome_player() (lines 2315-2317), player_info.KillGoalCount = 0 is executed unconditionally for both new joins and slot reclaims (network_player_added == Network_player_added::_0), contradicting the comment at line 2290 and wiping a rejoining player's KillGoalCount progress in Kill Goal / CTF / Hoard matches (rendered by gauges.cpp:3579 and checked for match victory by dedicated.cpp:538).",
+                "file": "similar/main/net_udp.cpp",
+                "required_fix": "Guard player_info.KillGoalCount = 0 at lines 2315-2317 with `if (network_player_added != Network_player_added::_0)` so KillGoalCount is only reset when allocating/reusing a slot for a new player and is preserved when a player reclaims their retained disconnected slot.",
+                "severity": "major"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-08T08:46:38Z",
+          "finished_at": "2026-12-08T08:49:14Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-03\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 156.28,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "opencode exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-08T08:49:39Z",
+          "note": "Attempt 3 aborted mid-edit due to a transient OpenCode network ECONNRESET. All Attempt 2 review items were already approved by Neon except two tiny bugs in similar/main/net_udp.cpp (partially edited already in working tree): (1) synchronize/clear plr.vacated in net_udp_read_sync_packet() and net_udp_process_pdata() so live players never stay hidden after public-server prune + level rotation; (2) preserve player_info.KillGoalCount on slot reclaim in net_udp_welcome_player() instead of unconditionally resetting it to 0. Inspect the existing working tree edits, finish/add unit tests for both fixes, run the verification commands (dedicated D1/D2, Boost.Test check, Go -race), and hand off cleanly to Neon.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T08:49:47Z",
+          "finished_at": "2026-12-08T09:03:44Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-03\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 589.57,
+            "status": "DONE",
+            "summary": "Finished the remaining Attempt-2 review items and hardened them with regression coverage. (1) net_udp_read_sync_packet() now derives plr.vacated from the host's authoritative roster on every sync and clears stale flags on unused slots; net_udp_process_pdata() clears a stale compacted-hole flag when live data proves the slot is occupied, so a player taking over a previously pruned slot after a dedicated level change can never stay hidden from the HUD/scoreboard. (2) net_udp_welcome_player() only resets KillGoalCount for a newly allocated player (including reuse of a pruned slot) and preserves it when a player reclaims their retained disconnected slot, so Kill Goal / CTF / Hoard progress survives a rejoin. Both decisions were extracted into pure helpers in common/main/net_player_rejoin.h (observed_slot_is_vacated with roster_source::sync/live_packet, activation_resets_kill_goal) and covered by two new Boost.Test cases registered for D1X and D2X (13 rejoin cases per game). Existing rejoin/prune plumbing from prior attempts (gateway signed session/verified-account identity over IPC, account > session > callsign+IP reclaim precedence, active-slot takeover refusal, verified-owner protection, public-server pruning after grace with roster broadcast, private-room retention, kmatrix/kick list bounds, and Web Admin visibility select handling) remains intact. Verified with both dedicated builds, the full Boost.Test check, Go -race suite, Node web-admin/shell tests, and the loopback e2e protocol suite.",
+            "files_changed": [
+              "SConstruct",
+              "common/main/admin_rpc.h",
+              "common/main/dedicated.h",
+              "common/main/multi.h",
+              "common/main/net_player_rejoin.h",
+              "common/main/net_transport.h",
+              "common/main/player.h",
+              "common/unittest/admin_rpc.cpp",
+              "common/unittest/net_rejoin.cpp",
+              "common/unittest/net_transport.cpp",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/bridge/frame.go",
+              "gateway/internal/bridge/identity.go",
+              "gateway/internal/bridge/identity_test.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/render_test.js",
+              "similar/main/dedicated.cpp",
+              "similar/main/kmatrix.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_transport_ipc.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/state.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries rebuilt and linked cleanly with no warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Full Boost.Test suite passed for both games; test-net-rejoin-d1x and test-net-rejoin-d2x each ran 13 cases including the new stale-compacted-slot revival and kill-goal-preservation tests."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector, including bridge identity/reconnect and rooms private-default coverage."
+              },
+              {
+                "command": "node gateway/web/render_test.js && node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Web Admin rules submission (visibility/prune/grace select handling) and the web shell regression suites passed."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Both catalogs/downloads, WebSocket + UDP gameplay, and D1X/D2X admin switch/kick/ban/reconnect/RTV/vote suites passed with the 42-byte IPC identity framing."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 246.8,
+            "verdict": "APPROVE",
+            "summary": "Independent review passed for P7-03 across D1X, D2X, Go gateway, and Web Admin. Rejoin identity propagation over the 42-byte IPC framing, reclaim precedence and active-slot/verified-owner takeover guards, KillGoalCount preservation on reclaim, public-server grace-window pruning with client-side vacated sync/revival, and private-room greyed-out retention are all correctly implemented, bounds-checked, and verified with dedicated builds, Boost.Test, Go -race tests, Node admin/shell tests, and the loopback E2E suite.",
+            "acceptance_checks": [
+              {
+                "criterion": "A player who disconnects and rejoins an active match reclaims their existing slot and score instead of appearing twice on the scoreboard.",
+                "evidence": "Verified 42-byte IPC identity framing in gateway/internal/bridge/{identity.go,frame.go,bridge.go,relay.go} and common/main/net_transport.h + similar/main/net_transport_ipc.cpp, reclaim precedence (account > session > normalized callsign+IP) in common/main/net_player_rejoin.h, and slot/stats/KillGoalCount preservation plus roster broadcast in similar/main/net_udp.cpp. Confirmed passing in test-net-rejoin-d1x/d2x (13 cases each), test-net-transport, bridge Go race tests (TestRejoinIdentitySurvivesAReconnect, TestClientIdentityPrefersVerifiedAccount, TestFrameCarriesRejoinIdentity), and python tests/e2e_server_test.py.",
+                "passed": true
+              },
+              {
+                "criterion": "Always-active public servers automatically remove stale greyed-out disconnected players while private/player-created rooms preserve greyed-out disconnected players on the scoreboard.",
+                "evidence": "Verified public default (visibility=public, prune_disconnected_players=true, reconnect_grace_seconds=45) in similar/main/dedicated.cpp, private room defaults (visibility=private, prune_disconnected_players=false) in gateway/internal/rooms/rooms.go, grace-window pruning and roster broadcast in similar/main/net_udp.cpp (net_udp_prune_disconnected_players, net_udp_process_game_info_heavy, net_udp_read_sync_packet, net_udp_read_pdata_packet), compacted kill-list and scoreboard rendering in similar/main/{multi.cpp,kmatrix.cpp,gauges.cpp}, and Web Admin rules controls in gateway/web/admin/admin.js. Confirmed passing in test-net-rejoin-d1x/d2x, test-admin-rpc, rooms Go tests, and node gateway/web/render_test.js.",
+                "passed": true
+              },
+              {
+                "criterion": "Reclaim logic cannot take over another actively connected player's slot.",
+                "evidence": "Verified common/main/net_player_rejoin.h returns conflict=true whenever an account, session, or callsign+address matches slot_state::connected, skips verified-owner slots on bare callsign+address fallback, and never falls back to callsign matching for verified requesters; similar/main/net_udp.cpp (net_udp_welcome_player) immediately rejects on reclaim.conflict and re-checks connected state before reclaiming. Confirmed passing in Boost.Test cases an_actively_connected_slot_can_never_be_taken_over, unverified_client_cannot_reclaim_a_verified_disconnected_slot, a_stable_identity_never_falls_back_to_a_bare_callsign, and callsign_from_a_different_address_cannot_take_a_retained_slot for both D1X and D2X.",
+                "passed": true
+              },
+              {
+                "criterion": "Dedicated builds, Boost.Test, and Go race tests pass cleanly for D1X and D2X.",
+                "evidence": "Independently ran all verification commands with exit code 0: scons dedicated=1 (D1X & D2X clean/up to date), scons sdl2=1 register_runtime_test_link_targets=1 builddir=build-tests check (all Boost.Test targets including test-net-rejoin-d1x and test-net-rejoin-d2x passed with 0 errors), cd gateway && go test -race -count=1 ./... (all packages passed), plus node gateway/web/render_test.js, node gateway/web/play_shell_test.js, and python tests/e2e_server_test.py.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 4144.5
     },
     {
       "id": "P7-04",

@@ -805,6 +805,13 @@ type serverConfig struct {
 	StateDir     string   `json:"state_dir"`
 	MissionPool  []string `json:"mission_pool,omitempty"`
 	StartLevel   int      `json:"start_level"`
+	// Player-created rooms are private: they keep disconnected players as
+	// greyed-out scoreboard entries so a reconnect can reclaim the exact
+	// slot.  A standalone always-active public server leaves the engine
+	// default (prune enabled).
+	Visibility               string `json:"visibility"`
+	PruneDisconnectedPlayers bool   `json:"prune_disconnected_players"`
+	ReconnectGraceSec        int    `json:"reconnect_grace_seconds"`
 }
 
 // spawn writes the room's files, starts the process and waits until its RPC
@@ -841,6 +848,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		MaxPlayers: v.maxPlayers, PPS: 20, PlaytimeSec: v.timeLimit * 60, KillGoal: v.killGoal,
 		Intermission: 20, VoteSec: 15, UDPPort: udpPort, RPCPort: rpcPort, IPCPort: ipcPort,
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
+		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
 	}
 	if v.mission != "" {
 		sc.MissionPool = []string{v.mission}

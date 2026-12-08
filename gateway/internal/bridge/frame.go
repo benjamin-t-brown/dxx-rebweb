@@ -8,7 +8,8 @@ import (
 
 // Gateway IPC framing shared with dxx-dedicated (common/main/net_transport.h):
 //
-//	u16 length | u8 type | u8 family | u32 session | u8[16] ip | u16 port | payload
+//	u16 length | u8 type | u8 family | u32 session | u8[16] ip | u16 port |
+//	u64 identity | u64 account | payload
 //
 // All integers are little-endian; length counts the bytes after itself.
 const (
@@ -20,23 +21,32 @@ const (
 	FamilyIPv6 byte = 2
 
 	lengthSize    = 2
-	HeaderSize    = 26
+	HeaderSize    = 42
 	MaxIPCPayload = 1500
 	maxFrameSize  = HeaderSize + MaxIPCPayload
 )
 
 // Frame is one decoded IPC frame.
 type Frame struct {
-	Type    byte
-	Family  byte
-	Session uint32
-	IP      [16]byte
-	Port    uint16
-	Payload []byte
+	Type     byte
+	Family   byte
+	Session  uint32
+	IP       [16]byte
+	Port     uint16
+	Identity uint64
+	Account  uint64
+	Payload  []byte
 }
 
-// EncodeFrame serialises a frame.
+// EncodeFrame serialises a frame without a stable identity.  It is kept for
+// callers that do not have one, such as synthetic test fixtures.
 func EncodeFrame(typ byte, session uint32, ip netip.Addr, port uint16, payload []byte) ([]byte, error) {
+	return EncodeFrameIdentity(typ, session, ip, port, 0, 0, payload)
+}
+
+// EncodeFrameIdentity serialises a frame carrying the client's stable signed
+// session identity and verified account id (both zero when unknown).
+func EncodeFrameIdentity(typ byte, session uint32, ip netip.Addr, port uint16, identity, account uint64, payload []byte) ([]byte, error) {
 	if len(payload) > MaxIPCPayload {
 		return nil, errors.New("bridge: payload too large")
 	}
@@ -61,6 +71,8 @@ func EncodeFrame(typ byte, session uint32, ip netip.Addr, port uint16, payload [
 	}
 	binary.LittleEndian.PutUint32(b[4:], session)
 	binary.LittleEndian.PutUint16(b[24:], port)
+	binary.LittleEndian.PutUint64(b[26:], identity)
+	binary.LittleEndian.PutUint64(b[34:], account)
 	copy(b[HeaderSize:], payload)
 	return b, nil
 }
@@ -89,6 +101,8 @@ func Decode(buf []byte) (f Frame, consumed int, err error) {
 	f.Session = binary.LittleEndian.Uint32(buf[4:])
 	copy(f.IP[:], buf[8:24])
 	f.Port = binary.LittleEndian.Uint16(buf[24:])
+	f.Identity = binary.LittleEndian.Uint64(buf[26:])
+	f.Account = binary.LittleEndian.Uint64(buf[34:])
 	f.Payload = buf[HeaderSize:total]
 	if f.Type != FrameData && len(f.Payload) != 0 {
 		return f, 0, ErrCorrupt

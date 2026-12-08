@@ -503,7 +503,7 @@
 			graphics: {resMode: 'fill', resWidth: 1024, resHeight: 768, aspectX: 3, aspectY: 4,
 				texFilter: 'classic', texAnisotropy: false, vsync: false, fps: false, gamma: 0,
 				hudMode: 0, cockpit: 0, multiPing: false,
-				reticleType: 0, reticleSize: 0, reticleColor: [0, 255, 0, 0],
+				reticleType: 0, reticleSize: 0, reticleColor: [66, 202, 253, 0],
 				alphaEffects: false, dynLightColor: false, movieSmoothing: false},
 			audio: {sfxVolume: 8, musicVolume: 8, adlmidi: true, adlmidiChips: 6, adlmidiBank: 31,
 				reverseStereo: false, musicType: 1},

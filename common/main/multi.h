@@ -868,6 +868,12 @@ struct netplayer_info : prohibit_void_ptr<>
 	player_rank					rank;
 	fix							ping;
 	fix64							LastPacketTime;
+	/* Stable rejoin identity supplied by the transport (the gateway's
+	 * signed browser-session identity and verified account id).  Zero for
+	 * native UDP, which falls back to callsign plus remote IP.
+	 */
+	uint64_t						identity{};
+	uint64_t						account{};
 };
 
 #ifdef DXX_BUILD_DESCENT

@@ -332,7 +332,7 @@ func (b *Bridge) relay(parent context.Context, l *link, s *session, c *websocket
 			}
 			continue
 		}
-		frame, _ := EncodeFrame(FrameData, s.id, s.ip, s.port, data)
+		frame, _ := EncodeFrameIdentity(FrameData, s.id, s.ip, s.port, s.identity, s.accountID, data)
 		if err := l.send(s, frame); err != nil {
 			c.Close(websocket.StatusInternalError, "game server unavailable")
 			return
