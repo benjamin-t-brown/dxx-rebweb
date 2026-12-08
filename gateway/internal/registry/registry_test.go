@@ -56,7 +56,7 @@ func fakeRPC(t *testing.T, status, players string) rpcclient.Endpoint {
 	return rpcclient.Endpoint(l.Addr().String())
 }
 
-const statusJSON = `{"name":"Test Arena","game":"d2x","protocol":17,"mode":"anarchy","state":"playing","mission":"adak","title":"Adak","level":1,"players":2,"max_players":8,"udp_port":42424,"uptime_sec":99,"queued_next":null}`
+const statusJSON = `{"name":"Test Arena","game":"d2x","protocol":17,"mode":"anarchy","state":"playing","mission":"adak","title":"Adak","level":1,"players":2,"max_players":8,"spectators":3,"max_spectators":8,"udp_port":42424,"uptime_sec":99,"queued_next":null}`
 const playersJSON = `[{"slot":1,"name":"Alice","state":"playing","ip":"203.0.113.5","team":null,"muted":false,"admin":false,"kills":3,"deaths":1},{"slot":2,"name":"Bob\u0007","state":"playing","ip":"198.51.100.2","team":"red","muted":false,"admin":false,"kills":0,"deaths":2}]`
 
 func getServers(t *testing.T, h http.Handler) []Server {
@@ -93,7 +93,7 @@ func TestPollAndServe(t *testing.T) {
 	}
 	s := list[0]
 	if !s.Online || s.Game != "d2x" || s.Mode != "anarchy" || s.Mission != "adak" || s.MissionTitle != "Adak" ||
-		s.Players != 2 || s.MaxPlayers != 8 || !s.Shareware || s.Name != "Test Arena" ||
+		s.Players != 2 || s.MaxPlayers != 8 || s.Spectators != 3 || s.MaxSpectators != 8 || !s.Shareware || s.Name != "Test Arena" ||
 		s.WSURL != "wss://play.example.com/ws/game/d2-1" || s.MissionSHA256 != strings.Repeat("ab", 32) || s.Source != "poll" {
 		t.Fatalf("bad server: %+v", s)
 	}

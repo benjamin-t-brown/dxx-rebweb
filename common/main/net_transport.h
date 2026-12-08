@@ -817,6 +817,8 @@ struct web_connect_request
 	std::string callsign;
 	/* Display name of the server, shown on the join screen in place of its address. */
 	std::string name;
+	/* True when the browser offered the Spectate action instead of Join. */
+	bool spectate{};
 };
 
 void queue_web_connect_request(web_connect_request);
@@ -843,7 +845,8 @@ constexpr peer_address web_server_address(const std::string_view url, const uint
 
 }
 
-/* C entry point for script: Module.dxxWebConnectServer(wsUrl, callsign, serverName).
+/* C entry point for script: Module.dxxWebConnectServer(wsUrl, callsign,
+ * serverName, spectate).  `spectate` requests a read-only spectator slot.
  * Returns 1 if the request was queued, or 0 if the URL is not ws:// or wss://.
  */
-extern "C" int dxx_web_connect_server(const char *ws_url, const char *callsign, const char *server_name);
+extern "C" int dxx_web_connect_server(const char *ws_url, const char *callsign, const char *server_name, int spectate);

@@ -87,7 +87,7 @@
 
 	// Absolute ws:// or wss:// URL for dxx_web_connect_server.  A join token, when
 	// the server needs one, goes in the query string; the password never does.
-	function joinUrl(server, location, token) {
+	function joinUrl(server, location, token, spectate) {
 		const u = String(server.ws_url || '');
 		let url;
 		if (/^wss?:\/\//.test(u))
@@ -96,9 +96,14 @@
 			const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
 			url = scheme + location.host + (u.startsWith('/') ? u : '/' + u);
 		}
-		if (!token)
+		const query = [];
+		if (token)
+			query.push('token=' + encodeURIComponent(token));
+		if (spectate)
+			query.push('spectate=1');
+		if (!query.length)
 			return url;
-		return url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(token);
+		return url + (url.indexOf('?') < 0 ? '?' : '&') + query.join('&');
 	}
 
 	async function postJson(deps, base, path, body) {
@@ -152,6 +157,23 @@
 
 	function joinLabel(server) {
 		return isLobby(server) ? 'Join Lobby' : 'Join';
+	}
+
+	/* A full playable roster does not close spectating.  Spectate is offered
+	 * whenever the server has dedicated spectator slots left (or does not
+	 * report a cap, for an older heartbeat). */
+	function canSpectate(server) {
+		if (!server || !server.online || isLobby(server))
+			return false;
+		const max = Number(server.max_spectators);
+		const used = Number(server.spectators || 0);
+		if (!Number.isFinite(max))
+			return true;
+		return max > 0 && used < max;
+	}
+
+	function spectateLabel(server) {
+		return 'Spectate';
 	}
 
 	/*
@@ -260,6 +282,7 @@
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
 		fetchServers: fetchServers, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
 		isLobby: isLobby, isPostGame: isPostGame, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
+		canSpectate: canSpectate, spectateLabel: spectateLabel,
 		inviteUrl: inviteUrl, inviteRoomId: inviteRoomId, chatLabel: chatLabel,
 		lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
 	if (typeof module !== 'undefined' && module.exports)

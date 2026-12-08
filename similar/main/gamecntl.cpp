@@ -2234,6 +2234,45 @@ window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSha
 	int key;
 	static ubyte exploding_flag=0;
 
+	/* Spectators keep the read-only view keys: scoreboard, chat and HUD mode.
+	 * Weapon/item drops, guidebot orders and marker placement are gameplay
+	 * mutations and stay disabled. */
+	const auto spectator_game_key_allowed = [](const int k) {
+		switch (k)
+		{
+			case KEY_F6:
+			case KEY_F7:
+			case KEY_F8:
+			case KEY_F9:
+			case KEY_F10:
+			case KEY_F11:
+			case KEY_F12:
+			case KEY_ALTED + KEY_F7:
+				return true;
+			default:
+				return false;
+		}
+	};
+
+	if (multi_spectator_active() && event.type == event_type::key_command)
+	{
+		key = event_key_get(event);
+		switch (key)
+		{
+			case KEY_LBRACKET:
+				multi_spectator_cycle(-1);
+				return window_event_result::handled;
+			case KEY_RBRACKET:
+				multi_spectator_cycle(1);
+				return window_event_result::handled;
+			case KEY_V:
+				multi_spectator_toggle_free_fly();
+				return window_event_result::handled;
+			default:
+				break;
+		}
+	}
+
 	Player_fired_laser_this_frame=object_none;
 
 	if (Player_dead_state == player_dead_state::exploded)
@@ -2311,7 +2350,7 @@ window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSha
 			window_event_result r = FinalCheats(LevelSharedRobotInfoState);
 			if (r == window_event_result::ignored)
 				r = HandleSystemKey(key, event_key_get_source(event));
-			if (r == window_event_result::ignored)
+			if (r == window_event_result::ignored && (!multi_spectator_active() || spectator_game_key_allowed(key)))
 				r = HandleGameKey(key, Controls);
 			if (r != window_event_result::ignored)
 				return r;
@@ -2351,7 +2390,8 @@ window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSha
 		}
 		if (Player_is_dead != player_dead_state::no)
 			return window_event_result::ignored;
-		do_weapon_n_item_stuff(Objects, Controls);
+		if (!multi_spectator_active())
+			do_weapon_n_item_stuff(Objects, Controls);
 	}
 
 	if (Controls.state.show_menu)

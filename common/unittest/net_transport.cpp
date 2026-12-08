@@ -548,8 +548,8 @@ BOOST_AUTO_TEST_CASE(web_server_address_is_stable_and_private)
 BOOST_AUTO_TEST_CASE(web_connect_request_queue)
 {
 	BOOST_CHECK(!take_web_connect_request());
-	queue_web_connect_request({"wss://a/", "one"});
-	queue_web_connect_request({"wss://b/", "two"});
+	queue_web_connect_request({"wss://a/", "one", "", false});
+	queue_web_connect_request({"wss://b/", "two", "", false});
 	/* A newer request replaces an unconsumed one. */
 	const auto r = take_web_connect_request();
 	BOOST_REQUIRE(r);

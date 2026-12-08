@@ -16,6 +16,7 @@ enum class request_kind : uint8_t
 	full_info,
 	lite_info,
 	join,
+	spectate,
 };
 
 using ip_key = std::array<uint8_t, 16>;
@@ -79,6 +80,7 @@ class request_rate_limiter
 	static constexpr policy policies[]{
 		policy{F1_0 / 2, 2},
 		policy{F1_0 / 8, 4},
+		policy{F1_0, 2},
 		policy{F1_0, 2},
 	};
 

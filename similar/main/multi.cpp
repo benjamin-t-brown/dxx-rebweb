@@ -88,6 +88,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "state.h"
 #include "automap.h"
 #include "event.h"
+#include "endlevel.h"
 #include "d_array.h"
 #include "d_bit_enum.h"
 #include "d_enumerate.h"
@@ -120,6 +121,250 @@ inline constexpr bool enable_bit_enum_or<netgrant_flag, netgrant_flag>{true};
 }
 
 namespace dsx {
+
+namespace {
+
+object spectator_camera_object;
+bool spectator_camera_object_initialized;
+unsigned spectator_camera_last_followed{UINT_MAX};
+
+void spectator_ensure_camera_object(const object_base &target)
+{
+	if (!spectator_camera_object_initialized)
+	{
+		spectator_camera_object = {};
+		spectator_camera_object_initialized = true;
+	}
+	spectator_camera_object.type = object_type::OBJ_GHOST;
+	spectator_camera_object.render_type = render_type::RT_NONE;
+	spectator_camera_object.control_source = object::control_type::None;
+	spectator_camera_object.movement_source = object::movement_type::None;
+	spectator_camera_object.flags = 0;
+	spectator_camera_object.lifeleft = IMMORTAL_TIME;
+	spectator_camera_object.size = target.size;
+}
+
+void spectator_snap_to_player(const unsigned followed)
+{
+	if (followed >= N_players || !multi_spectator_active())
+		return;
+	const auto target = LevelUniqueObjectState.Objects.vcptr.check_untrusted(vcplayerptr(followed)->objnum);
+	if (!target)
+		return;
+	const auto &obj = **target;
+	::dcx::Spectator_camera.free_pos = obj.pos;
+	::dcx::Spectator_camera.free_orient = obj.orient;
+	spectator_camera_object.pos = obj.pos;
+	spectator_camera_object.orient = obj.orient;
+	spectator_camera_object.segnum = obj.segnum;
+	spectator_camera_object_initialized = true;
+	spectator_ensure_camera_object(obj);
+}
+
+}
+
+bool multi_spectator_active()
+{
+	return ::dcx::Spectator_camera.active;
+}
+
+unsigned multi_spectator_followed()
+{
+	return ::dcx::Spectator_camera.followed;
+}
+
+bool multi_spectator_free_fly()
+{
+	return ::dcx::Spectator_camera.free_fly;
+}
+
+void multi_spectator_begin(const unsigned spectator_slot, const unsigned spectators, const unsigned max_spectators)
+{
+	auto &state = ::dcx::Spectator_camera;
+	state.begin(spectator_slot, spectators, max_spectators);
+	unsigned followed = 0;
+	for (unsigned i = 1; i < N_players; ++i)
+	{
+		if (vcplayerptr(i)->connected == player_connection_status::playing)
+		{
+			followed = i;
+			break;
+		}
+	}
+	state.followed = followed;
+	Player_dead_state = player_dead_state::no;
+	Endlevel_sequence = endlevel_sequence::off;
+	spectator_ensure_camera_object(spectator_camera_object);
+	spectator_camera_object.segnum = segment_first;
+	ConsoleObject = &spectator_camera_object;
+	spectator_camera_last_followed = UINT_MAX;
+	spectator_snap_to_player(followed);
+}
+
+void multi_spectator_end()
+{
+	::dcx::Spectator_camera.end();
+	::dcx::Spectator_camera.spectator_slot = ::dcx::spectator_no_slot;
+	spectator_camera_last_followed = UINT_MAX;
+}
+
+void multi_spectator_cycle(const int direction)
+{
+	if (!multi_spectator_active())
+		return;
+	std::array<bool, MAX_PLAYERS> active{};
+	for (unsigned i = 0; i < std::min<unsigned>(N_players, MAX_PLAYERS); ++i)
+		active[i] = i != 0 && vcplayerptr(i)->connected == player_connection_status::playing;
+	const auto previous = ::dcx::Spectator_camera.followed;
+	::dcx::Spectator_camera.cycle(active, direction);
+	if (::dcx::Spectator_camera.followed != previous)
+	{
+		::dcx::Spectator_camera.free_fly = false;
+		spectator_snap_to_player(::dcx::Spectator_camera.followed);
+	}
+}
+
+void multi_spectator_toggle_free_fly()
+{
+	if (!multi_spectator_active())
+		return;
+	auto &state = ::dcx::Spectator_camera;
+	if (state.free_fly)
+	{
+		state.leave_free_fly();
+		return;
+	}
+	const auto followed = state.followed;
+	if (followed >= N_players)
+		return;
+	const auto target = LevelUniqueObjectState.Objects.vcptr.check_untrusted(vcplayerptr(followed)->objnum);
+	if (!target)
+		return;
+	const auto &obj = **target;
+	state.enter_free_fly(obj.pos, obj.orient);
+	spectator_camera_object.pos = obj.pos;
+	spectator_camera_object.orient = obj.orient;
+	spectator_camera_object.segnum = obj.segnum;
+	spectator_camera_object_initialized = true;
+	spectator_ensure_camera_object(obj);
+	spectator_camera_last_followed = followed;
+}
+
+object &multi_spectator_hud_object()
+{
+	const auto followed = ::dcx::Spectator_camera.followed;
+	if (multi_spectator_active() && followed < N_players)
+		/* During a level change the player table still names the previous
+		 * level's objects.  Fall back to the camera placeholder rather than
+		 * dereferencing a stale slot; the next snapshot rebinds it. */
+		if (const auto target = LevelUniqueObjectState.Objects.vmptr.check_untrusted(vcplayerptr(followed)->objnum))
+			return **target;
+	return spectator_camera_object;
+}
+
+void multi_spectator_camera_frame()
+{
+	auto &state = ::dcx::Spectator_camera;
+	if (!state.active)
+		return;
+
+	if (state.followed >= N_players || vcplayerptr(state.followed)->connected != player_connection_status::playing)
+	{
+		for (unsigned i = 1; i < N_players; ++i)
+		{
+			if (vcplayerptr(i)->connected == player_connection_status::playing)
+			{
+				state.followed = i;
+				break;
+			}
+		}
+	}
+
+	const auto target_player = state.followed;
+	if (target_player >= N_players)
+	{
+		Viewer = &spectator_camera_object;
+		return;
+	}
+	const auto target_obj = LevelUniqueObjectState.Objects.vmptr.check_untrusted(vcplayerptr(target_player)->objnum);
+	if (!target_obj)
+	{
+		Viewer = &spectator_camera_object;
+		return;
+	}
+	auto &target = **target_obj;
+	spectator_ensure_camera_object(target);
+
+	if (state.free_fly)
+	{
+		vms_vector move{};
+		const fix speed = fixmul(FrameTime, F1_0 * 40);
+		const auto add_move = [&move](const vms_vector &direction, const fix amount) {
+			move.x += fixmul(direction.x, amount);
+			move.y += fixmul(direction.y, amount);
+			move.z += fixmul(direction.z, amount);
+		};
+		if (Controls.state.accelerate || keyd_pressed[KEY_W])
+			add_move(spectator_camera_object.orient.fvec, speed);
+		if (Controls.state.reverse || keyd_pressed[KEY_S])
+			add_move(spectator_camera_object.orient.fvec, -speed);
+		if (Controls.state.slide_on && Controls.state.btn_slide_left)
+			add_move(spectator_camera_object.orient.rvec, -speed);
+		if (Controls.state.slide_on && Controls.state.btn_slide_right)
+			add_move(spectator_camera_object.orient.rvec, speed);
+		if (keyd_pressed[KEY_A])
+			add_move(spectator_camera_object.orient.rvec, -speed);
+		if (keyd_pressed[KEY_D])
+			add_move(spectator_camera_object.orient.rvec, speed);
+		if (keyd_pressed[KEY_R])
+			add_move(spectator_camera_object.orient.uvec, speed);
+		if (keyd_pressed[KEY_F])
+			add_move(spectator_camera_object.orient.uvec, -speed);
+
+		if (move.x || move.y || move.z)
+		{
+			const auto candidate = vm_vec_build_add(spectator_camera_object.pos, move);
+			if (const auto seg = find_point_seg(LevelSharedSegmentState, LevelUniqueSegmentState, candidate, Segments.vmptridx(spectator_camera_object.segnum) DXX_lighting_hack_pass_parameter))
+			{
+				spectator_camera_object.pos = candidate;
+				spectator_camera_object.segnum = seg;
+			}
+		}
+
+		/* Mouse and keyboard rotation are already scaled by the control loop. */
+		const vms_angvec rotation{
+			static_cast<fixang>(-Controls.pitch_time / 8),
+			static_cast<fixang>(Controls.bank_time / 8),
+			static_cast<fixang>(Controls.heading_time / 8),
+		};
+		if (rotation.p || rotation.h || rotation.b)
+			spectator_camera_object.orient = vm_matrix_x_matrix(spectator_camera_object.orient, vm_angles_2_matrix(rotation));
+		state.free_pos = spectator_camera_object.pos;
+		state.free_orient = spectator_camera_object.orient;
+	}
+	else
+	{
+		if (spectator_camera_last_followed != state.followed ||
+			vm_vec_dist_quick(spectator_camera_object.pos, target.pos) > i2f(100))
+		{
+			spectator_camera_object.pos = target.pos;
+			spectator_camera_object.orient = target.orient;
+			spectator_camera_object.segnum = target.segnum;
+		}
+		else
+		{
+			const auto delta = vm_vec_build_sub(target.pos, spectator_camera_object.pos);
+			spectator_camera_object.pos = vm_vec_scale_add(spectator_camera_object.pos, delta, F1_0 / 4);
+			spectator_camera_object.orient = target.orient;
+			spectator_camera_object.segnum = target.segnum;
+		}
+		spectator_camera_last_followed = state.followed;
+	}
+
+	Viewer = &spectator_camera_object;
+	/* Automap, reticle and score HUD follow the spectated ship. */
+	ConsoleObject = &target;
+}
 
 namespace {
 
@@ -2595,7 +2840,7 @@ static void multi_reset_object_texture(object_base &objp)
 
 void multi_process_bigdata(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, const playernum_t pnum, std::span<const uint8_t> buf)
 {
-	if (pnum >= N_players || pnum == Player_num || !vcplayerptr.check_untrusted(pnum))
+	if (pnum >= N_players || (pnum == Player_num && !multi_spectator_active()) || !vcplayerptr.check_untrusted(pnum))
 		return;
 	while (const auto command = read_multiplayer_command(buf))
 	{

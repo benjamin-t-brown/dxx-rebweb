@@ -163,6 +163,8 @@ struct UDP_netgame_info_lite : public prohibit_void_ptr<>
 	network_state game_status;
 	ubyte                           numconnected;
 	ubyte                           max_numplayers;
+	ubyte                           num_spectators;
+	ubyte                           max_spectators;
 	netgame_rule_flags game_flag;
 };
 

@@ -411,13 +411,38 @@ static void render_countdown_gauge(grs_canvas &canvas)
 	}
 }
 
+static void draw_spectator_hud(grs_canvas &canvas)
+{
+	if (!multi_spectator_active())
+		return;
+	const auto followed = multi_spectator_followed();
+	if (followed >= N_players)
+		return;
+	const auto &plr = *vcplayerptr(followed);
+	const auto objp = LevelUniqueObjectState.Objects.vcptr.check_untrusted(plr.objnum);
+	if (!objp)
+		return;
+	const auto &obj = **objp;
+	const auto &player_info = obj.ctype.player_info;
+	auto &game_font = *GAME_FONT;
+	gr_set_fontcolor(canvas, BM_XRGB(31, 31, 0), TRANSPARENCY_COLOR);
+	const auto mode = multi_spectator_free_fly() ? "FREE-FLY" : "FOLLOW-CAM";
+	gr_printf(canvas, game_font, 0x8000, FSPACY(1), "SPECTATING %s [%s]  Shields %d  Score %d  Kills %d",
+		plr.callsign.operator const char *(), mode, f2ir(obj.shields), player_info.mission.score, player_info.net_kills_total);
+	gr_set_fontcolor(canvas, BM_XRGB(20, 20, 20), TRANSPARENCY_COLOR);
+	gr_printf(canvas, game_font, 0x8000, FSPACY(1) + LINE_SPACING(game_font, game_font),
+		"[ / ] cycle player    V free-fly/follow    F7 scoreboard    Automap key for map");
+}
+
 static void game_draw_hud_stuff(const d_robot_info_array &Robot_info, grs_canvas &canvas, const control_info &Controls)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
 #ifndef NDEBUG
-	draw_window_label(Objects, canvas);
+	if (!multi_spectator_active())
+		draw_window_label(Objects, canvas);
 #endif
+	draw_spectator_hud(canvas);
 
 	game_draw_multi_message(canvas);
 
@@ -453,8 +478,11 @@ static void game_draw_hud_stuff(const d_robot_info_array &Robot_info, grs_canvas
 	if (Newdemo_state == ND_STATE_PLAYBACK)
 		Game_mode = Newdemo_game_mode;
 
-	auto &plrobj = get_local_plrobj();
-	draw_hud(Robot_info, canvas, plrobj, Controls, Game_mode);
+	/* A spectator owns no ship, so the normal cockpit gauges would show the
+	 * camera placeholder's empty energy/inventory.  The compact spectator HUD
+	 * above shows the followed player's shields, score and kills instead. */
+	if (!multi_spectator_active())
+		draw_hud(Robot_info, canvas, get_local_plrobj(), Controls, Game_mode);
 
 	if (Newdemo_state == ND_STATE_PLAYBACK)
 		Game_mode = previous_game_mode;
@@ -864,7 +892,8 @@ void game_render_frame_mono(const d_robot_info_array &Robot_info, const control_
 	auto &canvas = *grd_curcanv;
 	update_cockpits(canvas);
 
-	if (PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit || PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar)
+	if (!multi_spectator_active() &&
+		(PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit || PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar))
 		render_gauges(canvas, Newdemo_state == ND_STATE_PLAYBACK ? Newdemo_game_mode : Game_mode);
 	}
 
@@ -997,7 +1026,9 @@ void game_render_frame(const d_robot_info_array &Robot_info, const control_info 
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
 	set_screen_mode( SCREEN_GAME );
-	auto &player_info = get_local_plrobj().ctype.player_info;
+	if (multi_spectator_active())
+		multi_spectator_camera_frame();
+	auto &player_info = (multi_spectator_active() ? multi_spectator_hud_object() : get_local_plrobj()).ctype.player_info;
 	play_homing_warning(player_info);
 	gr_set_default_canvas();
 	game_render_frame_mono(Robot_info, Controls);

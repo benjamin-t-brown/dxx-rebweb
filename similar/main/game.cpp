@@ -2102,7 +2102,8 @@ window_event_result GameProcessFrame(const d_level_shared_robot_info_state &Leve
 #endif
 
 	if constexpr (!DXX_DEDICATED)
-		result = std::max(dead_player_frame(LevelSharedRobotInfoState.Robot_info), result);
+		if (!multi_spectator_active())
+			result = std::max(dead_player_frame(LevelSharedRobotInfoState.Robot_info), result);
 	if (Newdemo_state != ND_STATE_PLAYBACK)
 		result = std::max(do_controlcen_dead_frame(), result);
 	if (result == window_event_result::close)
@@ -2173,6 +2174,8 @@ window_event_result GameProcessFrame(const d_level_shared_robot_info_state &Leve
 #if DXX_DEDICATED
 		return result;
 #endif
+		if (!multi_spectator_active())
+		{
 		auto laser_firing_count = FireLaser(player_info, Controls);
 		if (auto &Auto_fire_fusion_cannon_time = player_info.Auto_fire_fusion_cannon_time)
 		{
@@ -2197,6 +2200,7 @@ window_event_result GameProcessFrame(const d_level_shared_robot_info_state &Leve
 		if (laser_firing_count)
 			do_laser_firing_player(plrobj);
 		delayed_autoselect(player_info, Controls);
+		}
 	}
 
 	if (Do_appearance_effect) {

@@ -54,6 +54,11 @@ void dedicated_udp_configure_disconnected_players(bool prune, unsigned grace_sec
  * the "game closed" reason; a retained slot still admits its identified owner.
  */
 void dedicated_udp_configure_join_in_progress(bool allow);
+/* Spectator slots are outside the playable player slots.  A value of 0
+ * disables spectating. */
+void dedicated_udp_configure_spectators(unsigned max_spectators);
+unsigned dedicated_udp_spectator_count();
+unsigned dedicated_udp_max_spectators();
 /* Names the players the host admitted before the match began, by the stable
  * gateway identity the bridge attaches to their datagrams.  They are part of
  * the round's roster even when their first game connection completes after the

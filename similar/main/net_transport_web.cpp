@@ -70,7 +70,7 @@ extern "C" {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
-int dxx_web_connect_server(const char *const ws_url, const char *const callsign, const char *const server_name)
+int dxx_web_connect_server(const char *const ws_url, const char *const callsign, const char *const server_name, const int spectate)
 {
 	using namespace dcx::net_transport;
 	if (!ws_url || !valid_ws_url(ws_url))
@@ -79,6 +79,7 @@ int dxx_web_connect_server(const char *const ws_url, const char *const callsign,
 		ws_url,
 		callsign ? std::string{std::string_view{callsign}.substr(0, 64)} : std::string{},
 		server_name ? std::string{std::string_view{server_name}.substr(0, 48)} : std::string{},
+		spectate != 0,
 	});
 	return 1;
 }

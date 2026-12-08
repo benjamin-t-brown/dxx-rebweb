@@ -363,6 +363,8 @@ static void ReadCmdArgs(Inilist &ini, Arglist &&Args)
 		{
 			arg_port_number(pp, end, CGameArg.MplUdpMyPort, false);
 		}
+		else if (!d_stricmp(p, "-spectate"))
+			CGameArg.MplSpectate = true;
 		else if (!d_stricmp(p, "-no-tracker"))
 		{
 			/* Always recognized.  No-op if tracker support compiled

@@ -39,16 +39,16 @@ for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscre
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
 assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
 assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
-assert.strictEqual((main.match(/<th\b/g) || []).length, 6, 'server table has 6 columns');
+assert.strictEqual((main.match(/<th\b/g) || []).length, 7, 'server table has 7 columns');
 // Fixed column layout: the RTT cell reserves its width and the table never re-flows as ping digits change.
-assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
+assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-spec"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
 assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
 const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
 assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
 assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*6\.5rem/.test(css), 'the RTT column reserves its width');
 assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
 assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*14rem/.test(css), 'the name column reserves a readable width');
-assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*8rem/.test(css), 'the Join column has a fixed width');
+assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*12rem/.test(css), 'the Join/Spectate column has a fixed width');
 assert.ok(/#server-table\s*\{[^}]*min-width:\s*54rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
 assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*46rem/.test(css), 'the narrow table has its own scroll width');
 assert.ok(/@media \(max-width: 640px\)\s*\{[\s\S]*?#server-table col\.col-name[^{]*\{[^}]*width:\s*11rem/.test(css), 'the narrow table keeps a fixed name width');
@@ -1983,9 +1983,9 @@ const activeProfileKey = () => 'dxx.settings:' + (storeMap.get('dxx.game') || 'd
 const saved = () => JSON.parse(storeMap.get(activeProfileKey()));
 // Join button of the row for a server name in the server table.
 const joinOf = (name) => {
-	const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
+	const row = el('server-body').children.find((tr) => tr.children.length === 7 && tr.children[0].text === name);
 	assert.ok(row, 'server row ' + name);
-	return row.children[5].children[0];
+	return row.children[6].children[0];
 };
 
 // ---- P7-06 fixtures: compiled level bytes and a DHF HOG around them ----
@@ -2577,7 +2577,7 @@ async function mapShellChecks() {
 	try {
 		sandbox.DxxShell.setGame('d2');
 		await settle();
-		const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === 'X');
+		const row = el('server-body').children.find((tr) => tr.children.length === 7 && tr.children[0].text === 'X');
 		assert.ok(row, 'the D2 server row exists');
 		row.listeners.click();
 		for (let i = 0; i < 200; i++) {
@@ -3704,7 +3704,7 @@ setImmediate(async () => {
 	// Top-bar tab filters the server table; no Game column.
 	sandbox.DxxShell.setGame('d1');
 	assert.strictEqual(el('server-body').children.length, 1, 'D1 tab shows only D1 servers');
-	assert.strictEqual(el('server-body').children[0].children.length, 6, 'server row has 6 cells');
+	assert.strictEqual(el('server-body').children[0].children.length, 7, 'server row has 7 cells');
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
 	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);

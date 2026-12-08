@@ -20,6 +20,7 @@
 #include "net_udp_packet.h"
 #include "object.h"
 #include "fwd-player.h"
+#include "spectate.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -76,6 +77,9 @@ enum class upid : uint8_t
 	vote_state,	// Packet from host describing the current map vote.
 	vote_cast,	// Packet from client choosing an option in the current map vote.
 	server_notice,	// Packet from host containing a message for display.
+	spectate_request = 31,	// Packet from a client asking to watch without playing.
+	spectate_state,	// Packet from host reporting the spectator slot and capacity.
+	spectate_keepalive,	// Packet from a spectator proving it is still connected.
 };
 
 inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
@@ -105,6 +109,9 @@ inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
 		case static_cast<uint8_t>(upid::vote_state):
 		case static_cast<uint8_t>(upid::vote_cast):
 		case static_cast<uint8_t>(upid::server_notice):
+		case static_cast<uint8_t>(upid::spectate_request):
+		case static_cast<uint8_t>(upid::spectate_state):
+		case static_cast<uint8_t>(upid::spectate_keepalive):
 #if DXX_USE_TRACKER
 		case static_cast<uint8_t>(upid::tracker_gameinfo):
 		case static_cast<uint8_t>(upid::tracker_ack):
@@ -638,6 +645,131 @@ struct server_notice_packet
 	return p;
 }
 
+/* ------------------------------------------------------------------------
+ * spectate_request: a client asks to watch a match instead of playing.
+ *
+ *   0      upid::spectate_request
+ *   1..20  callsign (CALLSIGN_LEN, NUL terminated)
+ *   21     rank
+ * ------------------------------------------------------------------------ */
+constexpr std::size_t spectate_request_size = 1 + callsign_t::array_length + 1;
+
+struct spectate_request_packet
+{
+	callsign_t callsign;
+	uint8_t rank;
+	bool operator==(const spectate_request_packet &) const = default;
+};
+
+[[nodiscard]] inline std::array<uint8_t, spectate_request_size> write_spectate_request(const spectate_request_packet &p)
+{
+	std::array<uint8_t, spectate_request_size> wire{};
+	wire.front() = underlying_value(upid::spectate_request);
+	std::ranges::copy(p.callsign.a, wire.begin() + 1);
+	wire.back() = p.rank;
+	return wire;
+}
+
+[[nodiscard]] inline std::optional<spectate_request_packet> read_spectate_request(const std::span<const uint8_t> bytes)
+{
+	if (bytes.size() != spectate_request_size)
+		return std::nullopt;
+	reader input(bytes);
+	if (input.u8() != underlying_value(upid::spectate_request))
+		return std::nullopt;
+	spectate_request_packet p{};
+	p.callsign = read_callsign(input.take(CALLSIGN_LEN + 1), true);
+	p.rank = input.u8();
+	if (!input.done() || !valid_multiplayer_callsign(p.callsign))
+		return std::nullopt;
+	return p;
+}
+
+/* ------------------------------------------------------------------------
+ * spectate_state: the host answers a spectate_request.
+ *
+ *   0  upid::spectate_state
+ *   1  status
+ *   2  spectator slot (valid when joined)
+ *   3  connected spectator count
+ *   4  configured maximum spectator count
+ *   5  can_switch_to_player (1 when a playable slot is open)
+ * ------------------------------------------------------------------------ */
+enum class spectate_status : uint8_t
+{
+	joined,
+	denied_full,
+	denied_disabled,
+	denied_not_ready,
+};
+
+constexpr std::size_t spectate_state_size = 6;
+
+struct spectate_state_packet
+{
+	spectate_status status;
+	uint8_t slot;
+	uint8_t spectators;
+	uint8_t max_spectators;
+	uint8_t can_switch_to_player;
+	bool operator==(const spectate_state_packet &) const = default;
+};
+
+[[nodiscard]] inline std::optional<std::array<uint8_t, spectate_state_size>> write_spectate_state(const spectate_state_packet &p)
+{
+	const bool joined = p.status == spectate_status::joined;
+	if (p.status > spectate_status::denied_not_ready ||
+		(joined ? p.slot >= max_spectator_slots : p.slot != spectator_no_slot) ||
+		p.spectators > p.max_spectators ||
+		p.spectators > max_spectator_slots || p.max_spectators > max_spectator_slots)
+		return std::nullopt;
+	std::array<uint8_t, spectate_state_size> wire{};
+	wire[0] = underlying_value(upid::spectate_state);
+	wire[1] = underlying_value(p.status);
+	wire[2] = p.slot;
+	wire[3] = p.spectators;
+	wire[4] = p.max_spectators;
+	wire[5] = p.can_switch_to_player ? 1 : 0;
+	return wire;
+}
+
+[[nodiscard]] inline std::optional<spectate_state_packet> read_spectate_state(const std::span<const uint8_t> bytes)
+{
+	if (bytes.size() != spectate_state_size)
+		return std::nullopt;
+	reader input(bytes);
+	if (input.u8() != underlying_value(upid::spectate_state))
+		return std::nullopt;
+	spectate_state_packet p{};
+	const auto status = input.u8();
+	if (status > underlying_value(spectate_status::denied_not_ready))
+		return std::nullopt;
+	p.status = spectate_status{status};
+	p.slot = input.u8();
+	p.spectators = input.u8();
+	p.max_spectators = input.u8();
+	p.can_switch_to_player = input.u8();
+	if (!input.done())
+		return std::nullopt;
+	if (p.status == spectate_status::joined
+		? p.slot >= max_spectator_slots || p.spectators > p.max_spectators
+		: p.slot != spectator_no_slot)
+		return std::nullopt;
+	return p;
+}
+
+constexpr std::size_t spectate_keepalive_size = 1;
+
+[[nodiscard]] inline std::array<uint8_t, spectate_keepalive_size> write_spectate_keepalive()
+{
+	return {{underlying_value(upid::spectate_keepalive)}};
+}
+
+[[nodiscard]] inline bool read_spectate_keepalive(const std::span<const uint8_t> bytes)
+{
+	return bytes.size() == spectate_keepalive_size && bytes.front() == underlying_value(upid::spectate_keepalive);
+}
+
 }
 
 namespace dcx {
@@ -666,8 +798,10 @@ inline constexpr std::size_t upid_length<upid::game_info_req> = 13;
 template <>
 inline constexpr std::size_t upid_length<upid::game_info> =
 	8 +  // type, version, recipient slot
+	1 +  // per-recipient spectator slot
 	MAX_PLAYERS * (callsign_t::array_length + 2) +
 	4 + 9 + 8 + 1 +  // level and game options
+	2 +  // spectator counts (connected, maximum)
 #if DXX_BUILD_DESCENT == 1
 	2 +  // granted items and duplicate powerups
 #else
@@ -703,6 +837,15 @@ inline constexpr std::size_t upid_length<upid::pong> = 10;
 
 template <>
 inline constexpr std::size_t upid_length<upid::pdata> = udp_packet::pdata_v2_size;
+
+template <>
+inline constexpr std::size_t upid_length<upid::spectate_request> = udp_packet::spectate_request_size;
+
+template <>
+inline constexpr std::size_t upid_length<upid::spectate_state> = udp_packet::spectate_state_size;
+
+template <>
+inline constexpr std::size_t upid_length<upid::spectate_keepalive> = udp_packet::spectate_keepalive_size;
 
 template <upid id>
 using upid_rspan = std::span<const uint8_t, upid_length<id>>;

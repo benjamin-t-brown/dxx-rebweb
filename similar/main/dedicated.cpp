@@ -72,6 +72,7 @@ struct server_config
 	network_game_type mode = network_game_type::anarchy;
 	std::vector<std::string> mission_pool;
 	unsigned max_players = MAX_PLAYABLE_PLAYERS;
+	unsigned max_spectators = ::dcx::max_spectator_slots;
 	unsigned pps = 20;
 	unsigned playtime = 0;
 	unsigned kill_goal = 0;
@@ -231,6 +232,7 @@ server_config read_config(const std::string &path)
 	}
 
 	config.max_players = unsigned_value("max_players", config.max_players, 1, MAX_PLAYABLE_PLAYERS);
+	config.max_spectators = unsigned_value("max_spectators", config.max_spectators, 0, ::dcx::max_spectator_slots);
 	config.pps = unsigned_value("pps", config.pps, MIN_PPS, MAX_PPS);
 	config.playtime = unsigned_value("playtime_seconds", config.playtime, 0, std::numeric_limits<fix>::max() / F1_0);
 	config.kill_goal = unsigned_value("kill_goal", config.kill_goal, 0, std::numeric_limits<int16_t>::max());
@@ -959,6 +961,8 @@ public:
 		o.set("occupancy_players", dedicated_udp_occupancy_player_count());
 		o.set("ever_occupied", dedicated_udp_match_ever_occupied());
 		o.set("max_players", config.max_players);
+		o.set("spectators", dedicated_udp_spectator_count());
+		o.set("max_spectators", dedicated_udp_max_spectators());
 		o.set("visibility", config.visibility_public ? "public" : "private");
 		o.set("prune_disconnected_players", config.prune_disconnected_players);
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
@@ -1014,6 +1018,7 @@ public:
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("max_players", config.max_players);
+		o.set("max_spectators", config.max_spectators);
 		o.set("pps", config.pps);
 		o.set("playtime_seconds", config.playtime);
 		o.set("kill_goal", config.kill_goal);
@@ -1158,6 +1163,12 @@ public:
 					return admin::result::fail("max_players must be at most " + std::to_string(MAX_PLAYABLE_PLAYERS));
 				next.max_players = integer();
 			}
+			else if (key == "max_spectators")
+			{
+				if (integer() > ::dcx::max_spectator_slots)
+					return admin::result::fail("max_spectators must be at most " + std::to_string(::dcx::max_spectator_slots));
+				next.max_spectators = integer();
+			}
 			else if (key == "visibility")
 			{
 				if (!v.is_string() || (v.as_string() != "public" && v.as_string() != "private"))
@@ -1247,6 +1258,7 @@ public:
 		config = std::move(next);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
+		dedicated_udp_configure_spectators(config.max_spectators);
 		::dcx::anticheat::runtime::configure(config.anticheat);
 		Netgame.game_name.copy_if(config.name.c_str(), config.name.size() + 1);
 		Netgame.max_numplayers = config.max_players + 1;
@@ -1518,6 +1530,7 @@ int run_dedicated_server(char *base_hog)
 		auto config = read_config(CGameArg.SysServerConfig);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
+		dedicated_udp_configure_spectators(config.max_spectators);
 		dedicated_udp_configure_join_roster(config.join_roster);
 		const auto base_size = descent_hog_size{PHYSFSX_fsize(base_hog)};
 		if (config.shareware != matches_shareware(base_size))

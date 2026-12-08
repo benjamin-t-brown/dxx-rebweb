@@ -208,6 +208,9 @@ void read_outer(const std::span<const uint8_t> packet, const bool seed)
 		case upid::vote_state: (void)read_vote_state(packet); break;
 		case upid::vote_cast: (void)read_vote_cast(packet); break;
 		case upid::server_notice: (void)read_server_notice(packet); break;
+		case upid::spectate_request: (void)read_spectate_request(packet); break;
+		case upid::spectate_state: (void)read_spectate_state(packet); break;
+		case upid::spectate_keepalive: (void)read_spectate_keepalive(packet); break;
 #if DXX_USE_TRACKER
 		case upid::tracker_gameinfo: (void)read_tracker_game(packet); break;
 		case upid::tracker_ack: break; // Opcode only.
@@ -248,7 +251,7 @@ BOOST_AUTO_TEST_CASE(multiplayer_command_corpus)
 BOOST_AUTO_TEST_CASE(udp_opcode_corpus)
 {
 	// Include the unused wire values as well as every assigned opcode.
-	constexpr auto last = static_cast<unsigned>(upid::server_notice);
+	constexpr auto last = static_cast<unsigned>(upid::spectate_keepalive);
 	static_assert(last * mutations_per_opcode >= 10000);
 	std::array<std::vector<uint8_t>, last + 1> seeds;
 	for (unsigned i = 0; i < seeds.size(); ++i)
@@ -262,23 +265,30 @@ BOOST_AUTO_TEST_CASE(udp_opcode_corpus)
 	resize(upid::game_info_req, upid_length<upid::game_info_req>);
 	resize(upid::game_info_lite_req, upid_length<upid::game_info_lite_req>);
 	constexpr auto empty_names_and_hash = 3 + MISSION_HASH_SIZE;
-	auto lite = resize(upid::game_info_lite, 22 + empty_names_and_hash);
+	auto lite = resize(upid::game_info_lite, 24 + empty_names_and_hash);
 	lite[3] = fixture_version[1];
 	lite[11] = 1; // Level.
+	lite[18] = underlying_value(network_state::playing);
+	lite[19] = 1; // Connected players.
 	lite[20] = 2; // Capacity.
-	constexpr auto roster_offset = 8;
+	lite[21] = 0; // Spectators.
+	lite[22] = 8; // Spectator capacity.
+	constexpr auto roster_offset = 9;
 	constexpr auto level_offset = roster_offset + MAX_PLAYERS * (callsign_t::array_length + 2);
 	constexpr auto fixed_full_size = upid_length<upid::game_info> - NETGAME_NAME_LEN - MISSION_NAME_LEN -
 		MISSION_SLUG_MAX_LENGTH - MISSION_HASH_SIZE;
 	for (const auto opcode : {upid::game_info, upid::sync})
 	{
 		auto info = resize(opcode, fixed_full_size + empty_names_and_hash);
+		info[8] = spectator_no_slot;
 		info[roster_offset + callsign_t::array_length] = underlying_value(player_connection_status::playing);
 		info[level_offset] = 1;
 		info[level_offset + 7] = underlying_value(network_state::playing);
 		info[level_offset + 8] = 1; // Player slots.
 		info[level_offset + 9] = 2; // Capacity.
 		info[level_offset + 10] = 1; // Connected players.
+		info[level_offset + 11] = 0; // Spectators.
+		info[level_offset + 12] = 8; // Spectator capacity.
 		info[fixed_full_size - 6] = DEFAULT_PPS;
 	}
 	resize(upid::dump, upid_length<upid::dump>);
@@ -318,6 +328,12 @@ BOOST_AUTO_TEST_CASE(udp_opcode_corpus)
 	resize(upid::vote_cast, vote_cast_size);
 	const auto notice = resize(upid::server_notice, server_notice_max_size);
 	seeds[underlying_value(upid::server_notice)].resize(*write_server_notice(notice, {notice_severity::info, "Test"}));
+	const auto spectate_request = resize(upid::spectate_request, spectate_request_size);
+	spectate_request[1] = 'a';
+	spectate_request[2] = 'b';
+	resize(upid::spectate_state, spectate_state_size);
+	const auto spectate_keepalive = resize(upid::spectate_keepalive, spectate_keepalive_size);
+	(void)spectate_keepalive;
 
 	std::mt19937 rng(corpus_seed);
 	for (const auto &seed : seeds)

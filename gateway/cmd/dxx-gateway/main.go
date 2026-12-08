@@ -459,8 +459,18 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		rm.Register(mux)
 		out.rooms = rm
 		publicLookup = rm.Public
-		admitJoin = func(id string, _ *http.Request, ip netip.Addr, sid, account string) error {
-			return rm.AdmitJoin(id, rooms.Requester{IP: ip.String(), Session: sid, Account: account})
+		admitJoin = func(id string, r *http.Request, ip netip.Addr, sid, account string) error {
+			/* The browser appends spectate=1 to the game socket so a watcher
+			 * is not refused by the join-in-progress rule.  Treat it as a
+			 * hint: still record the requester on the room roster (bans and
+			 * login already ran in the bridge) and only waive the in-progress
+			 * gate.  The dedicated server stays authoritative on whether the
+			 * connection really becomes a read-only spectator. */
+			who := rooms.Requester{IP: ip.String(), Session: sid, Account: account}
+			if r != nil && r.URL.Query().Get("spectate") == "1" {
+				return rm.AdmitJoinSpectate(id, who)
+			}
+			return rm.AdmitJoin(id, who)
 		}
 	}
 

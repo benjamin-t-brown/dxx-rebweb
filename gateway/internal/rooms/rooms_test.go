@@ -1070,6 +1070,45 @@ func TestJoinInProgressGate(t *testing.T) {
 	}
 }
 
+// A spectator does not consume a playable slot, so it is admitted to a live
+// match even when join-in-progress is off.  The flag is only a browser hint:
+// the same admission hook still records the requester, and a different
+// browser is still refused the player gate.
+func TestSpectateAdmitsLiveMatchWithoutOpeningThePlayerGate(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, nil)
+	req := sampleRequest()
+	req.AllowJoinInProgress = boolPtr(false)
+	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.9", Session: "sess-a"}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	if err := os.WriteFile(filepath.Join(dir, "fake_state"), []byte("playing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "players"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.PollOnce(t.Context())
+	if s, ok := h.reg.Get(resp.ID); !ok || s.State != "playing" || s.AllowJoinInProgress {
+		t.Fatalf("live room not visible as playing with join-in-progress off: %+v ok=%v", s, ok)
+	}
+
+	watcher := Requester{IP: "203.0.113.6", Session: "sess-watch"}
+	if err := h.m.AdmitJoin(resp.ID, watcher); err == nil {
+		t.Fatal("a player joined a live match with join-in-progress off")
+	}
+	if err := h.m.AdmitJoinSpectate(resp.ID, watcher); err != nil {
+		t.Fatalf("spectator refused a live match: %v", err)
+	}
+	// The watcher was recorded on the roster, but that does not let another
+	// browser spawn into the live match.
+	other := Requester{IP: "203.0.113.9", Session: "sess-other"}
+	if err := h.m.AdmitJoin(resp.ID, other); err == nil {
+		t.Fatal("spectate admission opened the player gate for another browser")
+	}
+}
+
 // The creator switches mission and level on a live room through the host
 // action API; the request is forwarded to the dedicated server's switch_map.
 func TestHostSwitchMapLiveRoom(t *testing.T) {

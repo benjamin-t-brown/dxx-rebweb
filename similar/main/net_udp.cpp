@@ -413,6 +413,7 @@ static int net_udp_do_join_game();
 static void net_udp_update_netgame();
 static void net_udp_send_objects(Network_player_added network_player_added);
 static void net_udp_send_rejoin_sync(Network_player_added network_player_added, unsigned player_num);
+static void net_udp_remove_spectator(unsigned slot);
 static void net_udp_do_refuse_stuff(const UDP_sequence_request_packet &their, const struct _sockaddr &peer_addr);
 static void net_udp_read_sync_packet(std::span<const uint8_t> data, const _sockaddr &sender_addr);
 static void net_udp_send_extras();
@@ -793,6 +794,45 @@ static transport_slot UDP_CurrentReceiveSlot{slot_udp_game};
 static net_transport::peer_id UDP_CurrentReceivePeer{net_transport::invalid_peer};
 static net_transport::peer_id dedicated_gateway_player[MAX_PLAYERS]{};
 
+/* Spectators occupy a table outside `Players[]`/`Netgame.players[]`.  They
+ * never spawn a ship, score, or team, and the protocol layer is the only
+ * writer of this table. */
+struct spectator_connection
+{
+	_sockaddr addr{};
+	callsign_t callsign;
+	net_transport::peer_id peer{net_transport::invalid_peer};
+	uint64_t identity{};
+	uint64_t account{};
+	fix64 last_packet{};
+	bool active{};
+	/* Snapshot / mission lifecycle.  The slot itself survives level changes. */
+	spectator_sync_state state;
+};
+
+std::array<spectator_connection, max_spectator_slots> UDP_spectators;
+spectator_roster UDP_spectator_roster;
+unsigned UDP_max_spectators{max_spectator_slots};
+
+/* True while a web/native client is trying to join as a spectator. */
+static bool UDP_requested_spectator;
+/* True once the server has acknowledged this client's spectator slot. */
+static bool UDP_client_spectating;
+
+struct spectator_object_sync_state
+{
+	bool active{};
+	unsigned slot{};
+	int objnum{-1};
+	uint8_t mode{};
+	unsigned count{};
+	fix64 deadline{};
+};
+/* One snapshot transfer per spectator slot, so several spectators can join
+ * while an earlier one is still receiving its object image. */
+static std::array<spectator_object_sync_state, max_spectator_slots> UDP_spectator_syncs;
+static fix64 UDP_last_spectator_keepalive;
+
 static_assert(slot_count == net_transport::transport_mux::max_slots);
 
 class transport_set
@@ -1131,6 +1171,12 @@ static ssize_t udp_receive_packet(const transport_slot slot, const socket_data_b
 				dedicated_gateway_player[player] = net_transport::invalid_peer;
 				break;
 			}
+		for (unsigned spectator = 0; slot == slot_gateway && spectator != UDP_spectators.size(); ++spectator)
+			if (UDP_spectators[spectator].active && UDP_spectators[spectator].peer == *closed)
+			{
+				net_udp_remove_spectator(spectator);
+				break;
+			}
 		/* Object sync can still be pending before its player slot is visible
 		 * to the normal disconnect loop.  Cancel that sync as well so a closed
 		 * gateway session cannot be registered after the close event is gone.
@@ -1242,7 +1288,7 @@ struct manual_join_menu : manual_join_menu_items, newmenu
 	/* A web join shows only the status line under the name of the server being
 	 * joined: the address and ports mean nothing to a player in the browser.
 	 */
-	manual_join_menu(grs_canvas &src, std::string url = {}, std::string name = {}) :
+	manual_join_menu(grs_canvas &src, std::string url = {}, std::string name = {}, bool spectate = false) :
 		manual_join_menu_items(url.empty() ? std::string{} : name.empty() ? std::string{"JOINING SERVER"} : "JOINING " + name),
 		newmenu(menu_title{nullptr}, menu_subtitle{url.empty() ? "ENTER GAME ADDRESS" : web_subtitle.c_str()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore,
 			url.empty()
@@ -1251,7 +1297,10 @@ struct manual_join_menu : manual_join_menu_items, newmenu
 			src)
 	{
 		web_url = std::move(url);
+		web_spectate = spectate;
 	}
+	/* True when this join is by the browser Spectate action or -spectate. */
+	bool web_spectate{};
 	void begin_web_join();
 	virtual window_event_result event_handler(const d_event &event) override;
 };
@@ -1313,7 +1362,7 @@ struct netgame_list_game_menu : netgame_list_game_menu_items, direct_join, newme
 
 manual_join_user_inputs manual_join_menu_items::s_last_inputs;
 
-void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_address, const upid info_upid);
+void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_address, const upid info_upid, uint8_t spectator_slot = spectator_no_slot);
 
 }
 
@@ -1461,6 +1510,7 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 			else
 			{
 				s_last_inputs = *this;
+				UDP_requested_spectator = CGameArg.MplSpectate;
 				multi_new_game();
 				N_players = 0;
 				change_playernum_to(1);
@@ -1485,6 +1535,7 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 
 void manual_join_menu::begin_web_join()
 {
+	UDP_requested_spectator = web_spectate;
 	net_udp_init();
 	UDP_Transport.reset();
 	auto transport = net_transport::make_web_transport(web_url);
@@ -1556,7 +1607,7 @@ void net_udp_poll_web_connect()
 		return;
 	net_udp_init();
 	reset_UDP_MyPort();
-	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url), std::move(request->name));
+	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url), std::move(request->name), request->spectate);
 	(void)menu;
 }
 
@@ -1716,6 +1767,7 @@ window_event_result netgame_list_game_menu::event_handler(const d_event &event)
 				last_time = 0;
 				host_addr = Active_udp_games[(citem+(NLPage*UDP_NETGAMES_PPAGE))-4].game_addr;
 				Netgame.players[0].protocol.udp.addr = host_addr;
+				UDP_requested_spectator = CGameArg.MplSpectate;
 				connecting = direct_join::connect_type::connecting;
 #if DXX_USE_TRACKER
 				gameid = Active_udp_games[(citem+(NLPage*UDP_NETGAMES_PPAGE))-4].TrackerGameID;
@@ -1870,7 +1922,14 @@ void net_udp_init()
 #endif
 
 	Netgame = {};
+	/* Zero is a valid spectator slot.  A non-spectating session must use the
+	 * explicit "not a spectator" sentinel. */
+	Netgame.protocol.udp.your_spectator = ::dcx::spectator_no_slot;
 	UDP_MData = {};
+	for (unsigned i = 0; i != UDP_spectators.size(); ++i)
+		net_udp_remove_spectator(i);
+	UDP_spectator_roster.clear();
+	UDP_spectator_syncs.fill({});
 	UDP_pending_mission.reset();
 	UDP_vote_state.reset();
 #ifdef __EMSCRIPTEN__
@@ -1894,6 +1953,9 @@ void net_udp_close()
 	net_udp_clear_delayed_pdata();
 	UDP_pending_mission.reset();
 	UDP_vote_state.reset();
+	UDP_requested_spectator = false;
+	UDP_client_spectating = false;
+	::dsx::multi_spectator_end();
 #ifdef __EMSCRIPTEN__
 	dxx_web_close_vote_overlay();
 #endif
@@ -1956,6 +2018,17 @@ static join_netgame_status_code net_udp_can_join_netgame(const netgame_info *con
 {
 	if (!game->numplayers || game->players.front().connected == player_connection_status::disconnected)
 		return join_netgame_status_code::game_in_disallowed_state;
+
+	/* A spectator does not need an open playable slot; it only needs a
+	 * spectator slot.  Full eight-player servers remain spectateable. */
+	if (UDP_requested_spectator)
+	{
+		if (!game->max_spectators || game->num_spectators >= game->max_spectators)
+			return join_netgame_status_code::game_is_full;
+		if (game->game_status == network_state::playing || game->game_status == network_state::endlevel)
+			return join_netgame_status_code::game_has_capacity;
+		return join_netgame_status_code::game_in_disallowed_state;
+	}
 
 	// Can this player rejoin a netgame in progress?
 	if (game->game_status == network_state::starting)
@@ -2819,7 +2892,9 @@ static void net_udp_read_object_packet(const d_level_shared_robot_info_state &Le
 		}
 
 		const bool fixed_slot = entry->owner == player || entry->owner == UINT8_MAX;
-		if (fixed_slot && phase != rejoin_object_phase::fixed_slots)
+		/* The spectator image mixes owned objects (allocated phase) with
+		 * unowned fixed-slot objects, unlike the two-pass join stream. */
+		if (fixed_slot && phase != rejoin_object_phase::fixed_slots && !UDP_requested_spectator)
 			return;
 		if (!fixed_slot)
 			phase = rejoin_object_phase::allocated_slots;
@@ -2856,21 +2931,29 @@ static void net_udp_read_object_packet(const d_level_shared_robot_info_state &Le
 			init_objects();
 			reset_network_objects();
 			Network_rejoined = 1;
-			change_playernum_to(entry.owner);
+			/* A spectator keeps its join-time placeholder number (slot 1) until
+			 * the final sync.  Switching to the reset marker's virtual host
+			 * slot early would make multi_i_am_master() true and cause the
+			 * remaining snapshot packets to be discarded as host-local. */
+			if (!UDP_requested_spectator)
+				change_playernum_to(entry.owner);
 			rejoin_objects = rejoin_object_phase::fixed_slots;
 			continue;
 		}
 
 		const bool checksum = entry.number == udp_packet::object_checksum_marker;
 		const bool fixed_slot = entry.owner == player || entry.owner == UINT8_MAX;
-		if ((checksum || !fixed_slot) && rejoin_objects == rejoin_object_phase::fixed_slots)
+		/* The spectator image must survive the checksum boundary. */
+		if (!UDP_requested_spectator && (checksum || !fixed_slot) && rejoin_objects == rejoin_object_phase::fixed_slots)
 		{
 			special_reset_objects(LevelUniqueObjectState, Robot_info);
 			rejoin_objects = rejoin_object_phase::allocated_slots;
 		}
 		if (checksum)
 		{
-			if (net_udp_verify_objects(entry.remote_number, object_count))
+			/* The spectator snapshot is a full read-only image and does not
+			 * carry the playable-slot accounting that this check expects. */
+			if (!UDP_requested_spectator && net_udp_verify_objects(entry.remote_number, object_count))
 			{
 				Network_status = network_state::menu;
 				nm_messagebox_str(menu_title{nullptr}, nm_messagebox_tie(TXT_OK), menu_subtitle{TXT_NET_SYNC_FAILED});
@@ -3247,6 +3330,8 @@ static std::span<const uint8_t> net_udp_prepare_light_game_info(const d_level_un
 	buf[len] = underlying_value(tmpvar);								len++;
 	buf[len] = Netgame.numconnected;						len++;
 	buf[len] = Netgame.max_numplayers;						len++;
+	buf[len] = Netgame.num_spectators;						len++;
+	buf[len] = Netgame.max_spectators;						len++;
 	buf[len] = underlying_value(Netgame.game_flag);							len++;
 	len += copy_from_ntstring(buf, len, Netgame.game_name);
 	len += copy_from_ntstring(buf, len, Netgame.mission_title);
@@ -3257,7 +3342,7 @@ static std::span<const uint8_t> net_udp_prepare_light_game_info(const d_level_un
 }
 
 [[nodiscard]]
-static std::span<const uint8_t> net_udp_prepare_heavy_game_info(const d_level_unique_control_center_state &LevelUniqueControlCenterState, const netgame_info &Netgame, const _sockaddr *const entry_addr, const upid info_upid, game_info_heavy &info)
+static std::span<const uint8_t> net_udp_prepare_heavy_game_info(const d_level_unique_control_center_state &LevelUniqueControlCenterState, const netgame_info &Netgame, const _sockaddr *const entry_addr, const upid info_upid, game_info_heavy &info, const uint8_t spectator_slot = spectator_no_slot)
 {
 	const std::span buf = info.buf;
 	std::size_t len = 0;
@@ -3268,7 +3353,8 @@ static std::span<const uint8_t> net_udp_prepare_heavy_game_info(const d_level_un
 	PUT_INTEL_SHORT(&buf[len], DXX_VERSION_MICROi); 						len += 2;
 	auto &your_index = buf[len++];
 	your_index = MULTI_PNUM_UNDEF;
-	auto addr = entry_addr;
+	buf[len++] = spectator_slot;
+	auto addr = spectator_slot == spectator_no_slot ? entry_addr : nullptr;
 	unsigned connected_count = 0;
 	for (const auto &&[i, np] : enumerate(Netgame.players))
 	{
@@ -3293,6 +3379,8 @@ static std::span<const uint8_t> net_udp_prepare_heavy_game_info(const d_level_un
 	buf[len] = Netgame.numplayers;							len++;
 	buf[len] = Netgame.max_numplayers;						len++;
 	buf[len] = connected_count;							len++;
+	buf[len] = Netgame.num_spectators;						len++;
+	buf[len] = Netgame.max_spectators;						len++;
 	buf[len] = underlying_value(Netgame.game_flag);							len++;
 	buf[len] = Netgame.team_vector;							len++;
 	PUT_INTEL_INT(&buf[len], underlying_value(Netgame.AllowedItems));					len += 4;
@@ -3376,9 +3464,13 @@ static std::span<const uint8_t> net_udp_prepare_heavy_game_info(const d_level_un
 
 namespace {
 
-void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_address, const upid info_upid)
+void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_address, const upid info_upid, const uint8_t spectator_slot)
 {
 	// Send game info to someone who requested it
+#if DXX_DEDICATED
+	Netgame.num_spectators = static_cast<uint8_t>(UDP_spectator_roster.count());
+	Netgame.max_spectators = static_cast<uint8_t>(UDP_max_spectators);
+#endif
 	net_udp_update_netgame(); // Update the values in the netgame struct
 	union {
 		game_info_light light;
@@ -3386,7 +3478,7 @@ void net_udp_send_game_info(csockaddr_ref sender_addr, const _sockaddr *player_a
 	};
 	const auto buf = (info_upid == upid::game_info_lite)
 		? net_udp_prepare_light_game_info(LevelUniqueObjectState.ControlCenterState, Netgame, light.buf)
-		: net_udp_prepare_heavy_game_info(LevelUniqueObjectState.ControlCenterState, Netgame, player_address, info_upid, heavy);
+		: net_udp_prepare_heavy_game_info(LevelUniqueObjectState.ControlCenterState, Netgame, player_address, info_upid, heavy, spectator_slot);
 	dxx_sendto(buf, sender_addr);
 }
 
@@ -3421,6 +3513,15 @@ static bool net_udp_send_request()
 	const auto &host = Netgame.players.front();
 	if (!Netgame.numplayers || host.connected == player_connection_status::disconnected)
 		return false;
+	if (UDP_requested_spectator)
+	{
+		const auto wire = udp_packet::write_spectate_request({
+			.callsign = InterfaceUniqueState.PilotName,
+			.rank = static_cast<uint8_t>(GetMyNetRanking()),
+		});
+		dxx_sendto(wire, host.protocol.udp.addr);
+		return true;
+	}
 	int8_t l = Current_level_num;
 	const UDP_sequence_request_packet UDP_Seq{GetMyNetRanking(), InterfaceUniqueState.PilotName, l};
 	net_udp_send_sequence_packet(UDP_Seq, host.protocol.udp.addr);
@@ -3502,14 +3603,17 @@ static bool net_udp_process_game_info_heavy(const std::span<const uint8_t> data,
 	if (!udp_game_info::read_game_info(data, sync, Current_level_num, NumNetPlayerPositions, game))
 		return false;
 	const auto player_index = game.protocol.udp.your_index;
-	if (sync && game.players[player_index].callsign != InterfaceUniqueState.PilotName)
+	/* A spectator has no playable slot, so the per-player rejoin checks do
+	 * not apply.  Its own slot is carried separately in `your_spectator`. */
+	const bool spectator_session = game.protocol.udp.your_spectator != ::dcx::spectator_no_slot;
+	if (!spectator_session && sync && game.players[player_index].callsign != InterfaceUniqueState.PilotName)
 		return false;
-	if (sync && Network_rejoined && (player_index != rejoin_player ||
+	if (!spectator_session && sync && Network_rejoined && (player_index != rejoin_player ||
 		std::ranges::any_of(object_owner, [count = game.numplayers](const auto owner) {
 			return std::cmp_greater_equal(owner, count);
 		})))
 		return false;
-	if (sync && Network_rejoined)
+	if (!spectator_session && sync && Network_rejoined)
 	{
 		const auto &vcobjptr = LevelUniqueObjectState.Objects.vcptr;
 		for (unsigned i = 0; i < NumNetPlayerPositions; ++i)
@@ -3842,11 +3946,257 @@ static void net_udp_process_server_notice(const std::span<const uint8_t> buf, co
 	HUD_init_message(HM_MULTI, "%s", packet->text.c_str());
 }
 
+static int net_udp_spectator_index(const _sockaddr &addr)
+{
+	for (unsigned i = 0; i != UDP_spectators.size(); ++i)
+	{
+		const auto &s = UDP_spectators[i];
+		if (s.active && s.addr == addr)
+			return static_cast<int>(i);
+	}
+	return -1;
+}
+
+static void net_udp_send_spectate_state(const _sockaddr &addr, const udp_packet::spectate_status status, const uint8_t slot)
+{
+	const bool can_play = UDP_allow_join_in_progress && Netgame.numplayers < Netgame.max_numplayers;
+	const auto wire = udp_packet::write_spectate_state({
+		.status = status,
+		.slot = slot,
+		.spectators = static_cast<uint8_t>(UDP_spectator_roster.count()),
+		.max_spectators = static_cast<uint8_t>(UDP_max_spectators),
+		.can_switch_to_player = static_cast<uint8_t>(can_play),
+	});
+	if (wire)
+		dxx_sendto(*wire, addr);
+}
+
+static void net_udp_remove_spectator(const unsigned slot)
+{
+	if (slot >= UDP_spectators.size())
+		return;
+	auto &s = UDP_spectators[slot];
+	if (!s.active)
+		return;
+	s.active = false;
+	s.addr = {};
+	s.callsign = {};
+	s.peer = net_transport::invalid_peer;
+	s.identity = 0;
+	s.account = 0;
+	s.last_packet = 0;
+	s.state.left();
+	UDP_spectator_roster.release(slot);
+	UDP_spectator_syncs[slot] = {};
+	Netgame.num_spectators = static_cast<uint8_t>(UDP_spectator_roster.count());
+}
+
+static void net_udp_start_spectator_sync(const unsigned slot)
+{
+	if (slot >= UDP_spectators.size() || !UDP_spectators[slot].active)
+		return;
+	UDP_spectators[slot].state.start_sync();
+	UDP_spectator_syncs[slot] = {.active = true, .slot = slot, .objnum = -1, .mode = 0, .count = 0, .deadline = timer_query() + UDP_TIMEOUT};
+}
+
+static void net_udp_handle_spectate_request(const _sockaddr &addr, const udp_packet::spectate_request_packet &request)
+{
+	if (!multi_i_am_master())
+		return;
+	/* A socket that already holds a spectator slot keeps it across the level
+	 * transition.  It retries every few seconds while the next level loads,
+	 * so stay quiet rather than refusing the connection. */
+	if (const int existing = net_udp_spectator_index(addr); existing >= 0)
+	{
+		auto &s = UDP_spectators[existing];
+		s.last_packet = timer_query();
+		s.callsign = request.callsign;
+		if (Network_status != network_state::playing)
+			return;
+		net_udp_send_spectate_state(addr, udp_packet::spectate_status::joined, static_cast<uint8_t>(existing));
+		/* Do not restart a transfer that is already in flight or already
+		 * delivered; a request retry must not reset the snapshot mid-stream
+		 * or wipe a live spectator's world. */
+		if (UDP_spectators[existing].state.can_start_sync())
+			net_udp_start_spectator_sync(static_cast<unsigned>(existing));
+		return;
+	}
+	if (Network_status != network_state::playing)
+	{
+		net_udp_send_spectate_state(addr, udp_packet::spectate_status::denied_not_ready, ::dcx::spectator_no_slot);
+		return;
+	}
+	if (!UDP_max_spectators)
+	{
+		net_udp_send_spectate_state(addr, udp_packet::spectate_status::denied_disabled, ::dcx::spectator_no_slot);
+		return;
+	}
+	const auto slot = UDP_spectator_roster.claim();
+	if (!slot)
+	{
+		net_udp_send_spectate_state(addr, udp_packet::spectate_status::denied_full, ::dcx::spectator_no_slot);
+		return;
+	}
+	auto &s = UDP_spectators[*slot];
+	s.active = true;
+	s.addr = addr;
+	s.callsign = request.callsign;
+	s.peer = ::dcx::UDP_CurrentReceivePeer;
+	s.identity = UDP_Transport.mux.identity_of(s.peer);
+	s.account = UDP_Transport.mux.account_of(s.peer);
+	s.last_packet = timer_query();
+	Netgame.num_spectators = static_cast<uint8_t>(UDP_spectator_roster.count());
+	Netgame.max_spectators = static_cast<uint8_t>(UDP_max_spectators);
+	net_udp_send_spectate_state(addr, udp_packet::spectate_status::joined, static_cast<uint8_t>(*slot));
+	net_udp_start_spectator_sync(*slot);
+}
+
+static void net_udp_send_to_spectators(const std::span<const uint8_t> buf)
+{
+	for (const auto &s : UDP_spectators)
+		if (s.active)
+			dxx_sendto(buf, s.addr);
+}
+
+static void net_udp_send_spectator_object_packet(spectator_object_sync_state &sync, unsigned slot);
+
+void net_udp_send_spectator_objects()
+{
+	static fix64 last_send_time = 0;
+	const auto now = timer_query();
+	if (last_send_time + UDP_JOIN_SEND_INTERVAL > now)
+		return;
+	last_send_time = now;
+	/* One packet per interval across all pending snapshots. */
+	for (unsigned slot = 0; slot != UDP_spectator_syncs.size(); ++slot)
+	{
+		auto &sync = UDP_spectator_syncs[slot];
+		if (!sync.active)
+			continue;
+		if (slot >= UDP_spectators.size() || !UDP_spectators[slot].active)
+		{
+			sync = {};
+			continue;
+		}
+		if (Network_status == network_state::endlevel)
+		{
+			/* The level is being torn down.  The snapshot image would be
+			 * garbage on the next level, but the spectator slot survives:
+			 * cancel the transfer and wait for the next mission announce. */
+			sync = {};
+			UDP_spectators[slot].state.level_reset();
+			continue;
+		}
+		if (LevelUniqueObjectState.ControlCenterState.Control_center_destroyed)
+		{
+			/* The reactor is already gone, so the level will not survive the
+			 * next intermission.  Do not deliver a snapshot that would be
+			 * replaced immediately; the level reset above will announce the
+			 * next mission and restart the transfer. */
+			sync = {};
+			continue;
+		}
+		net_udp_send_spectator_object_packet(sync, slot);
+		return;
+	}
+}
+
+static void net_udp_send_spectator_object_packet(spectator_object_sync_state &sync, const unsigned slot)
+{
+	const auto &addr = UDP_spectators[slot].addr;
+	auto &Objects = LevelUniqueObjectState.Objects;
+	auto &vmobjptr = Objects.vmptr;
+	std::array<uint8_t, UPID_MAX_SIZE> object_buffer{{underlying_value(upid::object_data)}};
+	std::size_t loc = 5;
+	if (sync.objnum == -1)
+	{
+		sync.count = 0;
+		sync.mode = 0;
+		PUT_INTEL_INT(&object_buffer[loc], -1);
+		loc += 4;
+		/* The reset marker also names the client's placeholder player.  Slot 1
+		 * is the first playable slot: the syncing client starts as slot 1 and
+		 * the spectator branch moves it to the virtual host slot after the
+		 * snapshot. */
+		object_buffer[loc++] = 1;
+		loc += 4;
+		sync.objnum = 0;
+		PUT_INTEL_INT(&object_buffer[1], 1);
+		dxx_sendto(std::span(object_buffer).first(loc), addr);
+		return;
+	}
+
+	objnum_t i;
+	unsigned sent_this_packet = 0;
+	for (i = static_cast<objnum_t>(sync.objnum); i <= Highest_object_index; ++i)
+	{
+		const auto &&objp = vmobjptr(i);
+		if ((objp->type != object_type::OBJ_POWERUP) && (objp->type != object_type::OBJ_PLAYER) &&
+			(objp->type != object_type::OBJ_CNTRLCEN) && (objp->type != object_type::OBJ_GHOST) &&
+			(objp->type != object_type::OBJ_ROBOT) && (objp->type != object_type::OBJ_HOSTAGE)
+#if DXX_BUILD_DESCENT == 2
+			&& !(objp->type == object_type::OBJ_WEAPON && get_weapon_id(objp) == weapon_id_type::PMINE_ID)
+#endif
+			)
+			continue;
+		if (objp->type == object_type::OBJ_GHOST &&
+			(!udp_packet::valid_player(objp->id, NumNetPlayerPositions) || vcplayerptr(objp->id)->objnum != i))
+			continue;
+		if (loc + sizeof(object_rw) + 9 > UPID_MAX_SIZE - 1)
+			break;
+		++sent_this_packet;
+		++sync.count;
+		uint8_t owner;
+		uint16_t remote_objnum;
+		if (objp->type == object_type::OBJ_PLAYER || objp->type == object_type::OBJ_GHOST)
+		{
+			/* Ships live in deterministic level-start object slots.  Send them
+			 * as unowned slots so the spectator reuses the same local index
+			 * and the pdata path addresses the right ship. */
+			owner = UINT8_MAX;
+			remote_objnum = i;
+		}
+		else
+		{
+			const auto mapped = objnum_local_to_remote(i);
+			owner = static_cast<uint8_t>(mapped.owner);
+			remote_objnum = mapped.objnum;
+		}
+		PUT_INTEL_INT(&object_buffer[loc], i);
+		loc += 4;
+		object_buffer[loc++] = owner;
+		PUT_INTEL_INT(&object_buffer[loc], remote_objnum);
+		loc += 4;
+		multi_object_to_object_rw(vmobjptr(i), reinterpret_cast<object_rw *>(&object_buffer[loc]));
+		loc += sizeof(object_rw);
+	}
+	if (sent_this_packet)
+	{
+		sync.objnum = i;
+		PUT_INTEL_INT(&object_buffer[1], sent_this_packet);
+		dxx_sendto(std::span(object_buffer).first(loc), addr);
+	}
+	if (i > Highest_object_index)
+	{
+		/* Checksum marker.  Its owner is 1, matching the reset marker, so the
+		 * reader's per-player phase check accepts it. */
+		PUT_INTEL_INT(&object_buffer[1], 1);
+		PUT_INTEL_INT(&object_buffer[5], udp_packet::object_checksum_marker);
+		object_buffer[9] = 1;
+		PUT_INTEL_INT(&object_buffer[10], sync.count);
+		dxx_sendto(std::span(object_buffer).first(14), addr);
+		net_udp_send_game_info(addr, &addr, upid::sync, static_cast<uint8_t>(slot));
+		UDP_spectators[slot].state.complete_sync();
+		sync = {};
+	}
+}
+
 static void net_udp_send_to_players(const std::span<const uint8_t> buf)
 {
 	for (unsigned i = 1; i < MAX_PLAYERS; ++i)
 		if (const auto connected = vcplayerptr(i)->connected; connected != player_connection_status::disconnected && connected != player_connection_status::dedicated_host)
 			dxx_sendto(buf, Netgame.players[i].protocol.udp.addr);
+	net_udp_send_to_spectators(buf);
 }
 
 }
@@ -4020,6 +4370,10 @@ void net_udp_send_vote_state(const udp_packet::vote_state_packet &packet)
 		if (const auto length = udp_packet::write_vote_state(buf, personal))
 			dxx_sendto(std::span{buf}.first(*length), Netgame.players[i].protocol.udp.addr);
 	}
+	auto spectator_view = packet;
+	spectator_view.my_vote = udp_packet::vote_no_selection;
+	if (const auto length = udp_packet::write_vote_state(buf, spectator_view))
+		net_udp_send_to_spectators(std::span{buf}.first(*length));
 }
 
 void net_udp_send_vote_cast(const uint8_t option_index)
@@ -4113,6 +4467,26 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 		return;
 	}
 #endif
+	/* A spectator is not in the player roster.  Its keepalive refreshes its
+	 * slot; every gameplay packet is refused because the address matches no
+	 * player slot below.  `quit_joining` removes it cleanly. */
+	if (const int spectator = net_udp_spectator_index(sender_addr); spectator >= 0)
+	{
+		UDP_spectators[spectator].last_packet = timer_query();
+		switch (*cmd)
+		{
+			case upid::spectate_keepalive:
+				return;
+			case upid::spectate_request:
+				break;
+			case upid::quit_joining:
+				net_udp_remove_spectator(static_cast<unsigned>(spectator));
+				return;
+			default:
+				/* Read-only: no movement, fire, pickup, or kill opcodes. */
+				return;
+		}
+	}
 	switch (*cmd)
 	{
 		case upid::version_deny:
@@ -4296,6 +4670,44 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 			break;
 		case upid::server_notice:
 			net_udp_process_server_notice(buf, sender_addr);
+			break;
+		case upid::spectate_request:
+			if (!multi_i_am_master() || !net_udp_allow_request(sender_addr, udp_packet::request_kind::spectate))
+				break;
+			if (const auto s = build_upid_rspan<upid::spectate_request>(buf))
+				if (const auto request = udp_packet::read_spectate_request(*s))
+					net_udp_handle_spectate_request(sender_addr, *request);
+			break;
+		case upid::spectate_state:
+		{
+			if (multi_i_am_master())
+				break;
+			const auto state = udp_packet::read_spectate_state(buf);
+			if (!state)
+				break;
+			if (state->status == udp_packet::spectate_status::joined)
+			{
+				UDP_client_spectating = true;
+				::dcx::Spectator_camera.spectators = state->spectators;
+				::dcx::Spectator_camera.max_spectators = state->max_spectators;
+			}
+			else
+			{
+				UDP_client_spectating = false;
+				/* A spectator that is turned away mid-session (the server
+				 * shrank its cap, or the match moved to a state that cannot
+				 * stream) must drop the camera; otherwise the client keeps
+				 * rendering stale geometry from the previous level. */
+				::dsx::multi_spectator_end();
+				/* Stop waiting promptly; the join menu otherwise retries the
+				 * request until its own timeout. */
+				Network_status = network_state::menu;
+				con_printf(CON_URGENT, "Spectate refused: server has no room or does not allow spectators");
+			}
+			break;
+		}
+		case upid::spectate_keepalive:
+			/* A host does not send this; a spectator client sends it. */
 			break;
 #if DXX_USE_TRACKER
 		case upid::tracker_gameinfo:
@@ -5412,6 +5824,31 @@ static void net_udp_set_game_mode(const network_game_type gamemode)
 		Int3();
 }
 
+static void net_udp_spectator_rebind_players()
+{
+	auto &Objects = LevelUniqueObjectState.Objects;
+	auto &vmobjptr = Objects.vmptr;
+	for (objnum_t i = 0; i <= Highest_object_index; ++i)
+	{
+		const auto &obj = *vmobjptr(i);
+		if (obj.type != object_type::OBJ_PLAYER && obj.type != object_type::OBJ_GHOST)
+			continue;
+		const auto id = get_player_id(obj);
+		if (!id || id >= N_players)
+			continue;
+		/* The spectator snapshot carries ships named by their player slot.
+		 * Point the player table at the snapshot ship so subsequent pdata
+		 * frames move it. */
+		vmplayerptr(id)->objnum = i;
+		/* object_rw does not carry player_info, so seed the scoreboard fields
+		 * the HUD reads from the authoritative sync roster. */
+		auto &player_info = vmobjptr(i)->ctype.player_info;
+		player_info.mission.score = Netgame.player_score[id];
+		player_info.net_kills_total = Netgame.player_kills[id];
+		player_info.net_killed_total = Netgame.killed[id];
+	}
+}
+
 void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockaddr &sender_addr)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
@@ -5419,7 +5856,11 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 	auto &vmobjptridx = Objects.vmptridx;
 	if (!data.empty() && !net_udp_process_game_info_heavy(data, sender_addr, true))
 		return;
-	if (rejoin_objects == rejoin_object_phase::fixed_slots && Network_rejoined)
+	/* The host's self-sync passes empty data, so it can never be a spectator
+	 * session.  A client's spectate slot arrives in the heavy game info. */
+	const bool spectator_session = !data.empty() &&
+		Netgame.protocol.udp.your_spectator != ::dcx::spectator_no_slot;
+	if (!spectator_session && rejoin_objects == rejoin_object_phase::fixed_slots && Network_rejoined)
 	{
 		// The final sync can arrive before the checksum packet on UDP.
 		special_reset_objects(LevelUniqueObjectState, LevelSharedRobotInfoState.Robot_info);
@@ -5442,11 +5883,11 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 
 	auto &temp_callsign = InterfaceUniqueState.PilotName;
 	
-	Player_num = MULTI_PNUM_UNDEF;
+	Player_num = spectator_session ? 0 : MULTI_PNUM_UNDEF;
 
 	for (unsigned i = 0; i < N_players; ++i)
 	{
-		if (i == Netgame.protocol.udp.your_index && Netgame.players[i].callsign == temp_callsign)
+		if (!spectator_session && i == Netgame.protocol.udp.your_index && Netgame.players[i].callsign == temp_callsign)
 		{
 			if (Player_num!=MULTI_PNUM_UNDEF) {
 				Int3(); // Hey, we've found ourselves twice
@@ -5470,7 +5911,7 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 		auto &player_info = objp.ctype.player_info;
 		player_info.net_kills_total = Netgame.player_kills[i];
 		player_info.net_killed_total = Netgame.killed[i];
-		if ((Network_rejoined) || (i != Player_num))
+		if ((Network_rejoined) || spectator_session || (i != Player_num))
 			player_info.mission.score = Netgame.player_score[i];
 	}
 	/* Slots beyond the transmitted roster are unused; never leave a stale
@@ -5478,6 +5919,25 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 	for (unsigned i = N_players; i < MAX_PLAYERS; ++i)
 		vmplayerptr(i)->vacated = false;
 	kill_matrix = Netgame.kills;
+
+	if (spectator_session)
+	{
+		/* Slot 0 is the dedicated host and stays a virtual, non-playing slot.
+		 * A spectator has no player object, ship, score, or team. */
+		get_local_player().connected = player_connection_status::dedicated_host;
+		Netgame.players[0].connected = player_connection_status::dedicated_host;
+		UDP_client_spectating = true;
+		Network_rejoined = 0;
+		rejoin_objects = rejoin_object_phase::complete;
+		/* Bind the snapshot ships to the player table before the camera
+		 * follows one of them. */
+		net_udp_spectator_rebind_players();
+		multi_spectator_begin(Netgame.protocol.udp.your_spectator, Netgame.num_spectators, Netgame.max_spectators);
+		net_udp_clear_delayed_pdata();
+		Network_status = network_state::playing;
+		multi_sort_kill_list();
+		return;
+	}
 
 	if (Player_num >= MAX_PLAYERS)
 	{
@@ -5765,6 +6225,7 @@ static int net_udp_start_game()
 	net_udp_set_game_mode(Netgame.gamemode);
 
 	Netgame.protocol.udp.your_index = 0; // I am Host. I need to know that y'know? For syncing later.
+	Netgame.protocol.udp.your_spectator = ::dcx::spectator_no_slot;
 	
 	if (!net_udp_select_players()
 		|| StartNewLevel(Netgame.levelnum) == window_event_result::close)
@@ -5935,6 +6396,11 @@ namespace {
 
 int net_udp_do_join_game()
 {
+	/* A native -spectate launch (or a direct server-browser join) must use
+	 * the spectator request path, not the playable-slot path.  A web
+	 * Spectate request has already set the flag. */
+	if (CGameArg.MplSpectate)
+		UDP_requested_spectator = true;
 	if (Netgame.game_status == network_state::endlevel)
 	{
 		struct error_game_between_levels : passive_messagebox
@@ -6244,6 +6710,16 @@ void net_udp_timeout_check(fix64 time)
 		}
 		last_timeout_time = time;
 	}
+	for (unsigned i = 0; i != UDP_spectators.size(); ++i)
+	{
+		auto &s = UDP_spectators[i];
+		if (!s.active)
+			continue;
+		if (s.last_packet == 0 || s.last_packet > time)
+			s.last_packet = time;
+		else if (time - s.last_packet > UDP_TIMEOUT)
+			net_udp_remove_spectator(i);
+	}
 }
 
 }
@@ -6328,6 +6804,12 @@ void dispatch_table::do_protocol_frame(int force, int listen) const
 	}
 
 	net_udp_ping_frame(time);
+	if (UDP_client_spectating && !multi_i_am_master() && time > UDP_last_spectator_keepalive + F1_0)
+	{
+		UDP_last_spectator_keepalive = time;
+		const auto wire = udp_packet::write_spectate_keepalive();
+		dxx_sendto(wire, Netgame.players[0].protocol.udp.addr);
+	}
 #if DXX_USE_TRACKER
 	udp_tracker_verify_ack_timeout();
 #endif
@@ -6341,6 +6823,7 @@ void dispatch_table::do_protocol_frame(int force, int listen) const
 			net_udp_send_objects(network_player_added);
 		if (Network_sending_extras && VerifyPlayerJoined==-1)
 			net_udp_send_extras();
+		net_udp_send_spectator_objects();
 	}
 
 	udp_traffic_stat();
@@ -6624,6 +7107,19 @@ bool net_udp_send_mdata_to(const std::span<const uint8_t> payload, const playern
 	return true;
 }
 
+bool net_udp_send_mdata_to_spectators(const std::span<const uint8_t> payload, const playernum_t origin)
+{
+	if (payload.empty() || payload.size() > UPID_MDATA_BUF_SIZE)
+		return true;
+	std::array<uint8_t, 6 + UPID_MDATA_BUF_SIZE> buf;
+	const auto header = udp_packet::mdata_header_size(false);
+	buf[0] = underlying_value(upid::mdata_pnorm);
+	buf[1] = static_cast<uint8_t>(origin);
+	std::ranges::copy(payload, buf.begin() + header);
+	net_udp_send_to_spectators(std::span{buf}.first(header + payload.size()));
+	return true;
+}
+
 void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std::span<const uint8_t> payload,
 	const playernum_t origin, const bool reliable, const fix64 time)
 {
@@ -6633,6 +7129,8 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 		std::size_t size = 0;
 	};
 	per_player_array<player_payload> routed;
+	std::array<uint8_t, UPID_MDATA_BUF_SIZE> spectator_bytes;
+	std::size_t spectator_size = 0;
 	const bool from_client = origin != Player_num;
 	const auto allowed = multi_get_allowed_fire_items(Netgame);
 	const auto granted_level = map_granted_flags_to_laser_level(Netgame.SpawnGrantedItems);
@@ -6704,12 +7202,15 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 
 		std::bitset<MAX_PLAYERS> chat_recipients;
 		chat_recipients.set();
+		bool stream_to_spectators = true;
 		if (command->type == multiplayer_command_t::MULTI_MESSAGE)
 		{
 			std::array<char, MAX_MESSAGE_LEN + 1> message;
 			copy_multiplayer_display_text(command->bytes.subspan(2), message);
 			const auto addressee = multi_chat_addressee(message.data());
 			chat_recipients = multi_chat_recipients(addressee, origin);
+			/* Private lines stay private.  A spectator sees public chat only. */
+			stream_to_spectators = addressee.empty();
 #if DXX_DEDICATED
 			// /admin lines (including their passwords) are handled here and never relayed,
 			// not even to the server's own chat display or to an addressed player.
@@ -6723,6 +7224,7 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 			{
 				chat_recipients.reset();
 				chat_recipients.set(Player_num);
+				stream_to_spectators = false;
 			}
 			else if (from_client && dedicated_admin_is_muted(origin))
 				continue;
@@ -6732,6 +7234,12 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 				// rate-limits the line before the gateway sees it.
 				dedicated_chat_observe(origin, message.data());
 #endif
+		}
+
+		if (stream_to_spectators && spectator_size + command->bytes.size() <= spectator_bytes.size())
+		{
+			std::ranges::copy(command->bytes, spectator_bytes.begin() + spectator_size);
+			spectator_size += command->bytes.size();
 		}
 
 		for (unsigned i = 0; i < N_players; ++i)
@@ -6765,6 +7273,8 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 		if (!net_udp_send_mdata_to(bytes, origin, reliable, time, recipients))
 			return;
 	}
+	if (spectator_size)
+		net_udp_send_mdata_to_spectators(std::span{spectator_bytes}.first(spectator_size), origin);
 	if (from_client)
 		multi_process_bigdata(robot_state, origin, std::span{routed[Player_num].bytes}.first(routed[Player_num].size));
 }
@@ -6820,7 +7330,7 @@ void net_udp_process_mdata(const d_level_shared_robot_info_state &robot_state, c
 	if (!udp_packet::valid_mdata_size(data, needack) || (needack && !Netgame.PacketLossPrevention))
 		return;
 	const auto pnum = data[1];
-	if (!udp_packet::valid_player(pnum, N_players) || pnum == Player_num)
+	if (!udp_packet::valid_player(pnum, N_players) || (pnum == Player_num && !multi_spectator_active()))
 		return;
 #if DXX_DEDICATED
 	const bool voting = Network_status == network_state::endlevel && UDP_vote_state &&
@@ -7029,6 +7539,7 @@ void net_udp_process_pdata_now(const upid_rspan<upid::pdata> data, const _sockad
 				if (iplr.connected != player_connection_status::disconnected && iplr.connected != player_connection_status::waiting)
 					dxx_sendto(relay_data, Netgame.players[i].protocol.udp.addr);
 			}
+			net_udp_send_to_spectators(relay_data);
 		}
 	}
 
@@ -7747,6 +8258,8 @@ bool dedicated_udp_open(const uint16_t port, const int admin_fd, const std::stri
 	d_srand(static_cast<fix>(timer_update()));
 	Netgame.protocol.udp.GameID = d_rand();
 	Netgame.protocol.udp.your_index = 0;
+	Netgame.max_spectators = static_cast<uint8_t>(UDP_max_spectators);
+	Netgame.protocol.udp.your_spectator = ::dcx::spectator_no_slot;
 	Netgame.players[0].connected = get_local_player().connected = player_connection_status::dedicated_host;
 	get_local_player().callsign = "Server";
 	Netgame.players[0].callsign = get_local_player().callsign;
@@ -7801,6 +8314,32 @@ void dedicated_udp_configure_disconnected_players(const bool prune, const unsign
 void dedicated_udp_configure_join_in_progress(const bool allow)
 {
 	UDP_allow_join_in_progress = allow;
+}
+
+void dedicated_udp_configure_spectators(const unsigned max_spectators)
+{
+	UDP_max_spectators = std::min<unsigned>(max_spectators, max_spectator_slots);
+	UDP_spectator_roster.limit = UDP_max_spectators;
+	Netgame.max_spectators = static_cast<uint8_t>(UDP_max_spectators);
+	for (unsigned i = UDP_max_spectators; i < max_spectator_slots; ++i)
+	{
+		/* A live cap reduction revokes the extra slots.  Tell those clients
+		 * immediately so they tear down the camera instead of freezing on
+		 * stale world state until the keepalive timeout. */
+		if (UDP_spectators[i].active)
+			net_udp_send_spectate_state(UDP_spectators[i].addr, udp_packet::spectate_status::denied_disabled, ::dcx::spectator_no_slot);
+		net_udp_remove_spectator(i);
+	}
+}
+
+unsigned dedicated_udp_spectator_count()
+{
+	return UDP_spectator_roster.count();
+}
+
+unsigned dedicated_udp_max_spectators()
+{
+	return UDP_max_spectators;
 }
 
 void dedicated_udp_configure_join_roster(const std::span<const uint64_t> identities)
@@ -7875,6 +8414,15 @@ void dedicated_udp_reset_level()
 	net_udp_noloss_init_mdata_queue();
 	UDP_MData = {};
 	net_udp_flush();
+	/* Spectator slots outlive the level, but their snapshot image does not.
+	 * Keep the roster and mark each slot so the next mission announcement is
+	 * sent to it; a fresh spectate_request then starts a clean transfer. */
+	for (unsigned i = 0; i != UDP_spectators.size(); ++i)
+	{
+		UDP_spectator_syncs[i] = {};
+		if (UDP_spectators[i].active)
+			UDP_spectators[i].state.level_reset();
+	}
 	for (unsigned i = 1; i < N_players; ++i)
 		if (auto &connected = vmplayerptr(i)->connected; connected != player_connection_status::disconnected)
 			connected = player_connection_status::waiting;
@@ -7939,10 +8487,18 @@ void dedicated_udp_announce_level()
 		Netgame.mission_sha256, underlying_value(Game_mode)};
 	std::array<uint8_t, udp_packet::change_mission_max_size> buf;
 	if (const auto length = udp_packet::write_change_mission(buf, packet))
+	{
 		for (unsigned i = 1; i < N_players; ++i)
 			if (vcplayerptr(i)->connected == player_connection_status::waiting &&
 				Netgame.players[i].protocol.udp.addr != UDP_sync_player.udp_addr)
 				dxx_sendto(std::span{buf}.first(*length), Netgame.players[i].protocol.udp.addr);
+		/* A spectator is not in the player roster, so it is not covered by
+		 * the waiting-slot loop above.  Announce until its fresh
+		 * spectate_request acknowledges the new level. */
+		for (const auto &s : UDP_spectators)
+			if (s.active && s.state.wants_mission())
+				dxx_sendto(std::span{buf}.first(*length), s.addr);
+	}
 }
 
 void dedicated_udp_reset_votes()
@@ -7972,6 +8528,9 @@ void dedicated_udp_close()
 	for (unsigned i = 1; i < N_players; ++i)
 		if (vcplayerptr(i)->connected != player_connection_status::disconnected)
 			multi::udp::dispatch->kick_player(Netgame.players[i].protocol.udp.addr, kick_player_reason::aborted);
+	for (unsigned i = 0; i != UDP_spectators.size(); ++i)
+		net_udp_remove_spectator(i);
+	UDP_spectator_syncs.fill({});
 	net_udp_close();
 }
 

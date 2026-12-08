@@ -5224,6 +5224,8 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-rejoin-d2x', ('common/unittest/net_rejoin.cpp',), descent=2),
 		RuntimeTest('test-net-anticheat-d1x', ('common/unittest/net_anticheat.cpp',), descent=1),
 		RuntimeTest('test-net-anticheat-d2x', ('common/unittest/net_anticheat.cpp',), descent=2),
+		RuntimeTest('test-spectate-d1x', ('common/unittest/spectate.cpp',), descent=1),
+		RuntimeTest('test-spectate-d2x', ('common/unittest/spectate.cpp',), descent=2),
 		RuntimeTest('test-net-smooth', ('common/unittest/net_smooth.cpp',)),
 		RuntimeTest('test-automap-spawn-markers-d1x', ('common/unittest/automap_spawn_markers.cpp',), descent=1),
 		RuntimeTest('test-automap-spawn-markers-d2x', ('common/unittest/automap_spawn_markers.cpp',), descent=2),

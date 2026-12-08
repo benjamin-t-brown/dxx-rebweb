@@ -276,8 +276,12 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 8rem; }
 #server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 12rem; }
 #server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 5.5rem; }
+#server-table col.col-spec, #server-table th.col-spec, #server-table td.col-spec { width: 6.5rem; }
 #server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 6.5rem; }
-#server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 8rem; }
+#server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 12rem; }
+#server-table td.col-join { white-space: nowrap; }
+#server-table td.col-join button { margin: 0 2px; }
+#server-table td.col-join button.spectate { font-size: 12px; }
 @media (max-width: 640px) {
 	#server-table { min-width: 46rem; }
 	#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 11rem; }

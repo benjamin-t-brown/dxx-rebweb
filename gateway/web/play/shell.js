@@ -792,13 +792,14 @@
 			modeSelect.value = wanted.includes(keep) ? keep : '';
 		}
 		const list = DxxBrowser.filterServers(servers, filters());
-		const CELL_CLASSES = ['col-name', 'col-mode', 'col-map', 'col-players'];
+		const CELL_CLASSES = ['col-name', 'col-mode', 'col-map', 'col-players', 'col-spec'];
 		for (const s of list) {
 			const tr = document.createElement('tr');
 			tr.className = 'server';
 			tr.setAttribute('data-server-id', s.id);
 			const cells = [s.name, s.mode || '-',
-				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
+				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players,
+				(s.spectators || 0) + '/' + (s.max_spectators || 0)];
 			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
 				td.className = CELL_CLASSES[i];
@@ -849,6 +850,20 @@
 				joinServer(s);
 			});
 			joinCell.appendChild(join);
+			if (DxxBrowser.canSpectate(s)) {
+				const spectate = document.createElement('button');
+				spectate.type = 'button';
+				spectate.className = 'join spectate';
+				spectate.dataset.bitmap = '2';
+				spectate.textContent = DxxBrowser.spectateLabel(s);
+				spectate.disabled = !s.online;
+				spectate.title = 'Watch this match without playing';
+				spectate.addEventListener('click', function (e) {
+					e.stopPropagation();
+					joinServer(s, true);
+				});
+				joinCell.appendChild(spectate);
+			}
 			tr.appendChild(joinCell);
 			tr.addEventListener('click', function () {
 				if (!expanded.delete(s.id))
@@ -860,7 +875,7 @@
 				const rr = document.createElement('tr');
 				rr.className = 'roster';
 				const td = document.createElement('td');
-				td.colSpan = 6;
+				td.colSpan = 7;
 				const roster = (s.player_list || []).map(function (p) {
 					return p.name + (p.team ? ' [' + p.team + ']' : '') + ' ' + p.kills + '/' + p.deaths;
 				});
@@ -1079,7 +1094,7 @@
 				canvas.focus();
 				watchBootRoom();
 				if (opts.join) {
-					if (!Module.dxxWebConnectServer(opts.join, pilotName(), opts.joinName))
+					if (!Module.dxxWebConnectServer(opts.join, pilotName(), opts.joinName, opts.spectate ? 1 : 0))
 						toast(2, 'Could not join: invalid server address');
 				}
 			}],
@@ -1148,7 +1163,7 @@
 				reportSettingsError(new Error('The selected game or pilot changed before the launch could start. Start again.'));
 				return;
 			}
-			boot({join: join, joinName: name || ''});
+			boot({join: join, joinName: name || '', spectate: !!(room && room.spectate)});
 		});
 	}
 
@@ -1187,7 +1202,9 @@
 		} catch (e) { /* retry next tick */ }
 	}
 
-	async function joinServer(s) {
+	async function joinServer(s, spectate) {
+		spectate = !!spectate;
+		s.spectate = spectate;
 		if (importing) {
 			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
 			return;
@@ -1197,8 +1214,9 @@
 		// A live match with join-in-progress off is only refused at the gateway for a newcomer; a rostered
 		// player must still be able to reclaim a slot.  Ask the gateway, which knows the roster and the live
 		// rules, and show its "wait for the next round" message instead of booting into a socket failure.
+		// A spectator is never a newcomer slot, so the live-match gate does not apply to it.
 		// The fullscreen gesture is taken first so awaiting the check does not lose it.
-		if (DxxBrowser.joinWaitSuggested(s)) {
+		if (!spectate && DxxBrowser.joinWaitSuggested(s)) {
 			gestureSetup(launchFullscreen());
 			let check;
 			try {
@@ -1239,7 +1257,7 @@
 					openPassword(s);
 					return;
 				}
-				start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name, {id: s.id, game: game});
+				start(launchFullscreen(), DxxBrowser.joinUrl(s, location, null, s.spectate), s.name, {id: s.id, game: game, spectate: s.spectate});
 			});
 		});
 	}
@@ -1327,7 +1345,7 @@
 			} else {
 				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, game: reqGame});
+				bootAfterGesture(DxxBrowser.joinUrl(s, location, token, s.spectate), s.name, {id: s.id, game: reqGame, spectate: s.spectate});
 			}
 		} catch (err) {
 			leaveFullscreen();

@@ -252,6 +252,12 @@ function el(tag) {
 		assert.strictEqual(await Browser.measureRtt({fetch: async () => { throw new Error('x'); }, now: () => 0}, '', 2), null);
 		assert.strictEqual(Browser.joinUrl({ws_url: '/ws/game/d1'}, {protocol: 'https:', host: 'h'}), 'wss://h/ws/game/d1');
 		assert.strictEqual(Browser.joinUrl({ws_url: 'wss://x/y'}, {protocol: 'http:', host: 'h'}), 'wss://x/y');
+		// A full roster can still be spectated; a disabled or exhausted cap cannot.
+		assert.strictEqual(Browser.canSpectate({online: true, players: 8, max_players: 8, spectators: 0, max_spectators: 8}), true);
+		assert.strictEqual(Browser.canSpectate({online: true, players: 2, max_players: 8, spectators: 8, max_spectators: 8}), false);
+		assert.strictEqual(Browser.canSpectate({online: true, players: 2, max_players: 8, spectators: 0, max_spectators: 0}), false);
+		assert.strictEqual(Browser.canSpectate({online: false, players: 0, max_players: 8, spectators: 0, max_spectators: 8}), false);
+		assert.strictEqual(Browser.spectateLabel({}), 'Spectate');
 	}
 	// Vote overlay: tallies, casting, closed votes; toasts.
 	{

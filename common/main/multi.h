@@ -60,6 +60,7 @@ enum class multi_macro_message_index : uint8_t
 #include "objnum.h"
 #include "player-callsign.h"
 #include "automap_spawn_markers.h"
+#include "spectate.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -787,7 +788,13 @@ extern struct netgame_info Netgame;
 }
 #endif
 
+/* A spectator uses Player_num 0 as the camera placeholder, but it must never
+ * be treated as the authoritative host. */
+#ifdef DXX_BUILD_DESCENT
+#define multi_i_am_master()	(Player_num == 0 && !::dsx::multi_spectator_active())
+#else
 #define multi_i_am_master()	(Player_num == 0)
+#endif
 void change_playernum_to(playernum_t new_pnum);
 
 // Multiplayer powerup capping
@@ -925,6 +932,10 @@ struct netgame_info : prohibit_void_ptr<>
 			std::array<short, 4>			program_iver; // IVER of program for version checking
 			sbyte				valid; // Status of Netgame info: -1 = Failed, Wrong version; 0 = No info, yet; 1 = Success
 			uint8_t				your_index; // Tell player his designated (re)join position in players[]
+			/* `spectator_no_slot` for a player; otherwise the client's slot
+			 * in the separate spectator table.  A spectator never appears in
+			 * `players[]`. */
+			uint8_t				your_spectator;
 			fix				GameID;
 		} udp;
 #endif
@@ -942,6 +953,9 @@ struct netgame_info : prohibit_void_ptr<>
 	ubyte   					numplayers;
 	ubyte   					max_numplayers;
 	ubyte   					numconnected;
+	/* Spectator slots are outside `players[]` and never count as players. */
+	ubyte   					num_spectators;
+	ubyte   					max_spectators;
 	netgame_rule_flags game_flag;
 	ubyte   					team_vector;
 	uint8_t						SecludedSpawns;

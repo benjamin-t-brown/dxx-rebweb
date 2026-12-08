@@ -48,6 +48,10 @@ constexpr bool valid_game_info_mode(const network_game_type mode)
 	recv_game.game_status = *game_status;
 	recv_game.numconnected = input.u8();
 	recv_game.max_numplayers = input.u8();
+	recv_game.num_spectators = input.u8();
+	recv_game.max_spectators = input.u8();
+	if (recv_game.num_spectators > max_spectator_slots || recv_game.max_spectators > max_spectator_slots || recv_game.num_spectators > recv_game.max_spectators)
+		return false;
 	if (!wire::valid_player_counts(recv_game.numconnected, recv_game.numconnected, recv_game.max_numplayers, *game_status == network_state::starting))
 		return false;
 	recv_game.game_flag = netgame_rule_flags{input.u8()};
@@ -68,6 +72,12 @@ constexpr bool valid_game_info_mode(const network_game_type mode)
 	game.protocol.udp.program_iver[1] = input.le16<int16_t>();
 	game.protocol.udp.program_iver[2] = input.le16<int16_t>();
 	game.protocol.udp.your_index = input.u8();
+	game.protocol.udp.your_spectator = input.u8();
+	if (game.protocol.udp.your_spectator != spectator_no_slot)
+	{
+		if (game.protocol.udp.your_spectator >= max_spectator_slots || game.protocol.udp.your_index != MULTI_PNUM_UNDEF)
+			return false;
+	}
 	for (const auto &&[slot, i] : enumerate(game.players))
 	{
 		i.callsign = wire::read_callsign(input.take(CALLSIGN_LEN + 1), true);
@@ -94,6 +104,10 @@ constexpr bool valid_game_info_mode(const network_game_type mode)
 	game.numplayers = input.u8();
 	game.max_numplayers = input.u8();
 	game.numconnected = input.u8();
+	game.num_spectators = input.u8();
+	game.max_spectators = input.u8();
+	if (game.num_spectators > max_spectator_slots || game.max_spectators > max_spectator_slots || game.num_spectators > game.max_spectators)
+		return false;
 	if (!wire::valid_player_counts(game.numconnected, game.numplayers, game.max_numplayers, !sync && *game_status == network_state::starting))
 		return false;
 	per_player_array<bool> connected_slots;
@@ -104,13 +118,14 @@ constexpr bool valid_game_info_mode(const network_game_type mode)
 		sync || *game_status == network_state::starting || *game_status == network_state::playing))
 		return false;
 	const auto player_index = game.protocol.udp.your_index;
+	const bool spectator_session = game.protocol.udp.your_spectator != spectator_no_slot;
 	/* A dedicated host's virtual slot 0 has no start position, so an
 	 * 8-player dedicated game advertises max_numplayers == 9 on a level
 	 * with 8 start positions.
 	 */
-	if (sync ? (player_index >= game.numplayers || !connected_slots[player_index] ||
+	if (!spectator_session && (sync ? (player_index >= game.numplayers || !connected_slots[player_index] ||
 			!wire::valid_sync_capacity(game.max_numplayers, game.players[0].connected == player_connection_status::dedicated_host, start_positions))
-			: (player_index != MULTI_PNUM_UNDEF && player_index >= game.numplayers))
+			: (player_index != MULTI_PNUM_UNDEF && player_index >= game.numplayers)))
 		return false;
 	game.game_flag = netgame_rule_flags{input.u8()};
 	game.team_vector = input.u8();

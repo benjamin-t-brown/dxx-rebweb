@@ -21,6 +21,12 @@ struct multiplayer_command_view
 	std::span<const uint8_t> bytes;
 };
 
+enum class multiplayer_client_role : uint8_t
+{
+	player,
+	spectator,
+};
+
 inline std::optional<multiplayer_command_view> read_multiplayer_command(std::span<const uint8_t> &remaining)
 {
 	constexpr std::size_t lengths[] = {
@@ -91,9 +97,16 @@ inline bool allowed_multiplayer_fire(const multiplayer_command_view &command, co
 }
 
 inline bool authorize_client_command(const multiplayer_command_view &command, const playernum_t sender, const netflag_flag allowed, const laser_level granted_level,
-	[[maybe_unused]] const game_mode_flags mode, [[maybe_unused]] const bool can_score)
+	[[maybe_unused]] const game_mode_flags mode, [[maybe_unused]] const bool can_score,
+	const multiplayer_client_role role = multiplayer_client_role::player)
 {
 	using enum multiplayer_command_t;
+	if (role == multiplayer_client_role::spectator)
+	{
+		/* A spectator may talk, but it may not fire, move, pick up, score,
+		 * open doors, or claim any other gameplay mutation. */
+		return command.type == MULTI_MESSAGE && command.bytes[1] == sender;
+	}
 	switch (command.type)
 	{
 		case MULTI_GMODE_UPDATE:

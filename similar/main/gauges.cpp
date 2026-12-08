@@ -3959,7 +3959,7 @@ void render_gauges(grs_canvas &canvas, const game_mode_flags Game_mode)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
-	auto &plrobj = get_local_plrobj();
+	auto &plrobj = multi_spectator_active() ? multi_spectator_hud_object() : get_local_plrobj();
 	auto &player_info = plrobj.ctype.player_info;
 	const auto energy = f2ir(player_info.energy);
 	auto &pl_flags = player_info.powerup_flags;

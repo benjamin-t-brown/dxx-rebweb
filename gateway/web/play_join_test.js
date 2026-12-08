@@ -147,8 +147,8 @@ function fakeSocketClass(sockets) {
 	};
 }
 
-const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
-const joinButton = (shell, name) => rowFor(shell, name).children[5].children[0];
+const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 7 && tr.children[0].text === name);
+const joinButton = (shell, name) => rowFor(shell, name).children[6].children[0];
 const hasLock = (td) => td.children.some((c) => c.classes.has('lock'));
 
 const ROOMS = {

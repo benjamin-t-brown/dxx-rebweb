@@ -1010,10 +1010,11 @@ static void draw_automap(fvcobjptr &vcobjptr, automap &am, fix eye = 0)
 	draw_all_edges(am);
 
 	// Draw player...
-	const auto &self_ship_rgb{player_rgb[get_player_or_team_color(Netgame, Game_mode, Player_num)]};
+	const auto self_pnum{multi_spectator_active() && multi_spectator_followed() < N_players ? multi_spectator_followed() : static_cast<unsigned>(Player_num)};
+	const auto &self_ship_rgb{player_rgb[get_player_or_team_color(Netgame, Game_mode, self_pnum)]};
 	const auto closest_color{BM_XRGB(self_ship_rgb.r, self_ship_rgb.g, self_ship_rgb.b)};
 	const g3_instance_context viewer_context{View_matrix, View_position};
-	draw_player(viewer_context, g3_draw_line_context{canvas, closest_color}, vcobjptr(get_local_player().objnum));
+	draw_player(viewer_context, g3_draw_line_context{canvas, closest_color}, vcobjptr(vcplayerptr(self_pnum)->objnum));
 
 #if DXX_BUILD_DESCENT == 2
 	DrawMarkers(viewer_context, vcobjptr, canvas, am);
@@ -1443,7 +1444,7 @@ void do_automap()
 
 	gr_set_default_canvas();
 
-	auto &plrobj{get_local_plrobj()};
+	auto &plrobj{multi_spectator_active() ? multi_spectator_hud_object() : get_local_plrobj()};
 	am->viewMatrix = plrobj.orient;
 	am->tangles.p = PITCH_DEFAULT;
 	am->tangles.h  = 0;
