@@ -60,7 +60,10 @@
 				<button type="button" id="btn-create" data-bitmap="2" hidden>Create Game</button>
 		</div>
 		<table id="server-table">
-			<thead><tr><th>Server</th><th>Mode</th><th>Map</th><th>Players</th><th>RTT</th><th></th></tr></thead>
+			<colgroup>
+				<col class="col-name"><col class="col-mode"><col class="col-map"><col class="col-players"><col class="col-rtt"><col class="col-join">
+			</colgroup>
+			<thead><tr><th class="col-name">Server</th><th class="col-mode">Mode</th><th class="col-map">Map</th><th class="col-players">Players</th><th class="col-rtt rtt">RTT</th><th class="col-join"></th></tr></thead>
 			<tbody id="server-body"></tbody>
 		</table>
 		<div id="server-status"></div>
@@ -83,40 +86,156 @@
 				<button type="button" role="tab" data-tab="graphics" class="set-tab" data-bitmap="2">Graphics</button>
 				<button type="button" role="tab" data-tab="audio" class="set-tab" data-bitmap="2">Audio</button>
 				<button type="button" role="tab" data-tab="controls" class="set-tab" data-bitmap="2">Controls &amp; Mouse</button>
+				<button type="button" role="tab" data-tab="hud" class="set-tab" data-bitmap="2">HUD &amp; Cockpit</button>
 				<button type="button" role="tab" data-tab="network" class="set-tab" data-bitmap="2">Network</button>
+				<button type="button" role="tab" data-tab="pilot" class="set-tab" data-bitmap="2">Pilot Data</button>
 			</div>
 
 			<div class="set-body">
 				<section id="tab-graphics" class="set-pane">
 					<label>Resolution Mode <select id="set-res"></select></label>
+					<label id="set-rescustom-row" hidden>Custom Resolution <input id="set-resw" type="number" min="320" max="4096" step="1"> <span aria-hidden="true">&times;</span> <input id="set-resh" type="number" min="200" max="4096" step="1"></label>
+					<label>Aspect Ratio <input id="set-aspecty" type="number" min="1" max="255" step="1"> : <input id="set-aspectx" type="number" min="1" max="255" step="1"></label>
 					<label>Default Launch Mode <select id="set-launch"><option value="fullscreen">Fullscreen (Recommended)</option><option value="windowed">Windowed</option></select></label>
 					<label>Texture Filtering <select id="set-texfilt"></select></label>
+					<label><input id="set-texanis" type="checkbox"> Texture Anisotropy</label>
 					<label><input id="set-vsync" type="checkbox"> VSync</label>
 					<label><input id="set-fps" type="checkbox"> FPS Counter</label>
-					<label>Gamma <input id="set-gamma" type="range" min="0" max="8" step="1"> <output id="out-gamma"></output></label>
+					<label><input id="set-alphafx" type="checkbox"> Transparency Effects</label>
+					<label><input id="set-dynlight" type="checkbox"> Colored Dynamic Light</label>
+					<label id="set-moviesmooth-row"><input id="set-moviesmooth" type="checkbox"> Cutscene Smoothing</label>
+					<label>Gamma <input id="set-gamma" type="range" min="0" max="16" step="1"> <output id="out-gamma"></output></label>
 				</section>
 
 				<section id="tab-audio" class="set-pane">
 					<label>SFX Volume <input id="set-sfx" type="range" min="0" max="8" step="1"> <output id="out-sfx"></output></label>
 					<label>Music Volume <input id="set-music" type="range" min="0" max="8" step="1"> <output id="out-music"></output></label>
+					<label>Music Type <select id="set-musictype"></select></label>
 					<label><input id="set-adlmidi" type="checkbox"> OPL3 ADLMIDI Music</label>
+					<label>ADLMIDI Bank <input id="set-adlbank" type="number" min="0" max="78" step="1"></label>
+					<label>ADLMIDI Chip Count <input id="set-adlchips" type="number" min="1" max="100" step="1"></label>
+					<label><input id="set-revstereo" type="checkbox"> Reverse Stereo</label>
 				</section>
 
 				<section id="tab-controls" class="set-pane">
 					<label><input id="set-mouse" type="checkbox"> Mouse Flight / Look</label>
+					<label><input id="set-mouseflightsim" type="checkbox"> Mouse FlightSim Mode</label>
 					<label>Mouse X Sensitivity <input id="set-mousex" type="range" min="0" max="16" step="1"> <output id="out-mousex"></output></label>
 					<label>Mouse Y Sensitivity <input id="set-mousey" type="range" min="0" max="16" step="1"> <output id="out-mousey"></output></label>
 					<label><input id="set-inverty" type="checkbox"> Invert Y</label>
 					<label><input id="set-grab" type="checkbox"> Mouse Grab</label>
-					<table id="key-table"><thead><tr><th>Action</th><th>Key</th></tr></thead><tbody id="key-body"></tbody></table>
-					<div id="key-hint">Click a key, then press the new key. Esc cancels. ` / ~ and F12 are reserved.</div>
+					<label><input id="set-joystickenabled" type="checkbox"> Enable Joystick / Gamepad</label>
+					<label>Mouse FlightSim Deadzone <input id="set-mousedead" type="range" min="0" max="16" step="1"> <output id="out-mousedead"></output></label>
+					<div class="set-subhead">Mouse Look</div>
+					<label><input id="set-mouselook-sp" type="checkbox"> Singleplayer</label>
+					<label><input id="set-mouselook-coop" type="checkbox"> Multi Coop (if host allows)</label>
+					<label><input id="set-mouselook-anarchy" type="checkbox"> Multi Anarchy (if host allows)</label>
+					<div class="set-subhead">Mouse Pitch Lock</div>
+					<label><input id="set-pitchlock-sp" type="checkbox"> Singleplayer</label>
+					<label><input id="set-pitchlock-coop" type="checkbox"> Multi Coop (if host allows)</label>
+					<label><input id="set-pitchlock-anarchy" type="checkbox"> Multi Anarchy (if host allows)</label>
+					<div class="set-subhead">Mouse Axes</div>
+					<table id="mouse-axis-table" class="set-table">
+						<thead><tr><th>Axis</th><th>Mouse Axis</th><th>Sensitivity</th><th>Invert</th></tr></thead>
+						<tbody id="mouse-axis-body"></tbody>
+					</table>
+					<div class="set-subhead">Mouse Buttons</div>
+					<table id="mouse-button-table" class="set-table">
+						<thead><tr><th>Action</th><th>Button</th></tr></thead>
+						<tbody id="mouse-button-body"></tbody>
+					</table>
+					<div class="set-subhead">Mouse Weapon Buttons</div>
+					<table id="mouse-weapon-table" class="set-table">
+						<thead><tr><th>Weapon</th><th>Button</th></tr></thead>
+						<tbody id="mouse-weapon-body"></tbody>
+					</table>
+					<div class="set-subhead">Mouse Overrun Buffer</div>
+					<table id="mouse-overrun-table" class="set-table">
+						<thead><tr><th>Axis</th><th>Overrun</th></tr></thead>
+						<tbody id="mouse-overrun-body"></tbody>
+					</table>
+					<label><input id="set-mousefsindicator" type="checkbox"> Show Mouse FlightSim Indicator</label>
+					<div class="set-subhead">Keyboard Sensitivity</div>
+					<label>Turn L/R <input id="set-kbturn" type="range" min="0" max="16" step="1"> <output id="out-kbturn"></output></label>
+					<label>Pitch U/D <input id="set-kbpitch" type="range" min="0" max="16" step="1"> <output id="out-kbpitch"></output></label>
+					<label>Slide L/R <input id="set-kbslidelr" type="range" min="0" max="16" step="1"> <output id="out-kbslidelr"></output></label>
+					<label>Slide U/D <input id="set-kbslideud" type="range" min="0" max="16" step="1"> <output id="out-kbslideud"></output></label>
+					<label>Bank L/R <input id="set-kbbank" type="range" min="0" max="16" step="1"> <output id="out-kbbank"></output></label>
+					<div class="set-subhead">Joystick Buttons</div>
+					<table id="joystick-button-table" class="set-table">
+						<thead><tr><th>Action</th><th>Primary</th><th>Alternate</th></tr></thead>
+						<tbody id="joystick-button-body"></tbody>
+					</table>
+					<div class="set-subhead">Joystick Weapon Buttons</div>
+					<table id="joystick-weapon-table" class="set-table">
+						<thead><tr><th>Weapon</th><th>Button</th></tr></thead>
+						<tbody id="joystick-weapon-body"></tbody>
+					</table>
+					<div class="set-subhead">Joystick Axes</div>
+					<table id="joystick-axis-table" class="set-table">
+						<thead><tr><th>Axis</th><th>Joystick Axis</th><th>Invert</th></tr></thead>
+						<tbody id="joystick-axis-body"></tbody>
+					</table>
+					<div class="set-subhead">Joystick Tuning</div>
+					<table id="joystick-tuning-table" class="set-table">
+						<thead><tr><th>Axis</th><th>Sensitivity</th><th>Deadzone</th><th>Linearity</th><th>Speed</th></tr></thead>
+						<tbody id="joystick-tuning-body"></tbody>
+					</table>
+					<div class="set-subhead">Key Bindings</div>
+					<div class="set-scroll"><table id="key-table"><thead><tr><th>Action</th><th>Primary</th><th>Alternate</th><th></th></tr></thead><tbody id="key-body"></tbody></table></div>
+					<div id="key-hint">Click a key, then press the new key. Esc cancels. Right-click a key to clear it. ` / ~ and F12 are reserved.</div>
 					<button type="button" id="keys-reset" data-bitmap="2">Reset to Defaults</button>
+				</section>
+
+				<section id="tab-hud" class="set-pane">
+					<label>HUD Layout <select id="set-hud"></select></label>
+					<label><input id="set-pinghud" type="checkbox"> Show Player Ping in the HUD</label>
+					<label>Cockpit <select id="set-cockpit"></select></label>
+					<label id="set-missileview-row">Missile View <select id="set-missileview"></select></label>
+					<label id="set-headlight-row"><input id="set-headlight-default" type="checkbox"> Headlight On by Default</label>
+					<label>Reticle <select id="set-reticletype"></select></label>
+					<label>Reticle Size <input id="set-reticlesize" type="range" min="0" max="4" step="1"> <output id="out-reticlesize"></output></label>
+					<label>Reticle Color <input id="set-reticlecolor" type="color" value="#00ff00"></label>
+					<label>Reticle Alpha <input id="set-reticlealpha" type="range" min="0" max="255" step="1"> <output id="out-reticlealpha"></output></label>
+					<label><input id="set-autoleveling" type="checkbox"> Ship Auto-Leveling</label>
+					<label>Auto-save Interval (seconds, 0 = off) <input id="set-autosave" type="number" min="0" max="65535" step="1"></label>
+					<label><input id="set-automapfreeflight" type="checkbox"> Free Flight in Automap</label>
+					<label><input id="set-persistentdebris" type="checkbox"> Persistent Debris</label>
+					<label><input id="set-prshot" type="checkbox"> Screenshots without HUD</label>
+					<label><input id="set-noredundancy" type="checkbox"> No redundant pickup messages</label>
+					<label><input id="set-multimessages" type="checkbox"> Show Player chat only (Multi)</label>
+					<label><input id="set-norankings" type="checkbox"> No Rankings (Multi)</label>
+					<label><input id="set-cloakinvultimer" type="checkbox"> Cloak / Invulnerability Timers</label>
+					<label><input id="set-respawnany" type="checkbox"> Respawn by pressing any key</label>
+					<label id="set-bombgauge-row"><input id="set-bombgauge" type="checkbox"> Always-on Bomb Counter</label>
+					<label id="set-escort-row"><input id="set-escorthotkeys" type="checkbox"> Escort robot hot keys</label>
+					<label id="set-thief-absent-row"><input id="set-thiefabsent" type="checkbox"> Remove Thief at level start</label>
+					<label id="set-thief-energy-row"><input id="set-thiefnoenergy" type="checkbox"> Prevent Thief stealing energy weapons</label>
+					<label id="set-moviesubtitles-row"><input id="set-moviesubtitles" type="checkbox"> Movie Subtitles</label>
+					<label id="set-guided-row"><input id="set-guidedbig" type="checkbox"> Show guided missile in main display</label>
+					<label>Weapon Autoselect <select id="set-autoselect"></select></label>
+					<label><input id="set-cycleautoselect" type="checkbox"> Only autoselect when cycling weapons</label>
+					<label>Primary Weapon Order <input id="set-primaryorder" class="order-input" spellcheck="false" aria-describedby="order-hint"></label>
+					<label>Secondary Weapon Order <input id="set-secondaryorder" class="order-input" spellcheck="false"></label>
+					<div id="order-hint" class="field-msg">Comma-separated autoselect order (255 = never autoselect below).</div>
 				</section>
 
 				<section id="tab-network" class="set-pane">
 					<label>Callsign <input id="set-callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="set-callsign-msg"></label>
 					<span id="set-callsign-msg" class="field-msg" role="status"></span>
 					<label>Predictive Smoothing <select id="s-smooth"></select></label>
+				</section>
+
+				<section id="tab-pilot" class="set-pane">
+					<p id="pilot-name" class="pilot-line"></p>
+					<p class="pilot-help">Export your <span id="pilot-game-name"></span> pilot (.plx / .plr with descent.cfg) as a bundle or a raw .plx, or import a desktop D1X/D2X-Rebirth pilot. Imported files are stored in this browser and used the next time the game starts.</p>
+					<div class="pilot-actions">
+						<button type="button" id="pilot-export-zip" data-bitmap="2">Export Pilot Bundle</button>
+						<button type="button" id="pilot-export-plx" data-bitmap="2">Export Raw .plx</button>
+						<button type="button" id="pilot-import" data-bitmap="2">Import Pilot Data</button>
+					</div>
+					<input id="pilot-file" type="file" accept=".zip,.plx,.plr,application/zip" hidden>
+					<div id="pilot-status" class="field-msg" role="status"></div>
 				</section>
 			</div>
 		</div>
@@ -152,7 +271,7 @@
 				<label class="cg-check"><input id="cg-unlisted" type="checkbox"> Unlisted: join only by invite link</label>
 				<label class="cg-check" id="cg-login-row" hidden><input id="cg-login" type="checkbox"> Require a verified Discord login</label>
 				<div id="cg-error" class="field-msg" role="alert"></div>
-				<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create Game</button></div>
+				<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create</button></div>
 			</form>
 		</div>
 	</div>

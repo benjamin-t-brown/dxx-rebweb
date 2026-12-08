@@ -791,19 +791,31 @@ static int main(int argc, char *argv[])
 				InterfaceUniqueState.update_window_title();
 				if (PHYSFS_exists(plr_filename.data()))
 				{
-					read_player_file();
 #ifdef __EMSCRIPTEN__
-					/* read_player_file applied the browser shell's controls; persist them. */
-					write_player_file();
+					/* read_player_file applied the browser shell's controls;
+					 * persist them only when the pilot was read successfully,
+					 * so a rejected file is not rewritten.
+					 */
+					if (read_player_file() == EZERO)
+						write_player_file();
+#else
+					read_player_file();
 #endif
 				}
 				else
 				{
 					/* First visit: create the pilot with default controls
-					 * instead of showing the Select Pilot menu.
+					 * instead of showing the Select Pilot menu.  An imported
+					 * .plx may already exist without a .plr, so load it
+					 * before the defaults are written back.
 					 */
+#ifdef __EMSCRIPTEN__
+					if (read_web_pilot_plx())
+						write_player_file();
+#else
 					new_player_config();
 					write_player_file();
+#endif
 				}
 				WriteConfigFile(CGameCfg, GameCfg);
 			}

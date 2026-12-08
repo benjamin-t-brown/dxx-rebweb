@@ -207,6 +207,9 @@ struct player_config : prohibit_void_ptr<>
 	uint8_t ThiefModifierFlags;
 	bool HeadlightActiveDefault;
 	bool GuidedInBigWindow;
+	/* Browser-shell marker placement key (KEY_* scancode).  Persisted with the
+	 * pilot so the setting survives a launch/IDBFS rewrite. */
+	int MarkerKey;
 	ntstring<GUIDEBOT_NAME_LEN> GuidebotName, GuidebotNameReal;
 	bool EscortHotKeys;
 #endif
@@ -267,6 +270,11 @@ int read_player_file();
 #ifdef __EMSCRIPTEN__
 /* Apply the browser shell's Settings & Controls (Module.dxxWebSettings) to PlayerCfg. */
 void apply_web_player_settings();
+/* Load an imported pilot's .plx before the first-launch defaults create a .plr.
+ * Returns false when the file exists but could not be read, so the caller
+ * leaves it untouched instead of overwriting it with defaults.
+ */
+bool read_web_pilot_plx();
 #endif
 
 // set a new highest level for player for this mission

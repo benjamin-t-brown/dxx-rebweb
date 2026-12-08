@@ -1,9 +1,10 @@
 /*
- * Zero-dependency ZIP reader for the browser shell's game-data installer
- * (gateway/web/play/shareware.js).  It reads the End of Central Directory,
+ * Zero-dependency ZIP reader (and a small Stored-only writer) for the browser
+ * shell's game-data installer (gateway/web/play/shareware.js) and pilot-data
+ * exporter (gateway/web/play/settings.js).  It reads the End of Central Directory,
  * the Central Directory and each Local File Header, and inflates Stored
  * (method 0) and Deflate (method 8) entries.  Deflate uses the browser's
- * DecompressionStream('deflate-raw') unless the caller injects an inflate hook
+ * DecompressionStream('deflate-raw') unless the caller supplies an inflate hook
  * (the Node tests do).  ZIP64, encryption and other methods are refused with a
  * message the player can act on.
  *
@@ -188,21 +189,25 @@
 
 	/*
 	 * Extracts every file entry whose lower-case basename satisfies wanted(basename)
-	 * from anywhere in the archive.  When a basename occurs more than once the first
-	 * entry in central-directory order wins.  Resolves to
-	 * [{name, basename, bytes}].  Options: maxBytes (default 512 MB total),
-	 * inflate(data, expectedSize) -> Promise<Uint8Array> (injectable for Node),
-	 * onProgress({index, count, name}).
+	 * from anywhere in the archive.  By default, when a basename occurs more than
+	 * once the first entry in central-directory order wins; pass `unique: false` to
+	 * receive every match so a caller can reject ambiguous bundles itself.
+	 * Resolves to [{name, basename, bytes}].  Options: maxBytes (default 512 MB
+	 * total), unique (default true), inflate(data, expectedSize) ->
+	 * Promise<Uint8Array> (overridable for Node), onProgress({index, count, name}).
 	 */
 	async function extractFiles(input, wanted, options) {
 		const opts = options || {};
 		const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
 		const maxBytes = opts.maxBytes || MAX_EXTRACT_BYTES;
 		const inflate = opts.inflate || inflateRawDefault;
+		const unique = opts.unique !== false;
 		const picked = [];
 		const seen = new Set();
 		for (const e of listEntries(bytes)) {
-			if (e.isDirectory || seen.has(e.basename) || !wanted(e.basename))
+			if (e.isDirectory || !wanted(e.basename))
+				continue;
+			if (unique && seen.has(e.basename))
 				continue;
 			seen.add(e.basename);
 			picked.push(e);
@@ -220,7 +225,120 @@
 		return out;
 	}
 
-	const api = {crc32: crc32, listEntries: listEntries, extractFiles: extractFiles, MAX_EXTRACT_BYTES: MAX_EXTRACT_BYTES};
+	const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+	function encodeName(name) {
+		if (utf8Encoder)
+			return utf8Encoder.encode(name);
+		const out = new Uint8Array(name.length);
+		for (let i = 0; i < name.length; i++)
+			out[i] = name.charCodeAt(i) & 0xFF;
+		return out;
+	}
+
+	function entryBytes(data) {
+		if (data instanceof Uint8Array)
+			return data;
+		if (ArrayBuffer.isView(data))
+			return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+		if (Object.prototype.toString.call(data) === '[object ArrayBuffer]')
+			return new Uint8Array(data);
+		if (typeof data === 'string')
+			return encodeName(data);
+		throw new Error('Cannot write a ZIP entry from ' + typeof data + ' data.');
+	}
+
+	// DOS timestamp for 1980-01-01 00:00, the earliest date a ZIP can carry, keeps
+	// exported bundles byte-for-byte reproducible.
+	const DOS_DATE_1980 = (1 << 5) | 1;
+	const DOS_TIME_1980 = 0;
+
+	/*
+	 * Builds a Stored (uncompressed) ZIP from [{name, data}] and returns its bytes.
+	 * The entries are written in the order given; paths are validated the same way
+	 * the reader validates them, so a bundle cannot carry an unsafe name.  This is
+	 * deliberately a small writer: the browser shell only needs to hand the player
+	 * a portable archive of a few files.  Options: date (a Date, or the fixed
+	 * 1980-01-01 stamp when omitted).
+	 */
+	function createZip(entries, options) {
+		const opts = options || {};
+		const list = entries || [];
+		if (!list.length)
+			throw new Error('A ZIP needs at least one file.');
+		let when = null;
+		if (opts.date instanceof Date && isFinite(opts.date.getTime()))
+			when = opts.date;
+		const dosTime = when ? ((when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1)) & 0xFFFF : DOS_TIME_1980;
+		const dosDate = when ? (((Math.max(1980, when.getFullYear()) - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()) & 0xFFFF : DOS_DATE_1980;
+		const prepared = list.map(function (e) {
+			if (!e || typeof e.name !== 'string' || !e.name.length)
+				throw new Error('Each ZIP entry needs a name.');
+			const nameBytes = encodeName(safeName(e.name));
+			const data = entryBytes(e.data);
+			return {nameBytes: nameBytes, data: data, crc: crc32(data)};
+		});
+		let localSize = 0;
+		const centralSize = prepared.reduce(function (n, e) { return n + 46 + e.nameBytes.length; }, 0);
+		for (const e of prepared)
+			localSize += 30 + e.nameBytes.length + e.data.length;
+		const eocd = 22;
+		const out = new Uint8Array(localSize + centralSize + eocd);
+		const dv = new DataView(out.buffer);
+		let p = 0;
+		const offsets = [];
+		for (const e of prepared) {
+			offsets.push(p);
+			dv.setUint32(p, SIG_LOCAL, true);
+			dv.setUint16(p + 4, 20, true);
+			dv.setUint16(p + 6, 0x0800, true);	// names are UTF-8
+			dv.setUint16(p + 8, 0, true);		// Stored
+			dv.setUint16(p + 10, dosTime, true);
+			dv.setUint16(p + 12, dosDate, true);
+			dv.setUint32(p + 14, e.crc, true);
+			dv.setUint32(p + 18, e.data.length, true);
+			dv.setUint32(p + 22, e.data.length, true);
+			dv.setUint16(p + 26, e.nameBytes.length, true);
+			dv.setUint16(p + 28, 0, true);
+			out.set(e.nameBytes, p + 30);
+			out.set(e.data, p + 30 + e.nameBytes.length);
+			p += 30 + e.nameBytes.length + e.data.length;
+		}
+		const centralOffset = p;
+		for (let i = 0; i < prepared.length; i++) {
+			const e = prepared[i];
+			dv.setUint32(p, SIG_CENTRAL, true);
+			dv.setUint16(p + 4, 20, true);		// version made by
+			dv.setUint16(p + 6, 20, true);		// version needed
+			dv.setUint16(p + 8, 0x0800, true);
+			dv.setUint16(p + 10, 0, true);
+			dv.setUint16(p + 12, dosTime, true);
+			dv.setUint16(p + 14, dosDate, true);
+			dv.setUint32(p + 16, e.crc, true);
+			dv.setUint32(p + 20, e.data.length, true);
+			dv.setUint32(p + 24, e.data.length, true);
+			dv.setUint16(p + 28, e.nameBytes.length, true);
+			dv.setUint16(p + 30, 0, true);		// extra
+			dv.setUint16(p + 32, 0, true);		// comment
+			dv.setUint16(p + 34, 0, true);		// disk start
+			dv.setUint16(p + 36, 0, true);		// internal attributes
+			dv.setUint32(p + 38, 0, true);		// external attributes
+			dv.setUint32(p + 42, offsets[i], true);
+			out.set(e.nameBytes, p + 46);
+			p += 46 + e.nameBytes.length;
+		}
+		dv.setUint32(p, SIG_EOCD, true);
+		dv.setUint16(p + 4, 0, true);
+		dv.setUint16(p + 6, 0, true);
+		dv.setUint16(p + 8, prepared.length, true);
+		dv.setUint16(p + 10, prepared.length, true);
+		dv.setUint32(p + 12, centralSize, true);
+		dv.setUint32(p + 16, centralOffset, true);
+		dv.setUint16(p + 20, 0, true);
+		return out;
+	}
+
+	const api = {crc32: crc32, listEntries: listEntries, extractFiles: extractFiles, createZip: createZip,
+		MAX_EXTRACT_BYTES: MAX_EXTRACT_BYTES};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

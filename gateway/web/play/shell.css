@@ -10,6 +10,18 @@
 	src: url('/assets/DescMenu.ttf') format('truetype');
 	font-display: swap;
 }
+/* Descent's own medium and small bitmap fonts (extracted from the D2 game data), for headings outside the menu face.
+   Pixel art: sharp at multiples of 24px (Medium) and 10px (Small). */
+@font-face {
+	font-family: 'DescentMedium';
+	src: url('/assets/fonts/DescentMedium.ttf') format('truetype');
+	font-display: swap;
+}
+@font-face {
+	font-family: 'DescentSmall';
+	src: url('/assets/fonts/DescentSmall.ttf') format('truetype');
+	font-display: swap;
+}
 
 html, body {
 	margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
@@ -142,8 +154,10 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 }
 .modal-box h2 { margin: 0 0 10px; color: #fff; font-size: 24px; font-weight: normal; }
 .modal-close { position: absolute; right: 8px; top: 4px; background: none; border: none; color: #aaa; font-size: 24px; cursor: pointer; }
-/* Fixed outer size: switching tabs only swaps the scrolling .set-body, never the modal. */
-.set-box { width: min(680px, 100%); height: min(560px, 90vh); display: flex; flex-direction: column; overflow: hidden; }
+/* Fixed outer size: switching tabs only swaps the scrolling .set-body, never the modal.  The default width is
+   wide enough for every tab to sit on one horizontal row, including at a 1024px desktop viewport; narrow
+   viewports keep the modal usable by wrapping the tabs. */
+.set-box { width: min(1240px, 100%); height: min(620px, 90vh); display: flex; flex-direction: column; overflow: hidden; }
 .set-box > h2, #settings-tabs { flex: 0 0 auto; }
 /* Password and Create Game forms: a fixed width, one labelled field per row. */
 .pw-box { width: min(420px, 100%); }
@@ -160,23 +174,49 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* Padlock beside the name of a password-protected server. */
 .lock { position: relative; display: inline-block; width: 10px; height: 8px; margin-left: 8px; vertical-align: 1px; border: 2px solid #ffb020; border-radius: 1px; background: #ffb020; }
 .lock::before { content: ""; position: absolute; left: 1px; top: -7px; width: 8px; height: 7px; border: 2px solid #ffb020; border-bottom: none; border-radius: 5px 5px 0 0; box-sizing: border-box; }
-#settings-tabs { display: flex; gap: 6px 16px; margin-bottom: 10px; flex-wrap: wrap; }
+/* All Settings tabs share one horizontal row on desktop; each keeps its own width so a title never wraps mid-label.
+   The label size shrinks slightly on narrower desktop viewports, keeping all six tabs visible without a scrollbar. */
+#settings-tabs { display: flex; gap: 6px 6px; margin-bottom: 10px; flex-wrap: nowrap; flex: 0 0 auto; overflow-x: auto; }
+#settings-tabs .set-tab { flex: 0 0 auto; white-space: nowrap; font-size: clamp(14px, 1.5vw, 20px); padding: 2px 2px; letter-spacing: 0.01em; }
+@media (max-width: 900px) {
+	#settings-tabs { flex-wrap: wrap; row-gap: 2px; overflow-x: visible; }
+	.set-box { height: min(560px, 90vh); }
+}
 .set-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-right: 4px; }
 .set-pane { display: none; flex-direction: column; gap: 10px; color: #bbb; }
 .set-pane.active { display: flex; }
 .set-pane label { display: flex; align-items: center; gap: 8px; }
+/* The hidden attribute must win over the flex display above; the custom
+   resolution row and the game-specific option rows rely on it. */
+.set-pane label[hidden] { display: none; }
 .set-pane input[type=range] { flex: 0 1 200px; }
-#key-table { border-collapse: collapse; width: 100%; }
-#key-table th { text-align: left; color: #ffb020; border-bottom: 1px solid #555; padding: 3px 4px; }
-#key-table td { padding: 2px 4px; border-bottom: 1px solid #1c1c1c; }
+.set-pane input[type=number] { width: 5.5rem; min-width: 0; flex: 0 0 auto; }
+.set-pane input.order-input { flex: 0 1 360px; min-width: 180px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 2px 6px; }
+#order-hint { color: #888; }
+/* Section labels inside the Controls tab (Keyboard Sensitivity, Key Bindings). */
+.set-subhead { margin-top: 4px; padding-bottom: 2px; border-bottom: 1px solid #333; color: #ffb020; }
+.pilot-line { margin: 0; color: #ddd; }
+.pilot-help { margin: 0; color: #aaa; line-height: 1.45; }
+.pilot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pilot-actions button[data-bitmap] { flex: 0 0 auto; }
+#pilot-status.ok { color: #8d8; }
+.set-scroll { overflow-x: auto; }
+.set-table, #key-table { border-collapse: collapse; width: 100%; }
+.set-table th, #key-table th { text-align: left; color: #ffb020; border-bottom: 1px solid #555; padding: 3px 4px; }
+.set-table td, #key-table td { padding: 2px 4px; border-bottom: 1px solid #1c1c1c; vertical-align: middle; }
+.set-table select { max-width: 100%; }
+.set-table input[type=range] { width: 110px; }
+.set-table output { min-width: 2ch; }
 #key-body button { min-width: 11ch; background: #151515; color: #ddd; border: 1px solid #444; padding: 2px 8px; cursor: pointer; }
 #key-body button.listening { border-color: #ffb020; color: #ffb020; }
+#key-body .key-none { color: #666; text-align: center; }
+#key-body button.key-clear { min-width: 0; padding: 2px 6px; color: #f88; }
 #key-hint { color: #888; }
 #keys-reset { align-self: flex-start; }
 
 /* Game Data modal: retail first (drop zone and pasted URL), the free shareware demo as a muted footer link. */
 .data-box { width: min(560px, 100%); }
-.data-box h3 { margin: 14px 0 4px; color: #fff; font-size: 18px; font-weight: normal; }
+.data-box h3 { margin: 14px 0 4px; color: #fff; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 #data-intro, #data-replace, .data-help { margin: 0 0 8px; color: #ccc; }
 #data-missing { margin: 0 0 4px; color: #f66; }
 #data-missing[hidden] { display: none; }
@@ -207,16 +247,35 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* Game Data and Settings sit above the Server Browser heading, in the same column; Game Data stays on the Singleplayer tab too. */
 #settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; max-width: 1000px; margin: 0 auto; padding: 12px 16px 0; box-sizing: border-box; }
 #servers { flex: 1 1 auto; width: 100%; max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
-#servers h2 { margin: 0 0 8px; color: #fff; font-size: 24px; font-weight: normal; }
+#servers h2 { margin: 0 0 8px; color: #fff; font: normal 24px/1.2 'DescentMedium', 'NotoSans', sans-serif; }
 #server-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #f-text { flex: 1 1 180px; }
 .fs-join { color: #aaa; display: flex; align-items: center; gap: 4px; }
-#server-table { width: 100%; border-collapse: collapse; }
-#server-table th { text-align: center; color: #ffb020; border-bottom: 1px solid #555; padding: 4px; }
-#server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; }
+/* Fixed layout: every column keeps its width as the row contents change, so a ping that grows from 1 to 4 digits
+   never pushes the Join button or the columns beside it.  The RTT column reserves room for "1024 ms" and uses
+   tabular figures, so its own text does not shift either.  The name column also reserves a readable width; on
+   narrow screens the table becomes a deliberate horizontal scroll region instead of collapsing the name to 0. */
+#servers { overflow-x: auto; }
+#server-table { width: 100%; min-width: 54rem; border-collapse: collapse; table-layout: fixed; }
+#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 14rem; }
+#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 8rem; }
+#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 12rem; }
+#server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 5.5rem; }
+#server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 6.5rem; }
+#server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 8rem; }
+@media (max-width: 640px) {
+	#server-table { min-width: 46rem; }
+	#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 11rem; }
+	#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 7rem; }
+	#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 9rem; }
+}
+#server-table th { text-align: center; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
+#server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#server-table th.col-name, #server-table td.col-name { text-align: left; }
+#server-table th.col-rtt, #server-table td.col-rtt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #server-body tr.server { cursor: pointer; }
 #server-body tr.server:hover { background: #161616; }
-#server-body tr.roster td { color: #9c9; padding-left: 24px; text-align: left; }
+#server-body tr.roster td { color: #9c9; padding-left: 24px; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
 .rtt-good { color: #8d8; } .rtt-ok { color: #db4; } .rtt-bad { color: #f88; }
 #server-status { color: #888; margin-top: 6px; }
 
@@ -226,7 +285,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-box { width: min(760px, 100%); }
 .lb-grid { display: flex; flex-wrap: wrap; gap: 18px; }
 .lb-settings, .lb-people { flex: 1 1 260px; min-width: 0; }
-.lb-people h3 { margin: 0 0 6px; color: #ffb020; font-size: 16px; font-weight: normal; }
+.lb-people h3 { margin: 0 0 6px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 .lb-people h3 span { color: #aaa; }
 .lb-line { margin: 0 0 6px; color: #ddd; }
 .lb-wait { color: #9c9; font-style: italic; }

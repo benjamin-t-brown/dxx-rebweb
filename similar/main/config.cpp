@@ -288,6 +288,11 @@ bool apply_web_game_settings(CCfg &CGameCfg)
 			CGameCfg.AutoResolutionKeepAspect = false;
 			CGameCfg.ResolutionX = setting("resX", CGameCfg.ResolutionX, 320, 4096);
 			CGameCfg.ResolutionY = setting("resY", CGameCfg.ResolutionY, 200, 4096);
+			/* The native resolution menu also accepts a custom aspect ratio;
+			 * carry the shell's pair so a fixed mode keeps its intended shape.
+			 */
+			CGameCfg.AspectX = setting("aspectX", CGameCfg.AspectX, 1, 255);
+			CGameCfg.AspectY = setting("aspectY", CGameCfg.AspectY, 1, 255);
 			break;
 		default:	/* Auto (Fill Window) */
 			CGameCfg.AutoResolution = true;
@@ -295,32 +300,50 @@ bool apply_web_game_settings(CCfg &CGameCfg)
 			break;
 	}
 #if DXX_USE_OGL
-	/* 0 classic, 1 linear (smooth), 2 anisotropic (smooth + anisotropy) */
-	switch (setting("texFilter", 0, 0, 2))
+	/* 0 classic, 1 upscale (blocky), 2 trilinear (smooth).  The native menu has
+	 * three filter radios plus a separate anisotropy checkbox, so the shell
+	 * sends the filter mode and anisotropy independently.  Value 3 is still
+	 * accepted from an older shell that combined trilinear with anisotropy.
+	 */
+	switch (setting("texFilter", 0, 0, 3))
 	{
 		case 1:
-			CGameCfg.TexFilt = opengl_texture_filter::trilinear;
-			CGameCfg.TexAnisotropy = false;
+			CGameCfg.TexFilt = opengl_texture_filter::upscale;
 			break;
 		case 2:
+		case 3:
 			CGameCfg.TexFilt = opengl_texture_filter::trilinear;
-			CGameCfg.TexAnisotropy = true;
 			break;
 		default:
 			CGameCfg.TexFilt = opengl_texture_filter::classic;
-			CGameCfg.TexAnisotropy = false;
 			break;
 	}
+	CGameCfg.TexAnisotropy = setting("texAnisotropy", CGameCfg.TexAnisotropy ? 1 : 0, 0, 1);
 #endif
 	CGameCfg.VSync = setting("vsync", CGameCfg.VSync, 0, 1);
 	CGameCfg.FPSIndicator = setting("fps", CGameCfg.FPSIndicator, 0, 1);
-	CGameCfg.GammaLevel = setting("gamma", CGameCfg.GammaLevel, 0, 8);
+	CGameCfg.GammaLevel = setting("gamma", CGameCfg.GammaLevel, 0, 16);
+	/* ReadConfigFile applied the stored gamma while the palette table was being
+	 * loaded; the shell override above may differ, so apply the resolved value
+	 * to the active palette now rather than waiting for the next launch.
+	 */
+	gr_palette_set_gamma(CGameCfg.GammaLevel);
 	CGameCfg.DigiVolume = setting("sfxVolume", CGameCfg.DigiVolume, 0, 8);
 	CGameCfg.MusicVolume = setting("musicVolume", CGameCfg.MusicVolume, 0, 8);
+	CGameCfg.MusicType = static_cast<music_type>(setting("musicType", underlying_value(CGameCfg.MusicType), 0, underlying_value(music_type::Custom)));
+	CGameCfg.ReverseStereo = setting("reverseStereo", CGameCfg.ReverseStereo, 0, 1);
 #if DXX_USE_ADLMIDI
 	CGameCfg.ADLMIDI_enabled = setting("adlmidi", CGameCfg.ADLMIDI_enabled, 0, 1);
+	CGameCfg.ADLMIDI_num_chips = setting("adlmidiChips", CGameCfg.ADLMIDI_num_chips, 1, 100);
+	CGameCfg.ADLMIDI_bank = setting("adlmidiBank", CGameCfg.ADLMIDI_bank, 0, 78);
+#endif
+#if DXX_BUILD_DESCENT == 2
+	GameCfg.MovieTexFilt = setting("movieSmoothing", GameCfg.MovieTexFilt, 0, 1);
 #endif
 	CGameCfg.Grabinput = setting("grab", CGameCfg.Grabinput, 0, 1);
+#if DXX_BUILD_DESCENT == 2
+	GameCfg.MovieSubtitles = setting("movieSubtitles", GameCfg.MovieSubtitles, 0, 1);
+#endif
 	return true;
 }
 #endif
@@ -543,6 +566,15 @@ void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 	 */
 	if (CGameCfg.MusicType == music_type::Custom)
 		CGameCfg.MusicType = music_type::Builtin;
+#if DXX_USE_ADLMIDI
+	/* The bundled libADLMIDI has banks 0..78.  A configuration written by an
+	 * older build (or a native install) may name a bank the linked library
+	 * does not provide; use the engine's default bank instead of silently
+	 * keeping an id the synthesizer rejects.
+	 */
+	if (CGameCfg.ADLMIDI_bank < 0 || CGameCfg.ADLMIDI_bank > 78)
+		CGameCfg.ADLMIDI_bank = 31;
+#endif
 #endif
 
 	if (CGameCfg.ResolutionX >= 320 && CGameCfg.ResolutionY >= 200)

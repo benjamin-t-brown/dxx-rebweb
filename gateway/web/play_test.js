@@ -265,18 +265,29 @@ function el(tag) {
 		assert.deepStrictEqual(Settings.load(store), Settings.defaults(), 'missing storage -> defaults');
 		const d = Settings.defaults();
 		assert.strictEqual(d.graphics.resMode, 'fill');
-		assert.deepStrictEqual(Settings.RESOLUTIONS.map((r) => r.label), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480']);
-		assert.deepStrictEqual(Settings.TEXTURE_FILTERS.map((r) => r.label), ['Classic', 'Anisotropic', 'Linear']);
+		assert.deepStrictEqual(Settings.RESOLUTIONS.map((r) => r.label), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480', 'Custom Resolution']);
+		assert.deepStrictEqual(Settings.TEXTURE_FILTERS.map((r) => r.label), ['Classic', 'Blocky Filtered', 'Smooth']);
 		assert.deepStrictEqual(Settings.SMOOTHING.map((r) => r.label), ['Off', 'Low 30ms', 'Default 60ms', 'High 120ms']);
-		assert.deepStrictEqual(Settings.KEY_ACTIONS.map((a) => a.label), ['Forward', 'Reverse', 'Slide Left', 'Slide Right', 'Slide Up', 'Slide Down', 'Bank Left', 'Bank Right', 'Turn Left', 'Turn Right', 'Pitch Up', 'Pitch Down', 'Fire Primary', 'Fire Secondary', 'Flare', 'Afterburner', 'Automap', 'Rear View']);
+		assert.deepStrictEqual(Settings.KEY_ACTIONS.map((a) => a.label),
+			['Pitch Forward', 'Pitch Backward', 'Turn Left', 'Turn Right', 'Slide Modifier', 'Slide Left', 'Slide Right',
+				'Slide Up', 'Slide Down', 'Bank Modifier', 'Bank Left', 'Bank Right', 'Fire Primary', 'Fire Secondary',
+				'Fire Flare', 'Accelerate / Forward', 'Reverse', 'Drop Bomb / Proxy', 'Rear View',
+				'Cruise Faster', 'Cruise Slower', 'Cruise Off', 'Automap', 'Cycle Primary', 'Cycle Secondary',
+				'Afterburner', 'Headlight', 'Energy to Shield', 'Toggle Bomb', 'Place Marker']);
+		assert.deepStrictEqual(Settings.WEAPON_ACTIONS.map((a) => a.label),
+			['Select Weapon 1', 'Select Weapon 2', 'Select Weapon 3', 'Select Weapon 4', 'Select Weapon 5',
+				'Select Weapon 6', 'Select Weapon 7', 'Select Weapon 8', 'Select Weapon 9', 'Select Weapon 0']);
 		assert.ok(Settings.actionsFor('d2').some((a) => a.id === 'afterburner'));
 		assert.ok(!Settings.actionsFor('d1').some((a) => a.id === 'afterburner'), 'Afterburner is D2 only');
 
 		const s = Settings.load(store);
 		s.graphics.resMode = '800x600';
-		s.graphics.texFilter = 'anisotropic';
+		s.graphics.texFilter = 'linear';
+		s.graphics.texAnisotropy = true;
 		s.audio.sfxVolume = 3;
+		s.controls.mouseSens.pitch = 12;
 		s.controls.mouseY = 12;
+		s.controls.mouseInvert.pitch = true;
 		s.controls.invertY = true;
 		assert.strictEqual(Settings.rebind(s, 'flare', 'KeyG').ok, true);
 		Settings.save(store, s);
@@ -286,7 +297,7 @@ function el(tag) {
 		store.setItem(Settings.STORAGE_KEY, JSON.stringify({graphics: {resMode: '9x9', gamma: 99, vsync: 'yes'}, audio: {sfxVolume: -4}, controls: {mouseX: 'abc', keys: {flare: 'Backquote', automap: 'F12', rear_view: 'NotAKey', forward: 'KeyT'}}}));
 		const bad = Settings.load(store);
 		assert.strictEqual(bad.graphics.resMode, 'fill');
-		assert.strictEqual(bad.graphics.gamma, 8);
+		assert.strictEqual(bad.graphics.gamma, 16);
 		assert.strictEqual(bad.graphics.vsync, false);
 		assert.strictEqual(bad.audio.sfxVolume, 0);
 		assert.strictEqual(bad.controls.mouseX, 8);
@@ -320,12 +331,26 @@ function el(tag) {
 		assert.strictEqual(p2.resMode, 2);
 		assert.strictEqual(p2.resX, 1280);
 		assert.strictEqual(p2.resY, 720);
-		assert.strictEqual(p2.texFilter, 1);
+		assert.strictEqual(p2.texFilter, 2);
+		e.graphics.texFilter = 'upscale';
+		assert.strictEqual(Settings.toEngine(e, 'd2').texFilter, 1, 'Blocky Filtered uses the native upscale mode');
 		assert.strictEqual(p2.kb28, 0xff, 'unbound flare');
-		assert.strictEqual(p2.kb25, 0x39, 'Space -> KEY_SPACEBAR');
+		assert.strictEqual(p2.kb24, 0x39, 'Space -> KEY_SPACEBAR in the first Fire Primary slot');
+		assert.strictEqual(p2.kb25, 0x9d, 'Fire Primary keeps right Ctrl as its alternate');
 		assert.strictEqual(p2.kb26, 0xff, 'Space was taken from Fire Secondary');
 		assert.strictEqual(p2.kb46, 0x2A, 'D2 Afterburner = KEY_LSHIFT');
-		assert.ok(!('kb46' in p1), 'D1 payload has no Afterburner slot');
+		assert.strictEqual(p1.kb46, 0x33, 'D1 cycle primary = KEY_COMMA');
+		assert.strictEqual(p1.kb48, 0x34, 'D1 cycle secondary = KEY_PERIOD');
+		assert.strictEqual(p2.kb48, 0x33, 'D2 cycle primary = KEY_COMMA');
+		assert.strictEqual(p2.kb50, 0x34, 'D2 cycle secondary = KEY_PERIOD');
+		assert.strictEqual(p2.kb52, 0x23, 'D2 headlight = KEY_H');
+		assert.strictEqual(p2.kb54, 0x14, 'D2 energy-to-shield = KEY_T');
+		assert.strictEqual(p1.wsb0, 0x02, 'weapon 1 = KEY_1');
+		assert.strictEqual(p2.wsb27, 0x0B, 'weapon 0 = KEY_0');
+		assert.strictEqual(p2.hudMode, 0);
+		assert.strictEqual(p2.reverseStereo, 0);
+		assert.strictEqual(p2.mouseDead, 0);
+		assert.strictEqual(p2.kbSensTurn, 8);
 		assert.strictEqual(Settings.toEngine(Settings.defaults(), 'd1').resMode, 0);
 		const fourThree = Settings.defaults();
 		fourThree.graphics.resMode = '43';
@@ -363,8 +388,15 @@ function el(tag) {
 		};
 		for (const game of ['d1', 'd2']) {
 			const {slots} = parseSlots(block(/\/\*\s*Keyboard\s*\*\/\s*\{\{\{/), game);
-			for (const a of Settings.actionsFor(game))
-				assert.strictEqual(slots[a.index], Settings.SCANCODES[a.def], game + ' default for ' + a.id + ' (slot ' + a.index + ') matches DefaultKeySettings');
+			for (const a of Settings.actionsFor(game)) {
+				if (a.marker)
+					continue;
+				const slot = Settings.indexFor(a, game);
+				assert.strictEqual(slots[slot], a.def ? Settings.SCANCODES[a.def] : 0xff,
+					game + ' default for ' + a.id + ' (slot ' + slot + ') matches DefaultKeySettings');
+				assert.strictEqual(slots[slot + 1], a.defAlt ? Settings.SCANCODES[a.defAlt] : ((a.id === 'cycle_primary' || a.id === 'cycle_secondary') && game === 'd1' ? 0x0 : 0xff),
+					game + ' alternate default for ' + a.id + ' (slot ' + (slot + 1) + ') matches DefaultKeySettings');
+			}
 		}
 		// "Invert pitch" must stay Mouse[14] for apply_web_player_settings.
 		const playsave = fsx.readFileSync(pathx.join(root, 'similar', 'main', 'playsave.cpp'), 'utf8');

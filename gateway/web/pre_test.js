@@ -103,10 +103,12 @@ function loadPre(files, cache) {
 	const FS = fakeFS();
 	const Module = {dxxDataFiles: files, preRun: []};
 	const gates = new Map();
+	const localStore = new Map();
 	let finished = null;
 	const done = new Promise((resolve) => { finished = resolve; });
 	const sandbox = {
 		Module, FS, IDBFS: {}, indexedDB: idb.indexedDB, console,
+		localStorage: {getItem: (k) => (localStore.has(k) ? localStore.get(k) : null), setItem: (k, v) => localStore.set(k, String(v))},
 		addRunDependency() {}, removeRunDependency(name) { if (name === 'dxx-idbfs-load') finished(); },
 		fetch: async (url) => {
 			const bytes = await new Promise((resolve) => gates.set(url, resolve));
@@ -140,6 +142,176 @@ function loadPre(files, cache) {
 }
 
 const demoFiles = (names) => names.map((n) => ({url: '/demo/' + n, path: '/data/' + n}));
+
+/*
+ * Two-tab IDBFS flush: a page that loaded pilot A must not delete pilot B that
+ * another tab imported after this page started.  The fake FS is the page's
+ * in-memory MEMFS tree; the fake IndexedDB is the shared /home/web database.
+ */
+const MODE_DIR = 0o040755, MODE_FILE = 0o100644;
+const isDirMode = (m) => (m & 0o170000) === 0o040000;
+const isFileMode = (m) => (m & 0o170000) === 0o100000;
+const isDate = (v) => Object.prototype.toString.call(v) === '[object Date]';
+
+function flushFS() {
+	const nodes = new Map();
+	let clock = 1700000000000;
+	const fs = {
+		nodes,
+		isDir: isDirMode,
+		isFile: isFileMode,
+		isLink: (m) => (m & 0o170000) === 0o120000,
+		mkdirTree(p) {
+			const parts = String(p).split('/').filter(Boolean);
+			let cur = '';
+			for (const part of parts) {
+				cur += '/' + part;
+				if (!nodes.has(cur))
+					nodes.set(cur, {mode: MODE_DIR, mtime: new Date(clock++)});
+			}
+		},
+		mount() {},
+		syncfs(populate, cb) { cb(null); },
+		readdir(p) {
+			const prefix = p === '/' ? '/' : p + '/';
+			const out = ['.', '..'];
+			for (const key of nodes.keys())
+				if (key.startsWith(prefix) && !key.slice(prefix.length).includes('/'))
+					out.push(key.slice(prefix.length));
+			return out;
+		},
+		lstat(p) {
+			const node = nodes.get(p);
+			if (!node)
+				throw new Error('ENOENT ' + p);
+			return {mode: node.mode, mtime: node.mtime};
+		},
+		readFile(p) {
+			const node = nodes.get(p);
+			if (!node)
+				throw new Error('ENOENT ' + p);
+			return node.contents;
+		},
+		readlink(p) {
+			const node = nodes.get(p);
+			if (!node)
+				throw new Error('ENOENT ' + p);
+			return node.link;
+		},
+		writeFile(p, bytes) {
+			fs.mkdirTree(String(p).slice(0, String(p).lastIndexOf('/')));
+			nodes.set(p, {mode: MODE_FILE, contents: Buffer.from(bytes), mtime: new Date(clock++)});
+		},
+	};
+	return fs;
+}
+
+function flushIDB(initial) {
+	const data = new Map(initial);
+	const indexedDB = {
+		open(name) {
+			const request = {};
+			setImmediate(() => {
+				const store = name === '/home/web' ? data : new Map();
+				request.result = {
+					objectStoreNames: {contains: (s) => name === '/home/web' && s === 'FILE_DATA'},
+					close() {},
+					transaction() {
+						const tx = {aborted: false};
+						let cursorActive = false;
+						const complete = () => setImmediate(() => {
+							if (!tx.aborted && !cursorActive && tx.oncomplete)
+								tx.oncomplete();
+						});
+						tx.abort = () => {
+							tx.aborted = true;
+							setImmediate(() => { if (tx.onabort) tx.onabort(); });
+						};
+						tx.objectStore = () => ({
+							openCursor() {
+								cursorActive = true;
+								const r = {};
+								const keys = [...store.keys()];
+								let i = 0;
+								const step = () => setImmediate(() => {
+									if (tx.aborted)
+										return;
+									if (i >= keys.length) {
+										cursorActive = false;
+										r.result = null;
+										if (r.onsuccess)
+											r.onsuccess();
+										complete();
+										return;
+									}
+									const key = keys[i++];
+									r.result = {key, value: store.get(key), continue() { step(); }};
+									if (r.onsuccess)
+										r.onsuccess();
+								});
+								step();
+								return r;
+							},
+							put(value, key) {
+								if (!isDate(value.timestamp))
+									throw new Error('IDBFS record ' + key + ' must carry a Date timestamp');
+								store.set(key, value);
+							},
+							delete(key) { store.delete(key); },
+						});
+						complete();
+						return tx;
+					},
+				};
+				if (request.onsuccess)
+					request.onsuccess();
+			});
+			return request;
+		},
+	};
+	return {indexedDB, data};
+}
+
+function loadPreForFlush(initial) {
+	const idb = flushIDB(initial);
+	const FS = flushFS();
+	// What the real IDBFS load copies into MEMFS, including the stored mtime.
+	for (const [path, rec] of idb.data) {
+		if (rec.contents !== undefined) {
+			FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+			FS.nodes.set(path, {mode: rec.mode, contents: Buffer.from(rec.contents), mtime: rec.timestamp});
+		} else
+			FS.mkdirTree(path);
+	}
+	const Module = {preRun: [], dxxPersistentDirs: ['/home/web']};
+	let finished = null;
+	const done = new Promise((resolve) => { finished = resolve; });
+	const localStore = new Map();
+	const sandbox = {
+		Module, FS, IDBFS: {}, indexedDB: idb.indexedDB, console,
+		localStorage: {getItem: (k) => (localStore.has(k) ? localStore.get(k) : null), setItem: (k, v) => localStore.set(k, String(v))},
+		addRunDependency() {}, removeRunDependency(name) { if (name === 'dxx-idbfs-load') finished(); },
+		setTimeout, clearTimeout, performance: {now: () => 0},
+		Element: function Element() {},
+		document: {addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: {}, documentElement: {}},
+		window: {addEventListener() {}, removeEventListener() {}, innerWidth: 800, innerHeight: 600},
+		navigator: {keyboard: {lock() { return Promise.resolve(); }, unlock() {}}},
+	};
+	vm.createContext(sandbox);
+	vm.runInContext(fs.readFileSync(PRE, 'utf8'), sandbox, {filename: 'pre.js'});
+	return {
+		Module, FS, idb,
+		localStore,
+		run: async () => {
+			for (const hook of Module.preRun)
+				hook();
+			await done;
+			await new Promise((r) => setImmediate(r));
+		},
+		flush: () => new Promise((resolve) => Module.dxxFlushFS(resolve)),
+	};
+}
+
 
 (async function () {
 	// Control: with no retail cached, the demo downloads are stored in IndexedDB and written to /data in memory.
@@ -227,6 +399,147 @@ const demoFiles = (names) => names.map((n) => ({url: '/demo/' + n, path: '/data/
 		await run;
 		assert.deepStrictEqual(env.idb.writes.puts, [], 'a demo file is not written beside an uppercase retail record');
 		assert.strictEqual(errors.length, 1, 'the refusal is reported');
+	}
+
+	// A flush from a page that loaded pilot A must not delete or overwrite a
+	// pilot another tab imported or updated after this page started.
+	{
+		const T0 = 1700000000000;
+		const initial = new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth/ace.plx', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('ace')}],
+			['/home/web/.d2x-rebirth/own.plx', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('own')}],
+		]);
+		const env = loadPreForFlush(initial);
+		await env.run();
+		// Tab B imports another pilot and updates the loaded one.
+		env.idb.data.set('/home/web/.d2x-rebirth/other.plx',
+			{timestamp: new Date(T0 + 5000), mode: MODE_FILE, contents: Buffer.from('other')});
+		env.idb.data.set('/home/web/.d2x-rebirth/ace.plx',
+			{timestamp: new Date(T0 + 6000), mode: MODE_FILE, contents: Buffer.from('newace')});
+		// This tab writes a new pilot, leaving its stale in-memory ace alone.
+		env.FS.writeFile('/home/web/.d2x-rebirth/fresh.plx', Buffer.from('fresh'));
+		await env.flush();
+		assert.ok(env.idb.data.has('/home/web/.d2x-rebirth/other.plx'),
+			'another tab\'s imported pilot survives this tab\'s flush');
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/other.plx').contents).toString(), 'other');
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/ace.plx').contents).toString(), 'newace',
+			'a newer stored pilot is not overwritten by the stale in-memory copy');
+		const written = env.idb.data.get('/home/web/.d2x-rebirth/fresh.plx');
+		assert.ok(written && isDate(written.timestamp), 'the new pilot is stored with a Date timestamp');
+		assert.strictEqual(Buffer.from(written.contents).toString(), 'fresh');
+		// A file this page loaded and another tab has not touched is still
+		// removed when the engine deletes it.
+		env.FS.nodes.delete('/home/web/.d2x-rebirth/own.plx');
+		await env.flush();
+		assert.ok(!env.idb.data.has('/home/web/.d2x-rebirth/own.plx'), 'an untouched engine deletion is propagated');
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/ace.plx').contents).toString(), 'newace',
+			'a file another tab updated is not deleted by this tab');
+		assert.ok(env.idb.data.has('/home/web/.d2x-rebirth/other.plx'), 'and the other tab\'s pilot remains');
+	}
+
+	// The reverse case: another tab replaces a pilot's stale .plx with an
+	// imported .plr and deletes the .plx.  The stale tab must not write the
+	// loaded .plx back, or the old options would shadow the import.
+	{
+		const T0 = 1700000000000;
+		const env = loadPreForFlush(new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth/ace.plx', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('stale-options')}],
+		]));
+		await env.run();
+		env.idb.data.delete('/home/web/.d2x-rebirth/ace.plx');
+		env.idb.data.set('/home/web/.d2x-rebirth/ace.plr',
+			{timestamp: new Date(T0 + 1000), mode: MODE_FILE, contents: Buffer.from('imported-pilot')});
+		await env.flush();
+		assert.ok(!env.idb.data.has('/home/web/.d2x-rebirth/ace.plx'),
+			'a stale .plx deleted by an import is not resurrected');
+		assert.ok(env.idb.data.has('/home/web/.d2x-rebirth/ace.plr'), 'the imported .plr stays');
+	}
+
+	// A stale running tab must not overwrite a newer import even when its own
+	// engine wrote the same path afterwards.
+	{
+		const T0 = 1700000000000;
+		const env = loadPreForFlush(new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth/ace.plx', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('old')}],
+		]));
+		await env.run();
+		env.idb.data.set('/home/web/.d2x-rebirth/ace.plx',
+			{timestamp: new Date(T0 + 6000), mode: MODE_FILE, contents: Buffer.from('imported')});
+		// The in-memory engine copy now looks newer than the import.
+		env.FS.nodes.get('/home/web/.d2x-rebirth/ace.plx').contents = Buffer.from('stale-edit');
+		env.FS.nodes.get('/home/web/.d2x-rebirth/ace.plx').mtime = new Date(T0 + 9000);
+		await env.flush();
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/ace.plx').contents).toString(), 'imported',
+			'newer local mtime does not overwrite another tab\'s import');
+	}
+
+	// A local deletion must not remove a record another tab imported afterwards.
+	{
+		const T0 = 1700000000000;
+		const env = loadPreForFlush(new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth/ace.plx', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('old')}],
+		]));
+		await env.run();
+		env.idb.data.set('/home/web/.d2x-rebirth/ace.plx',
+			{timestamp: new Date(T0 + 6000), mode: MODE_FILE, contents: Buffer.from('imported')});
+		env.FS.nodes.delete('/home/web/.d2x-rebirth/ace.plx');
+		await env.flush();
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/ace.plx').contents).toString(), 'imported',
+			'a local deletion keeps another tab\'s newer import');
+	}
+
+	// A file the running tab created and flushed becomes part of the baseline,
+	// so deleting it locally removes the stored record on the next flush.
+	{
+		const T0 = 1700000000000;
+		const env = loadPreForFlush(new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+		]));
+		await env.run();
+		env.FS.writeFile('/home/web/.d2x-rebirth/created.plx', Buffer.from('created'));
+		await env.flush();
+		assert.ok(env.idb.data.has('/home/web/.d2x-rebirth/created.plx'), 'the created file is flushed');
+		env.FS.nodes.delete('/home/web/.d2x-rebirth/created.plx');
+		await env.flush();
+		assert.ok(!env.idb.data.has('/home/web/.d2x-rebirth/created.plx'),
+			'a locally deleted, previously flushed file is removed');
+	}
+
+	// A running tab that started with only a .plr may create a companion .plx in
+	// memory.  If another tab then imports a .plr-only pilot for the same name,
+	// the stale .plx must not be treated as a new file and restored.
+	{
+		const T0 = 1700000000000;
+		const env = loadPreForFlush(new Map([
+			['/home/web', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth', {timestamp: new Date(T0), mode: MODE_DIR}],
+			['/home/web/.d2x-rebirth/ace.plr', {timestamp: new Date(T0), mode: MODE_FILE, contents: Buffer.from('original')}],
+		]));
+		env.localStore.set('dxx.pilotImport:/home/web/.d2x-rebirth/ace', 'rev1');
+		await env.run();
+		// The engine writes its in-memory .plx before this page first flushes.
+		env.FS.writeFile('/home/web/.d2x-rebirth/ace.plx', Buffer.from('stale-options'));
+		// Another tab imports a .plr-only pilot and records a new revision.
+		env.localStore.set('dxx.pilotImport:/home/web/.d2x-rebirth/ace', 'rev2');
+		env.idb.data.set('/home/web/.d2x-rebirth/ace.plr',
+			{timestamp: new Date(T0 + 1000), mode: MODE_FILE, contents: Buffer.from('imported')});
+		await env.flush();
+		assert.ok(!env.idb.data.has('/home/web/.d2x-rebirth/ace.plx'),
+			'a locally created companion .plx is not restored after a .plr import');
+		assert.strictEqual(Buffer.from(env.idb.data.get('/home/web/.d2x-rebirth/ace.plr').contents).toString(), 'imported');
+		// A pilot with its own unchanged revision still flushes normally.
+		env.FS.writeFile('/home/web/.d2x-rebirth/other.plx', Buffer.from('other-options'));
+		await env.flush();
+		assert.ok(env.idb.data.has('/home/web/.d2x-rebirth/other.plx'), 'unrelated pilots still flush');
 	}
 
 	console.log('pre_test ok');

@@ -1,8 +1,9 @@
 /*
  * Browser shell for the D1X / D2X Emscripten builds served by dxx-gateway:
  * multiplayer-first server browser, game selector, retail game data loader, a
- * separate Singleplayer launcher, out-of-game Settings & Controls, on-demand
- * mission downloads, map vote overlay and server notices.  The engine is booted
+ * separate Singleplayer launcher, out-of-game Settings & Controls with pilot
+ * data export/import, on-demand mission downloads, map vote overlay and server
+ * notices.  The engine is booted
  * only from a user click so fullscreen, keyboard lock and audio requests are
  * made inside the gesture.
  */
@@ -43,6 +44,251 @@
 	let booted = false;
 	let installing = false;
 	let settings = DxxSettings.load(store);
+	let importing = false;
+	// Bumped by every explicit edit or import.  A native-file seed that
+	// finishes later must not overwrite a value the player changed in the
+	// meantime.
+	let settingsRevision = 0;
+	// Pilot-owned settings live under a per-game/per-callsign key.  The old
+	// single `dxx.settings` object remains the migration/default fallback for
+	// a profile that has never been saved, so switching pilots cannot leak an
+	// import made into another one.
+	function settingsProfileKey(g, cs) {
+		return 'dxx.settings:' + g + ':' + DxxSettings.pilotFileBase(cs || '');
+	}
+
+	function loadProfileSettings(g, cs) {
+		const raw = store.getItem(settingsProfileKey(g, cs));
+		if (raw !== null) {
+			try {
+				return DxxSettings.sanitize(JSON.parse(raw), g);
+			} catch (e) { /* fall through to the shared defaults */ }
+		}
+		return DxxSettings.load(store, g);
+	}
+
+	// Profiles whose native-value read is still running (or failed) stay in
+	// this map.  Switching games or callsigns and coming back reuses the same
+	// pending edits and read instead of saving defaults over them.
+	const pendingProfiles = new Map();
+	let currentProfile = null;
+
+	function cloneSettings(value) {
+		return JSON.parse(JSON.stringify(value));
+	}
+
+	function writeProfileState(state) {
+		state.deferred = false;
+		store.setItem(state.key, JSON.stringify(state.settings));
+	}
+
+	function profileSeedError(cause) {
+		const err = new Error('Your saved pilot settings could not be read from browser storage. Wait a moment and try again.');
+		err.cause = cause;
+		return err;
+	}
+
+	// Flatten a settings object into leaf paths so a seed that resolves after
+	// the player has already edited a field can replay just that field.
+	function flattenSettings(value, path, out) {
+		if (value && typeof value === 'object') {
+			for (const key of Object.keys(value))
+				flattenSettings(value[key], path.concat([key]), out);
+		} else
+			out.set(path.join('\u0000'), {path: path, value: value});
+	}
+
+	function settingsEditsSince(baseline, current) {
+		const before = new Map();
+		flattenSettings(baseline, [], before);
+		const after = new Map();
+		flattenSettings(current, [], after);
+		const edits = [];
+		for (const [id, leaf] of after) {
+			const old = before.get(id);
+			if (!old || JSON.stringify(old.value) !== JSON.stringify(leaf.value))
+				edits.push(leaf);
+		}
+		return edits;
+	}
+
+	function replaySettingsEdits(target, edits) {
+		for (const leaf of edits) {
+			let node = target;
+			for (let i = 0; i < leaf.path.length - 1; i++) {
+				const key = leaf.path[i];
+				if (!node[key] || typeof node[key] !== 'object')
+					node[key] = {};
+				node = node[key];
+			}
+			node[leaf.path[leaf.path.length - 1]] = leaf.value;
+		}
+	}
+
+	// A profile the shell has never saved keeps the values the engine already
+	// stored in its native .plx/.plr/descent.cfg.  Without this, a freshly
+	// opened shell would send defaults at launch and export them over a pilot
+	// that was created in-game (or imported from a desktop install).
+	function seedProfileState(state) {
+		if (state.pending || state.seeded)
+			return state.seed || Promise.resolve();
+		state.pending = true;
+		state.deferred = false;
+		state.seedError = null;
+		const generation = ++state.generation;
+		const g = state.game, cs = state.callsign;
+		// Snapshot the values before the read starts.  Any field the player
+		// edits while it is pending is replayed over the native seed, so the
+		// first edit never saves defaults for the untouched fields.  A retry
+		// after a storage failure keeps the original snapshot, so edits made
+		// before the failure are still replayed.
+		if (!state.baseline)
+			state.baseline = cloneSettings(state.settings);
+		pendingProfiles.set(state.key, state);
+		const run = DxxSettings.settingsFromPilotFiles(pilotDeps(), g, cs).then(function (patch) {
+			if (state.generation !== generation)
+				return;
+			const edits = settingsEditsSince(state.baseline, state.settings);
+			if (patch) {
+				state.settings = DxxSettings.sanitize(DxxSettings.merge(state.settings, patch, g), g);
+				if (edits.length) {
+					replaySettingsEdits(state.settings, edits);
+					state.settings = DxxSettings.sanitize(state.settings, g);
+				}
+			}
+			state.seeded = true;
+			state.pending = false;
+			state.baseline = null;
+			writeProfileState(state);
+			if (pendingProfiles.get(state.key) === state)
+				pendingProfiles.delete(state.key);
+			// The player may have switched to another pilot while this read was
+			// running; only touch the visible form when this is still the one on
+			// screen.
+			if (currentProfile === state) {
+				settings = state.settings;
+				renderKeyTable();
+				if ($('set-res').options.length)
+					syncSettingsForm();
+			}
+		}).catch(function (e) {
+			if (state.generation !== generation)
+				return;
+			// Leave the profile key unwritten and keep the state around so a
+			// later activation retries the read; a storage failure must never
+			// be persisted as defaults over the native pilot.
+			state.pending = false;
+			state.seedError = profileSeedError(e);
+		});
+		state.seed = run;
+		return run;
+	}
+
+	// Selects a profile, loading saved shell values or starting the native
+	// read for one that has never been saved.
+	function startProfile(g, cs) {
+		const key = settingsProfileKey(g, cs);
+		const inFlight = pendingProfiles.get(key);
+		if (inFlight) {
+			currentProfile = inFlight;
+			settings = inFlight.settings;
+			if (inFlight.seedError && !inFlight.pending) {
+				inFlight.seedError = null;
+				seedProfileState(inFlight);
+			}
+			return inFlight;
+		}
+		const state = {
+			key: key, game: g, callsign: cs,
+			settings: loadProfileSettings(g, cs),
+			seeded: store.getItem(key) !== null,
+			pending: false, deferred: false, seedError: null,
+			seed: Promise.resolve(), baseline: null, generation: 0,
+		};
+		currentProfile = state;
+		settings = state.settings;
+		if (!state.seeded)
+			seedProfileState(state);
+		return state;
+	}
+
+	function ensureProfile() {
+		return currentProfile || startProfile(game, callsign());
+	}
+
+	// Resolves only once a profile's native read has supplied real values.
+	// A stalled or failed read rejects with a clear error instead of letting a
+	// launch/export overlay shell defaults on top of the native files.
+	function waitForProfileSettings(state, timeoutMs) {
+		if (!state)
+			return Promise.resolve();
+		if (!state.pending)
+			return state.seedError ? Promise.reject(state.seedError) : Promise.resolve();
+		return new Promise(function (resolve, reject) {
+			let settled = false;
+			const finish = function (err) {
+				if (settled)
+					return;
+				settled = true;
+				clearTimeout(timer);
+				if (err)
+					reject(err);
+				else
+					resolve();
+			};
+			const timer = setTimeout(function () {
+				finish(profileSeedError());
+			}, timeoutMs);
+			state.seed.then(function () {
+				finish(state.seedError ? state.seedError : null);
+			}, function (e) {
+				finish(e || profileSeedError());
+			});
+		});
+	}
+
+	function reportSettingsError(err) {
+		const message = String(err && err.message || err);
+		append('Settings: ' + message);
+		setPilotStatus(message, 'err');
+	}
+
+	// Runs a launch once the selected profile's native values are available.
+	function whenSettingsReady(fn) {
+		const state = ensureProfile();
+		if (!state.pending) {
+			if (state.seedError) {
+				reportSettingsError(state.seedError);
+				return;
+			}
+			fn();
+			return;
+		}
+		waitForProfileSettings(state, 2000).then(fn, reportSettingsError);
+	}
+
+	// After a game session, pick up options changed in the in-game menus.  The
+	// engine's flush has already written its files to IDBFS when this runs.
+	function reconcileSettingsFromNative() {
+		const g = game, cs = callsign();
+		return DxxSettings.settingsFromPilotFiles(pilotDeps(), g, cs).then(function (patch) {
+			if (!patch || g !== game || cs !== callsign())
+				return;
+			const state = ensureProfile();
+			// Any in-flight native read is now out of date; the engine has
+			// written the authoritative values.
+			state.generation++;
+			state.seedError = null;
+			state.pending = false;
+			state.seeded = true;
+			state.settings = DxxSettings.sanitize(DxxSettings.merge(state.settings, patch, g), g);
+			pendingProfiles.delete(state.key);
+			settings = state.settings;
+			writeProfileState(state);
+			if ($('set-res').options.length)
+				syncSettingsForm();
+		}).catch(function () {});
+	}
 	let pollTimer = 0;
 	const viewport = $('viewport');
 	const canvas = $('canvas');
@@ -75,8 +321,16 @@
 	/* ---- game selection, favicon, title, launch icon ---- */
 
 	function setGame(g) {
+		// An import is tied to the game and callsign captured when it started;
+		// switching games mid-read would route it to another pilot.
+		if (importing)
+			return;
 		game = g;
 		store.setItem('dxx.game', g);
+		// Each pilot owns its settings; switching games or callsigns loads that
+		// profile instead of carrying the last import into the new pilot.  A
+		// profile with no saved values is seeded from the engine's native files.
+		startProfile(game, callsign());
 		const id = g + 'x-rebirth';
 		document.title = 'DXX-Rebirth-Web';
 		$('favicon-png').href = '/assets/' + id + '.png';
@@ -91,6 +345,9 @@
 		for (const tab of document.querySelectorAll('.game-tab'))
 			tab.setAttribute('aria-selected', tab.dataset.game === g ? 'true' : 'false');
 		renderKeyTable();
+		// The HUD/Cockpit and Pilot Data panes list per-game choices; keep them in step with the game tabs.
+		if ($('set-res').options.length)
+			syncSettingsForm();
 		dataReady = false;
 		dataSettled = false;
 		cachedEdition = null;
@@ -371,6 +628,7 @@
 			modeSelect.value = wanted.includes(keep) ? keep : '';
 		}
 		const list = DxxBrowser.filterServers(servers, filters());
+		const CELL_CLASSES = ['col-name', 'col-mode', 'col-map', 'col-players'];
 		for (const s of list) {
 			const tr = document.createElement('tr');
 			tr.className = 'server';
@@ -379,7 +637,9 @@
 				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
 			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
+				td.className = CELL_CLASSES[i];
 				td.textContent = c;
+				td.title = String(c);
 				// Only shareware servers are flagged; retail is the norm and gets no pill.
 				if (i === 0 && s.shareware) {
 					const edition = document.createElement('span');
@@ -401,14 +661,16 @@
 				tr.appendChild(td);
 			});
 			const rttCell = document.createElement('td');
+			rttCell.className = 'col-rtt rtt';
 			if (rtt !== null) {
 				const total = rtt + (s.ping_ms || 0);
-				rttCell.textContent = total + ' ms';
-				rttCell.className = rttClass(total);
+				rttCell.textContent = DxxBrowser.formatRtt(total);
+				rttCell.classList.add(rttClass(total));
 			} else
-				rttCell.textContent = '-';
+				rttCell.textContent = DxxBrowser.formatRtt(null);
 			tr.appendChild(rttCell);
 			const joinCell = document.createElement('td');
+			joinCell.className = 'col-join';
 			const join = document.createElement('button');
 			join.type = 'button';
 			join.className = 'join';
@@ -489,10 +751,34 @@
 			} else
 				location.reload();
 		};
+		// The engine may have changed options in its own menus; read them back
+		// into the profile after the flush, before the page reloads.  Storage-less
+		// pages (and the unit tests) take the synchronous path.
+		const afterFlush = function () {
+			if (!window.indexedDB) {
+				go();
+				return;
+			}
+			let settled = false;
+			const finish = function () {
+				if (settled)
+					return;
+				settled = true;
+				go();
+			};
+			const guard = setTimeout(finish, 1500);
+			reconcileSettingsFromNative().then(function () {
+				clearTimeout(guard);
+				finish();
+			}, function () {
+				clearTimeout(guard);
+				finish();
+			});
+		};
 		if (M && M.dxxFlushFS)
-			M.dxxFlushFS(go);
+			M.dxxFlushFS(afterFlush);
 		else
-			go();
+			afterFlush();
 	}
 
 	/* ---- engine boot ---- */
@@ -558,7 +844,7 @@
 	}
 
 	function boot(opts) {
-		if (booted)
+		if (booted || importing)
 			return;
 		booted = true;
 		clearInterval(pollTimer);
@@ -568,9 +854,12 @@
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
 			.concat(DxxShareware.engineArgs(game, cachedSizes));
 		// Joining a server goes straight into the match: no intro screens or
-		// movies, and the pilot is created on first use instead of prompting.
+		// movies.  Both Join and the Singleplayer launch use the pilot chosen
+		// in Settings & Pilot Data, so the engine opens (and, for a .plx-only
+		// import, initializes the .plr of) the same profile.
 		if (opts.join)
-			args.push('-notitles', '-nomovies', '-pilot', pilotName());
+			args.push('-notitles', '-nomovies');
+		args.push('-pilot', pilotName());
 		let pointerLocked = false, captureWanted = false;
 		const updateHint = function () { document.body.classList.toggle('capture-wanted', captureWanted && !pointerLocked); };
 		const vote = DxxVote.createVoteOverlay(document, $('vote'), function (i) {
@@ -657,6 +946,10 @@
 
 	// Without game data, Start opens the Game Data modal instead of fetching anything behind the player's back.
 	function start(fullscreen, join, name) {
+		if (importing) {
+			setPilotStatus('Wait for the pilot import to finish before starting.', 'err');
+			return;
+		}
 		withCurrentData(function () {
 			gestureSetup(fullscreen);
 			bootAfterGesture(join, name);
@@ -666,11 +959,30 @@
 	// Boots straight into a server URL once the gesture setup has run.  name is the server's display name, which the
 	// game's join screen shows instead of an address.
 	function bootAfterGesture(join, name) {
+		if (importing) {
+			lobbyToast(2, 'Wait for the pilot import to finish before launching.');
+			return;
+		}
 		audioSetup();
-		boot({join: join, joinName: name || ''});
+		const launchGame = game;
+		const launchProfile = ensureProfile();
+		whenSettingsReady(function () {
+			// A game, callsign or profile switch during the native-settings read
+			// must not launch the wrong game (or a profile the player did not
+			// choose).
+			if (game !== launchGame || currentProfile !== launchProfile) {
+				reportSettingsError(new Error('The selected game or pilot changed before the launch could start. Start again.'));
+				return;
+			}
+			boot({join: join, joinName: name || ''});
+		});
 	}
 
 	function joinServer(s) {
+		if (importing) {
+			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
+			return;
+		}
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
 		// A login-gated server sends the player through Discord first.
@@ -841,6 +1153,10 @@
 	}
 
 	function openCreate() {
+		if (importing) {
+			lobbyToast(2, 'Wait for the pilot import to finish before creating a game.');
+			return;
+		}
 		if (!roomOptions().browser_retail) {
 			openDataModal('This game server uses shareware data. The browser shell requires retail game data and cannot join a shareware-backed server.');
 			return;
@@ -1177,7 +1493,22 @@
 	}
 
 	function persist() {
-		settings = DxxSettings.save(store, settings);
+		// Write only the selected pilot's profile.  `dxx.settings` is a legacy
+		// migration source (see loadProfileSettings); rewriting it here would
+		// make every game/callsign that has never saved inherit this pilot's
+		// values.
+		settingsRevision++;
+		const state = ensureProfile();
+		settings = DxxSettings.sanitize(settings, game);
+		state.settings = settings;
+		// Do not save defaults over an existing pilot while its native values
+		// are still being read (or after a failed read); the seed replays this
+		// edit and writes once real values are available.
+		if (state.pending || state.seedError) {
+			state.deferred = true;
+			return;
+		}
+		writeProfileState(state);
 	}
 
 	function launchFullscreen() {
@@ -1190,15 +1521,39 @@
 		$('set-launch').value = on ? 'fullscreen' : 'windowed';
 	}
 
-	function setCallsign(v) {
+	// Writes a validated callsign.  Used by the import path after a successful
+	// write, so the pilot the files landed under is the one the next launch
+	// resolves; the external setCallsign keeps the race guard.  `reload` is
+	// false for an import: the caller has already installed the imported
+	// profile and persists it after committing the callsign.
+	function applyCallsign(v, reload) {
 		store.setItem('dxx.callsign', v);
 		$('s-callsign').value = v;
 		$('set-callsign').value = v;
 		updateCallsignMessage();
+		if (reload !== false) {
+			// Never create a profile just by typing a callsign: a profile with no
+			// saved values is seeded from the native files (or reused while that
+			// read is still pending).
+			startProfile(game, v);
+			renderKeyTable();
+			if ($('set-res').options.length)
+				syncSettingsForm();
+		}
 	}
 
-	const KEY_HINT = 'Click a key, then press the new key. Esc cancels. ` / ~ and F12 are reserved.';
-	let listening = null;
+	function setCallsign(v) {
+		if (importing) {
+			// The import is bound to the callsign captured before its file read.
+			$('s-callsign').value = callsign();
+			$('set-callsign').value = callsign();
+			return;
+		}
+		applyCallsign(v);
+	}
+
+	const KEY_HINT = 'Click a key, then press the new key. Esc cancels. Right-click a key to clear it. ` / ~ and F12 are reserved.';
+	let listening = null;	// {id, alt}
 
 	function keyLabel(code) {
 		if (!code)
@@ -1206,31 +1561,77 @@
 		return code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, '');
 	}
 
+	function isListening(id, alt) {
+		return !!listening && listening.id === id && listening.alt === !!alt;
+	}
+
 	function stopListening() {
 		listening = null;
 		renderKeyTable();
 	}
 
+	function bindKeyButton(cell, action, alt) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.dataset.action = action.id;
+		btn.dataset.slot = alt ? 'alt' : 'primary';
+		const map = alt ? settings.controls.altKeys : settings.controls.keys;
+		if (action.marker && alt) {
+			// Marker placement is a single in-game key handler.
+			btn.disabled = true;
+			btn.textContent = '\u2014';
+			cell.appendChild(btn);
+			return;
+		}
+		btn.textContent = isListening(action.id, alt) ? 'Press a key...' : keyLabel(map[action.id]);
+		btn.className = isListening(action.id, alt) ? 'listening' : '';
+		btn.addEventListener('click', function () {
+			listening = isListening(action.id, alt) ? null : {id: action.id, alt: !!alt};
+			$('key-hint').textContent = KEY_HINT;
+			renderKeyTable();
+		});
+		btn.addEventListener('contextmenu', function (e) {
+			e.preventDefault();
+			DxxSettings.rebind(settings, action.id, null, !!alt, game);
+			listening = null;
+			persist();
+			syncSettingsForm();
+		});
+		cell.appendChild(btn);
+	}
+
 	function renderKeyTable() {
 		const body = $('key-body');
 		body.textContent = '';
-		for (const a of DxxSettings.actionsFor(game)) {
+		for (const a of DxxSettings.actionsFor(game).concat(DxxSettings.weaponActions())) {
 			const tr = document.createElement('tr');
 			const name = document.createElement('td');
 			name.textContent = a.label;
-			const cell = document.createElement('td');
-			const btn = document.createElement('button');
-			btn.type = 'button';
-			btn.dataset.action = a.id;
-			btn.textContent = listening === a.id ? 'Press a key...' : keyLabel(settings.controls.keys[a.id]);
-			btn.className = listening === a.id ? 'listening' : '';
-			btn.addEventListener('click', function () {
-				listening = listening === a.id ? null : a.id;
-				$('key-hint').textContent = KEY_HINT;
-				renderKeyTable();
+			const primary = document.createElement('td');
+			const alternate = document.createElement('td');
+			const clear = document.createElement('td');
+			bindKeyButton(primary, a, false);
+			if (a.weapon || a.marker || a.singleSlot) {
+				// KeySettingsRebirth holds one keyboard slot per weapon, the
+				// marker key is a single handler, and Toggle Bomb has one native
+				// keyboard slot, so none of them has an alternate.
+				alternate.className = 'key-none';
+				alternate.textContent = '\u2014';
+			} else
+				bindKeyButton(alternate, a, true);
+			const clearBtn = document.createElement('button');
+			clearBtn.type = 'button';
+			clearBtn.className = 'key-clear';
+			clearBtn.textContent = '\u00d7';
+			clearBtn.title = 'Clear both bindings';
+			clearBtn.addEventListener('click', function () {
+				DxxSettings.clearAction(settings, a.id);
+				listening = null;
+				persist();
+				syncSettingsForm();
 			});
-			cell.appendChild(btn);
-			tr.append(name, cell);
+			clear.appendChild(clearBtn);
+			tr.append(name, primary, alternate, clear);
 			body.appendChild(tr);
 		}
 	}
@@ -1245,10 +1646,11 @@
 			stopListening();
 			return true;
 		}
-		const result = DxxSettings.rebind(settings, listening, e.code);
+		const result = DxxSettings.rebind(settings, listening.id, e.code, listening.alt, game);
 		if (!result.ok) {
-			$('key-hint').textContent = DxxSettings.RESERVED_CODES.indexOf(e.code) >= 0
-				? 'That key is reserved (` / ~ opens the menu, F12 is the browser dev-tools key).'
+			$('key-hint').textContent = (DxxSettings.RESERVED_CODES.indexOf(e.code) >= 0 ||
+				DxxSettings.SYSTEM_RESERVED_CODES.indexOf(e.code) >= 0)
+				? 'That key is reserved (` / ~ opens the menu, F12 is the browser dev-tools key, and the function keys are system shortcuts).'
 				: 'That key cannot be bound.';
 			return true;
 		}
@@ -1258,17 +1660,268 @@
 		return true;
 	}
 
+	function renderMouseAxes() {
+		const body = $('mouse-axis-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const axis of DxxSettings.MOUSE_SENS_AXES) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = axis.label;
+			const slot = document.createElement('td');
+			const select = document.createElement('select');
+			select.id = 'set-maxis-' + axis.id;
+			for (const opt of DxxSettings.MOUSE_AXIS_VALUES)
+				select.add(new Option(opt.label, String(opt.value)));
+			select.value = String(settings.controls.mouseAxes[axis.id]);
+			select.addEventListener('input', function () {
+				settings.controls.mouseAxes[axis.id] = Number(select.value);
+				persist();
+			});
+			slot.appendChild(select);
+			const sensCell = document.createElement('td');
+			const sens = document.createElement('input');
+			sens.type = 'range';
+			sens.id = 'set-masens-' + axis.id;
+			sens.min = '0'; sens.max = '16'; sens.step = '1';
+			sens.value = String(settings.controls.mouseSens[axis.id]);
+			const out = document.createElement('output');
+			out.id = 'out-masens-' + axis.id;
+			out.textContent = String(settings.controls.mouseSens[axis.id]);
+			sens.addEventListener('input', function () {
+				settings.controls.mouseSens[axis.id] = Number(sens.value);
+				out.textContent = sens.value;
+				// The Network tab also has top-of-pane turn/pitch controls that
+				// mirror these axes; keep them in step without rebuilding the
+				// table (which would drop the slider focus).
+				if (axis.id === 'turn' && $('set-mousex')) {
+					$('set-mousex').value = sens.value;
+					$('out-mousex').textContent = sens.value;
+				} else if (axis.id === 'pitch' && $('set-mousey')) {
+					$('set-mousey').value = sens.value;
+					$('out-mousey').textContent = sens.value;
+				}
+				persist();
+			});
+			sensCell.append(sens, out);
+			const invertCell = document.createElement('td');
+			const invert = document.createElement('input');
+			invert.type = 'checkbox';
+			invert.id = 'set-mainv-' + axis.id;
+			invert.checked = !!settings.controls.mouseInvert[axis.id];
+			invert.addEventListener('input', function () {
+				settings.controls.mouseInvert[axis.id] = invert.checked;
+				// Mirror the Network tab's Invert Y control for the pitch axis.
+				if (axis.id === 'pitch' && $('set-inverty'))
+					$('set-inverty').checked = invert.checked;
+				persist();
+			});
+			invertCell.appendChild(invert);
+			tr.append(name, slot, sensCell, invertCell);
+			body.appendChild(tr);
+		}
+	}
+
+	function renderMouseButtons() {
+		const body = $('mouse-button-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const a of DxxSettings.actionsFor(game)) {
+			const index = DxxSettings.mouseFor(a, game);
+			if (index === undefined)
+				continue;
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = a.label;
+			const cell = document.createElement('td');
+			const select = document.createElement('select');
+			select.id = 'set-mb-' + a.id;
+			for (const opt of DxxSettings.MOUSE_BUTTONS)
+				select.add(new Option(opt.label, String(opt.value)));
+			const value = settings.controls.mouseButtons[a.id];
+			select.value = String(value === null || value === undefined ? 255 : value);
+			select.addEventListener('input', function () {
+				settings.controls.mouseButtons[a.id] = select.value === '255' ? null : Number(select.value);
+				persist();
+			});
+			cell.appendChild(select);
+			tr.append(name, cell);
+			body.appendChild(tr);
+		}
+	}
+
+	function buttonSelect(id, options, value, onChange) {
+		const select = document.createElement('select');
+		select.id = id;
+		for (const opt of options)
+			select.add(new Option(opt.label, String(opt.value)));
+		select.value = String(value === null || value === undefined ? 255 : value);
+		select.addEventListener('input', function () {
+			onChange(select.value === '255' ? null : Number(select.value));
+		});
+		return select;
+	}
+
+	function renderMouseOverrun() {
+		const body = $('mouse-overrun-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const axis of DxxSettings.MOUSE_SENS_AXES) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = axis.label;
+			const cell = document.createElement('td');
+			const input = document.createElement('input');
+			input.type = 'range';
+			input.id = 'set-mo-' + axis.id;
+			input.min = '0'; input.max = '16'; input.step = '1';
+			input.value = String(settings.controls.mouseOverrun[axis.id]);
+			const out = document.createElement('output');
+			out.id = 'out-mo-' + axis.id;
+			out.textContent = String(settings.controls.mouseOverrun[axis.id]);
+			input.addEventListener('input', function () {
+				settings.controls.mouseOverrun[axis.id] = Number(input.value);
+				out.textContent = input.value;
+				persist();
+			});
+			cell.append(input, out);
+			tr.append(name, cell);
+			body.appendChild(tr);
+		}
+	}
+
+	function renderWeaponButtons(bodyId, mapName, options, prefix) {
+		const body = $(bodyId);
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const a of DxxSettings.weaponActions()) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = a.label;
+			const cell = document.createElement('td');
+			cell.appendChild(buttonSelect('set-' + prefix + '-' + a.id, options, settings.controls[mapName][a.id], function (value) {
+				settings.controls[mapName][a.id] = value;
+				persist();
+			}));
+			tr.append(name, cell);
+			body.appendChild(tr);
+		}
+	}
+
+	function renderJoystickButtons() {
+		const body = $('joystick-button-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const a of DxxSettings.joystickActions()) {
+			if (DxxSettings.joystickFor(a, game) === undefined && DxxSettings.joystickAltFor(a, game) === undefined)
+				continue;
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = a.label;
+			const cell = document.createElement('td');
+			cell.appendChild(buttonSelect('set-jb-' + a.id, DxxSettings.JOYSTICK_BUTTONS,
+				settings.controls.joystickButtons[a.id], function (value) {
+					settings.controls.joystickButtons[a.id] = value;
+					persist();
+				}));
+			const altCell = document.createElement('td');
+			altCell.appendChild(buttonSelect('set-jba-' + a.id, DxxSettings.JOYSTICK_BUTTONS,
+				settings.controls.joystickAltButtons[a.id], function (value) {
+					settings.controls.joystickAltButtons[a.id] = value;
+					persist();
+				}));
+			tr.append(name, cell, altCell);
+			body.appendChild(tr);
+		}
+	}
+
+	function renderJoystickAxes() {
+		const body = $('joystick-axis-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		for (const axis of DxxSettings.JOYSTICK_AXES) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = axis.label;
+			const slot = document.createElement('td');
+			slot.appendChild(buttonSelect('set-ja-' + axis.id, DxxSettings.JOYSTICK_AXIS_VALUES,
+				settings.controls.joystickAxes[axis.id], function (value) {
+					settings.controls.joystickAxes[axis.id] = value === null ? 255 : value;
+					persist();
+				}));
+			const invertCell = document.createElement('td');
+			const invert = document.createElement('input');
+			invert.type = 'checkbox';
+			invert.id = 'set-ji-' + axis.id;
+			invert.checked = !!settings.controls.joystickInvert[axis.id];
+			invert.addEventListener('input', function () {
+				settings.controls.joystickInvert[axis.id] = invert.checked;
+				persist();
+			});
+			invertCell.appendChild(invert);
+			tr.append(name, slot, invertCell);
+			body.appendChild(tr);
+		}
+	}
+
+	function renderJoystickTuning() {
+		const body = $('joystick-tuning-body');
+		if (!body)
+			return;
+		body.textContent = '';
+		const fields = [['joystickSens', 'sens'], ['joystickDead', 'dead'],
+			['joystickLinear', 'linear'], ['joystickSpeed', 'speed']];
+		for (const axis of DxxSettings.JOYSTICK_TUNING) {
+			const tr = document.createElement('tr');
+			const name = document.createElement('td');
+			name.textContent = axis.label;
+			tr.appendChild(name);
+			for (const field of fields) {
+				const cell = document.createElement('td');
+				const input = document.createElement('input');
+				input.type = 'range';
+				input.id = 'set-j' + field[1] + '-' + axis.id;
+				input.min = '0'; input.max = '16'; input.step = '1';
+				input.value = String(settings.controls[field[0]][axis.id]);
+				const out = document.createElement('output');
+				out.id = 'out-j' + field[1] + '-' + axis.id;
+				out.textContent = String(settings.controls[field[0]][axis.id]);
+				input.addEventListener('input', function () {
+					settings.controls[field[0]][axis.id] = Number(input.value);
+					out.textContent = input.value;
+					persist();
+				});
+				cell.append(input, out);
+				tr.appendChild(cell);
+			}
+			body.appendChild(tr);
+		}
+	}
+
+
 	function showTab(name) {
 		for (const t of document.querySelectorAll('.set-tab'))
 			t.setAttribute('aria-selected', t.dataset.tab === name ? 'true' : 'false');
-		for (const pane of ['graphics', 'audio', 'controls', 'network'])
+		for (const pane of ['graphics', 'audio', 'controls', 'hud', 'network', 'pilot'])
 			$('tab-' + pane).classList.toggle('active', pane === name);
 	}
 
 	function syncSettingsForm() {
 		const g = settings.graphics, a = settings.audio, c = settings.controls;
 		$('set-res').value = g.resMode;
+		$('set-resw').value = String(g.resWidth);
+		$('set-resh').value = String(g.resHeight);
+		$('set-aspecty').value = String(g.aspectY);
+		$('set-aspectx').value = String(g.aspectX);
+		$('set-rescustom-row').hidden = g.resMode !== 'custom';
 		$('set-texfilt').value = g.texFilter;
+		$('set-texanis').checked = g.texAnisotropy;
 		$('set-vsync').checked = g.vsync;
 		$('set-fps').checked = g.fps;
 		$('set-gamma').value = g.gamma;
@@ -1278,17 +1931,92 @@
 		$('set-music').value = a.musicVolume;
 		$('out-music').textContent = a.musicVolume;
 		$('set-adlmidi').checked = a.adlmidi;
+		$('set-adlbank').value = String(a.adlmidiBank);
+		$('set-adlchips').value = String(a.adlmidiChips);
+		$('set-revstereo').checked = a.reverseStereo;
+		$('set-musictype').value = String(a.musicType);
+		$('set-moviesmooth').checked = g.movieSmoothing;
+		$('set-autosave').value = String(settings.gameplay.autosaveInterval);
 		$('set-mouse').checked = c.mouseEnabled;
+		$('set-mouseflightsim').checked = c.mouseFlightSim;
 		$('set-mousex').value = c.mouseX;
 		$('out-mousex').textContent = c.mouseX;
 		$('set-mousey').value = c.mouseY;
 		$('out-mousey').textContent = c.mouseY;
 		$('set-inverty').checked = c.invertY;
 		$('set-grab').checked = c.grab;
+		$('set-mousedead').value = c.mouseDead;
+		$('out-mousedead').textContent = c.mouseDead;
+		$('set-mousefsindicator').checked = c.mouseFSIndicator;
+		for (const axis of DxxSettings.KEYBOARD_SENS_AXES) {
+			const id = 'set-kb' + axis.key.toLowerCase();
+			$(id).value = c.keyboardSens[axis.key];
+			$('out-kb' + axis.key.toLowerCase()).textContent = c.keyboardSens[axis.key];
+		}
+		$('set-hud').value = String(g.hudMode);
+		$('set-pinghud').checked = g.multiPing;
+		$('set-reticletype').value = String(g.reticleType);
+		$('set-reticlesize').value = String(g.reticleSize);
+		$('out-reticlesize').textContent = String(g.reticleSize);
+		$('set-reticlecolor').value = '#' + [0, 1, 2].map(function (i) {
+			return Number(g.reticleColor[i] || 0).toString(16).padStart(2, '0');
+		}).join('');
+		$('set-reticlealpha').value = String(g.reticleColor[3]);
+		$('out-reticlealpha').textContent = String(g.reticleColor[3]);
+		$('set-autoleveling').checked = settings.gameplay.autoLeveling;
+		$('set-automapfreeflight').checked = settings.gameplay.automapFreeFlight;
+		$('set-persistentdebris').checked = settings.gameplay.persistentDebris;
+		$('set-prshot').checked = settings.gameplay.prShot;
+		$('set-noredundancy').checked = settings.gameplay.noRedundancy;
+		$('set-multimessages').checked = settings.gameplay.multiMessages;
+		$('set-norankings').checked = settings.gameplay.noRankings;
+		$('set-cloakinvultimer').checked = settings.gameplay.cloakInvulTimer;
+		$('set-respawnany').checked = settings.gameplay.respawnAnyKey;
+		$('set-bombgauge').checked = settings.gameplay.bombGauge;
+		$('set-escorthotkeys').checked = settings.gameplay.escortHotKeys;
+		$('set-thiefabsent').checked = settings.gameplay.thiefAbsent;
+		$('set-thiefnoenergy').checked = settings.gameplay.thiefNoEnergyWeapons;
+		$('set-moviesubtitles').checked = settings.gameplay.movieSubtitles;
+		$('set-guidedbig').checked = settings.gameplay.guidedInBigWindow;
+		for (const mode of DxxSettings.CYCLE_MODES) {
+			$('set-mouselook-' + mode.id).checked = !!settings.gameplay.mouseLook[mode.id];
+			$('set-pitchlock-' + mode.id).checked = !!settings.gameplay.pitchLock[mode.id];
+		}
+		$('set-alphafx').checked = g.alphaEffects;
+		$('set-dynlight').checked = g.dynLightColor;
+		$('set-joystickenabled').checked = c.joystickEnabled;
+		$('set-primaryorder').value = settings.gameplay.primaryOrder[game].join(',');
+		$('set-secondaryorder').value = settings.gameplay.secondaryOrder[game].join(',');
+		// The native tables differ: Bomb Counter is D1, the Thief/Escort/Movie
+		// and guided-missile choices are D2.
+		$('set-bombgauge-row').hidden = game !== 'd1';
+		for (const id of ['set-escort-row', 'set-thief-absent-row', 'set-thief-energy-row', 'set-moviesubtitles-row', 'set-guided-row'])
+			$(id).hidden = game !== 'd2';
+		$('set-autoselect').value = String(settings.gameplay.autoSelect);
+		$('set-cycleautoselect').checked = settings.gameplay.cycleAutoSelect;
+		fillSelect($('set-cockpit'), DxxSettings.COCKPIT_MODES[game].map(function (m) { return [m.label, m.value]; }));
+		const cockpit = DxxSettings.COCKPIT_MODES[game].some(function (m) { return Number(m.value) === g.cockpit; }) ? g.cockpit : 0;
+		$('set-cockpit').value = String(cockpit);
+		const d2 = game === 'd2';
+		$('set-missileview-row').hidden = !d2;
+		$('set-headlight-row').hidden = !d2;
+		$('set-moviesmooth-row').hidden = !d2;
+		$('set-missileview').value = String(settings.gameplay.missileView);
+		$('set-headlight-default').checked = settings.gameplay.headlightDefault;
 		$('set-launch').value = launchFullscreen() ? 'fullscreen' : 'windowed';
 		$('s-smooth').value = store.getItem('dxx.smooth') || '60';
 		$('set-callsign').value = callsign();
+		$('pilot-name').textContent = GAME_NAME[game] + ' pilot: ' + pilotName();
+		$('pilot-game-name').textContent = GAME_NAME[game];
 		renderKeyTable();
+		renderMouseAxes();
+		renderMouseButtons();
+		renderMouseOverrun();
+		renderWeaponButtons('mouse-weapon-body', 'mouseWeapons', DxxSettings.MOUSE_BUTTONS, 'mw');
+		renderJoystickButtons();
+		renderWeaponButtons('joystick-weapon-body', 'joystickWeapons', DxxSettings.JOYSTICK_BUTTONS, 'jw');
+		renderJoystickAxes();
+		renderJoystickTuning();
 	}
 
 	function bindSetting(id, apply) {
@@ -1299,6 +2027,162 @@
 		});
 	}
 
+	/* ---- pilot data export / import ---- */
+
+	function pilotDeps() {
+		return {indexedDB: window.indexedDB, zip: window.DxxZip, now: Date.now()};
+	}
+
+	function setPilotStatus(text, cls) {
+		const status = $('pilot-status');
+		status.textContent = text;
+		status.className = 'field-msg' + (cls ? ' ' + cls : '');
+	}
+
+	// Hands the bytes to the browser as a download.  Returns false when the page
+	// runs somewhere without Blob URLs (the unit tests), so the caller can still
+	// report what it built.
+	function saveDownload(filename, bytes, mime) {
+		try {
+			if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL)
+				return false;
+			const url = URL.createObjectURL(new Blob([bytes], {type: mime}));
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = filename;
+			link.rel = 'noopener';
+			link.style.display = 'none';
+			document.body.appendChild(link);
+			link.click();
+			setTimeout(function () {
+				if (link.remove)
+					link.remove();
+				URL.revokeObjectURL(url);
+			}, 5000);
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
+	// Builds and (in a browser) downloads the pilot bundle or the raw .plx.
+	async function exportPilot(format) {
+		const raw = format === 'raw';
+		// Bind the export to the profile selected when the user clicked.  A game
+		// or callsign change while the native read is pending must not export a
+		// different pilot with this profile's settings.
+		const state = ensureProfile();
+		const exportGame = state.game, exportCallsign = state.callsign;
+		setPilotStatus('Preparing your ' + GAME_NAME[exportGame] + ' pilot data...', '');
+		try {
+			// A first-time shell may still be reading the pilot's native values.
+			// Wait for the values that belong to this profile; a stalled read is
+			// reported instead of exporting defaults over the native files.
+			await waitForProfileSettings(state, 2000);
+			if (currentProfile !== state || game !== exportGame || callsign() !== exportCallsign) {
+				setPilotStatus('The selected game or pilot changed while preparing the export. Start the export again.', 'err');
+				return null;
+			}
+			const shell = {launchFullscreen: launchFullscreen(), smoothMs: Number(store.getItem('dxx.smooth') || 60)};
+			const result = raw
+				? await DxxSettings.buildRawPilot(pilotDeps(), exportGame, exportCallsign, state.settings)
+				: await DxxSettings.buildBundle(pilotDeps(), exportGame, exportCallsign, state.settings, shell);
+			saveDownload(result.filename, result.bytes, raw ? 'application/octet-stream' : 'application/zip');
+			setPilotStatus('Exported ' + result.filename + ' (' + result.bytes.length + ' bytes).', 'ok');
+			return result;
+		} catch (e) {
+			setPilotStatus(String(e && e.message || e), 'err');
+			return null;
+		}
+	}
+
+	// Installs an imported pilot's settings as the selected profile.  Any
+	// native read still in flight for that profile is invalidated: the files
+	// on disk are now the ones the import wrote, and a late read could apply
+	// the old values over them.
+	function adoptImportedProfile(g, cs, patch) {
+		const key = settingsProfileKey(g, cs);
+		const inFlight = pendingProfiles.get(key);
+		if (inFlight) {
+			inFlight.generation++;
+			inFlight.pending = false;
+			inFlight.seedError = null;
+			pendingProfiles.delete(key);
+		}
+		const base = inFlight ? inFlight.settings
+			: (currentProfile && currentProfile.key === key ? currentProfile.settings : loadProfileSettings(g, cs));
+		const merged = DxxSettings.sanitize(DxxSettings.merge(base, patch || {}, g), g);
+		const state = {
+			key: key, game: g, callsign: cs, settings: merged,
+			seeded: true, pending: false, deferred: false, seedError: null,
+			seed: Promise.resolve(), baseline: null, generation: inFlight ? inFlight.generation + 1 : 1,
+		};
+		currentProfile = state;
+		settings = merged;
+		applyCallsign(cs, false);
+		writeProfileState(state);
+		return state;
+	}
+
+	// Installs a .zip bundle or a desktop .plx/.plr into the browser's IDBFS and
+	// refreshes every control the imported config or bundle restored.  The
+	// destination game and callsign are captured before the file is read:
+	// game switching, callsign changes and launches are blocked until the
+	// write finishes, so the bytes can never land on a different pilot.
+	async function importPilotFile(file) {
+		if (!file || booted || importing)
+			return null;
+		const reqGame = game;
+		const reqCallsign = callsign();
+		// Enforce the size limit from the File metadata before reading the bytes.
+		const limit = /\.zip$/i.test(file.name || '') ? DxxSettings.MAX_BUNDLE_BYTES : DxxSettings.MAX_PILOT_BYTES;
+		if (typeof file.size === 'number' && file.size > limit) {
+			setPilotStatus((file.name || 'That file') + ' is too large; the limit is ' + Math.round(limit / 1024) + ' KB.', 'err');
+			return null;
+		}
+		importing = true;
+		$('pilot-import').disabled = true;
+		setPilotStatus('Importing ' + (file.name || 'pilot data') + '...', '');
+		try {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			if (booted)
+				throw new Error('The game started before the import finished, so the pilot was not changed.');
+			if (game !== reqGame || callsign() !== reqCallsign)
+				throw new Error('The game or callsign changed during the import, so the pilot was not changed.');
+			const report = await DxxSettings.importPilot(pilotDeps(), reqGame, reqCallsign, file.name, bytes);
+			if (game !== reqGame || callsign() !== reqCallsign)
+				throw new Error('The game or callsign changed during the import, so the pilot was not changed.');
+			if (report.shell) {
+				if (typeof report.shell.launchFullscreen === 'boolean')
+					setLaunchFullscreen(report.shell.launchFullscreen);
+				if (report.shell.smoothMs !== undefined)
+					store.setItem('dxx.smooth', String(report.shell.smoothMs));
+			}
+			// The importer resolved one valid destination before writing.  Install
+			// the imported settings as that profile (not the pilot that happened
+			// to be selected when the file read started) and commit its callsign
+			// through the internal path: the external guard belongs to user input
+			// during the read and must not discard the resolved destination.
+			if (report.callsign && checkCallsign(report.callsign).ok) {
+				adoptImportedProfile(reqGame, report.callsign.trim(), report.settings);
+			} else {
+				if (report.settings)
+					settings = DxxSettings.sanitize(DxxSettings.merge(settings, report.settings, reqGame), reqGame);
+				persist();
+			}
+			syncSettingsForm();
+			const names = report.files.map(function (p) { return p.slice(p.lastIndexOf('/') + 1); });
+			setPilotStatus('Imported ' + names.join(', ') + '. It is used the next time ' + GAME_NAME[reqGame] + ' starts.', 'ok');
+			return report;
+		} catch (e) {
+			setPilotStatus(String(e && e.message || e), 'err');
+			return null;
+		} finally {
+			importing = false;
+			$('pilot-import').disabled = false;
+		}
+	}
+
 	function setupSettings() {
 		for (const r of DxxSettings.RESOLUTIONS)
 			$('set-res').add(new Option(r.label, r.id));
@@ -1306,19 +2190,124 @@
 			$('set-texfilt').add(new Option(f.label, f.id));
 		for (const o of DxxSettings.SMOOTHING)
 			$('s-smooth').add(new Option(o.label, o.value));
-		bindSetting('set-res', function (e) { settings.graphics.resMode = e.value; });
+		for (const h of DxxSettings.HUD_MODES)
+			$('set-hud').add(new Option(h.label, h.value));
+		for (const m of DxxSettings.MISSILE_VIEW)
+			$('set-missileview').add(new Option(m.label, m.value));
+		for (const r of DxxSettings.RETICLE_TYPES)
+			$('set-reticletype').add(new Option(r.label, r.value));
+		for (const a of DxxSettings.AUTOSELECT_MODES)
+			$('set-autoselect').add(new Option(a.label, a.value));
+		for (const m of DxxSettings.MUSIC_TYPES)
+			$('set-musictype').add(new Option(m.label, m.value));
+		const gcd = function (a, b) { return b ? gcd(b, a % b) : a; };
+		$('set-res').addEventListener('input', function () {
+			const mode = $('set-res').value;
+			settings.graphics.resMode = mode;
+			// Picking a preset also adopts its aspect ratio, as the native
+			// resolution menu does; a custom pair keeps the edited ratio.
+			if (mode !== 'fill' && mode !== '43' && mode !== 'custom') {
+				const res = DxxSettings.resolution(mode);
+				if (res) {
+					const div = gcd(res.w, res.h);
+					settings.graphics.aspectY = Math.min(255, Math.max(1, res.w / div));
+					settings.graphics.aspectX = Math.min(255, Math.max(1, res.h / div));
+				}
+			}
+			persist();
+			syncSettingsForm();
+		});
+		bindSetting('set-resw', function (e) { settings.graphics.resWidth = Math.max(320, Math.min(4096, Number(e.value) || 1024)); });
+		bindSetting('set-resh', function (e) { settings.graphics.resHeight = Math.max(200, Math.min(4096, Number(e.value) || 768)); });
+		bindSetting('set-aspecty', function (e) { settings.graphics.aspectY = Math.max(1, Math.min(255, Number(e.value) || 4)); });
+		bindSetting('set-aspectx', function (e) { settings.graphics.aspectX = Math.max(1, Math.min(255, Number(e.value) || 3)); });
 		bindSetting('set-texfilt', function (e) { settings.graphics.texFilter = e.value; });
+		bindSetting('set-texanis', function (e) { settings.graphics.texAnisotropy = e.checked; });
 		bindSetting('set-vsync', function (e) { settings.graphics.vsync = e.checked; });
 		bindSetting('set-fps', function (e) { settings.graphics.fps = e.checked; });
 		bindSetting('set-gamma', function (e) { settings.graphics.gamma = Number(e.value); });
 		bindSetting('set-sfx', function (e) { settings.audio.sfxVolume = Number(e.value); });
 		bindSetting('set-music', function (e) { settings.audio.musicVolume = Number(e.value); });
 		bindSetting('set-adlmidi', function (e) { settings.audio.adlmidi = e.checked; });
+		bindSetting('set-adlbank', function (e) { settings.audio.adlmidiBank = Number(e.value); });
+		bindSetting('set-adlchips', function (e) { settings.audio.adlmidiChips = Math.max(1, Math.min(100, Number(e.value) || 1)); });
+		bindSetting('set-revstereo', function (e) { settings.audio.reverseStereo = e.checked; });
+		bindSetting('set-musictype', function (e) { settings.audio.musicType = Number(e.value); });
+		bindSetting('set-moviesmooth', function (e) { settings.graphics.movieSmoothing = e.checked; });
+		bindSetting('set-autosave', function (e) {
+			settings.gameplay.autosaveInterval = Math.max(0, Math.min(65535, Number(e.value) || 0));
+		});
 		bindSetting('set-mouse', function (e) { settings.controls.mouseEnabled = e.checked; });
-		bindSetting('set-mousex', function (e) { settings.controls.mouseX = Number(e.value); });
-		bindSetting('set-mousey', function (e) { settings.controls.mouseY = Number(e.value); });
-		bindSetting('set-inverty', function (e) { settings.controls.invertY = e.checked; });
+		bindSetting('set-mouseflightsim', function (e) { settings.controls.mouseFlightSim = e.checked; });
+		bindSetting('set-mousex', function (e) { settings.controls.mouseSens.turn = Number(e.value); });
+		bindSetting('set-mousey', function (e) { settings.controls.mouseSens.pitch = Number(e.value); });
+		bindSetting('set-inverty', function (e) { settings.controls.mouseInvert.pitch = e.checked; });
 		bindSetting('set-grab', function (e) { settings.controls.grab = e.checked; });
+		bindSetting('set-mousedead', function (e) { settings.controls.mouseDead = Number(e.value); });
+		bindSetting('set-mousefsindicator', function (e) { settings.controls.mouseFSIndicator = e.checked; });
+		for (const axis of DxxSettings.KEYBOARD_SENS_AXES) {
+			bindSetting('set-kb' + axis.key.toLowerCase(), function (e) {
+				settings.controls.keyboardSens[axis.key] = Number(e.value);
+			});
+		}
+		bindSetting('set-hud', function (e) { settings.graphics.hudMode = Number(e.value); });
+		bindSetting('set-pinghud', function (e) { settings.graphics.multiPing = e.checked; });
+		bindSetting('set-reticletype', function (e) { settings.graphics.reticleType = Number(e.value); });
+		bindSetting('set-reticlesize', function (e) { settings.graphics.reticleSize = Number(e.value); });
+		bindSetting('set-reticlealpha', function (e) { settings.graphics.reticleColor[3] = Number(e.value); });
+		bindSetting('set-autoleveling', function (e) { settings.gameplay.autoLeveling = e.checked; });
+		bindSetting('set-automapfreeflight', function (e) { settings.gameplay.automapFreeFlight = e.checked; });
+		bindSetting('set-persistentdebris', function (e) { settings.gameplay.persistentDebris = e.checked; });
+		bindSetting('set-prshot', function (e) { settings.gameplay.prShot = e.checked; });
+		bindSetting('set-noredundancy', function (e) { settings.gameplay.noRedundancy = e.checked; });
+		bindSetting('set-multimessages', function (e) { settings.gameplay.multiMessages = e.checked; });
+		bindSetting('set-norankings', function (e) { settings.gameplay.noRankings = e.checked; });
+		bindSetting('set-cloakinvultimer', function (e) { settings.gameplay.cloakInvulTimer = e.checked; });
+		bindSetting('set-respawnany', function (e) { settings.gameplay.respawnAnyKey = e.checked; });
+		bindSetting('set-bombgauge', function (e) { settings.gameplay.bombGauge = e.checked; });
+		bindSetting('set-escorthotkeys', function (e) { settings.gameplay.escortHotKeys = e.checked; });
+		bindSetting('set-thiefabsent', function (e) { settings.gameplay.thiefAbsent = e.checked; });
+		bindSetting('set-thiefnoenergy', function (e) { settings.gameplay.thiefNoEnergyWeapons = e.checked; });
+		bindSetting('set-moviesubtitles', function (e) { settings.gameplay.movieSubtitles = e.checked; });
+		bindSetting('set-guidedbig', function (e) { settings.gameplay.guidedInBigWindow = e.checked; });
+		bindSetting('set-alphafx', function (e) { settings.graphics.alphaEffects = e.checked; });
+		bindSetting('set-dynlight', function (e) { settings.graphics.dynLightColor = e.checked; });
+		bindSetting('set-joystickenabled', function (e) { settings.controls.joystickEnabled = e.checked; });
+		for (const mode of DxxSettings.CYCLE_MODES) {
+			bindSetting('set-mouselook-' + mode.id, function (e) { settings.gameplay.mouseLook[mode.id] = e.checked; });
+			bindSetting('set-pitchlock-' + mode.id, function (e) { settings.gameplay.pitchLock[mode.id] = e.checked; });
+		}
+		const bindOrder = function (id, key) {
+			$(id).addEventListener('input', function () {
+				const nums = $(id).value.split(',').map(function (s) { return Number(s.trim()); });
+				const size = DxxSettings.orderSize(game);
+				const expected = new Set();
+				for (let i = 0; i < size - 1; i++)
+					expected.add(i);
+				expected.add(255);
+				const seen = new Set(nums);
+				if (nums.length !== size || nums.some(function (n) { return !Number.isInteger(n) || !expected.has(n); }) ||
+					seen.size !== size)
+					return;
+				settings.gameplay[key][game] = nums;
+				persist();
+			});
+		};
+		bindOrder('set-primaryorder', 'primaryOrder');
+		bindOrder('set-secondaryorder', 'secondaryOrder');
+		bindSetting('set-reticlecolor', function (e) {
+			const hex = /^#([0-9a-f]{6})$/i.exec(e.value);
+			if (hex) {
+				settings.graphics.reticleColor[0] = Number.parseInt(hex[1].slice(0, 2), 16);
+				settings.graphics.reticleColor[1] = Number.parseInt(hex[1].slice(2, 4), 16);
+				settings.graphics.reticleColor[2] = Number.parseInt(hex[1].slice(4, 6), 16);
+			}
+		});
+		bindSetting('set-autoselect', function (e) { settings.gameplay.autoSelect = Number(e.value); });
+		bindSetting('set-cycleautoselect', function (e) { settings.gameplay.cycleAutoSelect = e.checked; });
+		bindSetting('set-cockpit', function (e) { settings.graphics.cockpit = Number(e.value); });
+		bindSetting('set-missileview', function (e) { settings.gameplay.missileView = Number(e.value); });
+		bindSetting('set-headlight-default', function (e) { settings.gameplay.headlightDefault = e.checked; });
 		$('set-launch').addEventListener('input', function () { setLaunchFullscreen($('set-launch').value !== 'windowed'); });
 		$('set-callsign').addEventListener('input', function () { setCallsign($('set-callsign').value); });
 		$('s-smooth').addEventListener('input', function () { store.setItem('dxx.smooth', $('s-smooth').value); });
@@ -1327,6 +2316,18 @@
 			DxxSettings.resetKeys(settings);
 			persist();
 			syncSettingsForm();
+		});
+		$('pilot-export-zip').addEventListener('click', function () { exportPilot('bundle'); });
+		$('pilot-export-plx').addEventListener('click', function () { exportPilot('raw'); });
+		$('pilot-import').addEventListener('click', function () {
+			if (!booted)
+				$('pilot-file').click();
+		});
+		$('pilot-file').addEventListener('change', function () {
+			const input = $('pilot-file');
+			const file = input.files && input.files[0];
+			input.value = '';
+			importPilotFile(file);
 		});
 		for (const t of document.querySelectorAll('.set-tab'))
 			t.addEventListener('click', function () { showTab(t.dataset.tab); });
@@ -1408,12 +2409,17 @@
 	$('s-callsign').value = callsign();
 	updateCallsignMessage();
 	$('s-callsign').addEventListener('input', function () { setCallsign($('s-callsign').value); });
+	// Establish the selected pilot's profile (and begin its native-value read)
+	// before the Settings controls are wired, so the first edit is replayed
+	// over the native values instead of being saved as defaults.
+	ensureProfile();
 	setupSettings();
 	canvas.addEventListener('click', function () { canvas.focus(); });
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData,
 		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, openDataModal: openDataModal,
+		exportPilot: exportPilot, importPilotFile: importPilotFile, pilotFileBase: DxxSettings.pilotFileBase,
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		lobby: function () { return lobbyView; },
 		reloadToBrowser: reloadToBrowser};

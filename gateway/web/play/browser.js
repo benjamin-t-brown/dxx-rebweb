@@ -73,6 +73,18 @@
 		return Array.isArray(body.servers) ? body.servers : [];
 	}
 
+	/*
+	 * The text of the server table's RTT cell.  A missing measurement reads "--"
+	 * rather than a blank cell so the reserved-width column keeps its shape; the
+	 * digits are the only thing that changes, and the cell uses tabular figures.
+	 */
+	function formatRtt(ms) {
+		if (ms === null || ms === undefined || ms === '')
+			return '--';
+		const n = Number(ms);
+		return Number.isFinite(n) && n >= 0 ? Math.round(n) + ' ms' : '--';
+	}
+
 	// Absolute ws:// or wss:// URL for dxx_web_connect_server.  A join token, when
 	// the server needs one, goes in the query string; the password never does.
 	function joinUrl(server, location, token) {
@@ -169,7 +181,7 @@
 	}
 
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
-		fetchServers: fetchServers, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
+		fetchServers: fetchServers, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
 		isLobby: isLobby, joinLabel: joinLabel, lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;

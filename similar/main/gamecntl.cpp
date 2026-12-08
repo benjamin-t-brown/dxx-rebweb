@@ -1182,6 +1182,21 @@ static window_event_result HandleGameKey(int key, control_info &Controls)
 	}	 //switch (key)
 
 	if (Player_dead_state == player_dead_state::no)
+	{
+#if defined(__EMSCRIPTEN__) && DXX_BUILD_DESCENT == 2
+		/* The browser shell binds a single, unmodified key for marker placement
+		 * and rejects the Function/Esc/Pause keys HandleSystemKey consumes.
+		 * Compare the base scancode so a held Shift does not prevent the
+		 * binding, but ignore Ctrl/Alt/Meta combinations so shortcuts such as
+		 * Alt+F4 keep their usual meaning.
+		 */
+		const int marker_key{PlayerCfg.MarkerKey};
+		if ((key & 0xff) == (marker_key & 0xff) && !(key & (KEY_CTRLED | KEY_ALTED | KEY_METAED)) && !MarkerState.DefiningMarkerMessage())
+		{
+			InitMarkerInput();
+			return window_event_result::handled;
+		}
+#endif
 		switch (key)
 		{
 				KEY_MAC(case KEY_COMMAND+KEY_SHIFTED+KEY_5:)
@@ -1202,6 +1217,14 @@ static window_event_result HandleGameKey(int key, control_info &Controls)
 
 			KEY_MAC(case KEY_COMMAND+KEY_4:)
 			case KEY_F4:
+#if defined(__EMSCRIPTEN__)
+				/* When the shell has moved marker placement to another key,
+				 * leave F4 for the normal binding handler so it can drive
+				 * whatever action the player assigned to it.
+				 */
+				if (PlayerCfg.MarkerKey != KEY_F4)
+					return window_event_result::ignored;
+#endif
 				if (!MarkerState.DefiningMarkerMessage())
 					InitMarkerInput();
 				break;
@@ -1210,6 +1233,7 @@ static window_event_result HandleGameKey(int key, control_info &Controls)
 			default:
 				return window_event_result::ignored;
 		}
+	}
 	else
 		return window_event_result::ignored;
 

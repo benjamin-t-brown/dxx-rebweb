@@ -40,6 +40,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "dxxerror.h"
 #include "strutil.h"
 #include "game.h"
+#include "key.h"
 #include "player.h"
 #include "playsave.h"
 #include "joy.h"
@@ -180,6 +181,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #define TOGGLES_PITCH_LOCK	"pitchlock"
 #define TOGGLES_THIEF_ABSENCE_SP	"thiefabsent"
 #define TOGGLES_THIEF_NO_ENERGY_WEAPONS_SP	"thiefnoenergyweapons"
+#define TOGGLES_MARKER_KEY_SP	"marker"
 #define TOGGLES_AUTOSAVE_INTERVAL_SP	"autosaveinterval"
 #define GRAPHICS_HEADER_TEXT "[graphics]"
 #define GRAPHICS_ALPHAEFFECTS_NAME_TEXT "alphaeffects"
@@ -315,6 +317,7 @@ void new_player_config()
 #elif DXX_BUILD_DESCENT == 2
 	PlayerCfg.Cockpit3DView = {};
 	PlayerCfg.ThiefModifierFlags = 0;
+	PlayerCfg.MarkerKey = KEY_F4;
 	PlayerCfg.MissileViewEnabled = MissileViewMode::EnabledSelfOnly;
 	PlayerCfg.HeadlightActiveDefault = true;
 	PlayerCfg.GuidedInBigWindow = false;
@@ -362,8 +365,9 @@ namespace dsx {
  * controls.  The web settings are authoritative, so this runs whenever a pilot
  * is created or loaded.  Keyboard slots arrive as `kb<index>` already mapped
  * from DOM key codes to KEY_* scancodes (0xff = unbound); <index> is the slot
- * in PlayerCfg.KeySettings.Keyboard.  The Mouse array index of "Invert pitch"
- * is 14 (see DefaultKeySettings in kconfig.cpp).
+ * in PlayerCfg.KeySettings.Keyboard.  Mouse buttons/axes arrive as `mb<index>`,
+ * `ma<index>` and `mi<index>` for PlayerCfg.KeySettings.Mouse.  Weapon-select
+ * keys arrive as `wsb<slot>` for PlayerCfg.KeySettingsRebirth.
  */
 void apply_web_player_settings()
 {
@@ -377,12 +381,134 @@ void apply_web_player_settings()
 		PlayerCfg.ControlType |= CONTROL_USING_MOUSE;
 	else
 		PlayerCfg.ControlType &= ~CONTROL_USING_MOUSE;
-	PlayerCfg.MouseSens[player_config_mouse_index::turn_lr] = setting("mouseX", 8, 0, 16);
-	PlayerCfg.MouseSens[player_config_mouse_index::pitch_ud] = setting("mouseY", 8, 0, 16);
+	if (setting("joystickEnabled", !!(PlayerCfg.ControlType & CONTROL_USING_JOYSTICK), 0, 1))
+		PlayerCfg.ControlType |= CONTROL_USING_JOYSTICK;
+	else
+		PlayerCfg.ControlType &= ~CONTROL_USING_JOYSTICK;
+	PlayerCfg.MouseFlightSim = setting("mouseFlightSim", PlayerCfg.MouseFlightSim, 0, 1);
+	{
+		auto &sens = PlayerCfg.MouseSens;
+		sens[player_config_mouse_index::turn_lr] = setting("mouseSensTurn", setting("mouseX", sens[player_config_mouse_index::turn_lr], 0, 16), 0, 16);
+		sens[player_config_mouse_index::pitch_ud] = setting("mouseSensPitch", setting("mouseY", sens[player_config_mouse_index::pitch_ud], 0, 16), 0, 16);
+		sens[player_config_mouse_index::slide_lr] = setting("mouseSensSlideLr", sens[player_config_mouse_index::slide_lr], 0, 16);
+		sens[player_config_mouse_index::slide_ud] = setting("mouseSensSlideUd", sens[player_config_mouse_index::slide_ud], 0, 16);
+		sens[player_config_mouse_index::bank_lr] = setting("mouseSensBank", sens[player_config_mouse_index::bank_lr], 0, 16);
+		sens[player_config_mouse_index::throttle] = setting("mouseSensThrottle", sens[player_config_mouse_index::throttle], 0, 16);
+	}
+	PlayerCfg.MouseFSDead = setting("mouseDead", PlayerCfg.MouseFSDead, 0, 16);
+	PlayerCfg.MouseFSIndicator = setting("mouseFSIndicator", PlayerCfg.MouseFSIndicator, 0, 1);
+	{
+		auto &overrun = PlayerCfg.MouseOverrun;
+		for (std::size_t i{0}; i < overrun.size(); ++i)
+		{
+			char key[16];
+			std::snprintf(key, sizeof(key), "mo%zu", i);
+			overrun[static_cast<player_config_mouse_index>(i)] = setting(key, overrun[static_cast<player_config_mouse_index>(i)], 0, 16);
+		}
+	}
+	{
+		auto &sens = PlayerCfg.KeyboardSens;
+		sens[player_config_keyboard_index::turn_lr] = setting("kbSensTurn", sens[player_config_keyboard_index::turn_lr], 0, 16);
+		sens[player_config_keyboard_index::pitch_ud] = setting("kbSensPitch", sens[player_config_keyboard_index::pitch_ud], 0, 16);
+		sens[player_config_keyboard_index::slide_lr] = setting("kbSensSlideLr", sens[player_config_keyboard_index::slide_lr], 0, 16);
+		sens[player_config_keyboard_index::slide_ud] = setting("kbSensSlideUd", sens[player_config_keyboard_index::slide_ud], 0, 16);
+		sens[player_config_keyboard_index::bank_lr] = setting("kbSensBank", sens[player_config_keyboard_index::bank_lr], 0, 16);
+	}
+	/* HUD/cockpit choices from the modal's HUD & Cockpit tab.  Rear view is a
+	 * transient in-game mode, so an imported value of 1 falls back to the
+	 * full cockpit rather than leaving the pilot looking backwards.
+	 */
+	PlayerCfg.HudMode = static_cast<HudType>(setting("hudMode", underlying_value(PlayerCfg.HudMode), 0, underlying_value(HudType::Hidden)));
+	PlayerCfg.MultiPingHud = setting("hudPing", PlayerCfg.MultiPingHud, 0, 1);
+	PlayerCfg.ReticleType = static_cast<reticle_type>(setting("reticleType", underlying_value(PlayerCfg.ReticleType), 0, underlying_value(reticle_type::angle)));
+	PlayerCfg.ReticleSize = setting("reticleSize", PlayerCfg.ReticleSize, 0, 4);
+	/* ReticleRGBA is stored on the native 0-32 scale (menu.cpp scales its
+	 * 0-16 sliders by two); the shell converts its 0-255 colour picker at the
+	 * engine boundary, so clamp here to the range the engine actually uses. */
+	PlayerCfg.ReticleRGBA[0] = setting("reticleR", PlayerCfg.ReticleRGBA[0], 0, 32);
+	PlayerCfg.ReticleRGBA[1] = setting("reticleG", PlayerCfg.ReticleRGBA[1], 0, 32);
+	PlayerCfg.ReticleRGBA[2] = setting("reticleB", PlayerCfg.ReticleRGBA[2], 0, 32);
+	PlayerCfg.ReticleRGBA[3] = setting("reticleA", PlayerCfg.ReticleRGBA[3], 0, 32);
+	PlayerCfg.NoFireAutoselect = static_cast<FiringAutoselectMode>(setting("autoSelect", static_cast<unsigned>(PlayerCfg.NoFireAutoselect), 0, static_cast<unsigned>(FiringAutoselectMode::Delayed)));
+	PlayerCfg.CycleAutoselectOnly = setting("cycleAutoSelect", PlayerCfg.CycleAutoselectOnly, 0, 1);
+	PlayerCfg.AutoLeveling = setting("autoLeveling", PlayerCfg.AutoLeveling, 0, 1);
+	PlayerCfg.SPGameplayOptions.AutosaveInterval = std::chrono::seconds(setting("autosaveInterval",
+		static_cast<int>(PlayerCfg.SPGameplayOptions.AutosaveInterval.count()), 0, 65535));
+	PlayerCfg.AutomapFreeFlight = setting("automapFreeFlight", PlayerCfg.AutomapFreeFlight, 0, 1);
+	PlayerCfg.PersistentDebris = setting("persistentDebris", PlayerCfg.PersistentDebris, 0, 1);
+	PlayerCfg.PRShot = setting("prShot", PlayerCfg.PRShot, 0, 1);
+	PlayerCfg.NoRedundancy = setting("noRedundancy", PlayerCfg.NoRedundancy, 0, 1);
+	PlayerCfg.MultiMessages = setting("multiMessages", PlayerCfg.MultiMessages, 0, 1);
+	PlayerCfg.NoRankings = setting("noRankings", PlayerCfg.NoRankings, 0, 1);
+	PlayerCfg.CloakInvulTimer = setting("cloakInvulTimer", PlayerCfg.CloakInvulTimer, 0, 1);
+	PlayerCfg.RespawnMode = static_cast<RespawnPress>(setting("respawnMode", static_cast<unsigned>(PlayerCfg.RespawnMode), 0, 1));
+	PlayerCfg.MouselookFlags = setting("mouseLook", PlayerCfg.MouselookFlags, 0, static_cast<unsigned>(MouselookMode::Singleplayer | MouselookMode::MPCoop | MouselookMode::MPAnarchy));
+	PlayerCfg.PitchLockFlags = setting("pitchLock", PlayerCfg.PitchLockFlags, 0, static_cast<unsigned>(MouselookMode::Singleplayer | MouselookMode::MPCoop | MouselookMode::MPAnarchy));
+	PlayerCfg.AlphaEffects = setting("alphaEffects", PlayerCfg.AlphaEffects, 0, 1);
+	PlayerCfg.DynLightColor = setting("dynLightColor", PlayerCfg.DynLightColor, 0, 1);
+	/* Weapon autoselect order.  `po<i>` / `so<i>` hold the permutation the
+	 * shell's ordering fields show; a malformed sequence is ignored so the
+	 * native (or previously imported) order survives. */
+	auto apply_web_weapon_order = [](auto &order, const char *prefix) {
+		constexpr std::size_t count{std::tuple_size_v<std::remove_reference_t<decltype(order)>>};
+		using order_index = typename std::remove_reference_t<decltype(order)>::value_type;
+		std::array<int, count> values{};
+		std::array<bool, 256> seen{};
+		for (std::size_t i{0}; i < count; ++i)
+		{
+			char key[16];
+			std::snprintf(key, sizeof(key), "%s%zu", prefix, i);
+			const auto value{dxx_web_setting_int(key, -1)};
+			if (value < 0 || value > 0xff || seen[value])
+				return;
+			values[i] = value;
+			seen[value] = true;
+		}
+		for (std::size_t i{0}; i + 1 < count; ++i)
+			if (!seen[i])
+				return;
+		if (!seen[0xff])
+			return;
+		for (std::size_t i{0}; i < count; ++i)
+			order[i] = static_cast<order_index>(values[i]);
+	};
+	apply_web_weapon_order(PlayerCfg.PrimaryOrder, "po");
+	apply_web_weapon_order(PlayerCfg.SecondaryOrder, "so");
+	if (auto cockpit{setting("cockpit", underlying_value(PlayerCfg.CockpitMode[0]), 0, 3)}; cockpit != underlying_value(cockpit_mode_t::rear_view))
+		PlayerCfg.CockpitMode[0] = PlayerCfg.CockpitMode[1] = static_cast<cockpit_mode_t>(cockpit);
+#if DXX_BUILD_DESCENT == 1
+	PlayerCfg.BombGauge = setting("bombGauge", PlayerCfg.BombGauge, 0, 1);
+#elif DXX_BUILD_DESCENT == 2
+	PlayerCfg.EscortHotKeys = setting("escortHotKeys", PlayerCfg.EscortHotKeys, 0, 1);
+	PlayerCfg.GuidedInBigWindow = setting("guidedInBigWindow", PlayerCfg.GuidedInBigWindow, 0, 1);
+	PlayerCfg.ThiefModifierFlags = (setting("thiefAbsent", !!(PlayerCfg.ThiefModifierFlags & ThiefModifier::Absent), 0, 1) ? ThiefModifier::Absent : 0) |
+		(setting("thiefNoEnergyWeapons", !!(PlayerCfg.ThiefModifierFlags & ThiefModifier::NoEnergyWeapons), 0, 1) ? ThiefModifier::NoEnergyWeapons : 0);
+	PlayerCfg.MarkerKey = setting("markerKey", PlayerCfg.MarkerKey, 0, 0xff);
+	PlayerCfg.MissileViewEnabled = static_cast<MissileViewMode>(setting("missileView", underlying_value(PlayerCfg.MissileViewEnabled), 0, underlying_value(MissileViewMode::EnabledSelfAndAllies)));
+	PlayerCfg.HeadlightActiveDefault = setting("headlightDefault", PlayerCfg.HeadlightActiveDefault, 0, 1);
+#endif
+	/* Mouse buttons and axes.  The axis/invert pairs follow DefaultKeySettings
+	 * in kconfig.cpp: pitch 13/14, turn 15/16, slide L/R 17/18, slide U/D 19/20,
+	 * bank 21/22, throttle 23/24.
+	 */
 	{
 		auto &mouse = PlayerCfg.KeySettings.Mouse;
-		if (mouse_invert_pitch_index < mouse.size())
-			mouse[static_cast<dxx_kconfig_ui_kc_mouse>(mouse_invert_pitch_index)] = static_cast<uint8_t>(setting("invertY", 0, 0, 1));
+		for (std::size_t i{0}; i < mouse.size(); ++i)
+		{
+			char key[16];
+			std::snprintf(key, sizeof(key), "mb%zu", i);
+			if (const auto button{dxx_web_setting_int(key, -1)}; button >= 0 && button <= 0xff)
+				mouse[static_cast<dxx_kconfig_ui_kc_mouse>(i)] = static_cast<uint8_t>(button);
+			std::snprintf(key, sizeof(key), "ma%zu", i);
+			if (const auto axis{dxx_web_setting_int(key, -1)}; axis >= 0 && axis <= 0xff)
+				mouse[static_cast<dxx_kconfig_ui_kc_mouse>(i)] = static_cast<uint8_t>(axis);
+			std::snprintf(key, sizeof(key), "mi%zu", i);
+			if (const auto invert{dxx_web_setting_int(key, -1)}; invert >= 0 && invert <= 1)
+				mouse[static_cast<dxx_kconfig_ui_kc_mouse>(i)] = static_cast<uint8_t>(invert);
+		}
+		/* Older hosts sent only `invertY`; keep Mouse[14] working for them. */
+		if (mouse_invert_pitch_index < mouse.size() && dxx_web_setting_int("mi14", -1) < 0)
+			mouse[static_cast<dxx_kconfig_ui_kc_mouse>(mouse_invert_pitch_index)] = static_cast<uint8_t>(setting("invertY", mouse[static_cast<dxx_kconfig_ui_kc_mouse>(mouse_invert_pitch_index)], 0, 1));
 	}
 	auto &keyboard = PlayerCfg.KeySettings.Keyboard;
 	for (std::size_t i{0}; i < keyboard.size(); ++i)
@@ -392,6 +518,66 @@ void apply_web_player_settings()
 		if (const auto scancode{dxx_web_setting_int(key, -1)}; scancode >= 0 && scancode <= 0xff)
 			keyboard[static_cast<dxx_kconfig_ui_kc_keyboard>(i)] = static_cast<uint8_t>(scancode);
 	}
+	/* The ten direct weapon keys live in PlayerCfg.KeySettingsRebirth, whose
+	 * entries sit every third slot (0 keyboard, 1 joystick, 2 mouse).
+	 */
+	auto &rebirth = PlayerCfg.KeySettingsRebirth;
+	for (std::size_t i{0}; i < 10; ++i)
+	{
+		const auto slot{i * 3};
+		if (slot + 2 >= rebirth.size())
+			break;
+		char key[16];
+		std::snprintf(key, sizeof(key), "wsb%zu", slot);
+		if (const auto scancode{dxx_web_setting_int(key, -1)}; scancode >= 0 && scancode <= 0xff)
+			rebirth[static_cast<dxx_kconfig_ui_kc_rebirth>(slot)] = static_cast<uint8_t>(scancode);
+		std::snprintf(key, sizeof(key), "wsj%zu", slot + 1);
+		if (const auto button{dxx_web_setting_int(key, -1)}; button >= 0 && button <= 0xff)
+			rebirth[static_cast<dxx_kconfig_ui_kc_rebirth>(slot + 1)] = static_cast<uint8_t>(button);
+		std::snprintf(key, sizeof(key), "wsm%zu", slot + 2);
+		if (const auto button{dxx_web_setting_int(key, -1)}; button >= 0 && button <= 0xff)
+			rebirth[static_cast<dxx_kconfig_ui_kc_rebirth>(slot + 2)] = static_cast<uint8_t>(button);
+	}
+#if DXX_MAX_JOYSTICKS
+	{
+		auto &joystick = PlayerCfg.KeySettings.Joystick;
+		for (std::size_t i{0}; i < joystick.size(); ++i)
+		{
+			char key[16];
+			std::snprintf(key, sizeof(key), "jb%zu", i);
+			if (const auto button{dxx_web_setting_int(key, -1)}; button >= 0 && button <= 0xff)
+				joystick[static_cast<dxx_kconfig_ui_kc_joystick>(i)] = static_cast<uint8_t>(button);
+		}
+		/* Joystick axes use the same slot numbering as the mouse table:
+		 * pitch 13/14, turn 15/16, slide L/R 17/18, slide U/D 19/20,
+		 * bank 21/22, throttle 23/24.
+		 */
+		for (const auto &axis : {13u, 15u, 17u, 19u, 21u, 23u})
+		{
+			if (axis + 1 >= joystick.size())
+				continue;
+			char key[16];
+			std::snprintf(key, sizeof(key), "ja%u", axis);
+			if (const auto value{dxx_web_setting_int(key, -1)}; value >= 0 && value <= 0xff)
+				joystick[static_cast<dxx_kconfig_ui_kc_joystick>(axis)] = static_cast<uint8_t>(value);
+			std::snprintf(key, sizeof(key), "ji%u", axis + 1);
+			if (const auto invert{dxx_web_setting_int(key, -1)}; invert >= 0 && invert <= 1)
+				joystick[static_cast<dxx_kconfig_ui_kc_joystick>(axis + 1)] = static_cast<uint8_t>(invert);
+		}
+		auto apply_tuning = [&](auto &array, const char *prefix) {
+			for (std::size_t i{0}; i < array.size(); ++i)
+			{
+				char key[24];
+				std::snprintf(key, sizeof(key), "%s%zu", prefix, i);
+				array[static_cast<player_config_joystick_index>(i)] = setting(key, array[static_cast<player_config_joystick_index>(i)], 0, 16);
+			}
+		};
+		apply_tuning(PlayerCfg.JoystickSens, "jsSens");
+		apply_tuning(PlayerCfg.JoystickDead, "jsDead");
+		apply_tuning(PlayerCfg.JoystickLinear, "jsLinear");
+		apply_tuning(PlayerCfg.JoystickSpeed, "jsSpeed");
+	}
+#endif
 	kc_set_controls();
 }
 
@@ -432,11 +618,11 @@ static const char *splitword(char *line, char c)
 
 namespace dsx {
 namespace {
-static void read_player_dxx(const char *filename)
+static bool read_player_dxx(const char *filename)
 {
 	auto f = PHYSFSX_openReadBuffered(filename).first;
 	if (!f)
-		return;
+		return false;
 
 	PlayerCfg.SPGameplayOptions.AutosaveInterval = std::chrono::minutes(10);
 	for (PHYSFSX_gets_line_t<50> line; PHYSFSX_fgets(line,f);)
@@ -513,8 +699,13 @@ static void read_player_dxx(const char *filename)
 				const char *value=splitword(line,'=');
 				if (!value)
 					continue;
+				/* splitword stores the text key in `line` (null terminated at
+				 * the '=') and returns the three comma-separated values, so
+				 * parse the key from `line` and the list from `value`.
+				 */
 				unsigned weapon_text_key, weapon_value[3];
-				if (sscanf(value, "%d=" WEAPON_KEYv2_VALUE_TEXT, &weapon_text_key, &weapon_value[0], &weapon_value[1], &weapon_value[2]) != 4)
+				if (sscanf(line, "%u", &weapon_text_key) != 1 ||
+					sscanf(value, WEAPON_KEYv2_VALUE_TEXT, &weapon_value[0], &weapon_value[1], &weapon_value[2]) != 3)
 					continue;
 				dxx_kconfig_ui_kc_rebirth weapon_key_settings_index;
 				switch (weapon_text_key)
@@ -602,6 +793,11 @@ static void read_player_dxx(const char *filename)
 					if (strtoul(value, 0, 10))
 						PlayerCfg.ThiefModifierFlags |= ThiefModifier::NoEnergyWeapons;
 				}
+				else if (!strcmp(line, TOGGLES_MARKER_KEY_SP))
+				{
+					if (const auto r{convert_integer<uint8_t>(value)}; r)
+						PlayerCfg.MarkerKey = *r;
+				}
 #endif
 				else if (!strcmp(line, TOGGLES_AUTOSAVE_INTERVAL_SP))
 				{
@@ -685,6 +881,7 @@ static void read_player_dxx(const char *filename)
 			}
 		}
 	}
+	return true;
 }
 }
 
@@ -945,6 +1142,7 @@ static int write_player_dxx(const char *filename)
 		PHYSFSX_printf(fout,TOGGLES_ESCORTHOTKEYS_NAME_TEXT "=%i\n",PlayerCfg.EscortHotKeys);
 		PHYSFSX_printf(fout, TOGGLES_THIEF_ABSENCE_SP "=%i\n", PlayerCfg.ThiefModifierFlags & ThiefModifier::Absent);
 		PHYSFSX_printf(fout, TOGGLES_THIEF_NO_ENERGY_WEAPONS_SP "=%i\n", PlayerCfg.ThiefModifierFlags & ThiefModifier::NoEnergyWeapons);
+		PHYSFSX_printf(fout, TOGGLES_MARKER_KEY_SP "=%i\n", PlayerCfg.MarkerKey);
 #endif
 		PHYSFSX_printf(fout, TOGGLES_AUTOSAVE_INTERVAL_SP "=%i\n", PlayerCfg.SPGameplayOptions.AutosaveInterval.count());
 		PHYSFSX_printf(fout,TOGGLES_PERSISTENTDEBRIS_NAME_TEXT "=%i\n",PlayerCfg.PersistentDebris);
@@ -1034,7 +1232,12 @@ int read_player_file()
 	short saved_game_version, player_struct_version;
 	saved_game_version = PHYSFSX_readSLE16(file);
 	player_struct_version = PHYSFSX_readSLE16(file);
-	PlayerCfg.NHighestLevels = PHYSFSX_readInt(file);
+	{
+		const int levels = PHYSFSX_readInt(file);
+		if (levels < 0 || std::cmp_greater(levels, PlayerCfg.HighestLevels.size()))
+			goto read_player_file_failed;
+		PlayerCfg.NHighestLevels = static_cast<uint16_t>(levels);
+	}
 	{
 		const unsigned u = PHYSFSX_readInt(file);
 		PlayerCfg.DefaultDifficulty = cast_clamp_difficulty(u);
@@ -1191,10 +1394,18 @@ int read_player_file()
 
 	//read new highest level info
 
-	PlayerCfg.NHighestLevels = PHYSFSX_readSLE16(file);
-	if (swap)
-		PlayerCfg.NHighestLevels = SWAPSHORT(PlayerCfg.NHighestLevels);
-	Assert(PlayerCfg.NHighestLevels <= MAX_MISSIONS);
+	{
+		/* Validate the file-controlled count before it reaches PlayerCfg: a
+		 * rejected pilot must not leave an out-of-range count for a later
+		 * write.
+		 */
+		const uint16_t levels{swap
+			? static_cast<uint16_t>(SWAPSHORT(PHYSFSX_readSLE16(file)))
+			: static_cast<uint16_t>(PHYSFSX_readSLE16(file))};
+		if (levels > PlayerCfg.HighestLevels.size())
+			goto read_player_file_failed;
+		PlayerCfg.NHighestLevels = levels;
+	}
 
 	if (const std::size_t buffer_size{sizeof(hli) * PlayerCfg.NHighestLevels}; !std::cmp_equal(PHYSFSX_readBytes(file, PlayerCfg.HighestLevels, buffer_size), buffer_size))
 		goto read_player_file_failed;
@@ -1373,6 +1584,31 @@ int read_player_file()
 	return -1;
 }
 }
+
+#ifdef __EMSCRIPTEN__
+namespace dsx {
+/*
+ * Loads the pilot's existing .plx when an imported pilot has no .plr yet.
+ * inferno.cpp calls this before creating the .plr, so a .plx-only import keeps
+ * the settings the native file carries instead of being overwritten by the
+ * defaults write_player_file would otherwise store.
+ */
+bool read_web_pilot_plx()
+{
+	new_player_config();
+	std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".plx") + CALLSIGN_LEN> filename;
+	const auto length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.*s.plx"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName))};
+	if (length < 0 || std::cmp_greater_equal(length, filename.size()))
+		return true;
+	if (!PHYSFS_exists(filename.data()))
+		return true;
+	const auto loaded{read_player_dxx(filename.data())};
+	apply_web_player_settings();
+	kc_set_controls();
+	return loaded;
+}
+}
+#endif
 
 namespace {
 /* Given a Mission_path, return a pair of pointers.
@@ -1565,13 +1801,14 @@ void write_player_file()
 #if DXX_BUILD_DESCENT == 1
 	PHYSFS_writeULE16(file, SAVED_GAME_VERSION);
 	PHYSFS_writeULE16(file, PLAYER_STRUCT_VERSION);
-	PHYSFS_writeSLE32(file, PlayerCfg.NHighestLevels);
+	const auto levels_count{std::min<std::size_t>(PlayerCfg.NHighestLevels, PlayerCfg.HighestLevels.size())};
+	PHYSFS_writeSLE32(file, static_cast<PHYSFS_sint32>(levels_count));
 	PHYSFS_writeSLE32(file, underlying_value(PlayerCfg.DefaultDifficulty));
 	PHYSFS_writeSLE32(file, PlayerCfg.AutoLeveling);
 	errno_ret = EZERO;
 
 	//write higest level info
-	if (const auto count{PlayerCfg.NHighestLevels * sizeof(hli)}; !std::cmp_equal(PHYSFSX_writeBytes(file, PlayerCfg.HighestLevels, count), count))
+	if (const auto count{levels_count * sizeof(hli)}; !std::cmp_equal(PHYSFSX_writeBytes(file, PlayerCfg.HighestLevels, count), count))
 	{
 		errno_ret = errno;
 		return;
@@ -1646,8 +1883,9 @@ void write_player_file()
 	PHYSFS_seek(file,PHYSFS_tell(file)+sizeof(PHYSFS_uint8)); // skip Automap_always_hires
 
 	//write higest level info
-	PHYSFS_writeULE16(file, PlayerCfg.NHighestLevels);
-	if (const auto count{sizeof(hli) * PlayerCfg.NHighestLevels}; !std::cmp_equal(PHYSFSX_writeBytes(file, PlayerCfg.HighestLevels, count), count))
+	const auto levels_count{std::min<std::size_t>(PlayerCfg.NHighestLevels, PlayerCfg.HighestLevels.size())};
+	PHYSFS_writeULE16(file, static_cast<PHYSFS_uint16>(levels_count));
+	if (const auto count{sizeof(hli) * levels_count}; !std::cmp_equal(PHYSFSX_writeBytes(file, PlayerCfg.HighestLevels, count), count))
 		goto write_player_file_failed;
 
 	range_for (auto &i, PlayerCfg.NetworkMessageMacro)
@@ -1730,7 +1968,7 @@ static int get_lifetime_checksum (int a,int b)
 {
   int num;
 
-  // confusing enough to beat amateur disassemblers? Lets hope so
+  // Legacy Descent 2 lifetime kill checksum.
 
   num=(a<<8 ^ b);
   num^=(a | b);

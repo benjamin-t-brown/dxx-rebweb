@@ -1,8 +1,10 @@
 // Loads the real shell.js against a stubbed DOM and checks the multiplayer-first
 // layout, the separate Singleplayer launcher, the out-of-game Settings &
-// Controls modal (persistence, click-to-rebind, reset), favicon per game, one shared title,
-// Descent bitmap labels, the Noto Sans UI face, the fixed-size Settings modal, the
-// 2-20 character callsign rule, join wiring into dxx_web_connect_server and the
+// Controls modal (persistence, click-to-rebind, reset, every D1/D2 control and
+// weapon key), pilot data export/import, the wide single-row Settings tabs, the
+// fixed-width server table with its reserved RTT cell, favicon per game, one
+// shared title, Descent bitmap labels, the Noto Sans UI face, the 2-20 character
+// callsign rule, join wiring into dxx_web_connect_server and the
 // Module.dxxWebSettings payload handed to the engine.  Nothing touches a real
 // window, audio device, pointer lock or fullscreen.
 'use strict';
@@ -35,7 +37,19 @@ for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscre
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
 assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
 assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
-assert.strictEqual((main.match(/<th>/g) || []).length, 6, 'server table has 6 columns');
+assert.strictEqual((main.match(/<th\b/g) || []).length, 6, 'server table has 6 columns');
+// Fixed column layout: the RTT cell reserves its width and the table never re-flows as ping digits change.
+assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
+assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
+const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
+assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
+assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*6\.5rem/.test(css), 'the RTT column reserves its width');
+assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
+assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*14rem/.test(css), 'the name column reserves a readable width');
+assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*8rem/.test(css), 'the Join column has a fixed width');
+assert.ok(/#server-table\s*\{[^}]*min-width:\s*54rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
+assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*46rem/.test(css), 'the narrow table has its own scroll width');
+assert.ok(/@media \(max-width: 640px\)\s*\{[\s\S]*?#server-table col\.col-name[^{]*\{[^}]*width:\s*11rem/.test(css), 'the narrow table keeps a fixed name width');
 const footer = html.slice(at('id="footer-note"'), at('id="settings-modal"'));
 assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
 assert.ok(!/id="footer-note"[^>]*data-bitmap/.test(html) && /#footer-note\s*\{[^}]*color:\s*#888/.test(css), 'footer text matches the server-status label color');
@@ -62,12 +76,33 @@ assert.ok(/#singleplayer\s*\{[^}]*display:\s*none/.test(css) && /body\.sp-page #
 assert.ok(!/<h2>Settings/.test(html), 'Settings modal has no title');
 const setm = html.slice(at('id="settings-modal"'));
 assert.ok(/id="settings-modal" class="modal" hidden/.test(html), 'settings modal starts hidden');
-for (const tab of ['graphics', 'audio', 'controls', 'network'])
+for (const tab of ['graphics', 'audio', 'controls', 'hud', 'network', 'pilot'])
 	assert.ok(setm.includes('data-tab="' + tab + '"') && setm.includes('id="tab-' + tab + '"'), 'settings tab ' + tab);
-for (const id of ['set-res', 'set-launch', 'set-texfilt', 'set-vsync', 'set-fps', 'set-gamma', 'set-sfx', 'set-music', 'set-adlmidi', 'set-mouse',
-	'set-mousex', 'set-mousey', 'set-inverty', 'set-grab', 'key-body', 'keys-reset', 'set-callsign', 's-smooth'])
+for (const id of ['set-res', 'set-rescustom-row', 'set-resw', 'set-resh', 'set-aspecty', 'set-aspectx', 'set-launch', 'set-texfilt', 'set-texanis', 'set-vsync', 'set-fps', 'set-gamma', 'set-sfx', 'set-music', 'set-adlmidi', 'set-adlbank', 'set-adlchips',
+	'set-revstereo', 'set-mouse', 'set-mouseflightsim', 'set-mousex', 'set-mousey', 'set-inverty', 'set-grab', 'set-mousedead',
+	'set-mousefsindicator', 'mouse-overrun-body', 'mouse-weapon-body',
+	'set-musictype', 'set-moviesmooth', 'set-moviesmooth-row', 'set-autosave',
+	'joystick-button-body', 'joystick-weapon-body', 'joystick-axis-body', 'joystick-tuning-body',
+	'set-kbturn', 'set-kbpitch', 'set-kbslidelr', 'set-kbslideud', 'set-kbbank',
+	'mouse-axis-body', 'mouse-button-body',
+	'set-hud', 'set-pinghud', 'set-cockpit', 'set-missileview', 'set-missileview-row', 'set-headlight-default',
+	'set-reticletype', 'set-reticlesize', 'out-reticlesize', 'set-reticlecolor', 'set-reticlealpha', 'out-reticlealpha',
+	'set-autoleveling', 'set-autoselect', 'set-cycleautoselect',
+	'set-alphafx', 'set-dynlight', 'set-joystickenabled',
+	'set-mouselook-sp', 'set-mouselook-coop', 'set-mouselook-anarchy',
+	'set-pitchlock-sp', 'set-pitchlock-coop', 'set-pitchlock-anarchy',
+	'set-automapfreeflight', 'set-persistentdebris', 'set-prshot', 'set-noredundancy',
+	'set-multimessages', 'set-norankings', 'set-cloakinvultimer', 'set-respawnany',
+	'set-bombgauge', 'set-bombgauge-row', 'set-escort-row', 'set-thief-absent-row',
+	'set-thief-energy-row', 'set-moviesubtitles-row', 'set-guided-row',
+	'set-primaryorder', 'set-secondaryorder', 'order-hint',
+	'key-body', 'keys-reset', 'set-callsign', 's-smooth',
+	'pilot-export-zip', 'pilot-export-plx', 'pilot-import', 'pilot-file', 'pilot-status'])
 	assert.ok(setm.includes('id="' + id + '"'), 'settings control #' + id);
+assert.ok(/<th>Action<\/th><th>Primary<\/th><th>Alternate<\/th>/.test(setm), 'the key table binds both keyboard slots');
+assert.ok(/<thead><tr><th>Action<\/th><th>Primary<\/th><th>Alternate<\/th><\/tr><\/thead>/.test(setm), 'the joystick table binds both native button slots');
 assert.ok(setm.includes('Fullscreen (Recommended)') && setm.includes('Windowed') && setm.includes('Reset to Defaults'));
+assert.ok(/id="pilot-file"[^>]*type="file"|type="file"[^>]*id="pilot-file"/.test(setm) && /accept="\.zip,\.plx,\.plr/.test(setm), 'pilot import takes .zip, .plx and .plr');
 assert.ok(/<script src="\/settings\.js">/.test(html) && html.indexOf('/settings.js') < html.indexOf('/shell.js'), 'settings.js loads before shell.js');
 assert.ok(!/position:\s*fixed[^}]*bottom/.test(css.split('#launch')[0] + ''), 'no floating corner buttons');
 assert.ok(/<img class="tab-icon" data-game="d1" src="\/assets\/d1x-rebirth\.png"/.test(html) && /<img class="tab-icon" data-game="d2" src="\/assets\/d2x-rebirth\.png"/.test(html), 'tabs carry the D1X/D2X icons');
@@ -138,11 +173,15 @@ const BITMAP_CONTROLS = [
 	{attr: 'data-tab="graphics"', label: 'Graphics', scale: '2'},
 	{attr: 'data-tab="audio"', label: 'Audio', scale: '2'},
 	{attr: 'data-tab="controls"', label: 'Controls &amp; Mouse', scale: '2'},
+	{attr: 'data-tab="hud"', label: 'HUD &amp; Cockpit', scale: '2'},
 	{attr: 'data-tab="network"', label: 'Network', scale: '2'},
+	{attr: 'data-tab="pilot"', label: 'Pilot Data', scale: '2'},
+	{attr: 'id="pilot-export-zip"', label: 'Export Pilot Bundle', scale: '2'},
+	{attr: 'id="pilot-import"', label: 'Import Pilot Data', scale: '2'},
 	{attr: 'id="keys-reset"', label: 'Reset to Defaults', scale: '2'},
 	{attr: 'id="btn-create"', label: 'Create Game', scale: '2'},
 	{attr: 'id="pw-submit"', label: 'Join Server', scale: '3'},
-	{attr: 'id="cg-submit"', label: 'Create Game', scale: '3'},
+	{attr: 'id="cg-submit"', label: 'Create', scale: '3'},
 ];
 for (const c of BITMAP_CONTROLS) {
 	const i = at(c.attr);
@@ -164,8 +203,17 @@ const ruleFor = (selector) => {
 assert.ok(/html,\s*body\s*\{[^}]*font:\s*16px[^;]*'NotoSans',\s*sans-serif/.test(css), 'html, body use Noto Sans 16px');
 assert.ok(!/\b13px\b/.test(css), 'no legacy 13px UI font left');
 const setBox = ruleFor('.set-box');
-for (const decl of ['width: min(680px, 100%)', 'height: min(560px, 90vh)', 'display: flex', 'flex-direction: column', 'overflow: hidden'])
+for (const decl of ['width: min(1240px, 100%)', 'height: min(620px, 90vh)', 'display: flex', 'flex-direction: column', 'overflow: hidden'])
 	assert.ok(setBox.includes(decl), '.set-box declares ' + decl);
+// All Settings tabs sit on one horizontal row on desktop, with a wrap only on narrow viewports.
+const tabsRule = ruleFor('#settings-tabs');
+assert.ok(tabsRule.includes('flex-wrap: nowrap') && tabsRule.includes('flex: 0 0 auto'), 'settings tabs do not wrap by default');
+assert.ok(/#settings-tabs \.set-tab\s*\{[^}]*font-size:\s*clamp\(14px,\s*1\.5vw,\s*20px\)/.test(css), 'tab labels shrink to stay on one row at desktop widths');
+assert.ok(/@media \(max-width: 900px\)\s*\{[^}]*#settings-tabs\s*\{[^}]*flex-wrap:\s*wrap/.test(css), 'narrow viewports let the tabs wrap');
+assert.ok(/#settings-tabs \.set-tab\s*\{[^}]*white-space:\s*nowrap/.test(css), 'a tab label never wraps mid-word');
+assert.ok(/#settings-tabs \.set-tab\s*\{[^}]*padding:\s*2px 2px[^}]*letter-spacing:\s*0\.01em/.test(css), 'tab padding and tracking keep six tabs on one row at 901px');
+assert.ok(/\.set-pane label\[hidden\]\s*\{[^}]*display:\s*none/.test(css), 'the hidden attribute hides game-specific and custom-resolution rows');
+assert.ok(/@media \(max-width: 900px\)\s*\{[\s\S]*?#settings-tabs\s*\{[^}]*overflow-x:\s*visible/.test(css), 'below the breakpoint the tabs wrap rather than scroll');
 const setBody = ruleFor('.set-body');
 for (const decl of ['flex: 1 1 auto', 'overflow-y: auto', 'min-height: 0'])
 	assert.ok(setBody.includes(decl), '.set-body declares ' + decl);
@@ -191,7 +239,7 @@ const launchHtml = divInner(html, html.lastIndexOf('<', html.indexOf('id="launch
 assert.ok(launchHtml.includes('id="password-modal"') && launchHtml.includes('id="create-modal"'), 'join and create modals sit inside #launch');
 const createHtml = html.slice(html.indexOf('id="create-modal"'), html.indexOf('<script src="/missions.js">'));
 assert.ok(/<h2 data-bitmap="3">Create Game<\/h2>/.test(createHtml), 'Create Game title uses the Descent font');
-assert.ok(/<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create Game<\/button><\/div>/.test(createHtml), 'Create Game button is a Descent-font button in a bottom row');
+assert.ok(/<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create<\/button><\/div>/.test(createHtml), 'Create Game button is a Descent-font button in a bottom row');
 assert.ok(/\.modal-actions\s*\{[^}]*justify-content:\s*flex-end/.test(css), 'Create Game button is right aligned');
 const csHtml = html.slice(html.indexOf('id="callsign-modal"'), html.indexOf('<script src="/missions.js">'));
 assert.ok(launchHtml.includes('id="callsign-modal"') && /<h2 data-bitmap="3">Enter a Callsign!<\/h2>/.test(csHtml) && /<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">Okay<\/button><\/div>/.test(csHtml), 'Enter a Callsign! modal with a Descent title and Okay button');
@@ -228,8 +276,7 @@ assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY b
 assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
 
 // browser.js: the lobby helpers the page builds on.  Loaded by Node as a CommonJS module.
-async function lobbyHelperChecks() {
-	const DxxBrowser = require('./play/browser.js');
+async function lobbyHelperChecks() {	const DxxBrowser = require('./play/browser.js');
 	assert.strictEqual(DxxBrowser.joinLabel({state: 'lobby'}), 'Join Lobby', 'a lobby row says Join Lobby');
 	assert.strictEqual(DxxBrowser.joinLabel({state: ''}), 'Join', 'a started game says Join');
 	assert.strictEqual(DxxBrowser.joinLabel({}), 'Join');
@@ -251,6 +298,1479 @@ async function lobbyHelperChecks() {
 	await DxxBrowser.lobbyHostCall(refuse, '', 'room-1', 'host-tok', 'PATCH', '', {kill_goal: 5});
 	assert.deepStrictEqual(JSON.parse(calls[1].init.body), {kill_goal: 5});
 	assert.strictEqual(calls[1].init.headers['Content-Type'], 'application/json');
+}
+
+// settings.js: every bindable D1/D2 action maps to its engine slot, the whole
+// settings model survives a JSON round trip, and pilot export/import handles
+// both raw files and bundles.  Loaded as CommonJS, with no DOM at all.
+async function settingsModelChecks() {
+	const S = require('./play/settings.js');
+	const Zip = require('./play/zip.js');
+	const byId = (list, id) => {
+		const a = list.find((x) => x.id === id);
+		assert.ok(a, 'action ' + id);
+		return a;
+	};
+	// The PlayerCfg.KeySettings.Keyboard slots the repo's kconfig tables define for each game.
+	const EXPECTED = {
+		d1: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48],
+		d2: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56],
+	};
+	for (const game of ['d1', 'd2']) {
+		const actions = S.actionsFor(game).filter((a) => !a.marker);
+		const slots = actions.map((a) => S.indexFor(a, game)).sort((a, b) => a - b);
+		assert.deepStrictEqual(slots, EXPECTED[game], game + ' exposes every keyboard action slot');
+		assert.strictEqual(new Set(slots).size, slots.length, game + ' slots are unique');
+		for (const a of actions) {
+			assert.ok(a.label && a.label.length > 1, game + ' action ' + a.id + ' has a label');
+			assert.ok(a.def === undefined || a.def === null || S.SCANCODES[a.def] !== undefined, game + ' action ' + a.id + ' has a valid default');
+			assert.ok(a.defAlt === undefined || a.defAlt === null || S.SCANCODES[a.defAlt] !== undefined, game + ' action ' + a.id + ' has a valid alternate default');
+		}
+		// The named controls the spec calls out are all present.
+		for (const id of ['forward', 'reverse', 'flare', 'rear_view', 'automap', 'drop_bomb', 'cruise_plus', 'cruise_minus', 'cruise_off',
+			'cycle_primary', 'cycle_secondary', 'slide_on', 'bank_on', 'fire_primary', 'fire_secondary',
+			'pitch_up', 'pitch_down', 'turn_left', 'turn_right', 'slide_left', 'slide_right', 'slide_up', 'slide_down', 'bank_left', 'bank_right'])
+			byId(actions, id);
+	}
+	byId(S.actionsFor('d2'), 'afterburner');
+	byId(S.actionsFor('d2'), 'headlight');
+	byId(S.actionsFor('d2'), 'energy_to_shield');
+	byId(S.actionsFor('d2'), 'toggle_bomb');
+	byId(S.actionsFor('d2'), 'marker');
+	assert.ok(!S.actionsFor('d1').some((a) => a.id === 'afterburner'), 'D1 has no Afterburner action');
+	assert.ok(!S.actionsFor('d1').some((a) => a.id === 'marker'), 'D1 has no marker placement');
+	assert.strictEqual(S.indexFor(byId(S.actionsFor('d1'), 'cycle_primary'), 'd1'), 46);
+	assert.strictEqual(S.indexFor(byId(S.actionsFor('d2'), 'cycle_primary'), 'd2'), 48);
+	assert.strictEqual(S.indexFor(byId(S.actionsFor('d1'), 'fire_primary'), 'd1'), 24, 'fire primary uses the first of its two slots');
+	assert.strictEqual(S.mouseFor(byId(S.actionsFor('d2'), 'afterburner'), 'd2'), 27);
+
+	// The ten direct weapon keys occupy every third KeySettingsRebirth slot.
+	const weapons = S.weaponActions();
+	assert.deepStrictEqual(weapons.map((w) => w.slot), [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]);
+	assert.deepStrictEqual(weapons.map((w) => w.def), ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0']);
+
+	// Defaults: the repo's PLAYER profile bindings, including alternate slots.
+	const d = S.defaults();
+	const engineD1 = S.toEngine(d, 'd1');
+	const engineD2 = S.toEngine(d, 'd2');
+	assert.strictEqual(engineD1.kb0, 0xc8, 'pitch forward is the up arrow');
+	assert.strictEqual(engineD1.kb1, 0x48, 'pitch forward alternate is Numpad8');
+	assert.strictEqual(engineD1.kb24, 0xff, 'Fire Primary first slot starts unbound');
+	assert.strictEqual(engineD1.kb25, 0x9d, 'Fire Primary alternate is right Ctrl');
+	assert.strictEqual(engineD1.kb26, 0x39, 'fire secondary is Space');
+	assert.strictEqual(engineD1.kb27, 0xff, 'fire secondary alternate starts unbound');
+	assert.strictEqual(engineD1.kb30, 0x11, 'forward is W');
+	assert.strictEqual(engineD1.kb32, 0x1f, 'reverse is S');
+	assert.strictEqual(engineD1.kb34, 0x30, 'drop bomb is B');
+	assert.strictEqual(engineD1.kb38, 0xff, 'cruise faster starts unbound');
+	assert.strictEqual(engineD1.kb46, 0x33, 'D1 cycle primary is ,');
+	assert.strictEqual(engineD1.kb47, 0xff, 'D1 cycle primary alternate starts unbound');
+	assert.strictEqual(engineD1.kb48, 0x34, 'D1 cycle secondary is .');
+	assert.strictEqual(engineD2.kb46, 0x2a, 'D2 afterburner is left Shift');
+	assert.strictEqual(engineD2.kb47, 0xff, 'D2 afterburner alternate starts unbound');
+	assert.strictEqual(engineD2.kb48, 0x33, 'D2 cycle primary is ,');
+	assert.strictEqual(engineD2.kb49, 0xff, 'D2 cycle primary alternate starts unbound');
+	assert.strictEqual(engineD2.kb50, 0x34, 'D2 cycle secondary is .');
+	assert.strictEqual(engineD2.kb52, 0x23, 'D2 headlight is H');
+	assert.strictEqual(engineD2.kb54, 0x14, 'D2 energy-to-shield is T');
+	assert.strictEqual(engineD2.kb56, 0xff, 'D2 toggle bomb starts unbound');
+	assert.strictEqual(engineD2.kb57, undefined, 'D2 toggle bomb has no alternate keyboard slot');
+	// DefaultKeySettings.Mouse binds only the two fire buttons; every other
+	// mouse slot is unbound until the player assigns it.
+	assert.strictEqual(d.controls.mouseButtons.fire_primary, 0);
+	assert.strictEqual(d.controls.mouseButtons.fire_secondary, 1);
+	for (const id of ['forward', 'reverse', 'flare', 'slide_on', 'slide_left', 'slide_right',
+		'slide_up', 'slide_down', 'bank_on', 'bank_left', 'bank_right', 'rear_view', 'drop_bomb'])
+		assert.strictEqual(d.controls.mouseButtons[id], null, 'mouse ' + id + ' starts unbound');
+	assert.strictEqual(engineD2.markerKey, S.SCANCODES.F4, 'D2 marker placement defaults to F4');
+	assert.strictEqual(engineD2.mb0, 0, 'fire primary mouse button 0');
+	assert.strictEqual(engineD2.mb25, 0xff, 'rear view mouse button starts unbound');
+	assert.strictEqual(engineD2.ma13, 1, 'pitch mouse axis defaults to F/B');
+	assert.strictEqual(engineD2.mi14, 0, 'pitch inversion defaults off');
+	assert.strictEqual(engineD2.ma15, 0, 'turn mouse axis defaults to L/R');
+	assert.strictEqual(engineD2.mi16, 0, 'turn inversion defaults off');
+	assert.strictEqual(engineD2.jb0, 0, 'fire primary joystick button 0');
+	assert.strictEqual(engineD2.jb1, 1, 'fire secondary joystick button 1');
+	assert.strictEqual(engineD2.jb27, 0xff, 'afterburner joystick button starts unbound');
+	assert.strictEqual(engineD1.jb27, 0xff, 'D1 automap joystick button starts unbound');
+	assert.strictEqual(engineD2.ja13, 1, 'pitch joystick axis defaults to 1');
+	assert.strictEqual(engineD2.ja15, 0, 'turn joystick axis defaults to 0');
+	assert.strictEqual(engineD2.ji14, 0, 'pitch joystick inversion defaults off');
+	for (const i of [0, 1, 2, 3, 4, 5]) {
+		assert.strictEqual(engineD2['mo' + i], 0, 'mouse overrun ' + i + ' defaults to 0');
+		assert.strictEqual(engineD2['jsSens' + i], 8, 'joystick sensitivity ' + i + ' defaults to 8');
+		assert.strictEqual(engineD2['jsDead' + i], 4, 'joystick deadzone ' + i + ' defaults to 4');
+		assert.strictEqual(engineD2['jsLinear' + i], 0, 'joystick linearity ' + i + ' defaults to 0');
+		assert.strictEqual(engineD2['jsSpeed' + i], 16, 'joystick speed ' + i + ' defaults to 16');
+	}
+	assert.strictEqual(engineD2.mouseFSIndicator, 1, 'the FlightSim indicator is on by default');
+	assert.strictEqual(engineD1.autoLeveling, 1, 'ship auto-leveling is on by default');
+	assert.strictEqual(engineD2.joystickEnabled, 1, 'joystick input is enabled by default for browser gamepads');
+	assert.strictEqual(engineD2.jb31, 0xff, 'the alternate fire-primary joystick slot starts unbound');
+	assert.strictEqual(engineD2.jb32, 0xff, 'the alternate fire-secondary joystick slot starts unbound');
+	assert.strictEqual(engineD2.jb56, 0xff, 'the D2 Menu joystick binding starts unbound');
+	assert.strictEqual(engineD2.jb57, 0xff, 'the D2 alternate Menu joystick binding starts unbound');
+	assert.strictEqual(engineD1.jb48, 0xff, 'the D1 Menu joystick binding starts unbound');
+	assert.strictEqual(engineD2.po0, 9, 'D2 primary order starts with Omega');
+	assert.strictEqual(engineD2.so10, 2, 'D2 secondary order ends with proximity');
+	assert.strictEqual(engineD1.po0, 4, 'D1 primary order starts with Fusion');
+	assert.strictEqual(engineD2.automapFreeFlight, 0, 'automap free flight starts off');
+	assert.strictEqual(engineD2.persistentDebris, 0, 'persistent debris starts off');
+	assert.strictEqual(engineD2.alphaEffects, 0, 'transparency effects start off');
+	assert.strictEqual(engineD2.dynLightColor, 0, 'colored dynamic light starts off');
+	assert.strictEqual(engineD2.mouseLook, 0, 'mouse look starts disabled');
+	assert.strictEqual(engineD2.pitchLock, 0, 'pitch lock starts disabled');
+	assert.strictEqual(engineD2.respawnMode, 0, 'respawn any key is the native default');
+	assert.strictEqual(engineD1.bombGauge, 1, 'the D1 bomb counter is on by default');
+	assert.strictEqual(engineD2.guidedInBigWindow, 0, 'the guided-missile display starts off');
+	assert.strictEqual(engineD2.escortHotKeys, 1, 'escort hot keys are on by default');
+	for (const i of [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]) {
+		assert.ok(engineD1['wsb' + i] >= 0x02 && engineD1['wsb' + i] <= 0x0b, 'weapon slot ' + i + ' is bound to a digit');
+		assert.strictEqual(engineD1['wsj' + (i + 1)], 0xff, 'weapon joystick slot ' + (i + 1) + ' starts unbound');
+		assert.strictEqual(engineD1['wsm' + (i + 2)], 0xff, 'weapon mouse slot ' + (i + 2) + ' starts unbound');
+	}
+	assert.strictEqual(engineD2.reticleG, 32, 'the default reticle green is native 32');
+	for (const key of ['hudMode', 'cockpit', 'hudPing', 'reverseStereo', 'mouseDead', 'mouseFlightSim', 'mouseFSIndicator',
+		'reticleType', 'reticleSize', 'reticleR', 'reticleG', 'reticleB', 'reticleA', 'autoSelect', 'cycleAutoSelect', 'autoLeveling',
+		'kbSensTurn', 'kbSensPitch', 'kbSensSlideLr', 'kbSensSlideUd', 'kbSensBank',
+		'mouseSensTurn', 'mouseSensPitch', 'mouseSensSlideLr', 'mouseSensSlideUd', 'mouseSensBank', 'mouseSensThrottle',
+		'invertPitch', 'invertTurn', 'invertSlideLr', 'invertSlideUd', 'invertBank', 'invertThrottle'])
+		assert.ok(typeof engineD1[key] === 'number', 'payload carries ' + key);
+	assert.ok(S.MARKER_RESERVED_CODES.includes('F2') && S.MARKER_RESERVED_CODES.includes('F12'), 'marker rejects system keys');
+	assert.strictEqual(engineD1.missileView, undefined, 'D1 payload has no D2 missile view');
+	assert.strictEqual(engineD2.missileView, d.gameplay.missileView);
+
+	// Round trip: every option survives sanitize -> JSON -> sanitize unchanged.
+	const full = S.defaults();
+	full.graphics.resMode = '1280x720';
+	full.graphics.texFilter = 'upscale';
+	full.graphics.texAnisotropy = true;
+	full.graphics.vsync = true;
+	full.graphics.fps = true;
+	full.graphics.gamma = 6;
+	full.graphics.hudMode = 2;
+	full.graphics.cockpit = 3;
+	full.graphics.multiPing = true;
+	full.graphics.reticleType = 5;
+	full.graphics.reticleSize = 3;
+	full.graphics.reticleColor = [12, 34, 56, 78];
+	full.audio.sfxVolume = 3;
+	full.audio.musicVolume = 7;
+	full.audio.adlmidi = false;
+	full.audio.adlmidiChips = 5;
+	full.audio.adlmidiBank = 9;
+	full.audio.reverseStereo = true;
+	full.audio.musicType = 0;
+	full.graphics.movieSmoothing = true;
+	full.gameplay.autosaveInterval = 1234;
+	full.gameplay.missileView = 2;
+	full.gameplay.headlightDefault = false;
+	full.gameplay.autoSelect = 2;
+	full.gameplay.cycleAutoSelect = true;
+	full.gameplay.autoLeveling = false;
+	full.gameplay.automapFreeFlight = true;
+	full.gameplay.persistentDebris = true;
+	full.gameplay.prShot = true;
+	full.gameplay.noRedundancy = true;
+	full.gameplay.multiMessages = true;
+	full.gameplay.noRankings = true;
+	full.gameplay.cloakInvulTimer = true;
+	full.gameplay.respawnAnyKey = false;
+	full.gameplay.escortHotKeys = false;
+	full.gameplay.thiefAbsent = true;
+	full.gameplay.thiefNoEnergyWeapons = true;
+	full.gameplay.movieSubtitles = true;
+	full.gameplay.bombGauge = false;
+	full.gameplay.guidedInBigWindow = true;
+	full.gameplay.mouseLook = {sp: true, coop: false, anarchy: true};
+	full.gameplay.pitchLock = {sp: false, coop: true, anarchy: false};
+	full.gameplay.primaryOrder.d2 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255];
+	full.gameplay.secondaryOrder.d1 = [0, 1, 2, 3, 255, 4];
+	full.graphics.alphaEffects = true;
+	full.graphics.dynLightColor = true;
+	full.controls.joystickEnabled = true;
+	full.controls.mouseEnabled = false;
+	full.controls.mouseFlightSim = true;
+	full.controls.mouseFSIndicator = false;
+	full.controls.mouseX = 4;
+	full.controls.mouseY = 12;
+	full.controls.invertY = true;
+	full.controls.grab = false;
+	full.controls.mouseDead = 5;
+	full.controls.mouseSens = {turn: 4, pitch: 12, slideLr: 6, slideUd: 7, bank: 9, throttle: 10};
+	full.controls.mouseAxes = {turn: 2, pitch: 1, slideLr: 0, slideUd: 1, bank: 2, throttle: 1};
+	full.controls.mouseInvert = {turn: true, pitch: true, slideLr: false, slideUd: true, bank: false, throttle: true};
+	full.controls.mouseButtons = {fire_primary: 2, fire_secondary: 1, forward: 4, reverse: 3, flare: 5,
+		slide_on: 6, slide_left: 7, slide_right: 8, slide_up: 9, slide_down: 10,
+		bank_on: 11, bank_left: 12, bank_right: 13, rear_view: 14, drop_bomb: 15,
+		cycle_primary: 255, cycle_secondary: 255, afterburner: 255};
+	full.controls.mouseOverrun = {turn: 1, pitch: 2, slideLr: 3, slideUd: 4, bank: 5, throttle: 6};
+	full.controls.mouseWeapons = {weapon_1: 2, weapon_2: null, weapon_3: 4, weapon_4: null, weapon_5: null,
+		weapon_6: null, weapon_7: null, weapon_8: null, weapon_9: null, weapon_10: 15};
+	full.controls.joystickButtons = {fire_primary: 3, fire_secondary: 4, forward: 5, reverse: 6, flare: 7,
+		slide_on: 8, slide_left: 9, slide_right: 10, slide_up: 11, slide_down: 12,
+		bank_on: 13, bank_left: 14, bank_right: 15, rear_view: 16, drop_bomb: 17,
+		cycle_primary: null, cycle_secondary: null, afterburner: 20, menu: 21};
+	full.controls.joystickAltButtons = {fire_primary: 22, fire_secondary: null, forward: null, reverse: null,
+		flare: null, slide_on: null, slide_left: null, slide_right: null, slide_up: null, slide_down: null,
+		bank_on: null, bank_left: null, bank_right: null, rear_view: null, drop_bomb: null,
+		cycle_primary: null, cycle_secondary: null, afterburner: null, headlight: null,
+		energy_to_shield: null, toggle_bomb: null, automap: null, menu: null};
+	full.controls.joystickWeapons = {weapon_1: 1, weapon_2: null, weapon_3: 3, weapon_4: null, weapon_5: null,
+		weapon_6: null, weapon_7: null, weapon_8: null, weapon_9: null, weapon_10: 31};
+	full.controls.joystickAxes = {turn: 2, pitch: 1, slideLr: 0, slideUd: 3, bank: 2, throttle: 1};
+	full.controls.joystickInvert = {turn: true, pitch: false, slideLr: true, slideUd: false, bank: true, throttle: false};
+	full.controls.joystickSens = {turn: 1, pitch: 2, slideLr: 3, slideUd: 4, bank: 5, throttle: 6};
+	full.controls.joystickDead = {turn: 6, pitch: 5, slideLr: 4, slideUd: 3, bank: 2, throttle: 1};
+	full.controls.joystickLinear = {turn: 7, pitch: 8, slideLr: 9, slideUd: 10, bank: 11, throttle: 12};
+	full.controls.joystickSpeed = {turn: 12, pitch: 11, slideLr: 10, slideUd: 9, bank: 8, throttle: 7};
+	full.controls.keyboardSens = {turn: 3, pitch: 9, slideLr: 2, slideUd: 11, bank: 1};
+	full.controls.keys.flare = 'KeyG';
+	full.controls.altKeys.flare = 'Numpad5';
+	const round = S.sanitize(JSON.parse(JSON.stringify(S.sanitize(full))));
+	assert.deepStrictEqual(round, S.sanitize(full), 'settings round trip is stable');
+	assert.deepStrictEqual(S.toEngine(round, 'd2'), S.toEngine(full, 'd2'), 'engine payload round trips');
+	const engineFull = S.toEngine(round, 'd2');
+	assert.strictEqual(engineFull.resMode, 2);
+	assert.strictEqual(engineFull.resX, 1280);
+	assert.strictEqual(engineFull.texFilter, 1);
+	assert.strictEqual(engineFull.texAnisotropy, 1, 'anisotropy is independent of the filter mode');
+	assert.strictEqual(engineFull.hudMode, 2);
+	assert.strictEqual(engineFull.cockpit, 3);
+	assert.strictEqual(engineFull.hudPing, 1);
+	assert.strictEqual(engineFull.reverseStereo, 1);
+	assert.strictEqual(engineFull.mouseDead, 5);
+	assert.strictEqual(engineFull.adlmidiChips, 5, 'the chip count reaches the engine');
+	assert.strictEqual(engineFull.adlmidiBank, 9, 'the bank reaches the engine');
+	assert.strictEqual(engineFull.kbSensSlideUd, 11);
+	assert.strictEqual(engineFull.missileView, 2);
+	assert.strictEqual(engineFull.headlightDefault, 0);
+	assert.strictEqual(engineFull.reticleType, 5);
+	assert.strictEqual(engineFull.reticleSize, 3);
+	// The native reticle sliders store 0-32, so 8-bit shell values convert.
+	assert.deepStrictEqual([engineFull.reticleR, engineFull.reticleG, engineFull.reticleB, engineFull.reticleA], [2, 4, 7, 10]);
+	assert.strictEqual(engineFull.autoSelect, 2);
+	assert.strictEqual(engineFull.cycleAutoSelect, 1);
+	assert.strictEqual(engineFull.autoLeveling, 0);
+	assert.strictEqual(engineFull.mouseFSIndicator, 0);
+	assert.strictEqual(engineFull.mo0, 1);
+	assert.strictEqual(engineFull.mo5, 6);
+	assert.strictEqual(engineFull.jb0, 3);
+	assert.strictEqual(engineFull.jb27, 20, 'D2 afterburner joystick button');
+	assert.strictEqual(engineFull.ja13, 1);
+	assert.strictEqual(engineFull.ji14, 0);
+	assert.strictEqual(engineFull.ja19, 3);
+	assert.strictEqual(engineFull.ji20, 0);
+	assert.strictEqual(engineFull.jsSens0, 1);
+	assert.strictEqual(engineFull.jsDead5, 1);
+	assert.strictEqual(engineFull.jsLinear3, 10);
+	assert.strictEqual(engineFull.jsSpeed5, 7);
+	assert.strictEqual(engineFull.wsj1, 1, 'weapon 1 joystick button');
+	assert.strictEqual(engineFull.wsm2, 2, 'weapon 1 mouse button');
+	assert.strictEqual(engineFull.wsj4, 0xff);
+	assert.strictEqual(engineFull.wsm29, 15, 'weapon 0 mouse button');
+	assert.strictEqual(engineFull.mouseFlightSim, 1);
+	assert.strictEqual(engineFull.musicType, 0);
+	assert.strictEqual(engineFull.movieSmoothing, 1);
+	assert.strictEqual(engineFull.autosaveInterval, 1234);
+	assert.strictEqual(engineFull.mouseSensSlideLr, 6);
+	assert.strictEqual(engineFull.mouseSensThrottle, 10);
+	assert.strictEqual(engineFull.alphaEffects, 1);
+	assert.strictEqual(engineFull.dynLightColor, 1);
+	assert.strictEqual(engineFull.automapFreeFlight, 1);
+	assert.strictEqual(engineFull.persistentDebris, 1);
+	assert.strictEqual(engineFull.prShot, 1);
+	assert.strictEqual(engineFull.noRedundancy, 1);
+	assert.strictEqual(engineFull.multiMessages, 1);
+	assert.strictEqual(engineFull.noRankings, 1);
+	assert.strictEqual(engineFull.cloakInvulTimer, 1);
+	assert.strictEqual(engineFull.respawnMode, 1);
+	assert.strictEqual(engineFull.escortHotKeys, 0);
+	assert.strictEqual(engineFull.thiefAbsent, 1);
+	assert.strictEqual(engineFull.thiefNoEnergyWeapons, 1);
+	assert.strictEqual(engineFull.movieSubtitles, 1);
+	assert.strictEqual(engineFull.bombGauge, 0);
+	assert.strictEqual(engineFull.guidedInBigWindow, 1);
+	assert.strictEqual(engineFull.mouseLook, 5, 'singleplayer + anarchy mouselook flags');
+	assert.strictEqual(engineFull.pitchLock, 2, 'coop pitch-lock flag');
+	assert.strictEqual(engineFull.joystickEnabled, 1);
+	assert.strictEqual(engineFull.po0, 0, 'the edited D2 primary order is emitted');
+	assert.strictEqual(engineFull.so0, 9, 'the D2 secondary order keeps its default head');
+	assert.strictEqual(S.toEngine(full, 'd1').so0, 0, 'the edited D1 secondary order is emitted for D1');
+	assert.strictEqual(engineFull.jb31, 22, 'the alternate fire-primary joystick slot is emitted');
+	assert.strictEqual(engineFull.jb56, 21, 'the D2 Menu joystick binding is emitted');
+	assert.strictEqual(engineFull.ma13, 1);
+	assert.strictEqual(engineFull.ma15, 2);
+	assert.strictEqual(engineFull.mi14, 1);
+	assert.strictEqual(engineFull.mb0, 2);
+	assert.strictEqual(engineFull.mb25, 14);
+	assert.strictEqual(engineFull.kb28, S.SCANCODES.KeyG, 'flare primary is rebound');
+	assert.strictEqual(engineFull.kb29, S.SCANCODES.Numpad5, 'flare alternate is bound');
+	// Invalid values are clamped or dropped, never passed through.
+	const dirty = S.sanitize({graphics: {hudMode: 99, cockpit: -4, gamma: 42, reticleType: 99, reticleSize: 9, reticleColor: [999, -1, 300, 4]},
+		controls: {mouseDead: 99, keyboardSens: {turn: 99}, mouseSens: {pitch: 99}, mouseAxes: {pitch: 8},
+			mouseButtons: {fire_primary: 99}, mouseInvert: {pitch: 'yes'},
+			mouseOverrun: {turn: 99}, joystickButtons: {fire_primary: 260},
+			joystickAxes: {pitch: 260}, joystickSens: {pitch: 99}, keys: {marker: 'F2'}},
+		audio: {sfxVolume: -3}, gameplay: {missileView: 9, autoSelect: 9}});
+	assert.strictEqual(dirty.graphics.hudMode, 3);
+	assert.strictEqual(dirty.graphics.cockpit, 0);
+	assert.strictEqual(dirty.graphics.gamma, 16);
+	assert.strictEqual(dirty.graphics.reticleType, 8);
+	assert.strictEqual(dirty.graphics.reticleSize, 4);
+	assert.deepStrictEqual(dirty.graphics.reticleColor, [255, 0, 255, 4]);
+	assert.strictEqual(dirty.controls.mouseDead, 16);
+	assert.strictEqual(dirty.controls.keyboardSens.turn, 16);
+	assert.strictEqual(dirty.controls.mouseSens.pitch, 16);
+	assert.strictEqual(dirty.controls.mouseAxes.pitch, 1, 'an invalid axis keeps the default');
+	assert.strictEqual(dirty.controls.mouseButtons.fire_primary, 0, 'an invalid button keeps the default');
+	assert.strictEqual(dirty.controls.mouseInvert.pitch, false, 'a non-boolean inversion keeps the default');
+	assert.strictEqual(dirty.controls.mouseOverrun.turn, 16);
+	assert.strictEqual(dirty.controls.joystickButtons.fire_primary, 0, 'an invalid joystick button keeps the default');
+	assert.strictEqual(dirty.controls.joystickAxes.pitch, 1, 'an invalid joystick axis keeps the default');
+	assert.strictEqual(dirty.controls.joystickSens.pitch, 16);
+	assert.strictEqual(dirty.controls.keys.marker, 'F4', 'a reserved marker key falls back to F4');
+	assert.strictEqual(dirty.audio.sfxVolume, 0);
+	assert.strictEqual(dirty.gameplay.missileView, 2);
+	assert.strictEqual(dirty.gameplay.autoSelect, 2);
+	// New options are clamped/validated rather than trusted.
+	const dirtyMore = S.sanitize({gameplay: {
+		primaryOrder: {d2: [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]},
+		secondaryOrder: {d2: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]},
+		mouseLook: {sp: 'yes'},
+	}, graphics: {alphaEffects: 'yes'}, controls: {joystickEnabled: 'yes', joystickAltButtons: {fire_primary: 260}}});
+	assert.deepStrictEqual(dirtyMore.gameplay.primaryOrder.d2, S.DEFAULT_PRIMARY_ORDER.d2, 'a duplicate order falls back to the default');
+	assert.deepStrictEqual(dirtyMore.gameplay.secondaryOrder.d2, S.DEFAULT_SECONDARY_ORDER.d2, 'a short order falls back to the default');
+	assert.strictEqual(dirtyMore.gameplay.mouseLook.sp, false);
+	assert.strictEqual(dirtyMore.graphics.alphaEffects, false);
+	assert.strictEqual(dirtyMore.controls.joystickEnabled, true, 'a non-boolean enable flag keeps the default');
+	assert.strictEqual(dirtyMore.controls.joystickAltButtons.fire_primary, null, 'an invalid alternate joystick button stays unbound');
+	// Rebinding a weapon key moves the digit off the weapon, not onto two controls;
+	// the alternate slot works the same way and clearing empties both slots.
+	const moved = S.sanitize(d);
+	assert.deepStrictEqual(S.rebind(moved, 'flare', 'Digit1'), {ok: true, displaced: 'weapon_1'});
+	assert.strictEqual(moved.controls.keys.flare, 'Digit1');
+	assert.strictEqual(moved.controls.keys.weapon_1, null);
+	assert.deepStrictEqual(S.rebind(moved, 'reverse', 'Numpad8', true), {ok: true, displaced: 'pitch_up'});
+	assert.strictEqual(moved.controls.altKeys.reverse, 'Numpad8');
+	assert.strictEqual(moved.controls.altKeys.pitch_up, null, 'the alternate slot moved off Pitch Forward');
+	assert.strictEqual(S.clearAction(moved, 'reverse'), true);
+	assert.strictEqual(moved.controls.keys.reverse, null);
+	assert.strictEqual(moved.controls.altKeys.reverse, null);
+	assert.strictEqual(S.isBindable('Backquote'), false);
+	assert.strictEqual(S.isBindable('F12'), false);
+	// HandleSystemKey consumes these before kconfig_read_controls, so ordinary
+	// actions and direct weapon shortcuts refuse them as well as marker does.
+	for (const code of ['Escape', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F11', 'Pause', 'PrintScreen'])
+		for (const id of ['fire_primary', 'weapon_1']) {
+			const refused = S.rebind(S.defaults(), id, code);
+			assert.strictEqual(refused.ok, false, id + ' refuses system key ' + code);
+		}
+	assert.strictEqual(S.rebind(S.defaults(), 'fire_primary', 'KeyM').ok, true, 'an ordinary key still binds');
+	// D2 marker placement must not take a key HandleSystemKey consumes first.
+	const marker = S.defaults();
+	for (const code of ['F1', 'F2', 'F3', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'Escape', 'Pause',
+		'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'])
+		assert.strictEqual(S.rebind(marker, 'marker', code).ok, false, 'marker refuses ' + code);
+	assert.strictEqual(marker.controls.keys.marker, 'F4');
+	assert.deepStrictEqual(S.rebind(marker, 'marker', 'KeyM'), {ok: true, displaced: null});
+	assert.strictEqual(marker.controls.keys.marker, 'KeyM', 'marker takes an ordinary key');
+	assert.strictEqual(S.toEngine(marker, 'd2').markerKey, S.SCANCODES.KeyM);
+	assert.strictEqual(S.clearAction(marker, 'marker'), true);
+	assert.strictEqual(marker.controls.keys.marker, null, 'the marker binding can be cleared');
+	assert.strictEqual(S.toEngine(marker, 'd2').markerKey, 0xff);
+	// Toggle Bomb has one native keyboard slot, so an alternate binding is
+	// rejected and any stored/imported alternate is dropped.
+	assert.strictEqual(byId(S.actionsFor('d2'), 'toggle_bomb').singleSlot, true);
+	assert.strictEqual(S.rebind(S.defaults(), 'toggle_bomb', 'KeyJ', true, 'd2').ok, false,
+		'Toggle Bomb refuses an alternate binding');
+	const bombAlt = S.sanitize({controls: {keys: {toggle_bomb: 'KeyG'}, altKeys: {toggle_bomb: 'KeyJ'}}}, 'd2');
+	assert.strictEqual(bombAlt.controls.keys.toggle_bomb, 'KeyG');
+	assert.strictEqual(bombAlt.controls.altKeys.toggle_bomb, null, 'Toggle Bomb alternate is cleared on sanitise');
+	assert.strictEqual(S.toEngine(bombAlt, 'd2').kb56, S.SCANCODES.KeyG);
+	assert.strictEqual(S.toEngine(bombAlt, 'd2').kb57, undefined, 'no out-of-table alternate is emitted');
+	// F4 is available to ordinary actions once D2's marker moves or clears, and
+	// always in D1, but stays reserved while the marker still uses it.
+	assert.strictEqual(S.rebind(S.defaults(), 'fire_primary', 'F4', false, 'd2').ok, false,
+		'D2 keeps F4 for the marker while it still uses F4');
+	const movedMarker = S.defaults();
+	assert.strictEqual(S.rebind(movedMarker, 'marker', 'KeyM', false, 'd2').ok, true);
+	assert.strictEqual(S.rebind(movedMarker, 'fire_primary', 'F4', false, 'd2').ok, true,
+		'F4 binds an ordinary action after the marker moves');
+	assert.strictEqual(S.sanitize(movedMarker, 'd2').controls.keys.fire_primary, 'F4',
+		'the F4 binding survives sanitising with the marker moved');
+	const markerCleared = S.defaults();
+	S.clearAction(markerCleared, 'marker');
+	assert.strictEqual(S.rebind(markerCleared, 'fire_primary', 'F4', false, 'd2').ok, true,
+		'F4 binds an ordinary action after the marker is cleared');
+	assert.strictEqual(S.rebind(S.defaults(), 'fire_primary', 'F4', false, 'd1').ok, true,
+		'Descent 1 has no marker handler, so F4 is free');
+	// The engine leaves F4 to the normal binding handler once the shell moves
+	// marker placement elsewhere, so a weapon/action bound to F4 still works.
+	const gamecntlSource = fs.readFileSync(path.join(__dirname, '..', '..', 'similar', 'main', 'gamecntl.cpp'), 'utf8');
+	assert.ok(/PlayerCfg\.MarkerKey != KEY_F4\)\s*\n\s*return window_event_result::ignored;/.test(gamecntlSource),
+		'F4 reaches the binding handler when the marker binding moved');
+	assert.ok(/const int marker_key\{PlayerCfg\.MarkerKey\}/.test(gamecntlSource),
+		'marker dispatch uses the persisted pilot binding');
+
+	// --- pilot export / import ---
+	const PLX = makePlx('d2', {sens: [3, 4, 5, 6, 7], mouseSens: [9, 10, 11, 12, 13, 14],
+		weapons: {1: 0x21, 0: 0x02}, weaponRows: {1: [0x21, 0x05, 0x02]}, hud: 3, cockpit: 2, reticle: 5, reticleSize: 2,
+		multiPing: true, autoSelect: 1, cycleAutoSelect: true, overrun: [1, 2, 3, 4, 5, 6],
+		joSens: [1, 2, 3, 4, 5, 6], joDead: [6, 5, 4, 3, 2, 1], joLinear: [2, 3, 4, 5, 6, 7],
+		joSpeed: [7, 8, 9, 10, 11, 12], joystickWeapons: null, mouseFSIndicator: false, retrgba: '0,32,0,16'});
+	const plxBytes = new Uint8Array(Buffer.from(PLX, 'latin1'));
+	const PLR_D2 = makeD2Plr({levels: 1, keys: {46: 0x2a, 47: 0xff, 48: 0x33, 49: 0xff},
+		mouse: {0: 1, 13: 1, 14: 1}, joystick: {0: 3, 15: 2, 27: 9, 31: 8, 56: 11}, control: 3, cockpit: 2, missile: 2, headlight: 0,
+		autoLeveling: false});
+	const PLR_D1 = makeD1Plr({levels: 1, registered: true,
+		keys: {0: 0xc8, 1: 0x48, 24: 0x39, 25: 0x9d}, mouse: {0: 1, 13: 1, 14: 1},
+		joystick: {0: 4, 15: 1}, control: 2});
+	const CFG = 'DigiVolume=4\nMusicVolume=6\nReverseStereo=1\nGammaLevel=6\nVSync=1\nTexFilt=2\nTexAnisotropy=1\nAutoResolution=1\nAutoResolutionKeepAspect=1\n';
+	const cfgBytes = new Uint8Array(Buffer.from(CFG, 'latin1'));
+	assert.strictEqual(S.checkPilotFile('ace.plx', plxBytes, 'd2'), 'plx');
+	assert.strictEqual(S.checkPilotFile('ACE.PLR', PLR_D2, 'd2'), 'plr');
+	assert.strictEqual(S.checkPilotFile('ace.plr', PLR_D1, 'd1'), 'plr');
+	assert.throws(() => S.checkPilotFile('ace.plr', PLR_D1, 'd2'), /Descent 2 pilot/);
+	assert.throws(() => S.checkPilotFile('ace.plx', plxBytes, 'd1'), /Descent 2 \.plx/);
+
+	const idb = makeIdbfs();
+	const deps = {indexedDB: idb, zip: Zip, now: 1700000000000, inflate: async () => { throw new Error('no deflate expected'); }};
+	// Nothing saved yet: exporting says so instead of writing an empty archive.
+	await assert.rejects(() => S.buildBundle(deps, 'd2', 'Ace', d, {launchFullscreen: true, smoothMs: 60}), /No Descent 2 pilot is saved/);
+	await assert.rejects(() => S.buildRawPilot(deps, 'd2', 'Ace'), /No pilot is saved/);
+
+	// The engine writes pilots directly under the game's user directory because
+	// the web shell does not pass -use_players_dir.
+	assert.deepStrictEqual(S.pilotPaths('d2', 'Ace Pilot!'),
+		{dir: '/home/web/.d2x-rebirth', base: 'ace_pilot_', config: '/home/web/.d2x-rebirth/descent.cfg',
+			plx: '/home/web/.d2x-rebirth/ace_pilot_.plx', plr: '/home/web/.d2x-rebirth/ace_pilot_.plr'},
+		'pilot paths match the engine write directory');
+	assert.strictEqual(S.pilotFileBase('Ace Pilot!'), 'ace_pilot_');
+
+	idb.seed('/home/web/.d2x-rebirth/ace.plx', plxBytes);
+	idb.seed('/home/web/.d2x-rebirth/ace.plr', PLR_D2);
+	idb.seed('/home/web/.d2x-rebirth/descent.cfg', cfgBytes);
+
+	const bundle = await S.buildBundle(deps, 'd2', 'Ace', full, {launchFullscreen: false, smoothMs: 120});
+	assert.strictEqual(bundle.filename, 'dxx-d2-pilot-ace.zip');
+	const names = Zip.listEntries(bundle.bytes).map((e) => e.name);
+	assert.deepStrictEqual(names, ['dxx-pilot.json', 'ace.plx', 'ace.plr', 'descent.cfg']);
+	const readBack = await Zip.extractFiles(bundle.bytes, () => true, {inflate: deps.inflate});
+	const plxBack = readBack.find((e) => e.basename === 'ace.plx');
+	const plxBackText = Buffer.from(plxBack.bytes).toString('latin1');
+	assert.ok(/sensitivity0=3\n/.test(plxBackText), 'the bundle .plx carries the current keyboard sensitivity');
+	assert.ok(/flightsim=1\n/.test(plxBackText), 'the bundle .plx carries the current mouse FlightSim flag');
+	assert.ok(/rettype=5\n/.test(plxBackText), 'the bundle .plx carries the current reticle type');
+	assert.ok(/alphaeffects=1\n/.test(plxBackText), 'the bundle .plx carries the current transparency setting');
+	const plrBack = readBack.find((e) => e.basename === 'ace.plr');
+	assert.strictEqual(plrBack.bytes[21 + 10 * 1 + 140 + 28], S.SCANCODES.KeyG, 'the bundle .plr carries the current flare binding');
+	const manifest = JSON.parse(Buffer.from(readBack.find((e) => e.basename === 'dxx-pilot.json').bytes).toString('utf8'));
+	assert.strictEqual(manifest.format, 'dxx-pilot-bundle');
+	assert.strictEqual(manifest.version, 2);
+	assert.strictEqual(manifest.game, 'd2');
+	assert.strictEqual(manifest.callsign, 'Ace');
+	assert.deepStrictEqual(manifest.settings, S.sanitize(full), 'the bundle carries the shell settings');
+	assert.deepStrictEqual(manifest.shell, {launchFullscreen: false, smoothMs: 120}, 'the bundle carries launch and smoothing');
+
+	// A pilot imported into a fresh browser has no descent.cfg yet; the bundle
+	// still ships a native config snapshot built from the current settings.
+	{
+		const noCfgIdb = makeIdbfs();
+		noCfgIdb.seed('/home/web/.d2x-rebirth/ace.plx', plxBytes);
+		const noCfgDeps = {indexedDB: noCfgIdb, zip: Zip, now: 1700000000001,
+			inflate: async () => { throw new Error('no deflate expected'); }};
+		const noCfgBundle = await S.buildBundle(noCfgDeps, 'd2', 'Ace', full, {launchFullscreen: true, smoothMs: 60});
+		const noCfgEntries = await Zip.extractFiles(noCfgBundle.bytes, () => true, {inflate: noCfgDeps.inflate});
+		const cfgEntry = noCfgEntries.find((e) => e.basename === 'descent.cfg');
+		assert.ok(cfgEntry, 'a bundle always carries descent.cfg');
+		const cfgText = Buffer.from(cfgEntry.bytes).toString('latin1');
+		assert.ok(/GammaLevel=6\n/.test(cfgText), 'the snapshot carries the shell gamma');
+		assert.ok(/TexFilt=1(\n|$)/.test(cfgText) && /TexAnisotropy=1(\n|$)/.test(cfgText), 'the snapshot carries the filter and anisotropy');
+		assert.ok(/DigiVolume=3\n/.test(cfgText), 'the snapshot carries the shell volume');
+		assert.doesNotThrow(() => S.validateConfig(cfgEntry.bytes, 'descent.cfg'), 'the generated snapshot validates');
+	}
+
+	const raw = await S.buildRawPilot(deps, 'd2', 'Ace');
+	assert.strictEqual(raw.filename, 'ace.plx');
+	assert.deepStrictEqual(Array.from(raw.bytes), Array.from(plxBytes));
+	// Editing the modal after the last game session still updates a raw export:
+	// the exported native file is synchronised with the shell's live settings.
+	const rawSynced = await S.buildRawPilot(deps, 'd2', 'Ace', full);
+	const rawSyncedText = Buffer.from(rawSynced.bytes).toString('latin1');
+	assert.ok(/sensitivity0=3\n/.test(rawSyncedText), 'a raw .plx export carries the edited sensitivity');
+	assert.strictEqual(S.settingsFromPlx(rawSyncedText).controls.keyboardSens.turn, 3, 'the exported .plx reads back the edited value');
+	// A .plr-only pilot gets a generated .plx (the Export Raw .plx button must
+	// not hand back the binary .plr), and the ZIP carries both native files.
+	idb.seed('/home/web/.d2x-rebirth/plr_only.plr', PLR_D2);
+	const rawPlr = await S.buildRawPilot(deps, 'd2', 'Plr Only', full);
+	assert.strictEqual(rawPlr.filename, 'plr_only.plx', 'the raw export is a real option file');
+	assert.strictEqual(S.checkPilotFile('plr_only.plx', rawPlr.bytes, 'd2'), 'plx', 'the generated option file validates');
+	const rawPlrText = Buffer.from(rawPlr.bytes).toString('latin1');
+	assert.ok(/sensitivity0=3\n/.test(rawPlrText), 'the generated .plx carries the edited keyboard sensitivity');
+	assert.strictEqual(S.settingsFromPlx(rawPlrText).controls.keyboardSens.turn, 3, 'the generated .plx reads back');
+	assert.strictEqual(S.settingsFromPlx(rawPlrText).controls.keys.weapon_1, 'Digit1', 'direct weapon keys are generated');
+	const plrBundle = await S.buildBundle(deps, 'd2', 'Plr Only', full, {launchFullscreen: true, smoothMs: 60});
+	const plrNames = Zip.listEntries(plrBundle.bytes).map((e) => e.name);
+	assert.deepStrictEqual(plrNames, ['dxx-pilot.json', 'plr_only.plx', 'plr_only.plr', 'descent.cfg'],
+		'the .plr-only bundle carries both native files');
+	// The same applies to Descent 1: a generated .plx with the D1 option header
+	// and weapon-order section.
+	idb.seed('/home/web/.d1x-rebirth/d1_only.plr', PLR_D1);
+	const rawD1 = await S.buildRawPilot(deps, 'd1', 'D1 Only', full);
+	assert.strictEqual(rawD1.filename, 'd1_only.plx', 'a D1 .plr-only pilot exports a .plx');
+	assert.strictEqual(S.checkPilotFile('d1_only.plx', rawD1.bytes, 'd1'), 'plx', 'the D1 option file validates');
+	const d1Text = Buffer.from(rawD1.bytes).toString('latin1');
+	assert.ok(/^\[D1X Options\]$/.test(d1Text.split('\n')[0]), 'the D1 header is present');
+	assert.ok(/\[weapon reorder\]/.test(d1Text), 'the D1 weapon order section is present');
+
+	// A bundle's manifest settings are authoritative over older engine files.
+	const fromBundle = await S.importPilot(deps, 'd2', 'New Pilot', 'dxx-d2-pilot-ace.zip', bundle.bytes);
+	assert.deepStrictEqual(fromBundle.files.map((p) => p.slice(p.lastIndexOf('/') + 1)), ['new_pilot.plx', 'new_pilot.plr', 'descent.cfg']);
+	assert.ok(idb.has('/home/web/.d2x-rebirth/new_pilot.plx'));
+	assert.ok(idb.has('/home/web/.d2x-rebirth/new_pilot.plr'));
+	assert.strictEqual(fromBundle.settings.audio.sfxVolume, 3, 'manifest volume survives the older descent.cfg');
+	assert.strictEqual(fromBundle.settings.graphics.hudMode, 2, 'manifest HUD survives the older .plx');
+	assert.strictEqual(fromBundle.settings.graphics.texFilter, 'upscale', 'manifest graphics survive the older .cfg');
+	assert.strictEqual(fromBundle.settings.controls.keys.flare, 'KeyG', 'manifest keyboard bindings survive the older .plr');
+	assert.deepStrictEqual(fromBundle.shell, {launchFullscreen: false, smoothMs: 120});
+
+	// Raw imports: desktop .plr bindings and D2 cockpit/headlight are decoded,
+	// while a .plx carries sensitivities, reticle, HUD and weapon keys.
+	idb.seed('/home/web/.d1x-rebirth/player_one.plx', plxBytes);
+	const imported = await S.importPilot(deps, 'd1', 'Player One', 'DesktopPilot.plr', PLR_D1);
+	assert.deepStrictEqual(imported.files, ['/home/web/.d1x-rebirth/player_one.plr']);
+	assert.deepStrictEqual(imported.deleted, ['/home/web/.d1x-rebirth/player_one.plx'], 'a stale .plx is removed');
+	assert.strictEqual(imported.settings.controls.keys.fire_primary, 'Space', 'the .plr primary slot is decoded');
+	assert.strictEqual(imported.settings.controls.altKeys.fire_primary, 'ControlRight');
+	assert.strictEqual(imported.settings.controls.mouseButtons.fire_primary, 1);
+	assert.strictEqual(imported.settings.controls.mouseAxes.pitch, 1);
+	assert.strictEqual(imported.settings.controls.mouseInvert.pitch, true);
+	assert.strictEqual(imported.settings.controls.mouseEnabled, true);
+	assert.strictEqual(imported.settings.controls.joystickButtons.fire_primary, 4, 'the .plr joystick button is decoded');
+	assert.strictEqual(imported.settings.controls.joystickAxes.turn, 1, 'the .plr joystick axis is decoded');
+	assert.strictEqual(imported.settings.gameplay.autoLeveling, true, 'D1 auto-leveling comes from the .plr');
+	const current = S.defaults();
+	current.audio.sfxVolume = 2;
+	current.graphics.resMode = '800x600';
+	const applied = S.merge(current, imported.settings);
+	assert.strictEqual(applied.audio.sfxVolume, 2, 'a raw PLR import leaves unrelated audio alone');
+	assert.strictEqual(applied.graphics.resMode, '800x600', 'a raw PLR import leaves unrelated graphics alone');
+	assert.strictEqual(applied.controls.keys.fire_primary, 'Space', 'and applies the imported keys');
+	assert.ok(idb.has('/home/web/.d1x-rebirth/player_one.plr'));
+	assert.ok(!idb.has('/home/web/.d1x-rebirth/player_one.plx'));
+
+	// A profile the shell has never saved is seeded from the engine's native
+	// files for both games, so the first launch/export keeps those values.
+	{
+		const d1SeedIdb = makeIdbfs();
+		d1SeedIdb.seed('/home/web/.d1x-rebirth/d1_seed.plx',
+			new Uint8Array(Buffer.from(makePlx('d1', {sens: [11, 2, 3, 4, 5]}), 'latin1')));
+		d1SeedIdb.seed('/home/web/.d1x-rebirth/descent.cfg',
+			new Uint8Array(Buffer.from('DigiVolume=2\nMusicVolume=6\nGammaLevel=6\n', 'latin1')));
+		const d1Seed = await S.settingsFromPilotFiles({indexedDB: d1SeedIdb, zip: Zip, now: 1700000000000}, 'd1', 'D1 Seed');
+		assert.strictEqual(d1Seed.controls.keyboardSens.turn, 11, 'the D1 native sensitivity seeds the profile');
+		assert.strictEqual(d1Seed.audio.sfxVolume, 2, 'the D1 native volume seeds the profile');
+		idb.seed('/home/web/.d2x-rebirth/d2_seed.plr', PLR_D2);
+		const d2Seed = await S.settingsFromPilotFiles(deps, 'd2', 'D2 Seed');
+		assert.strictEqual(d2Seed.controls.joystickButtons.fire_primary, 3, 'the D2 native bindings seed the profile');
+		assert.strictEqual(d2Seed.gameplay.missileView, 2, 'and the D2 native options do too');
+	}
+
+	const d2Import = await S.importPilot(deps, 'd2', 'Marker', 'desktop-d2.plr', PLR_D2);
+	assert.strictEqual(d2Import.settings.graphics.cockpit, 2, 'D2 cockpit mode comes from the .plr');
+	assert.strictEqual(d2Import.settings.gameplay.missileView, 2, 'D2 missile view comes from the .plr');
+	assert.strictEqual(d2Import.settings.gameplay.headlightDefault, false, 'D2 headlight default comes from the .plr');
+	assert.strictEqual(d2Import.settings.controls.keys.afterburner, 'ShiftLeft');
+	assert.strictEqual(d2Import.settings.controls.mouseButtons.cycle_primary, null, '0xff mouse slots import as unbound');
+	assert.strictEqual(d2Import.settings.controls.joystickButtons.fire_primary, 3, 'D2 joystick button 3 is decoded');
+	assert.strictEqual(d2Import.settings.controls.joystickButtons.afterburner, 9, 'D2 afterburner joystick button');
+	assert.strictEqual(d2Import.settings.controls.joystickAltButtons.fire_primary, 8, 'the alternate joystick slot is decoded');
+	assert.strictEqual(d2Import.settings.controls.joystickButtons.menu, 11, 'the joystick Menu binding is decoded');
+	assert.strictEqual(d2Import.settings.controls.joystickEnabled, true, 'the joystick enable bit is decoded');
+	assert.strictEqual(d2Import.settings.gameplay.guidedInBigWindow, false, 'D2 guided-missile display is decoded');
+	assert.strictEqual(d2Import.settings.controls.joystickAxes.turn, 2, 'D2 joystick turn axis');
+	assert.strictEqual(d2Import.settings.gameplay.autoLeveling, false, 'D2 auto-leveling comes from the .plr');
+	// The .plr offsets mirror the engine writer exactly (Keyboard[60],
+	// Joystick[60], three obsolete maps, Mouse[60], Cyberman[60], Winjoy[60]).
+	const d2Info = S.inspectPlr(PLR_D2, 'd2');
+	assert.strictEqual(d2Info.keyboard, 21 + 10 * 1 + 140);
+	assert.strictEqual(d2Info.mouse, d2Info.keyboard + 60 + 60 + 180);
+	assert.strictEqual(d2Info.control, d2Info.mouse + 60 + 60 + 60);
+	const d1Info = S.inspectPlr(PLR_D1, 'd1');
+	assert.strictEqual(d1Info.keyboard, 20 + 10 * 1 + 10 * 174 + 140, 'D1 saved-game records precede the macros');
+	assert.strictEqual(d1Info.mouse, d1Info.keyboard + 50 + 50 + 150);
+	assert.strictEqual(d1Info.control, d1Info.mouse + 50 + 50);
+
+	// A PLX-only import works without a matching PLR and refreshes the modal.
+	idb.seed('/home/web/.d2x-rebirth/only.plr', new Uint8Array([1, 2, 3]));
+	const plxOnly = await S.importPilot(deps, 'd2', 'Only Plx', 'desktop.plx', plxBytes);
+	assert.deepStrictEqual(plxOnly.files, ['/home/web/.d2x-rebirth/only_plx.plx']);
+	assert.strictEqual(plxOnly.settings.graphics.hudMode, 3);
+	assert.strictEqual(plxOnly.settings.graphics.cockpit, 2);
+	assert.strictEqual(plxOnly.settings.graphics.reticleType, 5);
+	assert.strictEqual(plxOnly.settings.graphics.reticleSize, 2);
+	assert.strictEqual(plxOnly.settings.controls.keyboardSens.slideLr, 5);
+	assert.strictEqual(plxOnly.settings.controls.mouseSens.throttle, 14);
+	assert.strictEqual(plxOnly.settings.controls.mouseFlightSim, true);
+	assert.strictEqual(plxOnly.settings.gameplay.autoSelect, 1);
+	assert.strictEqual(plxOnly.settings.gameplay.cycleAutoSelect, true);
+	assert.strictEqual(plxOnly.settings.controls.keys.weapon_1, 'KeyF');
+	assert.strictEqual(plxOnly.settings.controls.keys.weapon_10, 'Digit1');
+	assert.ok(idb.has('/home/web/.d2x-rebirth/only_plx.plx'));
+	assert.ok(idb.has('/home/web/.d2x-rebirth/only.plr'), 'the unrelated PLR is untouched');
+	// A pilot that has never had a .plr at all also accepts a .plx.
+	const plxNoPlr = await S.importPilot(deps, 'd2', 'Fresh Plx', 'fresh.plx', plxBytes);
+	assert.deepStrictEqual(plxNoPlr.files, ['/home/web/.d2x-rebirth/fresh_plx.plx']);
+	assert.strictEqual(plxNoPlr.settings.graphics.hudMode, 3);
+
+	// An empty or invalid current callsign must resolve to the name the files
+	// were written under, so the next launch loads the imported pilot instead of
+	// the default "pilot".
+	const noCallsign = await S.importPilot(deps, 'd2', '', 'Ace Pilot.plr', PLR_D2);
+	assert.strictEqual(noCallsign.callsign, 'Ace Pilot', 'the file name supplies a destination callsign');
+	assert.deepStrictEqual(noCallsign.files, ['/home/web/.d2x-rebirth/ace_pilot.plr']);
+	assert.strictEqual(S.pilotPaths('d2', noCallsign.callsign).plr, noCallsign.files[0], 'the launch path matches the written file');
+	const badCallsign = await S.importPilot(deps, 'd2', 'A', 'Ace.plr', PLR_D2);
+	assert.strictEqual(badCallsign.callsign, 'Ace', 'an invalid callsign falls back to the file name');
+	assert.deepStrictEqual(badCallsign.files, ['/home/web/.d2x-rebirth/ace.plr']);
+	const bundleName = await S.importPilot(deps, 'd2', '', 'dxx-d2-pilot-ace.zip', bundle.bytes);
+	assert.strictEqual(bundleName.callsign, 'Ace', 'a bundle manifest supplies the destination callsign');
+	assert.strictEqual(bundleName.files[0], '/home/web/.d2x-rebirth/ace.plx');
+
+	const cfgOnly = S.settingsFromConfig(CFG);
+	assert.deepStrictEqual([cfgOnly.audio.sfxVolume, cfgOnly.audio.musicVolume, cfgOnly.audio.reverseStereo], [4, 6, true]);
+	assert.deepStrictEqual([cfgOnly.graphics.gamma, cfgOnly.graphics.vsync, cfgOnly.graphics.texFilter, cfgOnly.graphics.texAnisotropy, cfgOnly.graphics.resMode],
+		[6, true, 'linear', true, '43']);
+	assert.strictEqual(S.settingsFromConfig('nothing here'), null);
+	// Native config values use the opengl_texture_filter numbering and the
+	// ADLMIDI/MusicType/Cutscene fields; export and import must agree.
+	const cfgRich = 'DigiVolume=4\nMusicVolume=6\nTexFilt=2\nTexAnisotropy=0\nADLMIDI_Enabled=0\nMusicType=0\nMovieTexFilt=1\n';
+	const cfgRichPatch = S.settingsFromConfig(cfgRich);
+	assert.strictEqual(cfgRichPatch.graphics.texFilter, 'linear', 'TexFilt 2 without anisotropy is linear');
+	assert.strictEqual(cfgRichPatch.graphics.texAnisotropy, false);
+	assert.strictEqual(cfgRichPatch.audio.adlmidi, false);
+	assert.strictEqual(cfgRichPatch.audio.musicType, 0);
+	assert.strictEqual(cfgRichPatch.graphics.movieSmoothing, true);
+	assert.strictEqual(S.settingsFromConfig('DigiVolume=4\nMusicVolume=6\nMusicType=2\n').audio.musicType, 1,
+		'a desktop CD-music choice maps to the supported Built-in type');
+	assert.strictEqual(S.settingsFromConfig('DigiVolume=4\nMusicVolume=6\nMusicType=3\n').audio.musicType, 1,
+		'a desktop Jukebox choice maps to the supported Built-in type');
+	const cfgState = S.defaults();
+	cfgState.audio.adlmidi = true;
+	cfgState.audio.musicType = 1;
+	cfgState.graphics.texFilter = 'linear';
+	cfgState.graphics.texAnisotropy = true;
+	cfgState.graphics.movieSmoothing = true;
+	const cfgOut = S.applySettingsToConfig('DigiVolume=8\nMusicVolume=8\nTexFilt=0\nTexAnisotropy=0\nADLMIDI_Enabled=0\nMusicType=0\nMovieTexFilt=0\n', cfgState);
+	assert.ok(/TexFilt=2\n/.test(cfgOut), 'Smooth maps to native trilinear (2)');
+	assert.ok(/TexAnisotropy=1\n/.test(cfgOut), 'anisotropy is exported independently');
+	assert.ok(/ADLMIDI_Enabled=1\n/.test(cfgOut), 'ADLMIDI is exported');
+	assert.ok(/MusicType=1\n/.test(cfgOut), 'the music type is exported');
+	assert.ok(/MovieTexFilt=1\n/.test(cfgOut), 'cutscene smoothing is exported');
+	const cfgBack = S.settingsFromConfig(cfgOut);
+	assert.deepStrictEqual([cfgBack.graphics.texFilter, cfgBack.graphics.texAnisotropy, cfgBack.audio.adlmidi, cfgBack.audio.musicType, cfgBack.graphics.movieSmoothing],
+		['linear', true, true, 1, true]);
+	// Every filter mode combines with anisotropy on and off.
+	for (const pair of [['classic', 0], ['upscale', 1], ['linear', 2]]) {
+		for (const anis of [false, true]) {
+			const state = S.defaults();
+			state.graphics.texFilter = pair[0];
+			state.graphics.texAnisotropy = anis;
+			const out = S.applySettingsToConfig('', state);
+			assert.ok(new RegExp('TexFilt=' + pair[1] + '(\\n|$)').test(out), pair[0] + ' exports TexFilt ' + pair[1]);
+			assert.ok(new RegExp('TexAnisotropy=' + (anis ? 1 : 0) + '(\\n|$)').test(out), pair[0] + ' anisotropy ' + anis);
+			const back = S.settingsFromConfig(out);
+			assert.strictEqual(back.graphics.texFilter, pair[0]);
+			assert.strictEqual(back.graphics.texAnisotropy, anis);
+		}
+	}
+	// Native TexFilt=1 is the Blocky Filtered (upscale) mode, not Smooth, and
+	// a full-range GammaLevel survives import/export.
+	const cfgUpscale = S.settingsFromConfig('DigiVolume=4\nMusicVolume=6\nTexFilt=1\nTexAnisotropy=0\nGammaLevel=12\n');
+	assert.strictEqual(cfgUpscale.graphics.texFilter, 'upscale', 'TexFilt 1 is Blocky Filtered');
+	assert.strictEqual(cfgUpscale.graphics.gamma, 12, 'the native 0-16 gamma range is preserved');
+	const upscaleState = S.defaults();
+	upscaleState.graphics.texFilter = 'upscale';
+	upscaleState.graphics.gamma = 12;
+	const upscaleOut = S.applySettingsToConfig('TexFilt=2\nTexAnisotropy=1\nGammaLevel=0\n', upscaleState);
+	assert.ok(/TexFilt=1\n/.test(upscaleOut), 'Blocky Filtered exports TexFilt 1');
+	assert.ok(/TexAnisotropy=0\n/.test(upscaleOut), 'Blocky Filtered clears anisotropy');
+	assert.ok(/GammaLevel=12\n/.test(upscaleOut), 'gamma 12 is exported');
+	// The engine writes the window aspect ratio as two bytes; a live D2 Retail
+	// session can produce values above the old 64 cap (e.g. 175x255).
+	const sliced = 'AspectX=175\nAspectY=255\nDigiVolume=8\nMusicVolume=8\n';
+	assert.doesNotThrow(() => S.validateConfig(new Uint8Array(Buffer.from(sliced, 'latin1')), 'descent.cfg'),
+		'a native 175x255 aspect config validates');
+	assert.doesNotThrow(() => S.validateConfig(new Uint8Array(Buffer.from('AspectX=0\nAspectY=0\nDigiVolume=8\nMusicVolume=8\n', 'latin1')), 'descent.cfg'),
+		'the full native aspect byte range validates');
+	assert.throws(() => S.validateConfig(new Uint8Array(Buffer.from('AspectX=256\nAspectY=4\nDigiVolume=8\nMusicVolume=8\n', 'latin1')), 'descent.cfg'),
+		/out-of-range value for AspectX/);
+	// An engine-generated bundle from an irregular viewport round trips: the
+	// exported descent.cfg from a live session uses these exact values.
+	{
+		const aspectCfg = new Uint8Array(Buffer.from(
+			'DigiVolume=8\nMusicVolume=8\nGammaLevel=6\nAspectX=175\nAspectY=255\nTexFilt=1\nTexAnisotropy=1\n', 'latin1'));
+		const aspectIdb = makeIdbfs();
+		const aspectZip = new Uint8Array(buildZip([
+			{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 2, game: 'd2', callsign: 'Ace'})},
+			{name: 'ace.plr', data: PLR_D2},
+			{name: 'descent.cfg', data: aspectCfg},
+		]));
+		const aspectDeps = {indexedDB: aspectIdb, zip: Zip, now: 1700000000002,
+			inflate: async () => { throw new Error('no deflate expected'); }};
+		const aspectImport = await S.importPilot(aspectDeps, 'd2', 'Ace', 'engine.zip', aspectZip);
+		assert.strictEqual(aspectImport.settings.graphics.texFilter, 'upscale');
+		assert.strictEqual(aspectImport.settings.graphics.texAnisotropy, true);
+		// The shell seeds its profile from the imported native config, so the
+		// aspect pair is part of the settings it exports again.
+		const aspectSettings = S.merge(S.defaults(), aspectImport.settings, 'd2');
+		assert.strictEqual(aspectSettings.graphics.aspectX, 175);
+		assert.strictEqual(aspectSettings.graphics.aspectY, 255);
+		const aspectOut = await S.buildBundle(aspectDeps, 'd2', 'Ace', aspectSettings, {launchFullscreen: true, smoothMs: 60});
+		const aspectEntries = await Zip.extractFiles(aspectOut.bytes, () => true, {inflate: aspectDeps.inflate});
+		const aspectText = Buffer.from(aspectEntries.find((e) => e.basename === 'descent.cfg').bytes).toString('latin1');
+		assert.ok(/AspectX=175\n/.test(aspectText) && /AspectY=255\n/.test(aspectText),
+			'an engine-written aspect ratio survives the bundle round trip');
+	}
+	const cfgAppend = S.applySettingsToConfig('DigiVolume=8\nMusicVolume=8\nVSync=0\n', cfgState);
+	assert.ok(/ADLMIDI_Enabled=1\n/.test(cfgAppend) && /MusicType=1\n/.test(cfgAppend), 'missing native fields are appended');
+
+	// A minimal .plx with only a [keyboard] section must gain the sections the
+	// modal owns, or an edit to mouse/HUD/weapons would never reach the file.
+	{
+		const minimal = '[D2X OPTIONS]\n[keyboard]\nsensitivity0=8\n[end]\n[end]\n';
+		const edited = S.defaults();
+		edited.graphics.hudMode = 3;
+		edited.controls.mouseFSIndicator = false;
+		edited.controls.mouseWeapons.weapon_1 = 4;
+		const grown = S.applySettingsToPlx(minimal, edited, 'd2');
+		for (const section of ['[joystick]', '[mouse]', '[weapon keys v2]', '[cockpit]', '[toggles]', '[graphics]'])
+			assert.ok(grown.includes(section), 'a missing ' + section + ' section is inserted');
+		assert.strictEqual(S.checkPilotFile('grown.plx', new Uint8Array(Buffer.from(grown, 'latin1')), 'd2'), 'plx',
+			'the grown .plx stays structurally valid');
+		const grownBack = S.settingsFromPlx(grown);
+		assert.strictEqual(grownBack.graphics.hudMode, 3);
+		assert.strictEqual(grownBack.controls.mouseFSIndicator, false);
+		assert.strictEqual(grownBack.controls.mouseWeapons.weapon_1, 4);
+	}
+	// Repeated managed sections are canonicalized: export must not throw and
+	// must leave one effective value for each option and weapon key.
+	{
+		const repeated = '[D2X OPTIONS]\n[keyboard]\nsensitivity0=3\n[end]\n[mouse]\nflightsim=0\n[end]\n[keyboard]\nsensitivity0=6\n[end]\n[end]\n';
+		const edited = S.defaults();
+		edited.controls.keyboardSens.turn = 13;
+		edited.controls.mouseFSIndicator = false;
+		edited.controls.mouseWeapons.weapon_1 = 4;
+		let out;
+		assert.doesNotThrow(() => { out = S.applySettingsToPlx(repeated, edited, 'd2'); }, 'repeated sections do not throw');
+		const lastKeyboard = out.split('[keyboard]').pop().split('[end]')[0];
+		const rows = lastKeyboard.split('\n').filter((l) => /^sensitivity0=/.test(l));
+		assert.deepStrictEqual(rows, ['sensitivity0=13'], 'one current sensitivity row remains in the final section');
+		assert.ok(/^fsindi=0$/m.test(out), 'missing mouse keys are inserted at the last section');
+		const weapons = out.split('[weapon keys v2]')[1].split('[end]')[0];
+		assert.ok(/^1=0x2,0xff,0x4$/m.test(weapons), 'weapon keys are present once');
+		assert.strictEqual(S.checkPilotFile('repeated.plx', new Uint8Array(Buffer.from(out, 'latin1')), 'd2'), 'plx',
+			'the canonicalized file stays valid');
+		assert.strictEqual(S.settingsFromPlx(out).controls.keyboardSens.turn, 13);
+	}
+	// Repeated [toggles] sections reset mouselook/pitchlock/thief flags when the
+	// native reader enters them, so managed values must land in the final
+	// effective section or they are lost on desktop.
+	{
+		const repeated = '[D2X OPTIONS]\n[toggles]\nmouselook=0\n[end]\n[graphics]\nalphaeffects=1\n[end]\n[toggles]\nlives=3\n[end]\n[end]\n';
+		const edited = S.defaults();
+		edited.gameplay.mouseLook = {sp: true, coop: false, anarchy: true};
+		edited.gameplay.pitchLock = {sp: false, coop: true, anarchy: false};
+		edited.gameplay.thiefAbsent = true;
+		edited.controls.mouseEnabled = true;
+		const out = S.applySettingsToPlx(repeated, edited, 'd2');
+		const lastToggles = out.split('[toggles]').pop().split('[end]')[0];
+		assert.ok(/^mouselook=5$/m.test(lastToggles), 'mouselook lands in the final toggles section');
+		assert.ok(/^pitchlock=2$/m.test(lastToggles), 'pitchlock lands in the final toggles section');
+		assert.ok(/^thiefabsent=1$/m.test(lastToggles), 'the thief flag lands in the final toggles section');
+		assert.ok(/^lives=3$/m.test(lastToggles), 'an unmanaged line is preserved');
+		assert.strictEqual((out.match(/^mouselook=/gm) || []).length, 1, 'one effective mouselook row remains');
+		const back = S.settingsFromPlx(out);
+		assert.strictEqual(back.gameplay.mouseLook.sp, true);
+		assert.strictEqual(back.gameplay.mouseLook.anarchy, true);
+		assert.strictEqual(back.gameplay.mouseLook.coop, false);
+		assert.strictEqual(back.gameplay.pitchLock.coop, true);
+		assert.strictEqual(back.gameplay.thiefAbsent, true);
+	}
+	// ADLMIDI bank and chip count are native descent.cfg fields; they round
+	// trip through the model, the engine payload and the config codec.
+	{
+		const patch = S.settingsFromConfig('DigiVolume=4\nMusicVolume=6\nADLMIDI_Enabled=1\nADLMIDI_NumberOfChips=9\nADLMIDI_Bank=12\n');
+		assert.strictEqual(patch.audio.adlmidiChips, 9);
+		assert.strictEqual(patch.audio.adlmidiBank, 12);
+		const adl = S.merge(S.defaults(), patch, 'd2');
+		assert.strictEqual(S.toEngine(adl, 'd2').adlmidiChips, 9, 'the chip count reaches the engine payload');
+		assert.strictEqual(S.toEngine(adl, 'd2').adlmidiBank, 12, 'the bank reaches the engine payload');
+		const adlOut = S.applySettingsToConfig('', adl);
+		assert.ok(/ADLMIDI_NumberOfChips=9\n/.test(adlOut) && /ADLMIDI_Bank=12\n/.test(adlOut), 'the config carries both fields');
+		assert.doesNotThrow(() => S.validateConfig(new Uint8Array(Buffer.from(adlOut, 'latin1')), 'descent.cfg'));
+		assert.strictEqual(S.settingsFromConfig(adlOut).audio.adlmidiChips, 9);
+		assert.strictEqual(S.sanitize({audio: {adlmidiBank: 78}}, 'd2').audio.adlmidiBank, 78,
+			'the highest bank the linked libADLMIDI provides is accepted');
+		assert.strictEqual(S.sanitize({audio: {adlmidiBank: 79}}, 'd2').audio.adlmidiBank, 31,
+			'the first unsupported bank falls back to the engine default');
+		assert.strictEqual(S.settingsFromConfig('ADLMIDI_Bank=78\n').audio.adlmidiBank, 78);
+		assert.strictEqual(S.settingsFromConfig('ADLMIDI_Bank=200\n').audio.adlmidiBank, 31,
+			'a legacy out-of-range config bank falls back instead of showing an unusable id');
+		assert.throws(() => S.validateConfig(new Uint8Array(Buffer.from('DigiVolume=4\nMusicVolume=6\nADLMIDI_NumberOfChips=0\n', 'latin1')), 'descent.cfg'),
+			/chips|out-of-range|NumberOfChips|ADLMIDI/, 'an out-of-range chip count is rejected');
+	}
+	// A duplicate managed key in an older/hand-edited .plx is reduced to one
+	// effective value on export, so reimport cannot restore the stale one.
+	{
+		const duplicated = makePlx('d2', {sens: [3, 4, 5, 6, 7]})
+			.replace('sensitivity1=4', 'sensitivity1=4\nsensitivity1=6');
+		const edited = S.defaults();
+		edited.controls.keyboardSens.pitch = 13;
+		const canonical = S.applySettingsToPlx(duplicated, edited, 'd2');
+		const lastKeyboard = canonical.split('[keyboard]').pop().split('[end]')[0];
+		const rows = lastKeyboard.split('\n').filter((l) => /^sensitivity1=/.test(l));
+		assert.deepStrictEqual(rows, ['sensitivity1=13'], 'one sensitivity1 line is written');
+		assert.strictEqual(S.settingsFromPlx(canonical).controls.keyboardSens.pitch, 13,
+			'the exported duplicate reads back as the edited value');
+	}
+	// A custom fixed resolution and aspect come from descent.cfg like the native
+	// resolution menu allows, reach the engine payload, and export again.
+	{
+		const customCfg = 'DigiVolume=8\nMusicVolume=8\nAutoResolution=0\nResolutionX=1152\nResolutionY=864\nAspectX=5\nAspectY=4\n';
+		const patch = S.settingsFromConfig(customCfg);
+		assert.strictEqual(patch.graphics.resMode, 'custom', 'a non-preset mode is kept as custom');
+		assert.strictEqual(patch.graphics.resWidth, 1152);
+		assert.strictEqual(patch.graphics.resHeight, 864);
+		assert.strictEqual(patch.graphics.aspectX, 5);
+		assert.strictEqual(patch.graphics.aspectY, 4);
+		const custom = S.merge(S.defaults(), patch, 'd2');
+		const engine = S.toEngine(custom, 'd2');
+		assert.strictEqual(engine.resMode, 2);
+		assert.strictEqual(engine.resX, 1152);
+		assert.strictEqual(engine.resY, 864);
+		assert.strictEqual(engine.aspectX, 5, 'the custom aspect reaches the engine');
+		assert.strictEqual(engine.aspectY, 4);
+		const cfgOut = S.applySettingsToConfig('', custom);
+		assert.ok(/AutoResolution=0\n/.test(cfgOut));
+		assert.ok(/ResolutionX=1152\n/.test(cfgOut) && /ResolutionY=864\n/.test(cfgOut));
+		assert.ok(/AspectX=5\n/.test(cfgOut) && /AspectY=4\n/.test(cfgOut));
+		assert.doesNotThrow(() => S.validateConfig(new Uint8Array(Buffer.from(cfgOut, 'latin1')), 'descent.cfg'));
+		// A preset still decodes to its named entry rather than custom.
+		const preset = S.settingsFromConfig('DigiVolume=8\nMusicVolume=8\nAutoResolution=0\nResolutionX=1024\nResolutionY=768\n');
+		assert.strictEqual(preset.graphics.resMode, '1024x768');
+	}
+	// The native web menu supports custom resolution and aspect; the engine
+	// bridge applies the pair for a fixed mode (checked with configSource below).
+	{
+		const high = S.defaults();
+		high.controls.joystickAxes.pitch = 17;
+		high.controls.joystickButtons.fire_primary = 34;
+		high.controls.joystickAltButtons.fire_primary = 35;
+		const clean = S.sanitize(high);
+		assert.strictEqual(clean.controls.joystickAxes.pitch, 17);
+		assert.strictEqual(clean.controls.joystickButtons.fire_primary, 34);
+		assert.strictEqual(clean.controls.joystickAltButtons.fire_primary, 35);
+		const engineHigh = S.toEngine(clean, 'd2');
+		assert.strictEqual(engineHigh.ja13, 17, 'a virtual axis index reaches the engine');
+		assert.strictEqual(engineHigh.jb0, 34, 'a high button index reaches the engine');
+		assert.strictEqual(engineHigh.jb31, 35, 'a high alternate button index reaches the engine');
+		assert.ok(S.JOYSTICK_BUTTONS.some((o) => o.value === 34) && S.JOYSTICK_AXIS_VALUES.some((o) => o.value === 254),
+			'the pickers offer the full representable joystick range');
+	}
+
+	// The native player writer/reader and the web startup path are bounded.
+	const configSource = fs.readFileSync(path.join(__dirname, '..', '..', 'similar', 'main', 'config.cpp'), 'utf8');
+	assert.ok(/gr_palette_set_gamma\(CGameCfg\.GammaLevel\)/.test(configSource),
+		'the resolved web gamma is applied to the palette on the first launch');
+	assert.ok(/CGameCfg\.AspectX = setting\("aspectX"/.test(configSource) && /CGameCfg\.AspectY = setting\("aspectY"/.test(configSource),
+		'the engine applies the shell aspect pair for a fixed resolution');
+	assert.ok(/CGameCfg\.TexAnisotropy = setting\("texAnisotropy"/.test(configSource),
+		'the engine applies the independent anisotropy flag');
+
+	const plxPatch = S.settingsFromPlx(PLX);
+	assert.deepStrictEqual(plxPatch.controls.keyboardSens, {turn: 3, pitch: 4, slideLr: 5, slideUd: 6, bank: 7});
+	assert.deepStrictEqual(plxPatch.controls.mouseSens, {turn: 9, pitch: 10, slideLr: 11, slideUd: 12, bank: 13, throttle: 14});
+	assert.deepStrictEqual(plxPatch.controls.mouseOverrun, {turn: 1, pitch: 2, slideLr: 3, slideUd: 4, bank: 5, throttle: 6});
+	assert.strictEqual(plxPatch.controls.mouseFSIndicator, false);
+	assert.deepStrictEqual(plxPatch.controls.joystickSens, {turn: 1, pitch: 2, slideLr: 3, slideUd: 4, bank: 5, throttle: 6});
+	assert.deepStrictEqual(plxPatch.controls.joystickDead, {turn: 6, pitch: 5, slideLr: 4, slideUd: 3, bank: 2, throttle: 1});
+	assert.deepStrictEqual(plxPatch.controls.joystickLinear, {turn: 2, pitch: 3, slideLr: 4, slideUd: 5, bank: 6, throttle: 7});
+	assert.deepStrictEqual(plxPatch.controls.joystickSpeed, {turn: 7, pitch: 8, slideLr: 9, slideUd: 10, bank: 11, throttle: 12});
+	assert.deepStrictEqual(S.settingsFromPlx(makePlx('d2').replace(/linearity/g, 'linear')).controls.joystickLinear,
+		{turn: 0, pitch: 0, slideLr: 0, slideUd: 0, bank: 0, throttle: 0},
+		'older web exports that wrote linear<i> still decode');
+	assert.deepStrictEqual(plxPatch.graphics.reticleColor, [0, 255, 0, 128], 'native 0-32 reticle rgba becomes 0-255');
+	assert.strictEqual(plxPatch.controls.joystickWeapons.weapon_1, 5, 'the weapon joystick button is decoded');
+	assert.strictEqual(plxPatch.controls.mouseWeapons.weapon_1, 2, 'the weapon mouse button is decoded');
+	assert.strictEqual(plxPatch.controls.mouseDead, 6);
+	assert.strictEqual(plxPatch.graphics.hudMode, 3);
+	assert.strictEqual(plxPatch.graphics.cockpit, 2);
+	assert.strictEqual(plxPatch.graphics.multiPing, true);
+	assert.deepStrictEqual(plxPatch.controls.keys,
+		{weapon_1: 'KeyF', weapon_2: null, weapon_3: null, weapon_4: null, weapon_5: null,
+			weapon_6: null, weapon_7: null, weapon_8: null, weapon_9: null, weapon_10: 'Digit1'},
+		'unbound weapon keys are preserved as null');
+	// Explicitly unbound weapon keys are preserved as null, not ignored.
+	const unbound = S.settingsFromPlx(makePlx('d1', {weapons: {1: 0xff, 2: 0x03}}));
+	assert.strictEqual(unbound.controls.keys.weapon_1, null, 'an unbound weapon key clears the binding');
+	assert.strictEqual(unbound.controls.keys.weapon_2, 'Digit2');
+	const mergedPlx = S.merge(S.defaults(), plxPatch);
+	assert.strictEqual(mergedPlx.controls.keys.weapon_1, 'KeyF', 'an imported weapon key is applied');
+	assert.strictEqual(mergedPlx.controls.keys.flare, null, 'and displaces the conflicting default binding');
+	assert.strictEqual(S.settingsFromPlx('not a pilot file'), null);
+	// Even when called directly, a malformed boolean is ignored rather than
+	// coerced to true (import validation rejects it first).
+	const badBoolean = S.settingsFromPlx(makePlx('d2').replace('flightsim=1', 'flightsim=not-a-boolean'));
+	assert.strictEqual(badBoolean.controls.mouseFlightSim, undefined, 'a malformed flightsim value is not enabled');
+	// New gameplay/graphics options round trip through the native option text.
+	const richPlx = S.settingsFromPlx(makePlx('d1')
+		.replace('[graphics]', '[graphics]\nalphaeffects=1\ndynlightcolor=1')
+		.replace('[toggles]', '[toggles]\nmouselook=5\npitchlock=2\nbombgauge=0\nautomapfreeflight=1\nrespawnkey=1\npersistentdebris=1'));
+	assert.strictEqual(richPlx.graphics.alphaEffects, true);
+	assert.strictEqual(richPlx.graphics.dynLightColor, true);
+	assert.deepStrictEqual(richPlx.gameplay.mouseLook, {sp: true, coop: false, anarchy: true});
+	assert.deepStrictEqual(richPlx.gameplay.pitchLock, {sp: false, coop: true, anarchy: false});
+	assert.strictEqual(richPlx.gameplay.bombGauge, false);
+	assert.strictEqual(richPlx.gameplay.automapFreeFlight, true);
+	assert.strictEqual(richPlx.gameplay.respawnAnyKey, false);
+	assert.strictEqual(richPlx.gameplay.persistentDebris, true);
+	// The native weapon reorder is hexadecimal; decode it without losing a
+	// non-default permutation, and reject one that is not a permutation.
+	const orderPlx = S.settingsFromPlx(makePlx('d1')
+		.replace('[plx version]', '[weapon reorder]\nprimary=0x0,0x1,0x2,0x3,0x4,0xff\nsecondary=0x3,0x2,0x1,0x0,0xff,0x4\n[end]\n[plx version]'));
+	assert.deepStrictEqual(orderPlx.gameplay.primaryOrder.d1, [0, 1, 2, 3, 4, 255]);
+	assert.deepStrictEqual(orderPlx.gameplay.secondaryOrder.d1, [3, 2, 1, 0, 255, 4]);
+	const badOrder = S.settingsFromPlx(makePlx('d1')
+		.replace('[plx version]', '[weapon reorder]\nprimary=0x0,0x0,0x2,0x3,0x4,0xff\n[end]\n[plx version]'));
+	assert.strictEqual(badOrder.gameplay.primaryOrder, undefined, 'a duplicate weapon order is ignored');
+	// The marker binding and autosave interval round trip through the shell's
+	// .plx representation (the marker line is a shell extension the native
+	// reader ignores).
+	const markerState = S.defaults();
+	markerState.controls.keys.marker = 'KeyM';
+	markerState.gameplay.autosaveInterval = 900;
+	const markerText = S.applySettingsToPlx(makePlx('d2'), markerState, 'd2');
+	assert.ok(/marker=\d+\n/.test(markerText), 'the D2 marker key is serialized');
+	assert.ok(/autosaveinterval=900\n/.test(markerText), 'the autosave interval is serialized');
+	const markerPatch = S.settingsFromPlx(markerText);
+	assert.strictEqual(markerPatch.controls.keys.marker, 'KeyM');
+	assert.strictEqual(markerPatch.gameplay.autosaveInterval, 900);
+	const clearedMarker = S.defaults();
+	clearedMarker.controls.keys.marker = null;
+	assert.strictEqual(S.settingsFromPlx(S.applySettingsToPlx(makePlx('d2'), clearedMarker, 'd2')).controls.keys.marker, null,
+		'a cleared marker binding round trips as unbound');
+	// The native D2 writer/reader store the same key under [toggles], so a
+	// launch rewrites it instead of dropping the imported binding.
+	const playsaveSource = fs.readFileSync(path.join(__dirname, '..', '..', 'similar', 'main', 'playsave.cpp'), 'utf8');
+	assert.ok(/TOGGLES_MARKER_KEY_SP "=%i\\n", PlayerCfg\.MarkerKey/.test(playsaveSource),
+		'the native pilot writer emits the marker binding');
+	assert.ok(/compare_nonterminated_name\(name, TOGGLES_MARKER_KEY_SP\)/.test(playsaveSource) ||
+		/strcmp\(line, TOGGLES_MARKER_KEY_SP\)/.test(playsaveSource),
+		'the native pilot reader restores the marker binding');
+	// The native D2 thief flag is a bitmask, so the enabled value is 2.
+	const thiefTwo = makePlx('d2').replace('\n[end]\n[graphics]', '\nthiefnoenergyweapons=2\n[end]\n[graphics]');
+	assert.strictEqual(S.checkPilotFile('thief.plx', new Uint8Array(Buffer.from(thiefTwo, 'latin1')), 'd2'), 'plx');
+	assert.strictEqual(S.settingsFromPlx(thiefTwo).gameplay.thiefNoEnergyWeapons, true, 'thief flag 2 imports as enabled');
+	const thiefOut = S.applySettingsToPlx(makePlx('d2'), (() => {
+		const t = S.defaults();
+		t.gameplay.thiefNoEnergyWeapons = true;
+		return t;
+	})(), 'd2');
+	assert.ok(/thiefnoenergyweapons=2\n/.test(thiefOut), 'the enabled thief flag exports as native value 2');
+	// Native [weapon keys v2] rows are "1=0x..,0x..,0x.."; the C++ reader
+	// splits the key from the value before scanning, so it must parse `line`
+	// for the key rather than expecting it in `value`.
+	assert.ok(/sscanf\(line, "%u", &weapon_text_key\)/.test(playsaveSource) &&
+		/sscanf\(value, WEAPON_KEYv2_VALUE_TEXT/.test(playsaveSource),
+		'the native weapon-key reader parses the split key and value');
+	// The native mission-count readers validate before assigning, and the
+	// writers cannot read past the fixed array.
+	assert.ok(/const uint16_t levels\{swap/.test(playsaveSource) &&
+		/levels > PlayerCfg\.HighestLevels\.size\(\)/.test(playsaveSource),
+		'the D2 reader validates the count before storing it');
+	assert.ok(/std::cmp_greater\(levels, PlayerCfg\.HighestLevels\.size\(\)\)/.test(playsaveSource),
+		'the D1 reader validates the count against the array size');
+	assert.strictEqual((playsaveSource.match(/std::min<std::size_t>\(PlayerCfg\.NHighestLevels, PlayerCfg\.HighestLevels\.size\(\)\)/g) || []).length, 2,
+		'both pilot writers clamp the count to the array size');
+	const infernoSource = fs.readFileSync(path.join(__dirname, '..', '..', 'similar', 'main', 'inferno.cpp'), 'utf8');
+	assert.ok(/if \(read_web_pilot_plx\(\)\)\s*\n\s*write_player_file\(\);/.test(infernoSource),
+		'a .plx-only first launch loads the import before creating the .plr');
+	assert.ok(/if \(read_player_file\(\) == EZERO\)\s*\n\s*write_player_file\(\);/.test(infernoSource),
+		'a rejected pilot is not rewritten on startup');
+
+	// A desktop-style Deflate bundle imports through the supplied inflater, the
+	// same path the browser takes with DecompressionStream.
+	const zlib = require('zlib');
+	const deflated = new Uint8Array(buildZip([
+		{name: 'backup/desk.plr', data: PLR_D1, method: 8},
+		{name: 'backup/descent.cfg', data: CFG, method: 8},
+	]));
+	const deflatedImport = await S.importPilot({indexedDB: idb, zip: Zip, now: 1, inflate: async (d) => new Uint8Array(zlib.inflateRawSync(d))},
+		'd1', 'Zip Pilot', 'desktop.zip', deflated);
+	assert.deepStrictEqual(deflatedImport.files, ['/home/web/.d1x-rebirth/zip_pilot.plr', '/home/web/.d1x-rebirth/descent.cfg']);
+	assert.strictEqual(deflatedImport.settings.audio.musicVolume, 6, 'a deflated cfg inside a bundle refreshes the settings');
+
+	// Rejections: wrong extension, empty file, bad magic, wrong .plx shape, a
+	// bundle for the other game, a mixed-pilot pair, and over-size files.
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'notes.txt', PLR_D2), /\.zip bundle, or a \.plx \/ \.plr/);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'ace.plr', new Uint8Array(0)), /empty|too short/);
+	const badMagic = new Uint8Array(64);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'ace.plr', badMagic), /bad header/);
+	// Right magic and version, but far too short to hold the engine records: the
+	// old validator accepted any 32-byte file with the shared header.
+	const stunted = new Uint8Array(64);
+	new DataView(stunted.buffer).setUint32(0, 0x44504c52, true);
+	new DataView(stunted.buffer).setUint16(4, 24, true);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'ace.plr', stunted), /truncated|Descent 2 pilot/);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'ace.plx', new Uint8Array(Buffer.from('hello world'))), /missing option header/);
+	const wrongGame = new Uint8Array(buildZip([
+		{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 2, game: 'd1', callsign: 'Ace'})},
+		{name: 'ace.plx', data: plxBytes},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'wrong.zip', wrongGame), /switch games/);
+	const mixed = new Uint8Array(buildZip([
+		{name: 'ace.plx', data: plxBytes},
+		{name: 'bob.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'mixed.zip', mixed), /different pilots/);
+	const wrongCallsign = new Uint8Array(buildZip([
+		{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 2, game: 'd2', callsign: 'Ace'})},
+		{name: 'bob.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'wrong-name.zip', wrongCallsign), /manifest|dxx-pilot\.json|do not match/);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'empty.zip', Zip.createZip([{name: 'readme.txt', data: 'hi'}])), /contains no \.plx or \.plr/);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'huge.plr', new Uint8Array(S.MAX_PILOT_BYTES + 1)), /pilot limit/);
+	// A PLR that is long enough but has a file-controlled mission count is rejected.
+	const hugeCount = new Uint8Array(PLR_D2);
+	new DataView(hugeCount.buffer).setUint16(19, 9000, true);
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badcount.plr', hugeCount), /mission count/);
+	// A D1 v6 file must include the saved-game block the native reader consumes.
+	const v6 = plrBytes(472);
+	new DataView(v6.buffer).setUint32(0, 0x44504c52, true);
+	new DataView(v6.buffer).setUint16(4, 6, true);
+	new DataView(v6.buffer).setUint16(6, 17, true);
+	new DataView(v6.buffer).setInt32(8, 0, true);
+	await assert.rejects(() => S.importPilot(deps, 'd1', 'Ace', 'old.plr', v6), /truncated/);
+	const d1Legacy = (version, size) => {
+		const b = plrBytes(size);
+		const dv = new DataView(b.buffer);
+		dv.setUint32(0, 0x44504c52, true);
+		dv.setUint16(4, version, true);
+		dv.setUint16(6, 17, true);
+		dv.setInt32(8, 0, true);
+		dv.setInt32(16, 1, true);
+		return b;
+	};
+	const validV6 = d1Legacy(6, 20 + 10 * 174 + 4 * 35 + 350 + 2);
+	assert.strictEqual(S.checkPilotFile('old.plr', validV6, 'd1'), 'plr', 'a complete legacy v6 pilot is accepted');
+	// Native v4/v5 layouts (shareware macros / no highest-level table).
+	assert.strictEqual(S.checkPilotFile('v4.plr', d1Legacy(4, 20 + 10 * 174 + 4 * 25 + 352), 'd1'), 'plr');
+	assert.strictEqual(S.checkPilotFile('v5.plr', d1Legacy(5, 20 + 10 * 174 + 4 * 35 + 352), 'd1'), 'plr');
+	// The native reader bounds-checks the mission count even for the layouts
+	// that do not store a highest-level table.
+	const v4HugeCount = d1Legacy(4, 20 + 10 * 174 + 4 * 25 + 352);
+	new DataView(v4HugeCount.buffer).setInt32(8, 9000, true);
+	assert.throws(() => S.checkPilotFile('v4bad.plr', v4HugeCount, 'd1'), /mission count/);
+	// v7 has no saved-game array.  The native reader accepts exactly 472
+	// (shareware) or 512 (registered) bytes at zero levels; a byte-long file
+	// and the 513-byte guess are refused.
+	const v7Shareware = d1Legacy(7, 472);
+	v7Shareware[120 + 28] = S.SCANCODES.KeyF;
+	v7Shareware[120 + 350] = 2;
+	const v7Patch = S.settingsFromPlr(v7Shareware, 'd1');
+	assert.strictEqual(v7Patch.controls.keys.flare, 'KeyF', 'v7 bindings are decoded');
+	assert.strictEqual(v7Patch.controls.mouseEnabled, true);
+	assert.strictEqual(S.checkPilotFile('v7.plr', v7Shareware, 'd1'), 'plr', 'the 472-byte shareware v7 layout is accepted');
+	assert.strictEqual(S.checkPilotFile('v7r.plr', d1Legacy(7, 512), 'd1'), 'plr', 'the 512-byte registered v7 layout is accepted');
+	assert.throws(() => S.checkPilotFile('v7bad.plr', d1Legacy(7, 513), 'd1'), /unexpected size/);
+	assert.throws(() => S.checkPilotFile('v8bad.plr', d1Legacy(8, 513), 'd1'), /unexpected size/);
+	// The native reader uses a signed short for these version fields, so a
+	// file-controlled 0x8000 is -32768 and must be rejected.
+	const v7Signed = d1Legacy(7, 472);
+	new DataView(v7Signed.buffer).setUint16(4, 0x8000, true);
+	assert.throws(() => S.checkPilotFile('v7signed.plr', v7Signed, 'd1'), /unsupported save version/);
+	const v7SignedStruct = d1Legacy(7, 472);
+	new DataView(v7SignedStruct.buffer).setUint16(6, 0x8000, true);
+	assert.throws(() => S.checkPilotFile('v7struct.plr', v7SignedStruct, 'd1'), /unsupported player version/);
+	// A D2 v24 file must end exactly after its final record.
+	const d2Extra = new Uint8Array(PLR_D2.length + 1);
+	d2Extra.set(PLR_D2);
+	assert.throws(() => S.checkPilotFile('d2extra.plr', d2Extra, 'd2'), /trailing data/);
+	// A big-endian v24 file stores the version and mission count most
+	// significant byte first; the native reader swaps both.
+	const d2BigEndian = new Uint8Array(PLR_D2);
+	d2BigEndian[4] = 0x00; d2BigEndian[5] = 0x18;	// 24, big-endian
+	d2BigEndian[19] = 0x00; d2BigEndian[20] = 0x01;	// one mission, big-endian
+	const beInfo = S.inspectPlr(d2BigEndian, 'd2');
+	assert.strictEqual(beInfo.version, 24);
+	assert.strictEqual(beInfo.levels, 1, 'the swapped mission count is used for the layout');
+	assert.strictEqual(S.checkPilotFile('be.plr', d2BigEndian, 'd2'), 'plr');
+	const bePatched = S.applySettingsToPlr(d2BigEndian, full, 'd2');
+	assert.strictEqual(bePatched[beInfo.keyboard + 28], S.SCANCODES.KeyG, 'a big-endian pilot is patched at the swapped offsets');
+	assert.strictEqual(S.inspectPlr(bePatched, 'd2').levels, 1, 'the mission count survives export');
+	// The v23/v24 lifetime checksum is validated in both byte orders before a
+	// pilot is accepted; a damaged record is the "Lifetime kill error" the
+	// native reader refuses.
+	{
+		const d2Info = S.inspectPlr(PLR_D2, 'd2');
+		const lifetime = d2Info.order + 22 + 8;
+		const damaged = new Uint8Array(PLR_D2);
+		new DataView(damaged.buffer).setUint32(lifetime + 8, 1, true);
+		assert.throws(() => S.checkPilotFile('badchecksum.plr', damaged, 'd2'), /Lifetime kill checksum/);
+		const stats = new Uint8Array(PLR_D2);
+		const statsView = new DataView(stats.buffer);
+		statsView.setInt32(lifetime, 7, true);
+		statsView.setInt32(lifetime + 4, 11, true);
+		statsView.setUint32(lifetime + 8, lifetimeChecksum(7, 11) >>> 0, true);
+		assert.strictEqual(S.checkPilotFile('stats.plr', stats, 'd2'), 'plr',
+			'a matching little-endian lifetime checksum is accepted');
+		const beStats = new Uint8Array(stats);
+		beStats[4] = 0x00; beStats[5] = 0x18;	// 24, big-endian
+		beStats[19] = 0x00; beStats[20] = 0x01;	// one mission, big-endian
+		const beView = new DataView(beStats.buffer);
+		beView.setInt32(lifetime, 7, false);
+		beView.setInt32(lifetime + 4, 11, false);
+		beView.setUint32(lifetime + 8, lifetimeChecksum(7, 11) >>> 0, false);
+		assert.strictEqual(S.checkPilotFile('bestats.plr', beStats, 'd2'), 'plr',
+			'a matching big-endian lifetime checksum is accepted');
+		beView.setUint32(lifetime + 8, 0, false);
+		assert.throws(() => S.checkPilotFile('badbechecksum.plr', beStats, 'd2'), /Lifetime kill checksum/);
+		const damagedZip = new Uint8Array(buildZip([{name: 'ace.plr', data: damaged}]));
+		await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badchecksum.zip', damagedZip),
+			/Lifetime kill checksum/, 'a ZIP bundle with a damaged checksum is rejected');
+		// A rejected import leaves the stored records untouched.
+		const guardIdb = makeIdbfs();
+		guardIdb.seed('/home/web/.d2x-rebirth/ace.plr', PLR_D2);
+		await assert.rejects(() => S.importPilot(Object.assign({}, deps, {indexedDB: guardIdb}),
+			'd2', 'Ace', 'bad.plr', damaged), /Lifetime kill checksum/);
+		assert.strictEqual(Buffer.from(guardIdb.bytes('/home/web/.d2x-rebirth/ace.plr')).toString('latin1'),
+			Buffer.from(PLR_D2).toString('latin1'), 'a rejected import does not rewrite the existing pilot');
+	}
+	// Importing a legacy v7 pilot keeps its bindings through the next launch.
+	const v7Import = await S.importPilot(deps, 'd1', 'V7 Pilot', 'v7.plr', v7Shareware);
+	assert.deepStrictEqual(v7Import.files, ['/home/web/.d1x-rebirth/v7_pilot.plr']);
+	const mergedV7 = S.merge(S.defaults(), v7Import.settings);
+	assert.strictEqual(mergedV7.controls.keys.flare, 'KeyF', 'the imported v7 binding survives the shell merge');
+	assert.strictEqual(S.toEngine(mergedV7, 'd1').kb28, S.SCANCODES.KeyF, 'and reaches the engine payload');
+	// A populated legacy save slot makes the native reader throw, so the import
+	// must refuse it before writing anything.
+	const populated = d1Legacy(6, 20 + 10 * 174 + 4 * 35 + 352);
+	populated[20] = 65;
+	await assert.rejects(() => S.importPilot(deps, 'd1', 'Ace', 'saves.plr', populated), /old-format saved game/);
+	// A .plx with a section unfinished after a [end] is rejected.
+	const unfinished = new Uint8Array(Buffer.from('[D2X OPTIONS]\n[keyboard]\nsensitivity0=8\n[end]\n[joystick]\nsensitivity0=1\n', 'latin1'));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'cut.plx', unfinished), /unfinished|truncated/);
+	const afterEnd = new Uint8Array(Buffer.from(makePlx('d2') + 'stray=1\n', 'latin1'));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'stray.plx', afterEnd), /after its final \[end\]/);
+	// A bundle's descent.cfg and manifest version are validated before any write.
+	const badCfg = new Uint8Array(buildZip([
+		{name: 'ace.plr', data: PLR_D2},
+		{name: 'descent.cfg', data: new Uint8Array(Buffer.from('not a config\n'))},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badcfg.zip', badCfg), /descent\.cfg/);
+	const badVersion = new Uint8Array(buildZip([
+		{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 'two', game: 'd2', callsign: 'Ace'})},
+		{name: 'ace.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badver.zip', badVersion), /not a DXX pilot bundle/);
+	const badShell = new Uint8Array(buildZip([
+		{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 2, game: 'd2', callsign: 'Ace',
+			shell: {smoothMs: 'fast'}})},
+		{name: 'ace.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badshell.zip', badShell), /invalid smoothing preference/);
+	const badLaunch = new Uint8Array(buildZip([
+		{name: 'dxx-pilot.json', data: JSON.stringify({format: S.BUNDLE_FORMAT, version: 2, game: 'd2', callsign: 'Ace',
+			shell: {launchFullscreen: 'yes'}})},
+		{name: 'ace.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badlaunch.zip', badLaunch), /invalid launch preference/);
+	// Ambiguous archives and malformed recognised values are refused before any
+	// bytes reach IDBFS.
+	const duplicates = new Uint8Array(buildZip([
+		{name: 'a/ace.plr', data: PLR_D2},
+		{name: 'b/ace.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'dup.zip', duplicates), /more than one ace\.plr/);
+	const duplicateCfg = new Uint8Array(buildZip([
+		{name: 'one/descent.cfg', data: cfgBytes},
+		{name: 'two/descent.cfg', data: cfgBytes},
+		{name: 'ace.plr', data: PLR_D2},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'dupcfg.zip', duplicateCfg), /more than one descent\.cfg/);
+	const badFlightsim = new Uint8Array(Buffer.from(makePlx('d2').replace('flightsim=1', 'flightsim=not-a-boolean'), 'latin1'));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badvalue.plx', badFlightsim), /invalid mouse value/);
+	const badToggle = new Uint8Array(Buffer.from(makePlx('d2', {multiPing: true}).replace('multipinghud=1', 'multipinghud=7'), 'latin1'));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badtoggle.plx', badToggle), /invalid toggles value/);
+	const badCfgValue = new Uint8Array(buildZip([
+		{name: 'ace.plr', data: PLR_D2},
+		{name: 'descent.cfg', data: new Uint8Array(Buffer.from('DigiVolume=99\nMusicVolume=2\nVSync=0\n'))},
+	]));
+	await assert.rejects(() => S.importPilot(deps, 'd2', 'Ace', 'badcfgval.zip', badCfgValue), /out-of-range value for DigiVolume/);
+	// A rejection never opens the IDBFS write transaction or changes shell state.
+	const fresh = makeIdbfs();
+	await assert.rejects(() => S.importPilot({indexedDB: fresh, zip: Zip, now: 1}, 'd2', 'Ace', 'badcfg2.zip', badCfg), /descent\.cfg/);
+	assert.strictEqual(fresh.versions.size, 0, 'a rejected import writes nothing to IndexedDB');
+	for (const [name, bytes, pattern] of [['badvalue.plx', badFlightsim, /invalid mouse value/],
+		['dup.zip', duplicates, /more than one ace\.plr/], ['badcfgval.zip', badCfgValue, /out-of-range/],
+		['badshell.zip', badShell, /invalid smoothing preference/], ['badlaunch.zip', badLaunch, /invalid launch preference/]]) {
+		const probe = makeIdbfs();
+		await assert.rejects(() => S.importPilot({indexedDB: probe, zip: Zip, now: 1}, 'd2', 'Ace', name, bytes), pattern);
+		assert.strictEqual(probe.versions.size, 0, name + ' rejection leaves IndexedDB untouched');
+	}
+
+	// IDBFS: the writer opens version 21, stores Date timestamps, and creates the
+	// parent directory records the real runtime needs before files.
+	const record = idb.record('/home/web/.d2x-rebirth/only_plx.plx');
+	assert.strictEqual(idb.versions.get('/home/web'), S.IDBFS_VERSION, 'IDBFS is opened at version 21');
+	assert.ok(record.timestamp instanceof Date, 'file records use Date timestamps');
+	assert.strictEqual(record.mode, 0o100644);
+	const dir = idb.record('/home/web/.d2x-rebirth');
+	assert.ok(dir && dir.timestamp instanceof Date && dir.mode === 0o040755, 'parent directory records exist');
+	assert.strictEqual(dir.contents, undefined, 'directory records carry no contents');
+
+	// browser.js: the RTT text reserves a readable value in every digit case.
+	const DxxBrowser = require('./play/browser.js');
+	assert.strictEqual(DxxBrowser.formatRtt(null), '--');
+	assert.strictEqual(DxxBrowser.formatRtt(undefined), '--');
+	assert.strictEqual(DxxBrowser.formatRtt(5), '5 ms');
+	assert.strictEqual(DxxBrowser.formatRtt(125), '125 ms');
+	assert.strictEqual(DxxBrowser.formatRtt(1024), '1024 ms');
+}
+
+// A real engine-written .plx: [D1X Options] / [D2X OPTIONS], [keyboard], and
+// every section write_player_dxx emits.
+function makePlx(game, opts) {
+	const o = opts || {};
+	const lines = [game === 'd1' ? '[D1X Options]' : '[D2X OPTIONS]'];
+	lines.push('[keyboard]');
+	const sens = o.sens || [8, 8, 8, 8, 8];
+	sens.forEach((v, i) => lines.push('sensitivity' + i + '=' + v));
+	lines.push('[end]', '[joystick]');
+	const jsens = o.joSens || [8, 8, 8, 8, 8, 8];
+	jsens.forEach((v, i) => lines.push('sensitivity' + i + '=' + v));
+	const jdead = o.joDead || [4, 4, 4, 4, 4, 4];
+	jdead.forEach((v, i) => lines.push('deadzone' + i + '=' + v));
+	const jlin = o.joLinear || [0, 0, 0, 0, 0, 0];
+	jlin.forEach((v, i) => lines.push('linearity' + i + '=' + v));
+	const jspeed = o.joSpeed || [16, 16, 16, 16, 16, 16];
+	jspeed.forEach((v, i) => lines.push('speed' + i + '=' + v));
+	lines.push('[end]', '[mouse]');
+	lines.push('flightsim=' + (o.mouseFlightSim === false ? 0 : 1));
+	const msens = o.mouseSens || [8, 8, 8, 8, 8, 8];
+	msens.forEach((v, i) => lines.push('sensitivity' + i + '=' + v));
+	const overrun = o.overrun || [0, 0, 0, 0, 0, 0];
+	overrun.forEach((v, i) => lines.push('overrun' + i + '=' + v));
+	lines.push('fsdead=' + (o.mouseDead === undefined ? 6 : o.mouseDead), 'fsindi=' + (o.mouseFSIndicator === false ? 0 : 1), '[end]');
+	lines.push('[weapon keys v2]');
+	const weapons = o.weapons || {1: 0x02, 2: 0x03};
+	for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']) {
+		const triple = (o.weaponRows && o.weaponRows[k]) || [weapons[k] === undefined ? 0xff : weapons[k], 0xff, 0xff];
+		lines.push(k + '=' + triple.map((v) => '0x' + Number(v).toString(16)).join(','));
+	}
+	lines.push('[end]', '[cockpit]');
+	if (o.hud !== undefined) lines.push('hud=' + o.hud);
+	if (o.cockpit !== undefined) lines.push('mode=' + o.cockpit);
+	if (o.reticle !== undefined) lines.push('rettype=' + o.reticle);
+	lines.push('retrgba=' + (o.retrgba || '0,32,0,0'));
+	if (o.reticleSize !== undefined) lines.push('retsize=' + o.reticleSize);
+	lines.push('[end]', '[toggles]');
+	if (o.multiPing) lines.push('multipinghud=1');
+	if (o.autoSelect !== undefined) lines.push('nofireautoselect=' + o.autoSelect);
+	if (o.cycleAutoSelect) lines.push('cycleautoselectonly=1');
+	lines.push('[end]', '[graphics]', '[end]', '[plx version]', 'plx version=0.61.0', '[end]', '[end]', '');
+	return lines.join('\n');
+}
+
+function plrBytes(size) {
+	const b = new Uint8Array(size);
+	new DataView(b.buffer).setUint32(0, 0x44504c52, true);	// "RLPD"
+	return b;
+}
+
+// D1 v8 (registered) layout: 20-byte header, hli[levels], ten 174-byte
+// saved-game records, four 35-byte macros, Keyboard[50], Joystick[50],
+// obsolete[150], Mouse[50], Cyberman[50], ControlType, average joystick
+// sensitivity.  Offsets match similar/main/playsave.cpp read_player_file.
+function makeD1Plr(opts) {
+	const o = opts || {};
+	const levels = o.levels === undefined ? 0 : o.levels;
+	const macros = o.registered === false ? 25 : 35;
+	const savedGames = 10 * 174;
+	const keyboardSize = 50;
+	const joystickSize = 50;
+	const obsoleteSize = 3 * 50;
+	const mouseSize = 50;
+	const cybermanSize = 50;
+	const kb = 20 + 10 * levels + savedGames + 4 * macros;
+	const mouse = kb + keyboardSize + joystickSize + obsoleteSize;
+	const size = mouse + mouseSize + cybermanSize + 2;
+	const b = plrBytes(size);
+	const dv = new DataView(b.buffer);
+	dv.setUint16(4, 8, true);
+	dv.setUint16(6, 17, true);
+	dv.setInt32(8, levels, true);
+	dv.setInt32(16, o.autoLeveling === false ? 0 : 1, true);
+	const keys = o.keys || {};
+	for (const k of Object.keys(keys)) b[kb + Number(k)] = keys[k];
+	const joystick = kb + keyboardSize;
+	for (let i = 0; i < joystickSize; i++) b[joystick + i] = 0xff;
+	for (const i of [14, 16, 18, 20, 22, 24]) b[joystick + i] = 0;
+	b[joystick + 13] = 1;
+	b[joystick + 15] = 0;
+	const joy = o.joystick || {};
+	for (const k of Object.keys(joy)) b[joystick + Number(k)] = joy[k];
+	// A real pilot leaves unbound mouse slots at 0xff and stores 0 in every
+	// axis-invert slot; bound buttons and axes are then written over this.
+	for (let i = 0; i < mouseSize; i++) b[mouse + i] = 0xff;
+	for (const i of [14, 16, 18, 20, 22, 24]) b[mouse + i] = 0;
+	for (const i of [13, 15]) b[mouse + i] = i === 13 ? 1 : 0;
+	const mb = o.mouse || {};
+	for (const k of Object.keys(mb)) b[mouse + Number(k)] = mb[k];
+	b[mouse + mouseSize + cybermanSize] = o.control === undefined ? 0 : o.control;
+	return b;
+}
+
+// D2 v24 layout: 21-byte header (through the mission count), hli[levels],
+// four 35-byte macros, Keyboard[60], Joystick[60], obsolete[180], Mouse[60],
+// Cyberman[60], Winjoy[60], ControlType DOS/Windows/avg-joy, weapon order[22],
+// two cockpit views, lifetime stats, guidebot name, joystick name.
+function makeD2Plr(opts) {
+	const o = opts || {};
+	const levels = o.levels === undefined ? 0 : o.levels;
+	const kb = 21 + 10 * levels + 140;
+	const mouse = kb + 60 + 60 + 180;
+	const control = mouse + 60 + 60 + 60;
+	const tail = control + 3 + 22 + 8 + 12;
+	const b = plrBytes(tail + 2);
+	const dv = new DataView(b.buffer);
+	dv.setUint16(4, 24, true);
+	dv.setUint16(19, levels, true);
+	b[12] = 1;	// ReticleOn
+	b[13] = o.cockpit === undefined ? 0 : o.cockpit;
+	b[15] = o.missile === undefined ? 1 : o.missile;
+	b[16] = o.headlight === undefined ? 1 : o.headlight;
+	b[11] = o.autoLeveling === false ? 0 : 1;
+	const keys = o.keys || {};
+	for (const k of Object.keys(keys)) b[kb + Number(k)] = keys[k];
+	const joystick = kb + 60;
+	for (let i = 0; i < 60; i++) b[joystick + i] = 0xff;
+	for (const i of [14, 16, 18, 20, 22, 24]) b[joystick + i] = 0;
+	b[joystick + 13] = 1;
+	b[joystick + 15] = 0;
+	const joy = o.joystick || {};
+	for (const k of Object.keys(joy)) b[joystick + Number(k)] = joy[k];
+	for (let i = 0; i < 60; i++) b[mouse + i] = 0xff;
+	for (const i of [14, 16, 18, 20, 22, 24]) b[mouse + i] = 0;
+	for (const i of [13, 15]) b[mouse + i] = i === 13 ? 1 : 0;
+	const mb = o.mouse || {};
+	for (const k of Object.keys(mb)) b[mouse + Number(k)] = mb[k];
+	b[control] = o.control === undefined ? 0 : o.control;
+	b[control + 1] = 0;
+	b[control + 2] = 8;
+	return b;
+}
+
+// Mirrors get_lifetime_checksum in similar/main/playsave.cpp.
+function lifetimeChecksum(a, b) {
+	let num = (a << 8) ^ b;
+	num ^= (a | b);
+	num = Math.imul(num, num >> 2);
+	return num | 0;
+}
+
+// Minimal Emscripten-IDBFS-shaped IndexedDB: one database per mount directory
+// ('/home/web'), object store FILE_DATA keyed by full path, records
+// {timestamp, mode, contents}.
+function makeIdbfs() {
+	const dbs = new Map();
+	const versions = new Map();
+	const dbName = (path) => {
+		const seg = path.split('/');
+		return '/' + seg[1] + '/' + seg[2];
+	};
+	const storeFor = (name) => {
+		if (!dbs.has(name))
+			dbs.set(name, new Map());
+		return dbs.get(name);
+	};
+	const isRecord = (v) => v && typeof v === 'object' && 'timestamp' in v && 'mode' in v;
+	// The shell-mode tests run settings.js in a vm context, whose Date is a
+	// different intrinsic than this file's; recognise both as Date values.
+	const isDate = (v) => v instanceof Date || Object.prototype.toString.call(v) === '[object Date]';
+	return {
+		seed(path, bytes) {
+			storeFor(dbName(path)).set(path, {timestamp: new Date(1700000000000), mode: 0o100644, contents: bytes});
+		},
+		has(path) {
+			return storeFor(dbName(path)).has(path);
+		},
+		bytes(path) {
+			const r = storeFor(dbName(path)).get(path);
+			return r && r.contents;
+		},
+		record(path) {
+			return storeFor(dbName(path)).get(path);
+		},
+		versions,
+		open(name, version) {
+			// The real IDBFS opens version 21; a lower version would upgrade and
+			// lose the schema the engine depends on.
+			if (version !== 21)
+				throw new Error('IDBFS must open version 21, got ' + version);
+			versions.set(name, version);
+			const request = {};
+			setImmediate(() => {
+				const store = storeFor(name);
+				request.result = {
+					objectStoreNames: {contains: (s) => s === 'FILE_DATA'},
+					close() {},
+					transaction() {
+						const tx = {};
+						tx.objectStore = () => ({
+							get(key) {
+								const r = {};
+								setImmediate(() => {
+									const value = store.get(key);
+									if (value !== undefined)
+										r.result = value;
+									if (r.onsuccess)
+										r.onsuccess();
+								});
+								return r;
+							},
+							// Match Emscripten's IDBFS record shape: Date timestamps,
+							// directory records before their files, and no numeric
+							// timestamps (reconcile calls getTime() on them).
+							put(value, key) {
+								if (!isRecord(value) || !isDate(value.timestamp))
+									throw new Error('IDBFS record for ' + key + ' must use a Date timestamp');
+								if (value.contents !== undefined) {
+									let i = key.lastIndexOf('/');
+									while (i > '/home/web'.length) {
+										const parent = key.slice(0, i);
+										if (!store.has(parent))
+											throw new Error('IDBFS file ' + key + ' was written before directory ' + parent);
+										i = key.lastIndexOf('/', i - 1);
+									}
+								} else if (value.mode !== 0o040755)
+									throw new Error('IDBFS directory ' + key + ' has mode ' + value.mode);
+								store.set(key, value);
+							},
+							delete(key) { store.delete(key); },
+						});
+						setImmediate(() => setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); }));
+						return tx;
+					},
+				};
+				if (request.onsuccess)
+					request.onsuccess();
+			});
+			return request;
+		},
+	};
 }
 
 // ---- DOM stub ----
@@ -312,7 +1832,7 @@ const mkTab = (cls, key, val) => { const t = new El(cls + val); t.dataset[key] =
 const lists = {
 	'.game-tab': ['d1', 'd2'].map((g) => mkTab('game-tab-', 'game', g)),
 	'.mode-tab': ['singleplayer', 'multiplayer'].map((m) => mkTab('mode-tab-', 'mode', m)),
-	'.set-tab': ['graphics', 'audio', 'controls', 'network'].map((t) => mkTab('set-tab-', 'tab', t)),
+	'.set-tab': ['graphics', 'audio', 'controls', 'hud', 'network', 'pilot'].map((t) => mkTab('set-tab-', 'tab', t)),
 	'.modal-close': ['settings-modal'].map((m) => mkTab('close-', 'close', m)),
 };
 const allRoots = () => [...Object.values(elements), ...Object.values(lists).flat()];
@@ -338,7 +1858,7 @@ const doc = {
 	body: Object.assign(el('body'), {classList: {add: (c) => calls.push('body+' + c), remove() {}, toggle() {}}}),
 };
 const sandbox = {
-	document: doc, console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
+	document: doc, console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
 		reload: () => calls.push('reload'), assign: (u) => calls.push('assign:' + u)},
 	localStorage: {getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => storeMap.set(k, String(v))},
@@ -398,12 +1918,21 @@ const keyButton = (action) => {
 	assert.ok(b, 'key button for ' + action);
 	return b;
 };
+const findKeyAlt = (action) => el('key-body').children
+	.map((tr) => tr.children[2].children[0]).find((x) => x && x.dataset.action === action);
+const keyAltButton = (action) => {
+	const b = findKeyAlt(action);
+	assert.ok(b, 'alternate key button for ' + action);
+	return b;
+};
 const press = (code) => {
 	const ev = {code, key: code, prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {}};
 	docListeners.keydown(ev);
 	return ev;
 };
-const saved = () => JSON.parse(storeMap.get('dxx.settings'));
+const activeProfileKey = () => 'dxx.settings:' + (storeMap.get('dxx.game') || 'd2') + ':' +
+	sandbox.DxxSettings.pilotFileBase(storeMap.get('dxx.callsign') || '');
+const saved = () => JSON.parse(storeMap.get(activeProfileKey()));
 // Join button of the row for a server name in the server table.
 const joinOf = (name) => {
 	const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
@@ -468,8 +1997,30 @@ setImmediate(async () => {
 	assert.strictEqual(el('password-modal').listeners.click, undefined, 'the password backdrop has no close handler');
 
 	// Form is populated from defaults, with the documented dropdown contents.
-	assert.deepStrictEqual(el('set-res').options.map((o) => o.text), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480']);
-	assert.deepStrictEqual(el('set-texfilt').options.map((o) => o.text), ['Classic', 'Anisotropic', 'Linear']);
+	assert.deepStrictEqual(el('set-res').options.map((o) => o.text), ['Auto (Fill Window)', 'Auto (Original 4:3)', '1280x720', '1024x768', '800x600', '640x480', 'Custom Resolution']);
+	// Custom resolution and aspect, as the native screen-resolution menu offers.
+	el('set-res').value = 'custom';
+	el('set-res').listeners.input();
+	assert.strictEqual(el('set-rescustom-row').hidden, false, 'the custom size fields appear');
+	el('set-resw').value = '1152';
+	el('set-resw').listeners.input();
+	el('set-resh').value = '864';
+	el('set-resh').listeners.input();
+	el('set-aspecty').value = '16';
+	el('set-aspecty').listeners.input();
+	el('set-aspectx').value = '9';
+	el('set-aspectx').listeners.input();
+	assert.strictEqual(saved().graphics.resMode, 'custom');
+	assert.strictEqual(saved().graphics.resWidth, 1152);
+	assert.strictEqual(saved().graphics.resHeight, 864);
+	assert.strictEqual(saved().graphics.aspectY, 16);
+	assert.strictEqual(saved().graphics.aspectX, 9);
+	el('set-res').value = '1280x720';
+	el('set-res').listeners.input();
+	assert.strictEqual(el('set-rescustom-row').hidden, true, 'a preset hides the custom fields');
+	assert.strictEqual(saved().graphics.aspectY, 16, 'a preset adopts its own 16:9 aspect');
+	assert.strictEqual(saved().graphics.aspectX, 9);
+	assert.deepStrictEqual(el('set-texfilt').options.map((o) => o.text), ['Classic', 'Blocky Filtered', 'Smooth']);
 	assert.deepStrictEqual(el('s-smooth').options.map((o) => o.text), ['Off', 'Low 30ms', 'Default 60ms', 'High 120ms']);
 	assert.strictEqual(el('set-launch').value, 'fullscreen', 'launch mode defaults to Fullscreen');
 	assert.strictEqual(el('join-fullscreen').checked, true, 'Join Fullscreen defaults on');
@@ -478,6 +2029,21 @@ setImmediate(async () => {
 	lists['.set-tab'][2].listeners.click();
 	assert.strictEqual(el('tab-controls').classes.has('active'), true);
 	assert.strictEqual(el('tab-graphics').classes.has('active'), false);
+	lists['.set-tab'][3].listeners.click();
+	assert.strictEqual(el('tab-hud').classes.has('active'), true);
+	assert.strictEqual(el('tab-controls').classes.has('active'), false);
+	lists['.set-tab'][5].listeners.click();
+	assert.strictEqual(el('tab-pilot').classes.has('active'), true);
+	assert.strictEqual(el('tab-hud').classes.has('active'), false);
+	assert.strictEqual(el('pilot-name').text, 'Descent 1 pilot: pilot');
+	assert.strictEqual(typeof el('pilot-export-zip').listeners.click, 'function', 'Export Pilot Bundle is wired');
+	assert.strictEqual(typeof el('pilot-export-plx').listeners.click, 'function', 'Export Raw .plx is wired');
+	assert.strictEqual(typeof el('pilot-import').listeners.click, 'function', 'Import Pilot Data is wired');
+	assert.strictEqual(typeof el('pilot-file').listeners.change, 'function', 'the import file picker is wired');
+	assert.strictEqual(el('set-hud').options.map((o) => o.text).join('|'), 'Standard|Alternate 1|Alternate 2|Hidden');
+	assert.strictEqual(el('set-missileview').options.map((o) => o.text).join('|'), 'Off|Own missiles|Own and allied missiles');
+	assert.strictEqual(el('set-musictype').options.map((o) => o.text).join('|'), 'No Music|Built-in / Addon Music');
+	lists['.set-tab'][0].listeners.click();
 
 	// Settings persist in localStorage.
 	el('set-res').value = '1024x768';
@@ -497,6 +2063,53 @@ setImmediate(async () => {
 	assert.strictEqual(storeMap.get('dxx.smooth'), '120');
 	assert.strictEqual(el('out-sfx').text, '5');
 
+	// Every HUD/cockpit, audio and sensitivity option persists and is carried into the engine payload.
+	el('set-hud').value = '2';
+	el('set-hud').listeners.input();
+	el('set-pinghud').checked = true;
+	el('set-pinghud').listeners.input();
+	el('set-cockpit').value = '3';
+	el('set-cockpit').listeners.input();
+	el('set-revstereo').checked = true;
+	el('set-revstereo').listeners.input();
+	el('set-musictype').value = '0';
+	el('set-musictype').listeners.input();
+	el('set-moviesmooth').checked = true;
+	el('set-moviesmooth').listeners.input();
+	el('set-autosave').value = '900';
+	el('set-autosave').listeners.input();
+	assert.strictEqual(saved().audio.musicType, 0, 'the music type persists');
+	el('set-adlchips').value = '9';
+	el('set-adlchips').listeners.input();
+	el('set-adlbank').value = '12';
+	el('set-adlbank').listeners.input();
+	assert.strictEqual(saved().audio.adlmidiChips, 9, 'the ADLMIDI chip count persists');
+	assert.strictEqual(saved().audio.adlmidiBank, 12, 'the ADLMIDI bank persists');
+	assert.strictEqual(saved().graphics.movieSmoothing, true, 'D2 cutscene smoothing persists');
+	assert.strictEqual(saved().gameplay.autosaveInterval, 900, 'the autosave interval persists');
+	el('set-mousedead').value = '4';
+	el('set-mousedead').listeners.input();
+	el('set-kbturn').value = '12';
+	el('set-kbturn').listeners.input();
+	el('set-kbslideud').value = '3';
+	el('set-kbslideud').listeners.input();
+	el('set-missileview').value = '2';
+	el('set-missileview').listeners.input();
+	el('set-headlight-default').checked = false;
+	el('set-headlight-default').listeners.input();
+	assert.strictEqual(saved().graphics.hudMode, 2);
+	assert.strictEqual(saved().graphics.multiPing, true);
+	assert.strictEqual(saved().graphics.cockpit, 3);
+	assert.strictEqual(saved().audio.reverseStereo, true);
+	assert.strictEqual(saved().controls.mouseDead, 4);
+	assert.strictEqual(saved().controls.keyboardSens.turn, 12);
+	assert.strictEqual(saved().controls.keyboardSens.slideUd, 3);
+	assert.strictEqual(saved().gameplay.missileView, 2);
+	assert.strictEqual(saved().gameplay.headlightDefault, false);
+	assert.strictEqual(el('out-mousedead').text, '4');
+	assert.strictEqual(el('out-kbturn').text, '12');
+	assert.strictEqual(el('out-kbslideud').text, '3');
+
 	// Callsign stays in sync between the header and the Network tab.
 	el('s-callsign').value = 'Ace';
 	el('s-callsign').listeners.input();
@@ -512,6 +2125,12 @@ setImmediate(async () => {
 	assert.strictEqual(el('s-callsign-msg').text, el('set-callsign-msg').text, 'both fields show the same message');
 	el('set-callsign').value = 'Bob';
 	el('set-callsign').listeners.input();
+	await settle();
+
+	// Bob is a fresh profile, so edits made under the default pilot name stay
+	// with that pilot.  Re-apply the one option the reset test inspects.
+	el('set-res').value = '1024x768';
+	el('set-res').listeners.input();
 
 	// Callsign rule: 2 to 20 characters once trimmed; 0 and 1 are rejected.
 	const check = sandbox.DxxShell.checkCallsign;
@@ -528,6 +2147,18 @@ setImmediate(async () => {
 
 	// Click-to-rebind: D1 has no Afterburner row; reserved keys are refused.
 	assert.ok(!el('key-body').children.some((tr) => tr.children[1].children[0].dataset.action === 'afterburner'));
+	assert.strictEqual(el('key-body').children.length, 25 + 10, 'D1 shows all 25 controls plus the 10 weapon keys');
+	assert.strictEqual(keyButton('cycle_primary').text, 'Comma');
+	assert.strictEqual(keyButton('cycle_secondary').text, 'Period');
+	assert.strictEqual(keyButton('weapon_1').text, '1');
+	assert.strictEqual(keyButton('weapon_10').text, '0');
+	assert.strictEqual(findKeyAlt('weapon_1'), undefined, 'weapon rows have no alternate keyboard slot');
+	assert.strictEqual(el('key-body').children.find((tr) => tr.children[1].children[0].dataset.action === 'weapon_1').children[2].className,
+		'key-none');
+	assert.strictEqual(el('set-missileview-row').hidden, true, 'D1 has no missile-view option');
+	assert.strictEqual(el('set-headlight-row').hidden, true, 'D1 has no headlight option');
+	assert.strictEqual(el('set-moviesmooth-row').hidden, true, 'D1 has no cutscene smoothing option');
+	assert.deepStrictEqual(el('set-cockpit').options.map((o) => o.value), ['0', '2', '3'], 'D1 cockpit modes');
 	assert.strictEqual(keyButton('flare').text, 'F');
 	el('settings-modal').hidden = false;
 	keyButton('flare').listeners.click();
@@ -559,10 +2190,713 @@ setImmediate(async () => {
 	assert.strictEqual(keyButton('forward').text, 'W');
 	assert.strictEqual(saved().graphics.resMode, '1024x768', 'reset only touches key bindings');
 
-	// Launch mode preference drives Join; D2 shows Afterburner.
+	// Alternate keyboard slots, mouse axes/buttons, reticle and autoselect are
+	// all exposed and persist immediately.
+	assert.strictEqual(keyAltButton('pitch_up').text, 'Numpad8', 'the alternate pitch key is shown');
+	keyAltButton('flare').listeners.click();
+	press('KeyJ');
+	assert.strictEqual(saved().controls.altKeys.flare, 'KeyJ', 'the alternate slot accepts a new key');
+	assert.strictEqual(saved().controls.keys.flare, 'KeyF', 'the primary slot is untouched');
+	assert.strictEqual(keyAltButton('flare').text, 'J');
+	const axisRow = (label) => el('mouse-axis-body').children.find((tr) => tr.children[0].text === label);
+	const pitchAxis = axisRow('Pitch U/D');
+	assert.ok(pitchAxis, 'pitch mouse-axis row');
+	pitchAxis.children[1].children[0].value = '2';
+	pitchAxis.children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseAxes.pitch, 2, 'mouse axis assignment persists');
+	pitchAxis.children[2].children[0].value = '7';
+	pitchAxis.children[2].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseSens.pitch, 7, 'mouse sensitivity persists');
+	assert.strictEqual(el('set-mousey').value, '7', 'the top-of-tab mouse Y slider follows the table');
+	assert.strictEqual(el('out-mousey').text, '7', 'and its readout follows too');
+	pitchAxis.children[3].children[0].checked = true;
+	pitchAxis.children[3].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseInvert.pitch, true, 'per-axis inversion persists');
+	assert.strictEqual(el('set-inverty').checked, true, 'the top-of-tab Invert Y checkbox follows the table');
+	const turnAxis = axisRow('Turn L/R');
+	turnAxis.children[2].children[0].value = '11';
+	turnAxis.children[2].children[0].listeners.input();
+	assert.strictEqual(el('set-mousex').value, '11', 'the top-of-tab mouse X slider follows the table');
+	assert.strictEqual(el('out-mousex').text, '11');
+	const buttonRow = (label) => el('mouse-button-body').children.find((tr) => tr.children[0].text === label);
+	buttonRow('Fire Primary').children[1].children[0].value = '2';
+	buttonRow('Fire Primary').children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseButtons.fire_primary, 2, 'mouse button binding persists');
+	const overrunRow = (label) => el('mouse-overrun-body').children.find((tr) => tr.children[0].text === label);
+	const pitchOverrun = overrunRow('Pitch U/D');
+	pitchOverrun.children[1].children[0].value = '6';
+	pitchOverrun.children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseOverrun.pitch, 6, 'mouse overrun persists');
+	assert.strictEqual(pitchOverrun.children[1].children[1].text, '6');
+	const mouseWeaponRow = (label) => el('mouse-weapon-body').children.find((tr) => tr.children[0].text === label);
+	mouseWeaponRow('Select Weapon 1').children[1].children[0].value = '3';
+	mouseWeaponRow('Select Weapon 1').children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.mouseWeapons.weapon_1, 3, 'mouse weapon button persists');
+	const joyButtonRow = (label) => el('joystick-button-body').children.find((tr) => tr.children[0].text === label);
+	joyButtonRow('Fire Primary').children[1].children[0].value = '4';
+	joyButtonRow('Fire Primary').children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickButtons.fire_primary, 4, 'joystick button persists');
+	joyButtonRow('Fire Primary').children[2].children[0].value = '7';
+	joyButtonRow('Fire Primary').children[2].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickAltButtons.fire_primary, 7, 'the alternate joystick button persists');
+	assert.ok(el('joystick-button-body').children.some((tr) => tr.children[0].text === 'Menu'), 'the joystick-only Menu binding is exposed');
+	const joyWeaponRow = (label) => el('joystick-weapon-body').children.find((tr) => tr.children[0].text === label);
+	joyWeaponRow('Select Weapon 2').children[1].children[0].value = '9';
+	joyWeaponRow('Select Weapon 2').children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickWeapons.weapon_2, 9, 'joystick weapon button persists');
+	const joyAxisRow = (label) => el('joystick-axis-body').children.find((tr) => tr.children[0].text === label);
+	joyAxisRow('Turn L/R').children[1].children[0].value = '2';
+	joyAxisRow('Turn L/R').children[1].children[0].listeners.input();
+	joyAxisRow('Turn L/R').children[2].children[0].checked = true;
+	joyAxisRow('Turn L/R').children[2].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickAxes.turn, 2);
+	assert.strictEqual(saved().controls.joystickInvert.turn, true);
+	// The engine numbers inputs across devices (hats and virtual axes use high
+	// indices), so the pickers offer and keep the full representable range.
+	joyAxisRow('Pitch U/D').children[1].children[0].value = '17';
+	joyAxisRow('Pitch U/D').children[1].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickAxes.pitch, 17, 'a high joystick axis index persists');
+	joyButtonRow('Fire Secondary').children[1].children[0].value = '34';
+	joyButtonRow('Fire Secondary').children[1].children[0].listeners.input();
+	joyButtonRow('Fire Secondary').children[2].children[0].value = '35';
+	joyButtonRow('Fire Secondary').children[2].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickButtons.fire_secondary, 34, 'a high joystick button index persists');
+	assert.strictEqual(saved().controls.joystickAltButtons.fire_secondary, 35, 'a high alternate joystick button index persists');
+	const joyTuneRow = (label) => el('joystick-tuning-body').children.find((tr) => tr.children[0].text === label);
+	const turnTune = joyTuneRow('Turn L/R');
+	turnTune.children[1].children[0].value = '5';
+	turnTune.children[1].children[0].listeners.input();
+	turnTune.children[3].children[0].value = '11';
+	turnTune.children[3].children[0].listeners.input();
+	assert.strictEqual(saved().controls.joystickSens.turn, 5, 'joystick sensitivity persists');
+	assert.strictEqual(saved().controls.joystickLinear.turn, 11, 'joystick linearity persists');
+	el('set-mousefsindicator').checked = false;
+	el('set-mousefsindicator').listeners.input();
+	assert.strictEqual(saved().controls.mouseFSIndicator, false);
+	el('set-reticlealpha').value = '96';
+	el('set-reticlealpha').listeners.input();
+	assert.strictEqual(saved().graphics.reticleColor[3], 96);
+	el('set-autoleveling').checked = false;
+	el('set-autoleveling').listeners.input();
+	assert.strictEqual(saved().gameplay.autoLeveling, false);
+	el('set-joystickenabled').checked = true;
+	el('set-joystickenabled').listeners.input();
+	assert.strictEqual(saved().controls.joystickEnabled, true, 'the joystick enable flag persists');
+	el('set-alphafx').checked = true;
+	el('set-alphafx').listeners.input();
+	el('set-dynlight').checked = true;
+	el('set-dynlight').listeners.input();
+	assert.strictEqual(saved().graphics.alphaEffects, true);
+	assert.strictEqual(saved().graphics.dynLightColor, true);
+	el('set-mouselook-sp').checked = true;
+	el('set-mouselook-sp').listeners.input();
+	el('set-pitchlock-coop').checked = true;
+	el('set-pitchlock-coop').listeners.input();
+	assert.strictEqual(saved().gameplay.mouseLook.sp, true, 'mouse look flags persist');
+	assert.strictEqual(saved().gameplay.pitchLock.coop, true, 'pitch lock flags persist');
+	el('set-automapfreeflight').checked = true;
+	el('set-automapfreeflight').listeners.input();
+	el('set-persistentdebris').checked = true;
+	el('set-persistentdebris').listeners.input();
+	el('set-prshot').checked = true;
+	el('set-prshot').listeners.input();
+	el('set-noredundancy').checked = true;
+	el('set-noredundancy').listeners.input();
+	el('set-multimessages').checked = true;
+	el('set-multimessages').listeners.input();
+	el('set-norankings').checked = true;
+	el('set-norankings').listeners.input();
+	el('set-cloakinvultimer').checked = true;
+	el('set-cloakinvultimer').listeners.input();
+	el('set-respawnany').checked = false;
+	el('set-respawnany').listeners.input();
+	assert.strictEqual(saved().gameplay.automapFreeFlight, true);
+	assert.strictEqual(saved().gameplay.persistentDebris, true);
+	assert.strictEqual(saved().gameplay.prShot, true);
+	assert.strictEqual(saved().gameplay.noRedundancy, true);
+	assert.strictEqual(saved().gameplay.multiMessages, true);
+	assert.strictEqual(saved().gameplay.noRankings, true);
+	assert.strictEqual(saved().gameplay.cloakInvulTimer, true);
+	assert.strictEqual(saved().gameplay.respawnAnyKey, false);
+	assert.strictEqual(el('set-bombgauge-row').hidden, false, 'D1 shows the always-on bomb counter');
+	el('set-bombgauge').checked = false;
+	el('set-bombgauge').listeners.input();
+	assert.strictEqual(saved().gameplay.bombGauge, false);
+	assert.strictEqual(el('set-guided-row').hidden, true, 'D2 guided-missile display is hidden on D1');
+	assert.strictEqual(el('set-escort-row').hidden, true, 'D2 escort hot keys are hidden on D1');
+	el('set-primaryorder').value = '4,3,2,1,0,255';
+	el('set-primaryorder').listeners.input();
+	assert.strictEqual(saved().gameplay.primaryOrder.d1[0], 4, 'the D1 primary weapon order persists');
+	el('set-primaryorder').value = '0,0,1';
+	el('set-primaryorder').listeners.input();
+	assert.strictEqual(saved().gameplay.primaryOrder.d1[0], 4, 'an invalid order is ignored');
+	el('set-mouseflightsim').checked = true;
+	el('set-mouseflightsim').listeners.input();
+	assert.strictEqual(saved().controls.mouseFlightSim, true);
+	el('set-reticletype').value = '5';
+	el('set-reticletype').listeners.input();
+	el('set-reticlesize').value = '3';
+	el('set-reticlesize').listeners.input();
+	el('set-reticlecolor').value = '#123456';
+	el('set-reticlecolor').listeners.input();
+	el('set-texfilt').value = 'upscale';
+	el('set-texfilt').listeners.input();
+	el('set-texanis').checked = true;
+	el('set-texanis').listeners.input();
+	assert.strictEqual(saved().graphics.texFilter, 'upscale', 'the filter mode persists');
+	assert.strictEqual(saved().graphics.texAnisotropy, true, 'anisotropy is independent of the filter mode');
+	el('set-autoselect').value = '2';
+	el('set-autoselect').listeners.input();
+	el('set-cycleautoselect').checked = true;
+	el('set-cycleautoselect').listeners.input();
+	assert.strictEqual(saved().graphics.reticleType, 5);
+	assert.strictEqual(saved().graphics.reticleSize, 3);
+	assert.deepStrictEqual(saved().graphics.reticleColor.slice(0, 3), [18, 52, 86]);
+	assert.strictEqual(saved().gameplay.autoSelect, 2);
+	assert.strictEqual(saved().gameplay.cycleAutoSelect, true);
+	assert.deepStrictEqual(el('set-reticletype').options.map((o) => o.value).slice(0, 4), ['0', '1', '2', '3']);
+	assert.deepStrictEqual(el('set-autoselect').options.map((o) => o.text), ['Immediate', 'Never', 'Delayed']);
+
+	// Import race: the destination game and callsign are captured before the
+	// file is read; switching game, changing callsign or launching is blocked
+	// until the write finishes.
+	{
+		const raceIdb = makeIdbfs();
+		sandbox.indexedDB = raceIdb;
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		const racePlr = makeD2Plr({levels: 0});
+		const raceManifest = JSON.stringify({format: 'dxx-pilot-bundle', version: 2, game: 'd2', callsign: 'Bob',
+			settings: sandbox.DxxShell.settings(), shell: {}});
+		const raceZip = sandbox.DxxZip.createZip([
+			{name: 'dxx-pilot.json', data: raceManifest},
+			{name: 'bob.plr', data: racePlr},
+		]);
+		let finishRead;
+		const read = new Promise((resolve) => { finishRead = resolve; });
+		const pending = sandbox.DxxShell.importPilotFile({name: 'race.zip', size: raceZip.length,
+			arrayBuffer: () => read});
+		await settle();
+		sandbox.DxxShell.setGame('d1');
+		assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 2', 'game switching is blocked during import');
+		el('set-callsign').value = 'Late';
+		el('set-callsign').listeners.input();
+		assert.strictEqual(storeMap.get('dxx.callsign'), 'Bob', 'callsign changes are blocked during import');
+		const hadModule = sandbox.Module;
+		sandbox.DxxShell.start(false, '');
+		assert.strictEqual(sandbox.Module, hadModule, 'launching is blocked during import');
+		finishRead(raceZip.buffer);
+		const report = await pending;
+		assert.ok(report, 'the deferred import completes: ' + el('pilot-status').text);
+		assert.deepStrictEqual(Array.from(report.files), ['/home/web/.d2x-rebirth/bob.plr'], 'the captured callsign and game receive the pilot');
+		assert.ok(raceIdb.has('/home/web/.d2x-rebirth/bob.plr'));
+		assert.strictEqual(el('pilot-import').disabled, false, 'Import is usable again');
+		sandbox.indexedDB = undefined;
+		await settle();
+	}
+
+	// Import into an empty callsign resolves the destination from the file, and
+	// the shell adopts it so the next launch loads the written pilot.  A raw
+	// export then carries the settings edited after the import.
+	{
+		const shellIdb = makeIdbfs();
+		sandbox.indexedDB = shellIdb;
+		storeMap.delete('dxx.callsign');
+		el('s-callsign').value = '';
+		el('set-callsign').value = '';
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		const acePlr = sandbox.DxxSettings.applySettingsToPlr(makeD1Plr({levels: 0}), sandbox.DxxShell.settings(), 'd1');
+		const report = await sandbox.DxxShell.importPilotFile({name: 'Ace.plr', size: acePlr.length,
+			arrayBuffer: async () => acePlr.buffer});
+		assert.ok(report, 'the import completes: ' + el('pilot-status').text);
+		assert.strictEqual(storeMap.get('dxx.callsign'), 'Ace', 'the resolved callsign is committed');
+		assert.strictEqual(el('s-callsign').value, 'Ace');
+		assert.strictEqual(sandbox.DxxShell.pilotName(), 'ace', 'the next launch resolves the written file');
+		assert.ok(shellIdb.has('/home/web/.d1x-rebirth/ace.plr'));
+		// An invalid stored callsign is treated like an empty one: the
+		// destination comes from the file and is committed.
+		storeMap.set('dxx.callsign', 'A');
+		const betaPlr = sandbox.DxxSettings.applySettingsToPlr(makeD1Plr({levels: 0}), sandbox.DxxShell.settings(), 'd1');
+		const beta = await sandbox.DxxShell.importPilotFile({name: 'Beta.plr', size: betaPlr.length,
+			arrayBuffer: async () => betaPlr.buffer});
+		assert.ok(beta, 'the second import completes: ' + el('pilot-status').text);
+		assert.strictEqual(storeMap.get('dxx.callsign'), 'Beta', 'an invalid callsign is replaced by the resolved one');
+		assert.strictEqual(sandbox.DxxShell.pilotName(), 'beta');
+		assert.ok(shellIdb.has('/home/web/.d1x-rebirth/beta.plr'));
+		shellIdb.seed('/home/web/.d1x-rebirth/beta.plx', new Uint8Array(Buffer.from(makePlx('d1', {sens: [3, 3, 3, 3, 3]}), 'latin1')));
+		el('set-kbturn').value = '12';
+		el('set-kbturn').listeners.input();
+		const exported = await sandbox.DxxShell.exportPilot('raw');
+		assert.ok(exported, 'the raw export succeeds: ' + el('pilot-status').text);
+		assert.ok(/sensitivity0=12\n/.test(Buffer.from(exported.bytes).toString('latin1')),
+			'the raw export reflects the settings edited after the last launch');
+		// A bundle imported into an empty-callsign shell adopts the manifest
+		// callsign, so the launch path resolves to the files just written.
+		storeMap.delete('dxx.callsign');
+		el('s-callsign').value = '';
+		el('set-callsign').value = '';
+		const gammaPlr = sandbox.DxxSettings.applySettingsToPlr(makeD1Plr({levels: 0}), sandbox.DxxShell.settings(), 'd1');
+		const gammaZip = sandbox.DxxZip.createZip([
+			{name: 'dxx-pilot.json', data: JSON.stringify({format: 'dxx-pilot-bundle', version: 2, game: 'd1',
+				callsign: 'Gamma', shell: {launchFullscreen: false, smoothMs: 30}})},
+			{name: 'gamma.plr', data: gammaPlr},
+		]);
+		const gamma = await sandbox.DxxShell.importPilotFile({name: 'bundle.zip', size: gammaZip.length,
+			arrayBuffer: async () => gammaZip.buffer});
+		assert.ok(gamma, 'the bundle import completes: ' + el('pilot-status').text);
+		assert.strictEqual(storeMap.get('dxx.callsign'), 'Gamma', 'a bundle manifest supplies the callsign');
+		assert.strictEqual(sandbox.DxxShell.pilotName(), 'gamma');
+		assert.ok(shellIdb.has('/home/web/.d1x-rebirth/gamma.plr'));
+		assert.strictEqual(storeMap.get('dxx.joinFullscreen'), '0', 'the bundle launch preference is applied');
+		assert.strictEqual(storeMap.get('dxx.smooth'), '30', 'the bundle smoothing preference is applied');
+		// Restore the shared shell preferences the later launch checks expect.
+		storeMap.set('dxx.joinFullscreen', '1');
+		storeMap.set('dxx.smooth', '120');
+		sandbox.indexedDB = undefined;
+		el('set-callsign').value = 'Bob';
+		el('set-callsign').listeners.input();
+		await settle();
+	}
+
+	// Pilot-owned settings: importing into one game/callsign profile must not
+	// change the values another profile exports.
+	{
+		const isoIdb = makeIdbfs();
+		sandbox.indexedDB = isoIdb;
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		el('set-callsign').value = 'Iso One';
+		el('set-callsign').listeners.input();
+		await settle();
+		el('set-kbturn').value = '2';
+		el('set-kbturn').listeners.input();
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-callsign').value = 'Iso Two';
+		el('set-callsign').listeners.input();
+		await settle();
+		el('set-kbturn').value = '16';
+		el('set-kbturn').listeners.input();
+		isoIdb.seed('/home/web/.d2x-rebirth/iso_two.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [16, 16, 16, 16, 16]}), 'latin1')));
+		// Import a D1 .plx with a different sensitivity into the D1 profile.
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		el('set-callsign').value = 'Iso One';
+		el('set-callsign').listeners.input();
+		await settle();
+		const d1Plx = new Uint8Array(Buffer.from(makePlx('d1', {sens: [2, 2, 2, 2, 2]}), 'latin1'));
+		const isoReport = await sandbox.DxxShell.importPilotFile({name: 'Iso One.plx', size: d1Plx.length,
+			arrayBuffer: async () => d1Plx.buffer});
+		assert.ok(isoReport, 'the D1 profile import completes: ' + el('pilot-status').text);
+		assert.strictEqual(String(el('set-kbturn').value), '2');
+		// The D2 profile keeps 16 and exports it.
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-callsign').value = 'Iso Two';
+		el('set-callsign').listeners.input();
+		await settle();
+		assert.strictEqual(String(el('set-kbturn').value), '16', 'a D1 import does not change the D2 profile');
+		const isoExport = await sandbox.DxxShell.exportPilot('raw');
+		assert.ok(isoExport, 'the D2 profile export succeeds: ' + el('pilot-status').text);
+		assert.ok(/sensitivity0=16\n/.test(Buffer.from(isoExport.bytes).toString('latin1')),
+			'the D2 export uses the D2 profile, not the D1 import');
+		sandbox.indexedDB = undefined;
+		// Restore the game, callsign and shared preferences later launch tests use.
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-callsign').value = 'Bob';
+		el('set-callsign').listeners.input();
+		await settle();
+	}
+
+	// Per-profile storage: a save writes only that game/callsign profile, not
+	// the legacy shared key, so an unsaved pilot starts from the defaults.
+	{
+		storeMap.delete('dxx.settings');
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		el('set-callsign').value = 'Saved Pilot';
+		el('set-callsign').listeners.input();
+		await settle();
+		el('set-kbturn').value = '5';
+		el('set-kbturn').listeners.input();
+		assert.strictEqual(saved().controls.keyboardSens.turn, 5);
+		assert.ok(!storeMap.has('dxx.settings'), 'editing a pilot does not rewrite the legacy key');
+		el('set-callsign').value = 'Fresh Pilot';
+		el('set-callsign').listeners.input();
+		await settle();
+		assert.strictEqual(String(el('set-kbturn').value), '8', 'a never-saved pilot keeps its own defaults');
+		assert.ok(!storeMap.has('dxx.settings'), 'switching pilots still leaves the legacy key alone');
+		el('set-callsign').value = 'Saved Pilot';
+		el('set-callsign').listeners.input();
+		await settle();
+		assert.strictEqual(String(el('set-kbturn').value), '5', 'the saved pilot restores its own value');
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-callsign').value = 'Bob';
+		el('set-callsign').listeners.input();
+		await settle();
+	}
+	// A pilot the shell has never saved keeps its native engine values: the
+	// profile is seeded from IDBFS, an export carries those values instead of
+	// shell defaults, and later in-game changes are reconciled on exit.
+	{
+		const seedIdb = makeIdbfs();
+		sandbox.indexedDB = seedIdb;
+		seedIdb.seed('/home/web/.d2x-rebirth/seed_pilot.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [13, 4, 5, 6, 7]}), 'latin1')));
+		seedIdb.seed('/home/web/.d2x-rebirth/descent.cfg',
+			new Uint8Array(Buffer.from('DigiVolume=2\nMusicVolume=6\nGammaLevel=6\nAutoResolution=1\n', 'latin1')));
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Seed Pilot');
+		storeMap.delete('dxx.settings:d2:seed_pilot');
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		assert.strictEqual(sandbox.DxxShell.settings().audio.sfxVolume, 2,
+			'a profile with no saved shell values keeps the stored SFX volume');
+		assert.strictEqual(sandbox.DxxShell.settings().controls.keyboardSens.turn, 13,
+			'and the stored turn sensitivity');
+		const seedBundle = await sandbox.DxxShell.exportPilot('bundle');
+		assert.ok(seedBundle, 'the seeded profile exports: ' + el('pilot-status').text);
+		const seedEntries = await sandbox.DxxZip.extractFiles(seedBundle.bytes, () => true,
+			{inflate: async () => { throw new Error('stored entries only expected'); }});
+		const seedCfgOut = Buffer.from(seedEntries.find((e) => e.basename === 'descent.cfg').bytes).toString('latin1');
+		assert.ok(/DigiVolume=2\n/.test(seedCfgOut), 'the export keeps the native volume, not the default 8');
+		const seedPlxOut = Buffer.from(seedEntries.find((e) => e.basename === 'seed_pilot.plx').bytes).toString('latin1');
+		assert.ok(/sensitivity0=13\n/.test(seedPlxOut), 'the export keeps the native sensitivity');
+		// A shell edit still wins over the stored native value.
+		el('set-kbturn').value = '15';
+		el('set-kbturn').listeners.input();
+		const editedExport = await sandbox.DxxShell.exportPilot('raw');
+		assert.ok(/sensitivity0=15\n/.test(Buffer.from(editedExport.bytes).toString('latin1')),
+			'an explicit shell edit is exported after the seed');
+		// In-game menu changes reach the profile when the engine flushes and exits.
+		seedIdb.seed('/home/web/.d2x-rebirth/seed_pilot.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [9, 4, 5, 6, 7]}), 'latin1')));
+		seedIdb.seed('/home/web/.d2x-rebirth/descent.cfg',
+			new Uint8Array(Buffer.from('DigiVolume=6\nMusicVolume=6\nGammaLevel=6\nAutoResolution=1\n', 'latin1')));
+		calls.length = 0;
+		sandbox.DxxShell.reloadToBrowser();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(sandbox.DxxShell.settings().controls.keyboardSens.turn, 9,
+			'an in-game change is reconciled on exit');
+		assert.strictEqual(sandbox.DxxShell.settings().audio.sfxVolume, 6);
+		assert.ok(calls.includes('reload'), 'the page still reloads after reconciliation');
+		sandbox.indexedDB = undefined;
+		storeMap.set('dxx.callsign', 'Bob');
+	}
+
+	// A first settings edit must not discard the still-pending native seed; the
+	// edited field is replayed over the native values the read returns.
+	{
+		const delayedIdb = makeIdbfs();
+		delayedIdb.seed('/home/web/.d2x-rebirth/delay_pilot.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [13, 4, 5, 6, 7]}), 'latin1')));
+		sandbox.indexedDB = delayedIdb;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Delay Pilot');
+		storeMap.delete('dxx.settings:d2:delay_pilot');
+		const realSeed = sandbox.DxxSettings.settingsFromPilotFiles;
+		let releaseSeed;
+		sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSeed = resolve; });
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-music').value = '1';
+		el('set-music').listeners.input();
+		assert.strictEqual(storeMap.has('dxx.settings:d2:delay_pilot'), false,
+			'the first edit does not save defaults while the native seed is pending');
+		releaseSeed({controls: {keyboardSens: {turn: 13}}});
+		await settle();
+		sandbox.DxxSettings.settingsFromPilotFiles = realSeed;
+		assert.strictEqual(sandbox.DxxShell.settings().controls.keyboardSens.turn, 13,
+			'untouched fields keep the native value after a first edit');
+		assert.strictEqual(sandbox.DxxShell.settings().audio.musicVolume, 1,
+			'the edited field is replayed over the native seed');
+		assert.strictEqual(saved().controls.keyboardSens.turn, 13, 'the merged seed is persisted');
+		assert.strictEqual(saved().audio.musicVolume, 1);
+		const delayExport = await sandbox.DxxShell.exportPilot('raw');
+		assert.ok(delayExport, 'a profile seeded after a pending edit exports: ' + el('pilot-status').text);
+		assert.ok(/sensitivity0=13\n/.test(Buffer.from(delayExport.bytes).toString('latin1')),
+			'the export keeps the untouched native sensitivity');
+		sandbox.indexedDB = undefined;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Bob');
+		await settle();
+	}
+
+	// A pending native read and the edits made during it belong to the profile
+	// they started on.  Switching games must not drop the edit or apply it to
+	// the other pilot.
+	{
+		const switchIdb = makeIdbfs();
+		switchIdb.seed('/home/web/.d2x-rebirth/switch_pilot.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [13, 4, 5, 6, 7]}), 'latin1')));
+		sandbox.indexedDB = switchIdb;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Switch Pilot');
+		storeMap.delete('dxx.settings:d2:switch_pilot');
+		storeMap.delete('dxx.settings:d1:switch_pilot');
+		const realSeed = sandbox.DxxSettings.settingsFromPilotFiles;
+		let releaseD2;
+		sandbox.DxxSettings.settingsFromPilotFiles = (deps, g) => (g === 'd2'
+			? new Promise((resolve) => { releaseD2 = resolve; })
+			: Promise.resolve(null));
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		el('set-music').value = '1';
+		el('set-music').listeners.input();
+		// Switch while the D2 read is still running, then let it finish.
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		releaseD2({controls: {keyboardSens: {turn: 13}}});
+		await settle();
+		const d2Saved = JSON.parse(storeMap.get('dxx.settings:d2:switch_pilot'));
+		assert.strictEqual(d2Saved.audio.musicVolume, 1,
+			'an edit made while the native read was pending survives a game switch');
+		assert.strictEqual(d2Saved.controls.keyboardSens.turn, 13, 'and the native values are merged into that profile');
+		const d1Saved = storeMap.get('dxx.settings:d1:switch_pilot');
+		assert.ok(!d1Saved || JSON.parse(d1Saved).controls.keyboardSens.turn !== 13,
+			'the native D2 values are not written to the D1 profile');
+		sandbox.DxxSettings.settingsFromPilotFiles = realSeed;
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		assert.strictEqual(String(el('set-music').value), '1', 'the profile shows its deferred edit on return');
+		assert.strictEqual(String(el('set-kbturn').value), '13', 'and the merged native sensitivity');
+		sandbox.indexedDB = undefined;
+		storeMap.set('dxx.callsign', 'Bob');
+		await settle();
+	}
+
+	// Export waits for the selected profile's native read.  A stalled read is
+	// reported and no defaults are written or exported over the stored pilot.
+	{
+		const stalledIdb = makeIdbfs();
+		stalledIdb.seed('/home/web/.d2x-rebirth/stalled_pilot.plx',
+			new Uint8Array(Buffer.from(makePlx('d2', {sens: [13, 4, 5, 6, 7]}), 'latin1')));
+		sandbox.indexedDB = stalledIdb;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Stalled Pilot');
+		storeMap.delete('dxx.settings:d2:stalled_pilot');
+		const realSeed = sandbox.DxxSettings.settingsFromPilotFiles;
+		sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise(() => {});
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		const stalledExport = await sandbox.DxxShell.exportPilot('raw');
+		assert.strictEqual(stalledExport, null, 'a stalled native read blocks the export');
+		assert.match(el('pilot-status').text, /could not be read/i, 'the storage timeout is reported');
+		assert.strictEqual(storeMap.has('dxx.settings:d2:stalled_pilot'), false,
+			'no defaults profile is written while the read is stalled');
+		sandbox.DxxSettings.settingsFromPilotFiles = realSeed;
+		sandbox.indexedDB = undefined;
+		storeMap.set('dxx.callsign', 'Bob');
+		await settle();
+	}
+
+	// A genuine IndexedDB failure (not just a missing database) rejects, so the
+	// profile keeps its unread native values: no defaults are written, and both
+	// export and launch report the storage error instead of starting over.
+	{
+		const failingIdb = {open: () => {
+			const req = {};
+			setImmediate(() => {
+				req.error = new Error('storage unavailable');
+				if (req.onerror) req.onerror();
+			});
+			return req;
+		}};
+		sandbox.indexedDB = failingIdb;
+		cacheState.files = RETAIL_D2;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Fail Pilot');
+		storeMap.delete('dxx.settings:d2:fail_pilot');
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		await sandbox.DxxShell.refreshData();
+		assert.strictEqual(storeMap.has('dxx.settings:d2:fail_pilot'), false,
+			'a real storage failure does not persist shell defaults over the pilot');
+		const failedExport = await sandbox.DxxShell.exportPilot('raw');
+		assert.strictEqual(failedExport, null, 'a failed native read blocks the export');
+		assert.match(el('pilot-status').text, /could not be read/i, 'the storage error is reported');
+		const hadModule = sandbox.Module;
+		sandbox.DxxShell.start(false, '');
+		await settle();
+		assert.strictEqual(sandbox.Module, hadModule, 'a failed native read blocks the launch');
+		assert.match(el('pilot-status').text, /could not be read/i, 'and reports the same storage error');
+		sandbox.indexedDB = undefined;
+		cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
+		await sandbox.DxxShell.refreshData();
+		storeMap.set('dxx.callsign', 'Bob');
+		await settle();
+	}
+
+	// An export is bound to the profile selected when it starts: switching game
+	// or callsign while the native read is pending aborts it rather than
+	// exporting a different pilot with this profile's settings.
+	{
+		const raceIdb = makeIdbfs();
+		sandbox.indexedDB = raceIdb;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Race Pilot');
+		for (const key of ['dxx.settings:d2:race_pilot', 'dxx.settings:d1:race_pilot',
+			'dxx.settings:d2:race_two', 'dxx.settings:d2:race_three'])
+			storeMap.delete(key);
+		const realSeed = sandbox.DxxSettings.settingsFromPilotFiles;
+		const releases = {};
+		sandbox.DxxSettings.settingsFromPilotFiles = (deps, g, cs) =>
+			new Promise((resolve) => { releases[g + ':' + cs] = resolve; });
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		const gameSwitchExport = sandbox.DxxShell.exportPilot('raw');
+		await settle();
+		sandbox.DxxShell.setGame('d1');
+		await settle();
+		releases['d2:Race Pilot'](null);
+		assert.strictEqual(await gameSwitchExport, null, 'a game switch during the pending read aborts the export');
+		assert.match(el('pilot-status').text, /changed/i, 'the cancelled export explains why');
+		releases['d1:Race Pilot'](null);
+		await settle();
+		// Callsign change on the same game.
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		releases['d2:Race Pilot'](null);
+		await settle();
+		el('set-callsign').value = 'Race Two';
+		el('set-callsign').listeners.input();
+		await settle();
+		const callsignSwitchExport = sandbox.DxxShell.exportPilot('raw');
+		await settle();
+		el('set-callsign').value = 'Race Three';
+		el('set-callsign').listeners.input();
+		await settle();
+		releases['d2:Race Two'](null);
+		assert.strictEqual(await callsignSwitchExport, null, 'a callsign change during the pending read aborts the export');
+		assert.match(el('pilot-status').text, /changed/i);
+		releases['d2:Race Three'](null);
+		await settle();
+		// A callsign change while a launch is waiting for its native read must
+		// not start the engine on the newly selected pilot.
+		cacheState.files = RETAIL_D2;
+		await sandbox.DxxShell.refreshData();
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Launch One');
+		storeMap.delete('dxx.settings:d2:launch_one');
+		storeMap.delete('dxx.settings:d2:launch_two');
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		const hadModule = sandbox.Module;
+		sandbox.DxxShell.start(false, '');
+		await settle();
+		el('set-callsign').value = 'Launch Two';
+		el('set-callsign').listeners.input();
+		await settle();
+		releases['d2:Launch One'](null);
+		await settle();
+		assert.strictEqual(sandbox.Module, hadModule, 'a callsign change during the pending launch aborts the boot');
+		assert.match(el('pilot-status').text, /changed/i, 'the cancelled launch explains why');
+		releases['d2:Launch Two'](null);
+		await settle();
+		cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
+		await sandbox.DxxShell.refreshData();
+		sandbox.DxxSettings.settingsFromPilotFiles = realSeed;
+		sandbox.indexedDB = undefined;
+		storeMap.set('dxx.game', 'd2');
+		storeMap.set('dxx.callsign', 'Bob');
+		await settle();
+	}
+
+
+	// The launch checks below run on the D2 profile.  Settings are owned per
+	// game and callsign, so seed the D2/Bob profile with the values the engine
+	// payload assertions inspect, then exercise the D2-only controls.
+	const d2Profile = sandbox.DxxSettings.defaults();
+	d2Profile.graphics.resMode = '1024x768';
+	d2Profile.graphics.hudMode = 2;
+	d2Profile.graphics.cockpit = 3;
+	d2Profile.graphics.multiPing = true;
+	d2Profile.graphics.reticleType = 5;
+	d2Profile.graphics.reticleSize = 3;
+	d2Profile.graphics.reticleColor = [0, 0, 0, 96];
+	d2Profile.audio.sfxVolume = 5;
+	d2Profile.audio.reverseStereo = true;
+	d2Profile.audio.musicType = 0;
+	d2Profile.graphics.movieSmoothing = true;
+	d2Profile.gameplay.missileView = 2;
+	d2Profile.gameplay.headlightDefault = false;
+	d2Profile.gameplay.autoSelect = 2;
+	d2Profile.gameplay.cycleAutoSelect = true;
+	d2Profile.gameplay.autosaveInterval = 900;
+	d2Profile.gameplay.autoLeveling = false;
+	d2Profile.controls.mouseInvert.pitch = true;
+	d2Profile.controls.mouseDead = 4;
+	d2Profile.controls.keyboardSens.turn = 12;
+	d2Profile.controls.mouseSens.pitch = 7;
+	d2Profile.controls.mouseAxes.pitch = 2;
+	d2Profile.controls.mouseButtons.fire_primary = 2;
+	d2Profile.controls.mouseOverrun.pitch = 6;
+	d2Profile.controls.mouseWeapons.weapon_1 = 3;
+	d2Profile.controls.joystickButtons.fire_primary = 4;
+	d2Profile.controls.joystickWeapons.weapon_2 = 9;
+	d2Profile.controls.joystickAxes.turn = 2;
+	d2Profile.controls.joystickInvert.turn = true;
+	d2Profile.controls.joystickSens.turn = 5;
+	d2Profile.controls.joystickLinear.turn = 11;
+	d2Profile.controls.mouseFlightSim = true;
+	d2Profile.controls.mouseFSIndicator = false;
+	storeMap.set('dxx.settings:d2:' + sandbox.DxxSettings.pilotFileBase('Bob'),
+		JSON.stringify(sandbox.DxxSettings.sanitize(d2Profile)));
 	sandbox.DxxShell.setGame('d2');
 	await settle();
 	assert.strictEqual(keyButton('afterburner').text, 'ShiftLeft');
+	assert.strictEqual(keyButton('headlight').text, 'H');
+	assert.strictEqual(keyButton('energy_to_shield').text, 'T');
+	assert.strictEqual(keyButton('toggle_bomb').text, 'Unbound');
+	assert.strictEqual(findKeyAlt('toggle_bomb'), undefined, 'Toggle Bomb has no alternate slot');
+	assert.strictEqual(keyButton('marker').text, 'F4');
+	assert.strictEqual(findKeyAlt('marker'), undefined, 'the marker key has no alternate slot');
+	// F4 stays reserved while the marker uses it, then becomes bindable once
+	// the marker moves (the engine releases F4 in that state).
+	keyButton('fire_primary').listeners.click();
+	press('F4');
+	assert.strictEqual(saved().controls.keys.fire_primary, null, 'F4 is refused while the marker still uses it');
+	keyButton('marker').listeners.click();
+	press('KeyM');
+	assert.strictEqual(saved().controls.keys.marker, 'KeyM', 'the marker moved off F4');
+	keyButton('fire_primary').listeners.click();
+	press('F4');
+	assert.strictEqual(saved().controls.keys.fire_primary, 'F4', 'F4 binds an ordinary action after the marker moved');
+	el('keys-reset').listeners.click();
+	assert.strictEqual(el('key-body').children.length, 30 + 10, 'D2 shows all 30 controls (including marker) plus the 10 weapon keys');
+	assert.strictEqual(el('set-missileview-row').hidden, false, 'D2 offers missile view');
+	assert.strictEqual(el('set-headlight-row').hidden, false, 'D2 offers headlight by default');
+	assert.strictEqual(el('set-moviesmooth-row').hidden, false, 'D2 offers cutscene smoothing');
+	assert.strictEqual(el('set-bombgauge-row').hidden, true, 'the D1 bomb counter is hidden on D2');
+	for (const id of ['set-escort-row', 'set-thief-absent-row', 'set-thief-energy-row', 'set-moviesubtitles-row', 'set-guided-row'])
+		assert.strictEqual(el(id).hidden, false, 'D2 shows ' + id);
+	el('set-guidedbig').checked = true;
+	el('set-guidedbig').listeners.input();
+	el('set-escorthotkeys').checked = false;
+	el('set-escorthotkeys').listeners.input();
+	el('set-thiefabsent').checked = true;
+	el('set-thiefabsent').listeners.input();
+	el('set-thiefnoenergy').checked = true;
+	el('set-thiefnoenergy').listeners.input();
+	el('set-moviesubtitles').checked = true;
+	el('set-moviesubtitles').listeners.input();
+	assert.strictEqual(saved().gameplay.guidedInBigWindow, true);
+	assert.strictEqual(saved().gameplay.escortHotKeys, false);
+	assert.strictEqual(saved().gameplay.thiefAbsent, true);
+	assert.strictEqual(saved().gameplay.thiefNoEnergyWeapons, true);
+	assert.strictEqual(saved().gameplay.movieSubtitles, true);
+	el('set-primaryorder').value = '0,1,2,3,4,5,6,7,8,9,255';
+	el('set-primaryorder').listeners.input();
+	assert.strictEqual(saved().gameplay.primaryOrder.d2[0], 0, 'the D2 primary weapon order persists');
+	el('set-primaryorder').value = '0,0,1';
+	el('set-primaryorder').listeners.input();
+	assert.strictEqual(saved().gameplay.primaryOrder.d2[0], 0, 'an invalid order is ignored');
+	assert.deepStrictEqual(el('set-cockpit').options.map((o) => o.value), ['0', '2', '3'], 'both games offer the three view styles');
+	assert.strictEqual(el('set-missileview').value, '2');
 	el('set-launch').value = 'windowed';
 	el('set-launch').listeners.input();
 	assert.strictEqual(storeMap.get('dxx.joinFullscreen'), '0');
@@ -609,6 +2943,41 @@ setImmediate(async () => {
 	assert.strictEqual(sandbox.Module.dxxWebSettings.sfxVolume, 5);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.invertY, 1);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.kb30, 0x11, 'Forward W -> KEY_W');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.hudMode, 2);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.cockpit, 3);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.hudPing, 1);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.reverseStereo, 1);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseDead, 4);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.kbSensTurn, 12);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.missileView, 2);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.headlightDefault, 0);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.wsb0, 0x02, 'weapon 1 -> KEY_1');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.wsb27, 0x0b, 'weapon 0 -> KEY_0');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleType, 5, 'reticle type reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleSize, 3);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.autoSelect, 2, 'weapon autoselect reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.cycleAutoSelect, 1);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseFlightSim, 1);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseSensPitch, 7);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.ma13, 2, 'mouse pitch axis reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mi14, 1, 'mouse pitch inversion reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mb0, 2, 'mouse primary button reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mo1, 6, 'mouse overrun reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.wsm2, 3, 'mouse weapon button reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.jb0, 4, 'joystick button reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.wsj4, 9, 'joystick weapon button reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.ja15, 2, 'joystick turn axis reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.ji16, 1, 'joystick turn inversion reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.jsSens0, 5, 'joystick sensitivity reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.jsLinear0, 11, 'joystick linearity reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseFSIndicator, 0, 'FlightSim indicator reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.musicType, 0, 'the music type reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.movieSmoothing, 1, 'cutscene smoothing reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.autosaveInterval, 900, 'the autosave interval reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.autoLeveling, 0, 'ship auto-leveling reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleA, 12, 'reticle alpha converts 96/255 to native 12');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.markerKey, 0x3e, 'D2 marker placement is bindable');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.kb52, 0x23, 'D2 headlight is still H');
 	assert.strictEqual(el('settings-modal').hidden, true, 'modals close on boot');
 	assert.strictEqual(scripts.length, 1);
 	assert.strictEqual(scripts[0].src, '/game/d2x-rebirth/d2x-rebirth.js');
@@ -891,6 +3260,7 @@ setImmediate(async () => {
 	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
 
 	await lobbyHelperChecks();
+	await settingsModelChecks();
 	await require('./play_join_test.js').run();
 	console.log('play_shell_test.js ok');
 	process.exit(0);

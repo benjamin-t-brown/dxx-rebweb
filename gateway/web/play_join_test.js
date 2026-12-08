@@ -71,7 +71,7 @@ function makeShell(cfg, pathname, data, search) {
 	const sockets = [];
 	const reply = (r) => ({ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body});
 	const sandbox = {
-		console, setTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
+		console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 		addEventListener: () => {},
 		URLSearchParams, crypto: require('crypto').webcrypto, indexedDB: undefined,
 		location: {search: search || '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
@@ -525,6 +525,12 @@ async function autostartScenarios() {
 	assert.strictEqual(d1.scripts.length, 1, 'autostart with cached D1 retail boots');
 	assert.ok(Array.isArray(d1.sandbox.Module.dxxDataFiles) && d1.sandbox.Module.dxxDataFiles.length === 0, 'the engine gets no data files');
 	assert.strictEqual(d1.el('data-modal').hidden, true, 'Game Data stays closed once booted');
+	// A Singleplayer launch resolves the same pilot identity Settings and Pilot
+	// Data use, so an imported .plx/.plr is the profile the engine opens.
+	assert.ok(d1.sandbox.Module.arguments.includes('-pilot'), 'a Singleplayer launch names the pilot');
+	assert.strictEqual(d1.sandbox.Module.arguments[d1.sandbox.Module.arguments.indexOf('-pilot') + 1], 'ace',
+		'the stored callsign names the pilot');
+	assert.ok(!d1.sandbox.Module.arguments.includes('-notitles'), 'Singleplayer keeps the intro screens');
 
 	const d2 = makeShell(Object.assign({}, BASE_CFG), '/', true, '?game=d2&autostart');
 	await d2.settle();

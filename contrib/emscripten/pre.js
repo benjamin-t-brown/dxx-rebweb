@@ -19,9 +19,10 @@
  *               downloaded missions/)
  *
  * /home/web is an IDBFS mount.  IDBFS keeps its working copy in memory, so the
- * stored contents must be loaded (FS.syncfs(true)) before main() runs, which
- * is done by holding a run dependency, and written back (FS.syncfs(false))
- * after changes.  C++ asks for the latter through Module.dxxPersistFS.
+ * stored contents must be loaded (FS.syncfs(true)) before main() runs, which is
+ * done by holding a run dependency.  Changes are written back through a merge
+ * flush (Module.dxxPersistFS) that also leaves another tab's imported pilot in
+ * place; see dxxSyncOut below.
  */
 
 Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/home/web'];
@@ -279,6 +280,215 @@ async function dxxFetchMissingData() {
 		FS.writeFile(s.path, s.bytes);
 }
 
+/*
+ * Collects the in-memory files under dir, in the shape Emscripten's IDBFS
+ * stores: {timestamp, mode} for directories, plus {contents} for files and
+ * {link} for symlinks.
+ */
+function dxxWalkDir(root) {
+	const entries = new Map();
+	const stack = [root];
+	while (stack.length) {
+		const dir = stack.pop();
+		let names;
+		try { names = FS.readdir(dir); } catch (e) { continue; }
+		for (const name of names) {
+			if (name === '.' || name === '..')
+				continue;
+			const path = (dir === '/' ? '' : dir) + '/' + name;
+			let stat;
+			try { stat = FS.lstat(path); } catch (e) { continue; }
+			if (FS.isDir(stat.mode)) {
+				entries.set(path, {timestamp: stat.mtime, mode: stat.mode});
+				stack.push(path);
+			} else if (FS.isFile(stat.mode)) {
+				let contents;
+				try { contents = FS.readFile(path, {encoding: 'binary'}); } catch (e) { continue; }
+				entries.set(path, {timestamp: stat.mtime, mode: stat.mode, contents: contents});
+			} else if (FS.isLink(stat.mode)) {
+				let link;
+				try { link = FS.readlink(path); } catch (e) { continue; }
+				entries.set(path, {timestamp: stat.mtime, mode: stat.mode, link: link});
+			}
+		}
+	}
+	return entries;
+}
+
+// Pilot import coordination.  The shell records a revision for a pilot when it
+// imports files for it.  A running engine page remembers the revision it
+// loaded, so an in-memory .plx that was never flushed is not written back as a
+// "new" file after another tab replaced the pilot with a .plr import.
+function dxxPilotBasePath(path) {
+	const m = /^(.*)\/([^/]+)\.(?:plx|plr)$/i.exec(String(path));
+	return m ? m[1] + '/' + m[2].toLowerCase() : null;
+}
+
+function dxxImportRevision(base) {
+	try {
+		if (typeof localStorage === 'undefined' || !localStorage || !localStorage.getItem)
+			return null;
+		return localStorage.getItem('dxx.pilotImport:' + base);
+	} catch (e) {
+		return null;
+	}
+}
+
+// Writes dir's in-memory tree to its IDBFS database.  Unlike FS.syncfs(false),
+// this only writes a path whose stored record is still the version this page
+// loaded or last committed, so a pilot imported or changed by another tab is
+// preserved; paths this page loaded or wrote and has since deleted are removed.
+function dxxWriteDir(dir, local, callback) {
+	let request;
+	try {
+		request = indexedDB.open(dir, DXX_IDBFS_VERSION);
+	} catch (e) {
+		callback(e);
+		return;
+	}
+	request.onupgradeneeded = function () {
+		const db = request.result;
+		const store = db.objectStoreNames.contains('FILE_DATA')
+			? request.transaction.objectStore('FILE_DATA') : db.createObjectStore('FILE_DATA');
+		if (store.indexNames && !store.indexNames.contains('timestamp'))
+			store.createIndex('timestamp', 'timestamp', {unique: false});
+	};
+	request.onerror = function () { callback(request.error); };
+	request.onsuccess = function () {
+		const db = request.result;
+		let done = false;
+		const finish = function (err) {
+			if (done)
+				return;
+			done = true;
+			try { db.close(); } catch (e) { /* already closed */ }
+			callback(err || null);
+		};
+		let tx;
+		try {
+			tx = db.transaction('FILE_DATA', 'readwrite');
+		} catch (e) {
+			finish(e);
+			return;
+		}
+		const baseline = Module.dxxLoadedVersions || new Map();
+		const committed = [], removed = [];
+		tx.oncomplete = function () {
+			if (baseline) {
+				for (const [path, stamp] of committed)
+					baseline.set(path, stamp);
+				for (const path of removed)
+					baseline.delete(path);
+				Module.dxxLoadedVersions = baseline;
+			}
+			finish(null);
+		};
+		tx.onerror = tx.onabort = function () { finish(tx.error || new Error('IndexedDB save failed')); };
+		const store = tx.objectStore('FILE_DATA');
+		const remote = new Map();
+		const cursor = store.openCursor();
+		cursor.onsuccess = function () {
+			const c = cursor.result;
+			if (c) {
+				remote.set(String(c.key), c.value);
+				c.continue();
+				return;
+			}
+			try {
+				const stampOf = function (record) {
+					return record && record.timestamp && record.timestamp.getTime ? record.timestamp.getTime() : null;
+				};
+				for (const [path, entry] of local) {
+					const old = remote.get(path);
+					const oldStamp = stampOf(old);
+					const baseStamp = baseline.has(path) ? baseline.get(path) : null;
+					// A record that exists but is not the version this page
+					// knows belongs to another tab (or an import made after the
+					// load); leave it untouched.
+					if (old && (baseStamp === null || oldStamp !== baseStamp))
+						continue;
+					// This page loaded the path and another tab has since deleted
+					// it (for example, replacing a stale .plx with an imported
+					// .plr).  Do not write the stale in-memory copy back.
+					if (!old && baseStamp !== null)
+						continue;
+					// The engine may have created a companion .plx in memory that
+					// was never flushed before another tab imported a .plr and
+					// removed that file.  A changed import revision means the
+					// stored pilot was deliberately replaced, so the local copy
+					// is stale even though it has no stored/baseline record.
+					if (!old && baseStamp === null) {
+						const base = dxxPilotBasePath(path);
+						if (base) {
+							const loadedRevision = Module.dxxPilotImportRevisions &&
+								Module.dxxPilotImportRevisions.has(base)
+								? Module.dxxPilotImportRevisions.get(base) : null;
+							const currentRevision = dxxImportRevision(base);
+							if (currentRevision !== null && currentRevision !== loadedRevision)
+								continue;
+						}
+					}
+					const stamp = entry.timestamp && entry.timestamp.getTime ? entry.timestamp.getTime() : 0;
+					// Equal or older mtimes mean an untouched file.
+					if (old && stamp <= oldStamp)
+						continue;
+					const record = {
+						timestamp: Object.prototype.toString.call(entry.timestamp) === '[object Date]'
+							? entry.timestamp : new Date(stamp),
+						mode: entry.mode,
+					};
+					if (entry.contents !== undefined)
+						record.contents = entry.contents;
+					if (entry.link !== undefined)
+						record.link = entry.link;
+					store.put(record, path);
+					committed.push([path, stamp]);
+				}
+				for (const path of remote.keys()) {
+					if (local.has(path))
+						continue;
+					const baseStamp = baseline.has(path) ? baseline.get(path) : null;
+					// Only delete a record this page loaded or last wrote and
+					// another tab has not changed since; a newer import survives.
+					if (baseStamp !== null && stampOf(remote.get(path)) === baseStamp) {
+						store.delete(path);
+						removed.push(path);
+					}
+				}
+			} catch (e) {
+				try { tx.abort(); } catch (e2) { /* already aborting */ }
+				finish(e);
+			}
+		};
+		cursor.onerror = function () { finish(cursor.error); };
+	};
+}
+
+// Flushes every persistent mount, resolving after all of them finish.
+function dxxSyncOut(callback) {
+	const dirs = Module.dxxPersistentDirs || [];
+	if (!Module.dxxIDBFSEnabled || typeof indexedDB === 'undefined' || typeof FS === 'undefined') {
+		callback(null);
+		return;
+	}
+	if (!dirs.length) {
+		callback(null);
+		return;
+	}
+	let pending = dirs.length, firstError = null;
+	const done = function (err) {
+		if (err)
+			firstError = firstError || err;
+		if (--pending === 0)
+			callback(firstError);
+	};
+	for (const dir of dirs) {
+		let local;
+		try { local = dxxWalkDir(dir); } catch (e) { local = new Map(); firstError = firstError || e; }
+		dxxWriteDir(dir, local, done);
+	}
+}
+
 Module.preRun = Module.preRun || [];
 if (typeof Module.preRun === 'function')
 	Module.preRun = [Module.preRun];
@@ -301,6 +511,31 @@ Module.preRun.push(function () {
 	addRunDependency(dependency);
 	const finish = function () {
 		Module.dxxIDBFSLoaded = true;
+		if (have_idbfs) {
+			// Remember the version of every record this page started with, so a
+			// flush can tell an untouched file from one another tab imported or
+			// changed after the load.
+			const versions = new Map();
+			for (const d of dirs) {
+				try {
+					for (const [path, entry] of dxxWalkDir(d)) {
+						const t = entry.timestamp && entry.timestamp.getTime ? entry.timestamp.getTime() : 0;
+						versions.set(path, t);
+					}
+				} catch (e) { /* an empty mount has nothing to remember */ }
+			}
+			Module.dxxLoadedVersions = versions;
+			// Remember which pilots another tab had already imported, so this
+			// page can tell a locally created companion file from one an import
+			// deliberately removed after the page loaded.
+			const importRevisions = new Map();
+			for (const path of versions.keys()) {
+				const base = dxxPilotBasePath(path);
+				if (base && !importRevisions.has(base))
+					importRevisions.set(base, dxxImportRevision(base));
+			}
+			Module.dxxPilotImportRevisions = importRevisions;
+		}
 		dxxFetchMissingData().catch(function (e) {
 			console.error('Loading game data failed:', e);
 			if (Module.dxxOnDataError)
@@ -342,7 +577,7 @@ Module.preRun.push(function () {
 			return;
 		}
 		running = true;
-		FS.syncfs(false, function (err) {
+		dxxSyncOut(function (err) {
 			if (err)
 				console.error('IDBFS save failed:', err);
 			running = false;
@@ -383,7 +618,7 @@ Module.preRun.push(function () {
 			return;
 		}
 		try {
-			FS.syncfs(false, function (err) {
+			dxxSyncOut(function (err) {
 				if (err)
 					console.error('IDBFS save failed:', err);
 				finish();
