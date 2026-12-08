@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +29,7 @@ import (
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
+	"github.com/dxx-rebirth/dxx-gateway/internal/replays"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 	"github.com/dxx-rebirth/dxx-gateway/internal/webrtc"
@@ -53,6 +55,8 @@ import (
 //	            "audit_log": "/var/log/dxx/admin-audit.jsonl", "secure_cookies": true},
 //	  "web": {"wasm_dir": "build-wasm", "shareware_dir": "shareware-data",
 //	          "shareware_urls": {"d1": [{"name":"descent.hog","url":"https://cdn.example/descent.hog","sha256":"..."}]}},
+//	  "replays": {"dir": "/var/lib/dxx/replays", "max_file_bytes": 134217728,
+//	              "retention_count": 64, "retention_mb": 512},
 //	  "servers": [{"id":"d2-1","game":"d2x","name":"D2 FFA","shareware":true,
 //	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock",
 //	               "join_password_env":"DXX_D2_JOIN_PASSWORD"}],
@@ -92,6 +96,9 @@ type fileConfig struct {
 	Servers           []registry.ServerConfig `json:"servers"`
 	// Rooms enables player-created dedicated rooms (see rooms.Config).
 	Rooms *rooms.Config `json:"rooms,omitempty"`
+	// Replays indexes the dedicated recorder's replay directory.  Nil disables
+	// the replay browser and admin replay controls.
+	Replays *replays.Config `json:"replays,omitempty"`
 	// BansFile persists gateway-wide IP/CIDR/session bans.  Empty keeps them
 	// in memory for the process lifetime.
 	BansFile string `json:"bans_file"`
@@ -204,6 +211,9 @@ func run() error {
 	}
 	handler, reg := app.public, app.reg
 	defer app.webrtc.Close()
+	if app.replays != nil {
+		defer app.replays.Close()
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go reg.Run(ctx)
@@ -288,13 +298,14 @@ func serveHTTP(ctx context.Context, servers []*http.Server, br *bridge.Bridge) e
 // app is the wired gateway: the public handler plus, when the admin UI is
 // configured with its own listener, the separate admin handler.
 type app struct {
-	public http.Handler
-	admin  http.Handler // non-nil only when served on admin.listen
-	reg    *registry.Registry
-	bridge *bridge.Bridge
-	rooms  *rooms.Manager // nil unless rooms are enabled
-	webrtc *webrtc.Server
-	bans   *bans.Table
+	public  http.Handler
+	admin   http.Handler // non-nil only when served on admin.listen
+	reg     *registry.Registry
+	bridge  *bridge.Bridge
+	rooms   *rooms.Manager // nil unless rooms are enabled
+	replays *replays.Store // nil unless a replay directory is configured
+	webrtc  *webrtc.Server
+	bans    *bans.Table
 }
 
 // build wires the catalog, registry and bridge into one handler.
@@ -319,6 +330,20 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	log.Printf("mission catalog: %d missions from %d source(s)", len(cat.List()), len(sources))
 	for _, s := range cat.Skipped {
 		log.Printf("mission catalog: skipped %s: %s", s.Name, s.Reason)
+	}
+
+	var replayStore *replays.Store
+	if cfg.Replays != nil {
+		replayStore, err = replays.Open(*cfg.Replays)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if result == nil {
+				_ = replayStore.Close()
+			}
+		}()
+		log.Printf("replay library: %s", replayStore.Dir())
 	}
 
 	bc := bridge.Config{
@@ -442,12 +467,29 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	if login != nil {
 		login.Register(mux)
 	}
+	if replayStore != nil {
+		replayStore.Register(mux)
+	}
 
-	out := &app{public: mux, reg: reg, bridge: br, webrtc: rtc, bans: banTable}
+	out := &app{public: mux, reg: reg, bridge: br, replays: replayStore, webrtc: rtc, bans: banTable}
 	if cfg.Rooms != nil && cfg.Rooms.Enabled {
 		roomCfg := *cfg.Rooms
 		if roomCfg.MissionsDir == "" {
 			roomCfg.MissionsDir = cfg.MissionsDir
+		}
+		/* Player-created rooms record into the gateway's indexed replay
+		 * directory, not a per-room work directory.  The room process runs
+		 * with its work dir as cwd, so the path must be absolute. */
+		if cfg.Replays != nil {
+			roomCfg.ReplayDir = replayStore.Dir()
+			if abs, err := filepath.Abs(roomCfg.ReplayDir); err == nil {
+				roomCfg.ReplayDir = abs
+			}
+			roomCfg.MaxReplays = cfg.Replays.RetentionCount
+			roomCfg.MaxReplayMB = int(cfg.Replays.RetentionMB)
+			if cfg.Replays.MaxFileBytes > 0 {
+				roomCfg.MaxReplayFileMB = int(cfg.Replays.MaxFileBytes >> 20)
+			}
 		}
 		rm, err := rooms.New(roomCfg, rooms.Deps{
 			Registry: reg, Bridge: br, Auth: auth, PublicWSBase: cfg.PublicWSBase, ClientIP: clientIP,
@@ -494,7 +536,7 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	}
 
 	if cfg.Admin != nil && cfg.Admin.Enabled {
-		ah, err := buildAdmin(cfg, cat, br, auth, banTable, out.rooms)
+		ah, err := buildAdmin(cfg, cat, br, auth, banTable, out.rooms, replayStore)
 		if err != nil {
 			return nil, err
 		}
@@ -544,13 +586,14 @@ func buildLogin(cfg fileConfig) (*auth.Gate, error) {
 	})
 }
 
-func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, banTable *bans.Table, rm *rooms.Manager) (*admin.Admin, error) {
+func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, banTable *bans.Table, rm *rooms.Manager, replayStore *replays.Store) (*admin.Admin, error) {
 	ac := cfg.Admin
 	acfg := admin.Config{
 		Missions:      cat.List,
 		SecureCookies: ac.SecureCookies,
 		Passwords:     auth,
 		Bans:          banTable,
+		Replays:       replayStore,
 		ClientIP: func(r *http.Request) string {
 			if ip, ok := br.ClientIP(r); ok {
 				return ip.String()

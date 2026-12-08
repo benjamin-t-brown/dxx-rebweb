@@ -22,6 +22,7 @@ import (
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
+	"github.com/dxx-rebirth/dxx-gateway/internal/replays"
 	"github.com/dxx-rebirth/dxx-gateway/web"
 )
 
@@ -58,6 +59,9 @@ type Config struct {
 	Bans *bans.Table
 	// Missions returns the validated mission catalog.
 	Missions func() []*missions.Mission
+	// Replays is the gateway replay library.  Nil disables the replay admin
+	// endpoints and card.
+	Replays *replays.Store
 	// PasswordHash is an Argon2id PHC string (see HashPassword).
 	PasswordHash string
 	// APIToken is an optional bearer token for CLI/automation use.
@@ -205,6 +209,9 @@ func (a *Admin) routes() {
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/stream", a.guard(a.handleStream))
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/maps", a.guard(a.handleServerMaps))
 	a.mux.HandleFunc("POST /admin/api/servers/{id}/password", a.guard(a.handlePassword))
+	a.mux.HandleFunc("GET /admin/api/replays", a.guard(a.handleReplays))
+	a.mux.HandleFunc("DELETE /admin/api/replays/{id}", a.guard(a.handleDeleteReplay))
+	a.mux.HandleFunc("POST /admin/api/replays/prune", a.guard(a.handlePruneReplays))
 	a.mux.HandleFunc("GET /admin/api/bans", a.guard(a.handleBans))
 	a.mux.HandleFunc("POST /admin/api/bans", a.guard(a.handleAddBan))
 	a.mux.HandleFunc("DELETE /admin/api/bans/{id}", a.guard(a.handleRemoveBan))

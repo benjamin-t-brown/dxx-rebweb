@@ -24,7 +24,7 @@ func TestPlayShell(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	for _, script := range []string{"play_test.js", "play_shell_test.js"} {
+	for _, script := range []string{"play_test.js", "play_shell_test.js", "replay_test.js"} {
 		if out, err := exec.Command(node, script).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", script, err, out)
 		}

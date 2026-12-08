@@ -74,6 +74,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "kconfig.h"
 #include "hudmsg.h"
 #include "newdemo.h"
+#include "replay.h"
 #include "text.h"
 #include "kmatrix.h"
 #include "multibot.h"
@@ -1103,10 +1104,14 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 #endif
 
 	if (killer == object_none)
+	{
+		replay_note_kill(0xffffu, killed_pnum, -1);
 		return;
+	}
 	const auto killer_type = killer->type;
 	if (killer_type == object_type::OBJ_CNTRLCEN)
 	{
+		replay_note_kill(0xffffu, killed_pnum, 0);
 		if (+(Game_mode & GM_TEAM))
 			-- team_kills[multi_get_team_from_player(Netgame, killed_pnum)];
 		++ killed.ctype.player_info.net_killed_total;
@@ -1128,6 +1133,7 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 
 	else if ((killer_type != object_type::OBJ_PLAYER) && (killer_type != object_type::OBJ_GHOST))
 	{
+		replay_note_kill(0xffffu, killed_pnum, 0);
 #if DXX_BUILD_DESCENT == 2
 		if (killer_type == object_type::OBJ_WEAPON && get_weapon_id(killer) == weapon_id_type::PMINE_ID)
 		{
@@ -1176,6 +1182,7 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 
 			if (Newdemo_state == ND_STATE_RECORDING)
 				newdemo_record_multi_kill(killed_pnum, -1);
+			replay_note_kill(killed_pnum, killed_pnum, -1);
 		}
 		if (killer_pnum == Player_num)
 		{
@@ -1242,6 +1249,7 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 			
 			if (Newdemo_state == ND_STATE_RECORDING)
 				newdemo_record_multi_kill(killer_pnum, 1);
+			replay_note_kill(killer_pnum, killed_pnum, 1);
 		}
 
 		if (!victim_kill_counted)

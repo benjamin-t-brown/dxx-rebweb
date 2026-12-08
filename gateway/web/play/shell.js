@@ -2141,7 +2141,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal', 'replays-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -2998,8 +2998,299 @@
 		showTab('graphics');
 	}
 
+	/* ---- match replays ---- */
+
+	let replayEntries = [];
+	let replayPlayer = null;
+	let replayViewer = null;
+	let replaySeeking = false;
+
+	function replayStatus(text, bad) {
+		const el = $('replays-status');
+		el.textContent = text || '';
+		el.style.color = bad ? '#ff9a9a' : '';
+	}
+
+	function replayDuration(ms) {
+		return DxxReplay.formatTime(ms);
+	}
+
+	function replayRowScoreboard(r) {
+		const players = (r.scoreboard || r.players || []).slice(0, 6);
+		if (!players.length)
+			return '—';
+		return players.map(function (p) { return (p.callsign || 'Pilot') + ' ' + (p.score || 0); }).join(', ');
+	}
+
+	function renderReplayList(data) {
+		const body = $('replays-body');
+		body.textContent = '';
+		replayEntries = data.replays || [];
+		if (!replayEntries.length) {
+			const tr = document.createElement('tr');
+			const td = document.createElement('td');
+			td.colSpan = 6;
+			td.className = 'rp-empty';
+			td.textContent = data.total ? 'No replays match this filter.' : 'No recorded matches yet. Play on a dedicated server, then come back.';
+			tr.appendChild(td);
+			body.appendChild(tr);
+			return;
+		}
+		for (const r of replayEntries) {
+			const tr = document.createElement('tr');
+			const cells = [
+				r.started_at ? new Date(r.started_at).toLocaleString() : '',
+				(r.mission_title || r.mission || '') + ' / ' + (r.level || 1),
+				r.mode || '',
+				replayRowScoreboard(r),
+				replayDuration(r.duration_ms),
+			];
+			for (const text of cells) {
+				const td = document.createElement('td');
+				td.textContent = text;
+				tr.appendChild(td);
+			}
+			const actions = document.createElement('td');
+			actions.className = 'rp-actions';
+			const watch = document.createElement('button');
+			watch.type = 'button';
+			watch.textContent = 'Watch';
+			watch.addEventListener('click', function () { watchReplayEntry(r); });
+			const download = document.createElement('button');
+			download.type = 'button';
+			download.className = 'link-btn';
+			download.textContent = 'Download';
+			download.addEventListener('click', function () { downloadReplay(r); });
+			actions.append(watch, download);
+			tr.appendChild(actions);
+			body.appendChild(tr);
+		}
+	}
+
+	async function loadReplays() {
+		replayStatus('Loading replays...');
+		const params = new URLSearchParams({limit: '50'});
+		const gameFilter = $('replays-game').value;
+		const search = $('replays-search').value.trim();
+		if (gameFilter)
+			params.set('game', gameFilter);
+		if (search)
+			params.set('q', search);
+		try {
+			const res = await fetch('/api/replays?' + params.toString(), {cache: 'no-store'});
+			if (!res.ok)
+				throw new Error('HTTP ' + res.status);
+			const data = await res.json();
+			renderReplayList(data);
+			replayStatus(data.total ? ('Showing ' + replayEntries.length + ' of ' + data.total + ' recorded matches') : '');
+		} catch (e) {
+			replayEntries = [];
+			renderReplayList({replays: []});
+			replayStatus('Could not load replays: ' + e.message, true);
+		}
+	}
+
+	function downloadReplay(entry) {
+		const a = document.createElement('a');
+		a.href = entry.download_url || ('/api/replays/' + encodeURIComponent(entry.id));
+		a.download = (entry.id || 'replay') + '.dxr';
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
+	}
+
+	function replayTitle(entry, metadata) {
+		metadata = metadata || {};
+		const map = entry.mission_title || entry.title || metadata.mission_title || metadata.mission || 'Match';
+		const level = entry.level || metadata.level || 1;
+		return map + ' / Level ' + level + (entry.mode ? ' · ' + entry.mode : '');
+	}
+
+	async function watchReplayEntry(entry) {
+		replayStatus('Loading replay...');
+		try {
+			const res = await fetch(entry.download_url || ('/api/replays/' + encodeURIComponent(entry.id)), {cache: 'no-store'});
+			if (!res.ok)
+				throw new Error('HTTP ' + res.status);
+			const buffer = await res.arrayBuffer();
+			const replay = DxxReplay.parse(buffer);
+			openReplayPlayer(replay, entry);
+			replayStatus('');
+		} catch (e) {
+			replayStatus('Could not play replay: ' + e.message, true);
+		}
+	}
+
+	async function watchReplayFile(file) {
+		if (!file)
+			return;
+		if (file.size > (128 << 20)) {
+			replayStatus('That replay is larger than the 128 MiB safety limit.', true);
+			return;
+		}
+		replayStatus('Reading ' + file.name + '...');
+		try {
+			const buffer = await file.arrayBuffer();
+			const replay = DxxReplay.parse(buffer);
+			openReplayPlayer(replay, {id: file.name, mission_title: file.name, mode: replay.metadata.mode || ''});
+			replayStatus('');
+		} catch (e) {
+			replayStatus('Not a valid replay: ' + e.message, true);
+		}
+	}
+
+	function replayBookmarkLabel(replay, bookmark) {
+		return DxxReplay.formatTime(bookmark.t) + '  ' + bookmark.label;
+	}
+
+	function openReplayPlayer(replay, entry) {
+		closeReplayPlayer();
+		const canvas = $('replay-canvas');
+		canvas.width = Math.max(640, Math.floor(window.innerWidth));
+		canvas.height = Math.max(360, Math.floor(window.innerHeight));
+		replayPlayer = DxxReplay.createPlayer(replay);
+		$('replay-title').textContent = replayTitle(entry || {}, replay.metadata);
+		const subtitle = [];
+		if (entry && entry.started_at)
+			subtitle.push(new Date(entry.started_at).toLocaleString());
+		if (replay.duration)
+			subtitle.push('Duration ' + DxxReplay.formatTime(replay.duration));
+		if (replay.metadata && replay.metadata.level_sha256)
+			subtitle.push('Level ' + String(replay.metadata.level_sha256).slice(0, 8));
+		$('replay-subtitle').textContent = subtitle.join(' · ');
+		const select = $('replay-follow');
+		select.textContent = '';
+		for (const id of replayPlayer.ids()) {
+			const option = document.createElement('option');
+			option.value = String(id);
+			option.textContent = replayPlayer.name(id);
+			select.appendChild(option);
+		}
+		select.value = String(replayPlayer.follow);
+		const bookmarks = $('replay-bookmarks');
+		bookmarks.textContent = '';
+		for (const b of replayPlayer.bookmarks()) {
+			const li = document.createElement('li');
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.textContent = replayBookmarkLabel(replay, b);
+			button.addEventListener('click', function () {
+				replayPlayer.seek(b.t);
+				replayPlayer.pause();
+				updateReplayHud();
+			});
+			li.appendChild(button);
+			bookmarks.appendChild(li);
+		}
+		if (!bookmarks.children.length) {
+			const li = document.createElement('li');
+			li.textContent = 'No player kills in this match.';
+			bookmarks.appendChild(li);
+		}
+		const chat = $('replay-chat');
+		chat.textContent = '';
+		for (const line of replayPlayer.chat()) {
+			const li = document.createElement('li');
+			li.textContent = DxxReplay.formatTime(line.t) + '  ' + line.name + ': ' + line.text;
+			chat.appendChild(li);
+		}
+		if (!chat.children.length) {
+			const li = document.createElement('li');
+			li.textContent = 'No public chat.';
+			chat.appendChild(li);
+		}
+		$('replay-seek').max = String(Math.max(1, replay.duration));
+		$('replay-duration').textContent = replayDuration(replay.duration);
+		$('replay-player').hidden = false;
+		document.body.classList.add('replay-open');
+		replayViewer = DxxReplay.createViewer(canvas, replayPlayer, {onFrame: updateReplayHud});
+		replayViewer.start();
+		updateReplayHud();
+	}
+
+	function closeReplayPlayer() {
+		if (replayViewer) {
+			replayViewer.stop();
+			replayViewer = null;
+		}
+		replayPlayer = null;
+		$('replay-player').hidden = true;
+		document.body.classList.remove('replay-open');
+	}
+
+	function updateReplayHud() {
+		if (!replayPlayer)
+			return;
+		$('replay-time').textContent = replayDuration(replayPlayer.time);
+		if (!replaySeeking)
+			$('replay-seek').value = String(Math.round(replayPlayer.time));
+		$('replay-play').textContent = replayPlayer.playing ? 'Pause' : 'Play';
+		$('replay-freefly').classList.toggle('active', replayPlayer.freeFly);
+		$('replay-automap').classList.toggle('active', replayPlayer.automap);
+		$('replay-follow').value = String(replayPlayer.follow);
+		for (const b of document.querySelectorAll('#replay-speeds button'))
+			b.classList.toggle('active', Number(b.dataset.speed) === replayPlayer.speed);
+	}
+
+	function openReplays() {
+		openModal('replays-modal');
+		loadReplays();
+	}
+
 	/* ---- wiring ---- */
 
+	$('btn-replays').addEventListener('click', openReplays);
+	$('replays-game').addEventListener('change', loadReplays);
+	$('replays-search').addEventListener('input', function () {
+		if (replaySearchTimer)
+			clearTimeout(replaySearchTimer);
+		replaySearchTimer = setTimeout(loadReplays, 200);
+	});
+	let replaySearchTimer = 0;
+	$('replays-drop').addEventListener('click', function () { $('replays-file').click(); });
+	$('replays-drop').addEventListener('keydown', function (e) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			$('replays-file').click();
+		}
+	});
+	$('replays-drop').addEventListener('dragover', function (e) {
+		e.preventDefault();
+		$('replays-drop').classList.add('drag');
+	});
+	$('replays-drop').addEventListener('dragleave', function () { $('replays-drop').classList.remove('drag'); });
+	$('replays-drop').addEventListener('drop', function (e) {
+		e.preventDefault();
+		$('replays-drop').classList.remove('drag');
+		watchReplayFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+	});
+	$('replays-file').addEventListener('change', function () {
+		const input = $('replays-file');
+		const file = input.files && input.files[0];
+		input.value = '';
+		watchReplayFile(file);
+	});
+	$('replay-close').addEventListener('click', closeReplayPlayer);
+	$('replay-play').addEventListener('click', function () { replayPlayer.toggle(); updateReplayHud(); });
+	$('replay-follow-prev').addEventListener('click', function () { replayPlayer.cycleFollow(-1); updateReplayHud(); });
+	$('replay-follow-next').addEventListener('click', function () { replayPlayer.cycleFollow(1); updateReplayHud(); });
+	$('replay-follow').addEventListener('change', function () {
+		replayPlayer.setFollow(Number($('replay-follow').value));
+		updateReplayHud();
+	});
+	$('replay-freefly').addEventListener('click', function () { replayPlayer.toggleFreeFly(); updateReplayHud(); });
+	$('replay-automap').addEventListener('click', function () { replayPlayer.toggleAutomap(); updateReplayHud(); });
+	for (const button of document.querySelectorAll('#replay-speeds button'))
+		button.addEventListener('click', function () { replayPlayer.setSpeed(Number(button.dataset.speed)); updateReplayHud(); });
+	$('replay-seek').addEventListener('input', function () {
+		replaySeeking = true;
+		replayPlayer.seek(Number($('replay-seek').value));
+		updateReplayHud();
+	});
+	$('replay-seek').addEventListener('change', function () {
+		replaySeeking = false;
+		replayPlayer.seek(Number($('replay-seek').value));
+	});
 	for (const tab of document.querySelectorAll('.game-tab'))
 		tab.addEventListener('click', function () { if (!booted) setGame(tab.dataset.game); });
 	$('data-open').addEventListener('click', function () { openDataModal(''); });
@@ -3129,6 +3420,25 @@
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
 	}
 	document.addEventListener('keydown', function (e) {
+		if (replayPlayer && !$('replay-player').hidden && !(e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName || ''))) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				closeReplayPlayer();
+				return;
+			}
+			if (e.key === ' ') {
+				e.preventDefault();
+				replayPlayer.toggle();
+				updateReplayHud();
+				return;
+			}
+			if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+				e.preventDefault();
+				replayPlayer.seek(replayPlayer.time + (e.key === 'ArrowLeft' ? -5000 : 5000));
+				updateReplayHud();
+				return;
+			}
+		}
 		if (booted)
 			return;
 		if (onRebindKey(e))
@@ -3158,6 +3468,9 @@
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		lobby: function () { return lobbyView; }, openInvite: openInvite,
 		loadLobbyZipFile: loadLobbyZipFile, loadLobbyZipUrl: loadLobbyZipUrl, copyLobbyInvite: copyLobbyInvite,
+		openReplays: openReplays, loadReplays: loadReplays, watchReplayEntry: watchReplayEntry,
+		watchReplayFile: watchReplayFile, closeReplayPlayer: closeReplayPlayer,
+		replayPlayer: function () { return replayPlayer; }, replayViewer: function () { return replayViewer; },
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;
 

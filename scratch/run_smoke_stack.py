@@ -232,6 +232,10 @@ def main() -> int:
         "gateway_ipc_port": 42601,
         "admin_password": args.admin_password,
         "state_dir": str(state_d1),
+        "replays_enabled": True,
+        "replay_dir": str(run_dir / "replays"),
+        "max_replays": 20,
+        "max_replay_mb": 256,
     }
     d2_cfg = {
         "game_name": "D2X Local Anarchy",
@@ -248,6 +252,10 @@ def main() -> int:
         "gateway_ipc_port": 42602,
         "admin_password": args.admin_password,
         "state_dir": str(state_d2),
+        "replays_enabled": True,
+        "replay_dir": str(run_dir / "replays"),
+        "max_replays": 20,
+        "max_replay_mb": 256,
     }
     if d2_retail:
         d2_cfg["mission_pool"] = ["athena2", "adak", "stadium", "shootout", "camenae", "joust"]
@@ -266,6 +274,12 @@ def main() -> int:
             "enabled": True,
             "wasm_dir": str(ROOT / "build-wasm"),
             "shareware_dir": str(ROOT / "shareware-data"),
+        },
+        "replays": {
+            "dir": str(run_dir / "replays"),
+            "max_file_bytes": 134217728,
+            "retention_count": 20,
+            "retention_mb": 256,
         },
         # Create Game: the gateway spawns d1x/d2x-dedicated rooms from these binaries.
         "rooms": {

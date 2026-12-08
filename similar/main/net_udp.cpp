@@ -65,6 +65,7 @@
 #include "sounds.h"
 #include "text.h"
 #include "newdemo.h"
+#include "replay.h"
 #include "multibot.h"
 #include "state.h"
 #include "wall.h"
@@ -7187,6 +7188,7 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 				}
 				if (!fire_result.allowed)
 					continue;
+				replay_note_weapon_fire(origin, raw);
 			}
 		}
 
@@ -7233,6 +7235,8 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 				// stays private, and the engine-side hook sanitizes and
 				// rate-limits the line before the gateway sees it.
 				dedicated_chat_observe(origin, message.data());
+			if (from_client && stream_to_spectators)
+				replay_note_chat(origin, message.data());
 #endif
 		}
 

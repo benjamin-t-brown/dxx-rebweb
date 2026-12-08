@@ -189,7 +189,7 @@ func Register(mux *http.ServeMux, cfg Config) error {
 				http.ServeFileFS(w, r, cfg.Assets, "index.html")
 			})
 		}
-		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/zip.js", "/shareware.js", "/vote.js", "/browser.js", "/settings.js", "/map_parser.js", "/map_preview.js", "/assets/"} {
+		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/zip.js", "/shareware.js", "/vote.js", "/browser.js", "/replay.js", "/settings.js", "/map_parser.js", "/map_preview.js", "/assets/"} {
 			mux.Handle("GET "+p, files)
 		}
 	}

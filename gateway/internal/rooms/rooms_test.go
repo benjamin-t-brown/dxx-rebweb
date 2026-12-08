@@ -501,6 +501,59 @@ func TestStartLevelWrittenToServerJSON(t *testing.T) {
 	}
 }
 
+// A gateway-spawned room must record into the gateway's shared, indexed replay
+// directory with gateway-wide retention, not into its disposable work dir.
+func TestRoomServerJSONCarriesReplaySettings(t *testing.T) {
+	replayDir := filepath.Join(t.TempDir(), "replays")
+	h := newHarness(t, Config{ReplayDir: replayDir, MaxReplays: 7, MaxReplayMB: 128, MaxReplayFileMB: 16}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.15", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, resp.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc struct {
+		ReplaysEnabled  bool   `json:"replays_enabled"`
+		ReplayDir       string `json:"replay_dir"`
+		MaxReplays      int    `json:"max_replays"`
+		MaxReplayMB     int    `json:"max_replay_mb"`
+		MaxReplayFileMB int    `json:"max_replay_file_mb"`
+	}
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if !sc.ReplaysEnabled || sc.ReplayDir != replayDir {
+		t.Fatalf("server.json replays_enabled=%v replay_dir=%q, want true %q", sc.ReplaysEnabled, sc.ReplayDir, replayDir)
+	}
+	if sc.MaxReplays != 7 || sc.MaxReplayMB != 128 || sc.MaxReplayFileMB != 16 {
+		t.Fatalf("server.json replay limits = %d/%d/%d, want 7/128/16", sc.MaxReplays, sc.MaxReplayMB, sc.MaxReplayFileMB)
+	}
+}
+
+func TestRoomWithoutReplayLibraryDisablesRecording(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.16", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, resp.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc struct {
+		ReplaysEnabled bool   `json:"replays_enabled"`
+		ReplayDir      string `json:"replay_dir"`
+	}
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if sc.ReplaysEnabled || sc.ReplayDir != "" {
+		t.Fatalf("server.json replay settings = %v %q, want recording disabled", sc.ReplaysEnabled, sc.ReplayDir)
+	}
+}
+
 func TestEmptiedRoomReapedPromptly(t *testing.T) {
 	h := newHarness(t, Config{}, nil)
 	resp, err := h.m.Create(t.Context(), "198.51.100.14", sampleRequest())

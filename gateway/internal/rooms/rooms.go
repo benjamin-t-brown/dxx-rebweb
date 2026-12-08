@@ -60,6 +60,16 @@ type Config struct {
 	// Empty uses the gateway's own missions directory.
 	MissionsDir string `json:"missions_dir"`
 	WorkDir     string `json:"work_dir"`
+	// ReplayDir is the gateway's shared, indexed replay directory.  Empty
+	// disables recording for spawned rooms.  When set, every room writes into
+	// the same directory so the gateway's replay store indexes its matches and
+	// retention applies gateway-wide rather than per room.
+	ReplayDir string `json:"replay_dir"`
+	// MaxReplays and MaxReplayMB are the recorder's retention limits.  Zero
+	// uses the engine defaults (64 matches and 512 MiB).
+	MaxReplays      int `json:"max_replays"`
+	MaxReplayMB     int `json:"max_replay_mb"`
+	MaxReplayFileMB int `json:"max_replay_file_mb"`
 }
 
 // Deps are the gateway services a room needs, plus test hooks.
@@ -216,6 +226,11 @@ const (
 	statusTimeout    = 2 * time.Second
 	stopTimeout      = 3 * time.Second
 	logTailBytes     = 8 << 10
+	// defaultMaxReplays and defaultMaxReplayMB mirror the dedicated server's
+	// recorder defaults (similar/main/dedicated.cpp).  A room inherits them
+	// when the gateway replay library does not specify its own retention.
+	defaultMaxReplays  = 64
+	defaultMaxReplayMB = 512
 )
 
 // modeTable maps the API mode names to engine mode names, per game.
@@ -1224,6 +1239,16 @@ type serverConfig struct {
 	// match.  dxx-dedicated admits those players' first connection even after
 	// the round went live.
 	JoinRoster []string `json:"join_roster,omitempty"`
+	// Replay recording.  A gateway-spawned room shares the gateway's replay
+	// directory so the replay store can index its finished matches.  When the
+	// gateway has no replay library, replays_enabled is written as false
+	// instead of letting the engine default to a directory inside the room
+	// work dir, which would be deleted with the room.
+	ReplaysEnabled  bool   `json:"replays_enabled"`
+	ReplayDir       string `json:"replay_dir,omitempty"`
+	MaxReplays      int    `json:"max_replays,omitempty"`
+	MaxReplayMB     int    `json:"max_replay_mb,omitempty"`
+	MaxReplayFileMB int    `json:"max_replay_file_mb,omitempty"`
 }
 
 // spawn writes the room's files, starts the process and waits until its RPC
@@ -1262,6 +1287,23 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
 		AllowJoinInProgress: v.allowJoinInProgress,
+	}
+	/* Record into the gateway's shared replay directory so the finished match
+	 * is listed and downloadable.  Without one, recording must be off: the
+	 * engine's relative default would put the file inside this room's work
+	 * dir, which is deleted when the room is reaped. */
+	if m.cfg.ReplayDir != "" {
+		sc.ReplaysEnabled = true
+		sc.ReplayDir = m.cfg.ReplayDir
+		sc.MaxReplays = m.cfg.MaxReplays
+		if sc.MaxReplays <= 0 {
+			sc.MaxReplays = defaultMaxReplays
+		}
+		sc.MaxReplayMB = m.cfg.MaxReplayMB
+		if sc.MaxReplayMB <= 0 {
+			sc.MaxReplayMB = defaultMaxReplayMB
+		}
+		sc.MaxReplayFileMB = m.cfg.MaxReplayFileMB
 	}
 	m.mu.Lock()
 	for _, id := range r.joinRoster {

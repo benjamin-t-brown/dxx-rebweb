@@ -64,6 +64,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "multi.h"
 #include "cntrlcen.h"
 #include "newdemo.h"
+#include "replay.h"
 #include "endlevel.h"
 #include "multibot.h"
 #include "playsave.h"
@@ -2432,6 +2433,7 @@ namespace {
 
 static void collide_player_and_powerup(const d_robot_info_array &, object &playerobj, const vmobjptridx_t powerup, const vms_vector &)
 {
+	replay_note_powerup(get_player_id(playerobj), static_cast<int>(get_powerup_id(powerup)));
 	if (Endlevel_sequence == endlevel_sequence::off &&
 		Player_dead_state == player_dead_state::no &&
 		get_player_id(playerobj) == Player_num)

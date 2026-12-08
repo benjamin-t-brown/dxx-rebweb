@@ -24,6 +24,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "digi.h"
 #include "textures.h"
 #include "newdemo.h"
+#include "replay.h"
 #include "multi.h"
 #include "gameseq.h"
 #include "physfs-serial.h"
@@ -476,6 +477,7 @@ void wall_open_door(const vmsegptridx_t seg, const sidenum_t side)
 	if (Newdemo_state == ND_STATE_RECORDING) {
 		newdemo_record_door_opening(seg, side);
 	}
+	replay_note_door(seg.get_unchecked_index(), underlying_value(side));
 
 	if (w->linked_wall != wall_none)
 	{
@@ -826,6 +828,7 @@ void wall_close_door(wall_array &Walls, const vmsegptridx_t seg, const sidenum_t
 	if (Newdemo_state == ND_STATE_RECORDING) {
 		newdemo_record_door_opening(seg, side);
 	}
+	replay_note_door(seg.get_unchecked_index(), underlying_value(side));
 
 	if (w->linked_wall != wall_none)
 	{

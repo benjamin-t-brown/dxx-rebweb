@@ -49,6 +49,7 @@
 #include "physfs_list.h"
 #include "physfsx.h"
 #include "player.h"
+#include "replay.h"
 #include "strutil.h"
 #include "text.h"
 #include "timer.h"
@@ -103,6 +104,13 @@ struct server_config
 	uint16_t gateway_ipc_port = 0;
 	std::string admin_password;
 	std::string state_dir;
+	/* Automatic match replay recording.  Replays are written as a bounded,
+	 * rotated library of .dxr files with a JSON metadata sidecar. */
+	bool replays_enabled = true;
+	std::string replay_dir = "replays";
+	unsigned max_replays = 64;
+	unsigned max_replay_mb = 512;
+	unsigned max_replay_file_mb = 32;
 	::dcx::anticheat::server_settings anticheat;
 };
 
@@ -260,6 +268,13 @@ server_config read_config(const std::string &path)
 	config.gateway_ipc_port = static_cast<uint16_t>(unsigned_value("gateway_ipc_port", 0, 0, UINT16_MAX));
 	config.admin_password = string_value("admin_password", {});
 	config.state_dir = string_value("state_dir", {});
+	config.replays_enabled = bool_value("replays_enabled", config.replays_enabled);
+	config.replay_dir = string_value("replay_dir", config.replay_dir);
+	config.max_replays = unsigned_value("max_replays", config.max_replays, 0, 100000);
+	config.max_replay_mb = unsigned_value("max_replay_mb", config.max_replay_mb, 0, 1u << 20);
+	config.max_replay_file_mb = unsigned_value("max_replay_file_mb", config.max_replay_file_mb, 1, 1024);
+	if (config.replays_enabled && config.replay_dir.empty())
+		throw std::runtime_error("replay_dir must not be empty when replays are enabled");
 	if (root.isMember("anticheat"))
 	{
 		const auto &ac = root["anticheat"];
@@ -968,6 +983,13 @@ public:
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("udp_port", config.udp_port);
+		o.set("replays_enabled", config.replays_enabled);
+		if (config.replays_enabled)
+		{
+			o.set("replays", replay_library_count());
+			o.set("replay_bytes", static_cast<int64_t>(replay_library_bytes()));
+			o.set("replay_recording", replay_recording_active());
+		}
 		o.set("uptime_sec", static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(clock::now() - started).count()));
 		o.set("queued_next", queued ? level_json(*queued) : json_value());
 		return o;
@@ -1322,6 +1344,18 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 	auto last_vote_update = last_frame;
 	auto &mapvote = dedicated_mapvote();
 	const auto voting_enabled = [&] { return config.vote_time && (mapvote.pool().size() > 1 || mapvote.settings().allow_extend_current); };
+	/* The level information is captured when the mission loads, but recording
+	 * only starts when the match goes live.  A second playing period on the
+	 * same level (after the last player leaves) therefore gets its own replay
+	 * id, clock and metadata instead of one replay with a dead lobby at the
+	 * head or an unrecorded continuation after the first finish. */
+	std::optional<::dcx::replay::match_recording_gate> replay_gate;
+
+	const auto finish_replay = [&](const char *reason) {
+		replay_finish(reason);
+		if (replay_gate)
+			replay_gate->match_finished();
+	};
 
 	const auto finish_vote = [&] {
 		const auto result = mapvote.resolve();
@@ -1343,6 +1377,10 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 	{
 		if (state == dedicated_match_state::loading_mission)
 		{
+			/* A previous round normally finished at its end reason or when its
+			 * last player left.  Finish anything still open before replacing
+			 * the level geometry. */
+			finish_replay("level change");
 			current = next;
 			control.current = current;
 			if (const auto mode = control.take_pending_mode())
@@ -1351,6 +1389,25 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				Netgame.gamemode = *mode;
 			}
 			load_rotation_level(rotation[current]);
+			if (config.replays_enabled)
+			{
+				::dcx::replay::replay_begin_info replay;
+				replay.game_id = DXX_BUILD_DESCENT == 1 ? ::dcx::replay::game::d1 : ::dcx::replay::game::d2;
+				replay.directory = config.replay_dir;
+				replay.mission = rotation[current].slug;
+				replay.mission_title = rotation[current].title;
+				replay.mode = mode_name(config.mode);
+				replay.level = rotation[current].level;
+				replay.level_sha256 = ::dcx::replay::hex_digest(std::span<const uint8_t>{Netgame.mission_sha256.data(), Netgame.mission_sha256.size()});
+				replay.max_replays = config.max_replays;
+				replay.max_replay_mb = config.max_replay_mb;
+				replay.max_file_mb = config.max_replay_file_mb;
+				if (!replay_gate)
+					replay_gate.emplace();
+				replay_gate->level_loaded(std::move(replay));
+			}
+			else
+				replay_gate.reset();
 			dedicated_admin_event("map", "loaded " + rotation[current].slug + " level " + std::to_string(rotation[current].level));
 			mapvote.note_map_played(rotation[current].slug);
 			mapvote.reset();
@@ -1387,6 +1444,11 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		}
 		if (state == dedicated_match_state::waiting_for_players && playing_count)
 		{
+			if (replay_gate)
+			{
+				if (const auto *info = replay_gate->match_started())
+					replay_begin(*info);
+			}
 			state = dedicated_match_state::playing;
 			dedicated_udp_set_match_live(true);
 			last_frame = now;
@@ -1402,6 +1464,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				const auto elapsed = std::min(now - last_frame, clock::duration{50ms});
 				const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
 				dedicated_game_frame(static_cast<fix>(elapsed_us * F1_0 / 1000000));
+				replay_frame();
 				last_frame = now;
 			}
 			if (kill_goal_reached(config.kill_goal))
@@ -1421,6 +1484,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			end_reason = "admin";
 		if (end_reason)
 		{
+			finish_replay(end_reason);
 			intermission_requested = false;
 			state = dedicated_match_state::intermission;
 			/* Players may still be in the match between levels; the round is
@@ -1504,11 +1568,15 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		}
 		else if (state == dedicated_match_state::playing && !playing_count)
 		{
+			/* The last player left.  The round is over for recording purposes,
+			 * even though the server waits for the next player to join. */
+			finish_replay("players left");
 			state = dedicated_match_state::waiting_for_players;
 			dedicated_udp_set_match_live(false);
 			std::puts("WaitingForPlayers");
 		}
 	}
+	finish_replay("shutdown");
 }
 
 }

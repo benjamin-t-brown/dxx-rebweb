@@ -16,6 +16,7 @@ const {buildZip} = require('./zip_fixture.js');
 const {fileBytes} = require('./game_data_fixture.js');
 const DxxMapParser = require('./play/map_parser.js');
 const DxxMapPreview = require('./play/map_preview.js');
+const {makeReplay} = require('./replay_test.js');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
 const html = read('index.html');
@@ -61,10 +62,13 @@ assert.ok(/<h2><img id="sp-title" alt="Singleplayer Descent 1"><\/h2>\s*<img id=
 assert.ok(spPage.includes('backtick') && spPage.includes('F11') && spPage.includes('Ctrl+W') && spPage.includes('Alt+F1-F11') && spPage.includes('Esc'), 'Singleplayer page note');
 assert.ok(/data-mode="singleplayer"[^>]*>Singleplayer</.test(topbar) && /data-mode="multiplayer"[^>]*>Multiplayer</.test(topbar), 'Singleplayer / Multiplayer tabs in the top bar');
 assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="mode-tabs"') && !topbar.slice(0, topbar.indexOf('</header>')).includes('id="callsign-field"'), 'game tabs left, mode tabs right, callsign no longer in the top bar');
-assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'About follows the mode tabs, split by a vertical rule');
+assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*<button type="button" id="btn-replays"[^>]*>Replays<\/button>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'Replays and About follow the mode tabs, split by a vertical rule');
 assert.ok(html.indexOf('id="create-section"') < html.indexOf('id="callsign-row"') && html.indexOf('id="callsign-row"') < html.indexOf('<h2>Server Browser</h2>') && html.indexOf('id="callsign-field"') > html.indexOf('id="callsign-row"'), 'Callsign has its own row below the settings row and above the Server Browser');
 assert.ok(/#callsign-row\s*\{[^}]*border-bottom:\s*1px solid #555/.test(css), 'the callsign row has the same divider as the settings row');
 assert.ok(/id="about-modal"/.test(html) && html.includes('href="https://github.com/benjamin-t-brown/dxx-rebirth-dedicated"'), 'About opens a modal that links to the GitHub repository');
+assert.ok(/id="replays-modal"/.test(html) && /id="replays-table"/.test(html) && /id="replays-drop"/.test(html), 'the Replays modal lists matches and accepts dropped .dxr files');
+assert.ok(/id="replay-player"/.test(html) && /id="replay-canvas"/.test(html) && /id="replay-follow"/.test(html) && /data-speed="0.25"/.test(html) && /data-speed="4"/.test(html) && /id="replay-seek"/.test(html) && /id="replay-bookmarks"/.test(html), 'the replay player exposes Follow-Cam, speed, timeline and kill bookmark controls');
+assert.ok(/id="replay-freefly"/.test(html) && /id="replay-automap"/.test(html), 'the replay player exposes Free-Fly and Automap');
 assert.ok(/id="topbar-actions">\s*<div id="mode-tabs"/.test(topbar), 'mode tabs sit where Settings used to');
 assert.ok(topbar.indexOf('id="btn-settings"') > topbar.indexOf('</header>') && topbar.indexOf('id="btn-settings"') < topbar.length, 'Settings is outside the top bar');
 assert.ok(html.indexOf('id="btn-settings"') < html.indexOf('<h2>Server Browser</h2>'), 'Settings sits above the Server Browser heading');
@@ -1925,7 +1929,7 @@ sandbox.window.fetch = sandbox.fetch;
 const winListeners = {};
 sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
 vm.createContext(sandbox);
-const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
+const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'replay.js', 'settings.js'];
 for (const f of SHELL_FILES)
 	vm.runInContext(read(f), sandbox, {filename: f});
 // What /data holds for the Game Data checks: a Map of lower-case names to byte lengths.  Shareware by default.
@@ -1953,6 +1957,46 @@ for (const c of BITMAP_CONTROLS) {
 }
 const bitmapLabel = (c) => c.label.replace('&amp;', '&');
 const settle = () => new Promise((r) => setTimeout(r, 5));
+
+// Replays UI: list a recorded match, load it into the in-page player, switch
+// Follow-Cam, seek, and close.  Everything runs against the stub DOM; no
+// browser, canvas, pointer lock, fullscreen or audio is touched.
+async function replayShellChecks() {
+	const entry = {
+		id: '20261208T120000Z-d2-1-abcdef12', game: 'd2', mission: 'd2', mission_title: 'Test Mine',
+		level: 1, mode: 'anarchy', started_at: '2026-12-08T12:00:00Z', duration_ms: 60000,
+		download_url: '/api/replays/20261208T120000Z-d2-1-abcdef12',
+		scoreboard: [{callsign: 'Alpha', score: 5}], players: [{callsign: 'Alpha', score: 5}],
+	};
+	const original = sandbox.fetch;
+	sandbox.fetch = async function (u, init) {
+		if (String(u).startsWith('/api/replays?'))
+			return {ok: true, json: async () => ({replays: [entry], total: 1})};
+		if (String(u) === entry.download_url)
+			return {ok: true, arrayBuffer: async () => makeReplay().buffer};
+		return original(u, init);
+	};
+	try {
+		await sandbox.DxxShell.loadReplays();
+		assert.strictEqual(el('replays-body').children.length, 1, 'Replays lists the recorded match');
+		assert.ok(el('replays-body').children[0].children[1].text.includes('Test Mine'), 'the map and level are shown');
+		assert.strictEqual(el('replays-body').children[0].children[4].text, '1:00', 'the duration is shown');
+		await sandbox.DxxShell.watchReplayEntry(entry);
+		assert.strictEqual(el('replay-player').hidden, false, 'Watch opens the replay player');
+		assert.ok(sandbox.DxxShell.replayPlayer(), 'the player state machine is active');
+		assert.ok(el('replay-follow').children.length >= 2, 'Follow-Cam offers every recorded player');
+		assert.ok(el('replay-bookmarks').children.length >= 1, 'kill bookmarks are listed');
+		assert.strictEqual(el('replay-duration').textContent, '0:02', 'the timeline is bounded by the replay duration');
+		sandbox.DxxShell.replayPlayer().setSpeed(4);
+		sandbox.DxxShell.replayPlayer().seek(1000);
+		assert.strictEqual(sandbox.DxxShell.replayPlayer().speed, 4, 'speed control applied');
+		assert.strictEqual(sandbox.DxxShell.replayPlayer().time, 1000, 'timeline scrubbing applied');
+		sandbox.DxxShell.closeReplayPlayer();
+		assert.strictEqual(el('replay-player').hidden, true, 'the replay player closes');
+	} finally {
+		sandbox.fetch = original;
+	}
+}
 // Labels are plain text styled by CSS in the DescMenu face: no canvas, no hidden text.
 const assertLabel = (e, text, scale, why) => {
 	assert.strictEqual(e.textContent, text, why + ': label text');
@@ -3932,6 +3976,7 @@ setImmediate(async () => {
 	assert.strictEqual(el('data-modal').hidden, true, 'a storage event never opens Game Data by itself');
 	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
 
+	await replayShellChecks();
 	await mapParserChecks();
 	await mapPreviewChecks();
 	await mapShellChecks();

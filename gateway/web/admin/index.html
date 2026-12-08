@@ -110,6 +110,21 @@
       <ul id="bans" class="list"></ul>
     </section>
 
+    <section class="card wide" id="replays-card">
+      <h2>Match Replays</h2>
+      <p class="muted">Recorded automatically by the dedicated servers. Delete a recording or prune the library to the configured retention limits.</p>
+      <div class="row">
+        <input id="replay-max" type="number" min="0" value="64" aria-label="Maximum replays to keep">
+        <input id="replay-mb" type="number" min="0" value="512" aria-label="Maximum replay megabytes to keep">
+        <button type="button" id="replay-prune" class="ghost">Prune now</button>
+      </div>
+      <p id="replay-status" class="muted"></p>
+      <table id="replays">
+        <thead><tr><th>Date</th><th>Game</th><th>Map</th><th>Mode</th><th>Players</th><th>Duration</th><th>Size</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
     <section class="card wide" id="gateway-bans">
       <h2>Gateway-wide Bans</h2>
       <form id="gban-form" class="row">

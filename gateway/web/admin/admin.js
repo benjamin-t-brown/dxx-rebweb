@@ -103,6 +103,7 @@
     renderMaps();
     loadAudit();
     loadGatewayBans();
+    loadReplays();
     connect();
   }
 
@@ -543,6 +544,71 @@
     } catch (e) { toast("Ban: " + e.message, true); }
   });
   setInterval(() => { if (csrf) loadGatewayBans(); }, 15000);
+
+  // ---- match replays --------------------------------------------------
+  function formatDuration(ms) {
+    const total = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    const m = Math.floor(total / 60), s = total % 60;
+    return m + ":" + String(s).padStart(2, "0");
+  }
+
+  function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + " GiB";
+    if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MiB";
+    if (n >= 1 << 10) return (n / (1 << 10)).toFixed(1) + " KiB";
+    return n + " B";
+  }
+
+  function renderReplays(data) {
+    const tb = $("replays").tBodies[0];
+    tb.replaceChildren();
+    const list = data.replays || [];
+    $("replay-status").textContent = data.enabled === false
+      ? "Replay recording is not configured on this gateway."
+      : list.length + " of " + (data.total || list.length) + " recordings" + (data.dir ? " in " + data.dir : "");
+    for (const r of list) {
+      const players = (r.scoreboard || r.players || []).map((p) => p.callsign + " " + p.score).join(", ");
+      tb.append(el("tr", null,
+        el("td", { text: r.started_at ? new Date(r.started_at).toLocaleString() : "" }),
+        el("td", { text: String(r.game || "").toUpperCase() }),
+        el("td", { text: (r.mission_title || r.mission || "") + " / " + (r.level || 1) }),
+        el("td", { text: r.mode || "" }),
+        el("td", { text: players }),
+        el("td", { text: formatDuration(r.duration_ms) }),
+        el("td", { text: formatBytes(r.size) }),
+        el("td", { class: "actions" }, btn("Delete", async () => {
+          if (!confirm("Delete replay " + r.id + "?")) return;
+          try {
+            await api("replays/" + encodeURIComponent(r.id), { method: "DELETE" });
+            toast("Replay deleted");
+            loadReplays();
+            loadAudit();
+          } catch (e) { toast("Delete: " + e.message, true); }
+        }, "danger"))));
+    }
+    if (!list.length) tb.append(el("tr", null, el("td", { colspan: 8, class: "muted", text: data.enabled === false ? "Replays are disabled." : "No recorded matches yet." })));
+  }
+
+  async function loadReplays() {
+    try {
+      renderReplays(await api("replays"));
+    } catch (e) {
+      $("replay-status").textContent = "Could not load replays: " + e.message;
+    }
+  }
+
+  $("replay-prune").addEventListener("click", async () => {
+    try {
+      const res = await api("replays/prune", { method: "POST", body: {
+        max_replays: parseInt($("replay-max").value, 10) || 0,
+        max_replay_mb: parseInt($("replay-mb").value, 10) || 0,
+      } });
+      toast("Pruned " + (res.deleted || 0) + " replay(s)");
+      loadReplays();
+      loadAudit();
+    } catch (e) { toast("Prune: " + e.message, true); }
+  });
 
   if (window.__ADMIN_TEST__) window.__ADMIN_TEST__.render = render;
 

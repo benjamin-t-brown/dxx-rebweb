@@ -16532,10 +16532,351 @@
         "rationale": "Full-match replay serialization, bounded server retention, timeline scrubbing, and spectator-camera playback across D1X and D2X."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 3,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T13:41:43Z",
+          "finished_at": "2026-12-08T14:41:31Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-09\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 2297.4,
+            "status": "DONE",
+            "summary": "Implemented automatic dedicated-server match replay recording and a browser replay player for D1X and D2X. Added a self-contained binary replay codec (common/main/replay.h) with an embedded level geometry snapshot, timestamped player snapshots, and weapon/kill/door/powerup/chat events, plus CRC-32 and strict bounds/malformed-record validation. supported/main/replay.cpp records matches in dedicated builds, writes compact JSON metadata (match id, game, mission/level, mode, timestamps, duration, final scoreboard, event counts, file size and SHA-256), and applies max_replays / max_replay_mb rotation; native/WASM builds get inert stubs so they do not pull file I/O into the client. Dedicated config now accepts replays_enabled, replay_dir, max_replays, max_replay_mb and max_replay_file_mb, and the status RPC reports replay counts/bytes/recording state. Recording starts after each level load, snapshots at 10 Hz, and finalizes on kill goal/playtime/reactor/admin end, last player leaving, level change, or shutdown. Added gateway/internal/replays with os.OpenRoot-confined scanning and downloads, GET /api/replays with pagination/filtering, GET /api/replays/{id}, GET /api/replays/{id}/meta, admin list/delete/prune controls, and Web Admin UI. Added a Replays button/modal to the browser shell with match list, Watch/Download, and drag-and-drop .dxr loading; replay.js parses the format and renders a canvas player with Follow-Cam player switching, Free-Fly orbit/zoom, Automap, 0.25x/0.5x/1x/2x/4x speeds, pause/resume, timeline scrubbing, kill bookmarks, and public chat. Tests: Boost.Test replay codec suite (round-trip, malformed magic/version/truncation/CRC/count/order, bounds, overloaded-map, retention, hex), Go race tests for the replay store and HTTP API, and Node tests for parsing, playback state, shell listing/watch flow, and replay UI. Live silent headless verification against real D2 retail data confirmed dedicated recording, gateway indexing/download, browser parsing, and the Watch UI; D1 is covered by builds, codec tests, and the shared implementation (no local D1 retail data exists for a live browser join, per repository policy).",
+            "files_changed": [
+              ".gitignore",
+              "SConstruct",
+              "common/main/replay.h",
+              "common/unittest/replay.cpp",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/admin/admin.go",
+              "gateway/internal/admin/replays.go",
+              "gateway/internal/replays/replays.go",
+              "gateway/internal/replays/replays_test.go",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/play/index.html",
+              "gateway/web/play/replay.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/replay_test.js",
+              "gateway/web/render_test.go",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs",
+              "similar/main/collide.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/replay.cpp",
+              "similar/main/wall.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built cleanly with no warnings."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X Emscripten clients built cleanly; replay recorder is compiled out of non-dedicated builds."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "36 Boost.Test suites reported 'No errors detected', including the new replay codec suite."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector, including the new internal/replays package and Node-backed web tests."
+              },
+              {
+                "command": "cd gateway/web && node replay_test.js && node play_shell_test.js && node play_test.js && node render_test.js",
+                "passed": true,
+                "notes": "Replay parser/state tests, shell Replays UI tests, existing shell tests, and admin render tests passed."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs d2",
+                "passed": true,
+                "notes": "Silent headless D2 retail end-to-end: live match recorded, /api/replays listed it, download matched size/SHA-256 and DXRPLY01 magic, browser parsed it, and the Replays Watch UI opened with player controls; no desktop/audio/pointer-lock effects."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1291.06,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All four verification commands pass, and I found no critical defects. The replay codec, recorder, retention logic, gateway API and browser player are sound and are mirrored between C++ and JS. One functional gap remains. Gateway-spawned rooms are the main way matches are created, but they never receive a replay directory or limits. Their recordings therefore land in per-room work directories that the gateway replay store never indexes, so those matches cannot be listed, downloaded or watched. Evidence: `scons dedicated=1` built the D1X and D2X dedicated binaries with exit 0; the WASM build exited 0; `go test -race -count=1 ./...` passed every package including internal/replays; the Boost `check` target reported 36 suites with `No errors detected`, including the new `test-replay` (6 cases); the Node replay, shell, play and render tests passed. The first `check` run failed on `test-admin-rpc` because the Bash PATH lacked the UCRT64 DLLs. With the UCRT64 bin directory on PATH, the same target passed in isolation and then in a full re-run. I did not rerun the implementor's live `verify_web_join.mjs`.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dedicated servers record complete D1X and D2X multiplayer matches with bounded disk retention and structured match metadata.",
+                "passed": false,
+                "evidence": "The recorder is real and shared by D1X and D2X. `replay.cpp` begins after the level loads, takes 10 Hz snapshots, records kill/weapon/door/powerup/chat/join events and a geometry snapshot, finishes on every end path, and writes a JSON sidecar with the SHA-256 and scoreboard. `replay_finish` runs on end reason, last player leaving, level change and shutdown. Retention goes through `retention_expired`, which always keeps the newest replay, and the unit tests cover it. The dedicated build succeeds. It fails for rooms: `rooms.go` `serverConfig` has no replay fields, so room processes (`cmd.Dir=r.dir`) default to a relative `replays` directory inside the per-room work dir. Those recordings are never indexed by the gateway, and retention is per room rather than global. Static `-server-config` servers work when the operator sets `replay_dir`."
+              },
+              {
+                "criterion": "Gateway serves replay listings and downloads safely via /api/replays.",
+                "passed": true,
+                "evidence": "`replays.Store` opens the directory with `os.OpenRoot`. IDs must match a strict regex and are looked up in the index, never joined to a path. Metadata is capped at 1 MiB and replay size at a configurable maximum (default 128 MiB). The index validates that the sidecar id, file name and size match the file on disk. `GET /api/replays` supports pagination and game/mission/mode/q filters, and `GET /api/replays/{id}` returns `Content-Length`, an ETag and `nosniff`. Admin list, delete and prune are behind `a.guard` and audited. The race-enabled Go tests passed."
+              },
+              {
+                "criterion": "Players can browse, download, or watch replays directly in the browser with player POV switching (Follow-Cam), Free-Fly camera, pause/speed controls, and timeline scrubbing.",
+                "passed": true,
+                "evidence": "The shell has a Replays modal with list, Watch, Download and a drag-and-drop .dxr loader capped at 128 MiB. `replay.js` mirrors the C++ parser: magic, version, bounds, ordering, record count and CRC. The player offers Follow-Cam player switching, Free-Fly, Automap, 0.25x to 4x speed, pause, scrubbing and kill bookmarks. Names are inserted with `textContent` and there is no `innerHTML`. `replay_test.js` and `play_shell_test.js` passed. This is a self-contained canvas viewer rather than a replay loaded into the WASM engine as the spec literally describes. I accept it because the acceptance criteria are met."
+              },
+              {
+                "criterion": "Dedicated, WASM, Boost.Test, Go race tests, and Node tests all pass cleanly.",
+                "passed": true,
+                "evidence": "The dedicated and WASM builds exited 0. The `check` target gave 36 suites with `No errors detected` and exit 0 (see the PATH note in the summary), and `test-replay` passes directly. `go test -race -count=1 ./...` passed all packages. The Node tests replay_test, play_shell_test, play_test and render_test passed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "Gateway-spawned player-created rooms never get replay settings. `serverConfig` and `spawn` do not set `replays_enabled`, `replay_dir`, `max_replays` or `max_replay_mb`, so the dedicated server defaults to a relative `replays` directory inside the room's work dir. The gateway `replays.Store` is configured with a different `replays.dir` and never sees these files. Matches played in Create Game rooms therefore cannot be browsed, downloaded or watched. Retention is per room, so total disk use across many rooms is unbounded, and recordings are orphaned or lost when a room work dir is cleaned.",
+                "required_fix": "Add replay fields to `rooms.Config` and `serverConfig`, for example a shared `ReplayDir` plus count and MB limits. Have `buildApp` pass the gateway's `replays.Config` values to the room manager when replays are configured, and write `replays_enabled`, `replay_dir`, `max_replays` and `max_replay_mb` into each room's `server.json`. When no replay dir is configured, write `replays_enabled:false` instead of relying on the engine default. Add a Go test asserting that a spawned room's `server.json` carries these fields."
+              },
+              {
+                "severity": "minor",
+                "file": "common/main/replay.h",
+                "description": "When a recording exceeds the size or record limit, `writer::finish()` returns empty, so the whole match replay is discarded. The recorder message says it is 'stopping the recording', which suggests a truncated replay is kept.",
+                "required_fix": "Either finish with the data recorded up to the limit and a `level_end` or truncated marker, or change the log message to say the replay will be discarded. Add a unit test for whichever behaviour is chosen."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T14:41:31Z",
+          "finished_at": "2026-12-08T14:50:06Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-09\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 353.24,
+            "status": "DONE",
+            "summary": "Attempt 2 addressed both reviewer findings. Gateway-spawned rooms now receive the gateway replay library's shared directory and retention limits via rooms.Config and server.json (replays_enabled, replay_dir, max_replays, max_replay_mb, max_replay_file_mb); when no replay library is configured, rooms explicitly write replays_enabled:false so the engine never falls back to a per-room work directory. Retention is therefore gateway-wide and recordings land in the indexed directory, making room matches listable, downloadable and watchable. Replay writer overflow now closes the match as a valid shorter replay with a level_end 'truncated at replay limit' event, records a truncated flag in the JSON sidecar and gateway entries, and logs that the recording will be truncated instead of discarded. Added Boost.Test coverage for truncation-on-limit and Go tests for room replay settings and explicit disabled recording. All required dedicated, WASM, Boost.Test and Go race suites pass.",
+            "files_changed": [
+              "common/main/replay.h",
+              "common/unittest/replay.cpp",
+              "similar/main/replay.cpp",
+              "similar/main/collide.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/wall.cpp",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/replays/replays.go",
+              "gateway/internal/replays/replays_test.go",
+              "gateway/internal/admin/admin.go",
+              "gateway/internal/admin/replays.go",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/play/index.html",
+              "gateway/web/play/replay.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/replay_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/render_test.go",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs",
+              "SConstruct",
+              ".gitignore"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built and linked with no warnings."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WASM clients built and linked successfully."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test suites passed, including expanded test-replay with 7 cases (truncation marker, bounds, malformed input, retention)."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector, including internal/rooms, internal/replays, cmd/dxx-gateway and embedded Node web tests."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 161.57,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All four verification commands pass. The dedicated D1X/D2X build is clean, the WASM build succeeds, the Boost suite passes (36 runs with no errors, including test-replay's 7 cases), and the Go race tests pass across all packages. One `test-admin-rpc` crash in my first run was a DLL path-ordering problem in my shell, not a code defect; it passes with UCRT64 first on PATH. The attempt-1 findings are fixed: rooms now record into the gateway's indexed replay directory, and an over-limit recording closes as a valid truncated replay. The recorder lifecycle and the viewer projection still have defects. (1) The recorder starts at mission load, so the replay is not a complete match. (2) The 3D viewer is mirror-imaged against Descent's coordinate system. I did not run an end-to-end dedicated-server recording; no client was driven, so these findings come from reading the code and a numeric check.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dedicated servers record complete D1X and D2X multiplayer matches with bounded disk retention and structured match metadata.",
+                "passed": false,
+                "evidence": "Both games build, the format codec is unit-tested, and the retention and JSON sidecar logic is sound. However, `replay_begin` runs at `loading_mission` (dedicated.cpp ~1380-1393), while the match only starts at the waiting_for_players to playing transition (~1429). Timestamps and `duration_ms` therefore include the idle lobby wait. After a `replay_finish(\"players left\")` (~1548-1553), a new joiner moves the state back to `playing` without calling `replay_begin`, so that stretch of play is never recorded until the next level load. I did not run a live end-to-end recording, so this is from reading the state machine."
+              },
+              {
+                "criterion": "Gateway serves replay listings and downloads safely via /api/replays.",
+                "passed": true,
+                "evidence": "`gateway/internal/replays/replays.go` implements GET /api/replays with pagination and filters, GET /api/replays/{id}, and /meta. IDs are validated against a strict regex and looked up in an index rather than joined to paths. All file access goes through `os.OpenRoot`. Size and regular-file checks are enforced, and `http.ServeContent` is used with `nosniff`. Admin list, delete and prune controls exist with audit entries. `go test -race ./...` passes for replays, rooms, admin, cmd and the embedded web tests."
+              },
+              {
+                "criterion": "Players can browse, download, or watch replays directly in the browser with player POV switching (Follow-Cam), Free-Fly camera, pause/speed controls, and timeline scrubbing.",
+                "passed": false,
+                "evidence": "The Replays modal, list, Watch, Download, drag-and-drop, follow selector, free-fly, automap, 0.25x/0.5x/1x/2x/4x speeds, pause, seek bar and kill bookmarks all exist in shell.js and replay.js, and the Node tests pass. The 3D Follow-Cam and Free-Fly projection is mirrored (see issues), so POV views do not show the level as the player saw it. The player is a JS canvas wireframe viewer rather than the WASM client the spec describes; I treated that as acceptable given the attempt-1 review."
+              },
+              {
+                "criterion": "Dedicated, WASM, Boost.Test, Go race tests, and Node tests all pass cleanly.",
+                "passed": true,
+                "evidence": "`scons ... dedicated=1 ... builddir=build-dedicated` exits 0. The `host_platform=emscripten` build exits 0 with no errors. The `build-tests check` run exits 0 with 36 \"No errors detected\" results, and test-replay runs 7 cases. `go test -race -count=1 ./...` exits 0, including the Node tests run via gateway/web."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/dedicated.cpp",
+                "description": "The recording lifecycle does not capture complete matches. `replay_begin` is called when the mission loads (state `loading_mission`), before the server waits for players. The replay clock and `started_at` start at load, so any lobby wait becomes dead time at the head of the timeline, which the viewer then shows as a frozen first frame, and `duration_ms` is inflated. Separately, when the last player leaves, `replay_finish(\"players left\")` closes the recording and sets state to waiting_for_players. The next join sets state back to `playing` (around line 1429) without calling `replay_begin`, so a match continuing on the same level is not recorded at all until the next level load.",
+                "required_fix": "Start the recorder when the match actually goes live, at the waiting_for_players to playing transition, so the clock, `started_at` and map capture begin then. Store the `replay_begin_info` fields from the level load for use at that point. This also gives every join-after-empty period its own replay, which has its own ID. Add a note or test that a second playing period on the same level produces a second replay."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/replay.js",
+                "description": "The 3D projection is mirrored. `projectWorld` computes the right vector as `r = f x u`. Descent uses a left-handed system where an identity orientation has rvec=(1,0,0), uvec=(0,1,0), fvec=(0,0,1). I checked numerically: for f=(0,0,1), u=(0,1,0) the code yields r=(-1,0,0), so geometry to the player's right is drawn on the left. Follow-Cam and Free-Fly therefore show a left/right-flipped level, other players and doors, and turning right moves the scene the wrong way.",
+                "required_fix": "Use r = u x f, matching the engine's rvec, and keep `up` orthogonal (up = f x r). Re-check the Free-Fly yaw/orbit and pan signs, and the automap axis orientation, after the change. Add a Node test that asserts a point at +x relative to a camera with identity orientation projects to the right of screen centre."
+              },
+              {
+                "severity": "minor",
+                "file": "common/main/replay.h",
+                "description": "When a recording stops at the record-count limit (rather than the byte limit), `writer::finish` appends a truncation event as record number max_records+1. `parse()` rejects any record read once `records >= max_snapshots + max_events`, which equals max_records by default, so the truncated replay fails validation with too_many_records. The new truncation test only covers the byte-limit path.",
+                "required_fix": "Let the parser allow the fixed closing-record allowance (one extra truncation event) beyond the record limit, or have the writer reserve one record slot for the marker. Add a Boost test for record-limit truncation."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-08T14:50:06Z",
+          "finished_at": "2026-12-08T15:00:42Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-09\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 532.2,
+            "status": "DONE",
+            "summary": "Attempt 3 fixes the two major reviewer findings and the record-limit edge case. Match recording now starts at the waiting_for_players -> playing transition via a new testable match_recording_gate, so lobby wait time is excluded and each playing period on the same level gets its own replay id/clock/metadata; level info is captured at load and reused for later joins. Replay writer record accounting now reserves one slot for the truncation marker, so record-limit truncations remain valid. The browser viewer's projection now uses Descent's left-handed basis (right = up x forward, view up = forward x right), free-fly starts at the followed player's eye, pan uses camera-relative axes, and the automap maps +z upward so it is not mirrored; projectWorld is exported and covered by handedness tests. Added Boost tests for per-period recording starts and record-limit truncation, plus Node tests for projection/automap handedness. All four required verification commands pass, all Node shell/replay tests pass, and a live silent headless D2 retail end-to-end run verified recording, metadata, download, browser parse, and the Replay UI.",
+            "files_changed": [
+              "common/main/replay.h",
+              "common/unittest/replay.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/replay.cpp",
+              "gateway/web/play/replay.js",
+              "gateway/web/replay_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built cleanly."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WASM clients built cleanly."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "36 test suites passed; test-replay now runs 9 cases with no errors. UCRT64 bin was prepended to PATH for runtime DLL resolution."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed under the race detector, including internal/replays and internal/rooms."
+              },
+              {
+                "command": "for f in web/pre_test.js web/zip_test.js web/render_test.js web/play_test.js web/play_shell_test.js web/play_join_test.js web/replay_test.js; do node \"$f\"; done",
+                "passed": true,
+                "notes": "All Node shell, render, join, and replay tests passed, including new projection and automap handedness assertions."
+              },
+              {
+                "command": "node scratch/verify_web_join.mjs d2",
+                "passed": true,
+                "notes": "Silent headless D2 retail end-to-end passed all checks, including replay_recorded, replay_metadata, replay_download, replay_sha256, replay_browser_player_parses, and replay_player_ui."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 103.62,
+            "verdict": "APPROVE",
+            "summary": "I re-ran all four required verification commands, and each passed. I also ran the Node shell and replay tests and reviewed the diff. The dedicated build produced both d1x-dedicated.exe and d2x-dedicated.exe. The WASM build finished cleanly. The `check` run reported 'No errors detected' on 36 suites, including test-replay with 9 cases. `go test -race -count=1 ./...` passed for every package, including internal/replays, internal/admin and internal/rooms. All Node tests passed (pre, zip, render, play, play_shell, play_join, replay). The attempt-2 findings are fixed. Recording now starts at the waiting_for_players to playing transition through the match_recording_gate, so each playing period gets its own id, clock and metadata. The writer reserves a record slot for the truncation marker. The viewer uses Descent's left-handed projection and has handedness tests. I did not re-run the live headless D2 end-to-end script; I rely on the implementor's report for that. Two limitations remain, neither blocking: the browser player is a JS canvas viewer rather than a replay loaded into the WASM client, and replay events do not capture projectile positions.",
+            "acceptance_checks": [
+              {
+                "criterion": "Dedicated servers record complete D1X and D2X multiplayer matches with bounded disk retention and structured match metadata.",
+                "passed": true,
+                "evidence": "similar/main/replay.cpp is compiled into both games and builds in build-dedicated for d1x and d2x. The recorder takes 100 ms player snapshots plus kill, suicide, door, powerup, weapon-fire, chat and join events. It captures map geometry and the level SHA-256. The writer enforces max_file_mb, and retention_expired applies max_replays and max_replay_mb after each finish. The .json sidecar holds id, game, mission, level, mode, started_at, duration_ms, players/scoreboard, event_counts, and replay size and SHA-256. Boost test-replay passes 9 cases: round trip, malformed rejection, ordering, writer bounds, truncation, record-slot reserve, per-period gate, and retention."
+              },
+              {
+                "criterion": "Gateway serves replay listings and downloads safely via /api/replays.",
+                "passed": true,
+                "evidence": "gateway/internal/replays/replays.go registers GET /api/replays (game, mission, mode and q filters, limit and offset, has_more), GET /api/replays/{id} and GET /api/replays/{id}/meta. Request ids are matched against a strict regex and looked up in the index, never joined to a path. Files are opened through os.OpenRoot (os.Root). Sidecar size is capped at 1 MiB and replay size at MaxFileBytes. The metadata id, file name and size are cross-checked against the .dxr file, and downloads re-check size before serving. Admin list, delete and prune endpoints are audit-logged. `go test -race ./...` passes."
+              },
+              {
+                "criterion": "Players can browse, download, or watch replays directly in the browser with player POV switching (Follow-Cam), Free-Fly camera, pause/speed controls, and timeline scrubbing.",
+                "passed": true,
+                "evidence": "shell.js and index.html provide a Replays tab that lists matches with Watch and Download buttons, drag-and-drop of local files, a follow-player select with prev/next, a free-fly toggle, speed buttons for 0.25/0.5/1/2/4x, pause, a seek slider, kill bookmarks and an automap view. replay.js enforces the same speed set and parses with bounds checks. replay_test.js and play_shell_test.js pass, including the new projection and automap handedness tests. The player is a JS canvas viewer, not the WASM client; this satisfies the acceptance wording, and I did not treat it as blocking."
+              },
+              {
+                "criterion": "Dedicated, WASM, Boost.Test, Go race tests, and Node tests all pass cleanly.",
+                "passed": true,
+                "evidence": "I ran each command myself. The dedicated scons build exits 0 and builds both .exe files. The WASM scons build exits 0. The check target exits 0 with 36 'No errors detected' and test-replay running 9 cases. The Go race run is ok for every package. The Node tests pass: pre, zip, render, play, play_shell, play_join and replay."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 4739.55
     }
   ]
 }

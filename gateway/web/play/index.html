@@ -50,6 +50,7 @@
 				<button type="button" role="tab" data-mode="multiplayer" class="mode-tab">Multiplayer</button>
 			</div>
 			<span class="topbar-sep" aria-hidden="true"></span>
+			<button type="button" id="btn-replays" class="about-link">Replays</button>
 			<button type="button" id="btn-about" class="about-link">About</button>
 		</div>
 	</header>
@@ -395,6 +396,73 @@
 		</div>
 	</div>
 
+	<div id="replays-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Match Replays">
+		<div class="modal-box rp-box">
+			<button type="button" class="modal-close" data-close="replays-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Match Replays</h2>
+			<p class="rp-help">Every dedicated match is recorded automatically. Watch a match with Follow-Cam, Free-Fly and Automap, or download the replay file. You can also drop a <code>.dxr</code> replay here.</p>
+			<div class="mission-filter">
+				<label>Game <select id="replays-game" aria-label="Game filter"><option value="">All games</option><option value="d1">Descent 1</option><option value="d2">Descent 2</option></select></label>
+				<label>Search <input id="replays-search" type="search" placeholder="Map, mode or pilot" autocomplete="off" spellcheck="false" aria-label="Search replays"></label>
+			</div>
+			<div id="replays-drop" class="replays-drop" role="button" tabindex="0" aria-label="Drop a replay file here, or press Enter to browse for one">Drop a <code>.dxr</code> replay here, or click to browse</div>
+			<input id="replays-file" type="file" accept=".dxr,.replay,application/octet-stream" hidden>
+			<p id="replays-status" class="field-msg" role="status"></p>
+			<div class="replays-table-wrap">
+				<table id="replays-table">
+					<thead><tr><th>Date</th><th>Map</th><th>Mode</th><th>Scoreboard</th><th>Duration</th><th></th></tr></thead>
+					<tbody id="replays-body"></tbody>
+				</table>
+			</div>
+		</div>
+	</div>
+
+	<div id="replay-player" class="replay-player" hidden role="dialog" aria-modal="true" aria-label="Replay Player">
+		<canvas id="replay-canvas"></canvas>
+		<div id="replay-hud">
+			<div class="rp-head">
+				<div>
+					<h2 id="replay-title" data-bitmap="3">Replay</h2>
+					<p id="replay-subtitle"></p>
+				</div>
+				<button type="button" id="replay-close" class="rp-close" aria-label="Close replay">&times;</button>
+			</div>
+			<div class="rp-controls">
+				<button type="button" id="replay-follow-prev" title="Previous player">&#9664;</button>
+				<select id="replay-follow" aria-label="Follow player"></select>
+				<button type="button" id="replay-follow-next" title="Next player">&#9654;</button>
+				<span class="rp-sep"></span>
+				<button type="button" id="replay-freefly" data-bitmap="2" title="Free-Fly camera (drag to orbit, wheel to zoom)">Free-Fly</button>
+				<button type="button" id="replay-automap" data-bitmap="2" title="Automap view">Automap</button>
+				<span class="rp-sep"></span>
+				<button type="button" id="replay-play" title="Play/Pause">Pause</button>
+				<span class="rp-speeds" id="replay-speeds">
+					<button type="button" data-speed="0.25">0.25x</button>
+					<button type="button" data-speed="0.5">0.5x</button>
+					<button type="button" data-speed="1" class="active">1x</button>
+					<button type="button" data-speed="2">2x</button>
+					<button type="button" data-speed="4">4x</button>
+				</span>
+			</div>
+			<div class="rp-timeline">
+				<span id="replay-time">0:00</span>
+				<input id="replay-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Replay timeline">
+				<span id="replay-duration">0:00</span>
+			</div>
+			<div class="rp-lower">
+				<div class="rp-bookmarks">
+					<h3>Kill Bookmarks</h3>
+					<ul id="replay-bookmarks"></ul>
+				</div>
+				<div class="rp-chat">
+					<h3>Chat</h3>
+					<ul id="replay-chat"></ul>
+				</div>
+			</div>
+			<p class="rp-hint">Drag to orbit (Free-Fly), wheel to zoom. Space pauses; arrow keys scrub. Esc closes.</p>
+		</div>
+	</div>
+
 	<div id="about-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="About">
 		<div class="modal-box cs-box">
 			<button type="button" class="modal-close" data-close="about-modal" aria-label="Close">&times;</button>
@@ -450,6 +518,7 @@
 <script src="/shareware.js"></script>
 <script src="/vote.js"></script>
 <script src="/browser.js"></script>
+<script src="/replay.js"></script>
 <script src="/settings.js"></script>
 <script src="/shell.js"></script>
 </body>

@@ -262,6 +262,8 @@ async function main() {
 		}
 		const missionsDir = path.join(tmp, 'missions');
 		fs.mkdirSync(missionsDir);
+		const replayDir = path.join(tmp, 'replays');
+		fs.mkdirSync(replayDir);
 
 		const serverCfg = (g, name) => ({
 			game_name: name, mode: 'anarchy', data_mode: 'retail', max_players: 8, pps: 20,
@@ -271,6 +273,7 @@ async function main() {
 			playtime_seconds: 600, kill_goal: 20, intermission_seconds: 20, intermission_vote_sec: 15,
 			udp_port: cfgs[g].udp, admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
 			admin_password: 'verify-web-join', state_dir: path.join(tmp, 'state-' + g),
+			replays_enabled: true, replay_dir: replayDir, max_replays: 20, max_replay_mb: 256,
 		});
 		const gwCfg = {
 			listen: `127.0.0.1:${httpPort}`,
@@ -279,6 +282,7 @@ async function main() {
 			allowed_origins: [`127.0.0.1:${httpPort}`, `localhost:${httpPort}`],
 			admin: { enabled: true, password_hash_env: 'DXX_ADMIN_PASSWORD_HASH', audit_log: path.join(tmp, 'admin-audit.jsonl'), secure_cookies: false },
 			web: { enabled: true, wasm_dir: path.join(ROOT, 'build-wasm'), local_retail_dir: zipDir },
+			replays: { dir: replayDir, max_file_bytes: 134217728, retention_count: 20, retention_mb: 256 },
 			servers: games.map(g => ({
 				id: `${g}-e2e`, game: `${g}x`, name: `${g.toUpperCase()} E2E`, shareware: false,
 				rpc: `tcp:127.0.0.1:${cfgs[g].rpc}`, ipc: `tcp:127.0.0.1:${cfgs[g].ipc}`,
@@ -558,6 +562,42 @@ async function main() {
 				}, 15_000, 250, `${id} to report players == 0 after quit`);
 				check('server_players_0_after_quit', afterQuit.players === 0, JSON.stringify(afterQuit));
 				check('dedicated_alive_after_quit', dedicatedProcs[g].exit === null, JSON.stringify(dedicatedProcs[g].exit));
+
+				// The dedicated recorder closes the round when its last player
+				// leaves.  The gateway must index that replay and serve a valid,
+				// size-matched DXRPLY01 download.
+				const replayPage = await waitUntil(async () => {
+					try {
+						const page = await httpJson(`${origin}/api/replays?game=${g}`);
+						return page.replays && page.replays.length ? page : null;
+					} catch { return null; }
+				}, 15_000, 250, `${id} to publish a match replay`);
+				const replay = replayPage.replays[0];
+				check('replay_recorded', !!replay && replay.game === g && replay.size > 0, JSON.stringify(replay));
+				check('replay_metadata', replay.players.length === 1 && replay.level > 0 && !!replay.mission && replay.duration_ms >= 0, JSON.stringify(replay));
+				const replayResponse = await fetch(origin + replay.download_url);
+				const replayBytes = new Uint8Array(await replayResponse.arrayBuffer());
+				const magic = String.fromCharCode(...replayBytes.slice(0, 8));
+				check('replay_download', replayResponse.ok && replayBytes.length === replay.size && magic === 'DXRPLY01', `HTTP ${replayResponse.status}, ${replayBytes.length}/${replay.size}, magic ${magic}`);
+				check('replay_sha256', /^[0-9a-f]{64}$/.test(replay.sha256 || ''), replay.sha256);
+				const parsedReplay = await ev(`fetch(${JSON.stringify(replay.download_url)}).then(r => r.arrayBuffer()).then(b => {
+					const r = DxxReplay.parse(b);
+					return {snapshots: r.snapshots.length, vertices: r.map.vertices.length, events: r.events.length, players: r.names.size, duration: r.duration};
+				})`);
+				check('replay_browser_player_parses', parsedReplay.snapshots > 0 && parsedReplay.vertices > 0 && parsedReplay.players >= 1, JSON.stringify(parsedReplay));
+				const replayUi = await ev(`(async () => {
+					await DxxShell.watchReplayEntry(${JSON.stringify(replay)});
+					const p = DxxShell.replayPlayer();
+					const out = {
+						open: !document.getElementById('replay-player').hidden,
+						players: document.getElementById('replay-follow').options.length,
+						bookmarks: document.getElementById('replay-bookmarks').children.length,
+						duration: p ? p.duration : 0,
+					};
+					DxxShell.closeReplayPlayer();
+					return out;
+				})()`);
+				check('replay_player_ui', replayUi.open && replayUi.players >= 1 && replayUi.duration > 0, JSON.stringify(replayUi));
 				await ev(`document.getElementById('data-open').click(); true`);
 				await waitUntil(() => ev(retailInstalled), 10_000, 200, 'retail data still installed after reload');
 				check('retail_installed_after_reload', true);

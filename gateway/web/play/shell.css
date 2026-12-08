@@ -414,3 +414,54 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .toast.sev1 { border-color: #db4; } .toast.sev2 { border-color: #f66; color: #fcc; }
 #mission-overlay { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 13; min-width: 260px; background: rgba(0, 0, 0, 0.75); border: 1px solid #555; padding: 6px 12px; text-align: center; color: #ddd; pointer-events: none; }
 body.in-game #launch { display: none; }
+
+/* Match replay browser and in-page player. */
+.rp-box { width: min(980px, 94vw); max-height: 88vh; overflow: auto; }
+.rp-help { color: #bbb; font-size: 14px; margin: 0 0 10px; }
+.rp-help code, .replays-drop code { color: #ffd166; }
+.replays-drop {
+	margin: 10px 0; padding: 16px; border: 2px dashed #4aa3ff; color: #bfe6ff; text-align: center;
+	cursor: pointer; background: rgba(20, 60, 90, 0.22);
+}
+.replays-drop.drag { border-color: #ffb020; color: #ffe8a8; background: rgba(90, 60, 10, 0.28); }
+.replays-table-wrap { max-height: 46vh; overflow: auto; }
+#replays-table { width: 100%; border-collapse: collapse; }
+#replays-table th, #replays-table td { padding: 5px 8px; border-bottom: 1px solid #333; text-align: left; vertical-align: top; }
+#replays-table th { color: #9fd8e8; position: sticky; top: 0; background: #0b1216; }
+#replays-table td.rp-actions { white-space: nowrap; }
+#replays-table button { margin: 0 3px 0 0; }
+.replay-player { position: fixed; inset: 0; z-index: 40; background: #000; }
+.replay-player[hidden] { display: none; }
+#replay-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+#replay-hud {
+	position: absolute; inset: auto 0 0 0; padding: 10px 14px 12px; color: #e8f8ff;
+	background: linear-gradient(to top, rgba(0, 0, 0, 0.92), rgba(0, 0, 0, 0.35) 70%, transparent);
+	font-family: 'NotoSans', sans-serif; pointer-events: none;
+}
+#replay-hud > * { pointer-events: auto; }
+.rp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.rp-head h2 { margin: 0; font-size: 24px; }
+.rp-head p { margin: 2px 0 0; color: #9fd8e8; font-size: 14px; }
+.rp-close { background: transparent; border: 1px solid #446; color: #fff; font-size: 22px; line-height: 1; width: 34px; height: 34px; cursor: pointer; }
+.rp-close:hover { border-color: #ffb020; color: #ffe8a8; }
+.rp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 8px 0 6px; }
+.rp-controls select { min-width: 140px; }
+.rp-controls button.active { border-color: #ffb020; color: #ffe8a8; background: #2a2008; }
+.rp-sep { width: 1px; height: 20px; background: #445; margin: 0 4px; }
+.rp-speeds { display: inline-flex; gap: 2px; }
+.rp-speeds button { padding: 2px 6px; }
+.rp-timeline { display: flex; align-items: center; gap: 8px; }
+.rp-timeline input[type="range"] { flex: 1; accent-color: #4aa3ff; }
+.rp-timeline span { min-width: 44px; text-align: center; color: #bfe6ff; font-family: monospace; }
+.rp-lower { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(200px, 0.8fr); gap: 14px; max-height: 22vh; }
+.rp-lower h3 { margin: 6px 0 3px; font-size: 14px; color: #9fd8e8; text-transform: uppercase; letter-spacing: 0.06em; }
+.rp-bookmarks ul, .rp-chat ul { list-style: none; margin: 0; padding: 0; overflow: auto; max-height: 17vh; }
+.rp-bookmarks button, .rp-chat li { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: #dff6ff; padding: 2px 4px; font-size: 12px; cursor: pointer; }
+.rp-bookmarks button:hover { background: rgba(74, 163, 255, 0.2); }
+.rp-chat li { color: #cfe9f5; }
+.rp-hint { margin: 6px 0 0; font-size: 11px; color: #7f9aa8; }
+body.replay-open { overflow: hidden; }
+@media (max-width: 720px) {
+	.rp-lower { display: none; }
+	.rp-head h2 { font-size: 18px; }
+}
