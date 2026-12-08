@@ -12796,6 +12796,355 @@
         }
       ],
       "total_duration_sec": 2163.31
+    },
+    {
+      "id": "P7-01",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Strip Native-Only & Redundant Menus from Emscripten Web Binary (Legacy MP Menus, OS Music Paths, Native-Only Options)",
+      "description": "Clean up the Emscripten (`__EMSCRIPTEN__`) build of D1X and D2X by removing or hiding UI items that do not apply in the browser:\n1. Hide/remove the in-game legacy Multiplayer submenu (UDP/LAN/Tracker host & join screens) in the web binary, since multiplayer joins, room creation, and lobbies live in the Browser Web Shell.\n2. Hide/remove native OS filesystem pickers and desktop-only audio/music paths (Jukebox external directory paths, Redbook CD audio, external custom music path inputs, native-only MIDI device selectors) while keeping OPL3 ADLMIDI and SFX/Music volume controls.\n3. Audit `similar/main/menu.cpp` and `similar/main/config.cpp` for any other desktop-only options (e.g., native screenshot path, hardware grab/monitor pickers) and guard them cleanly under `#ifndef __EMSCRIPTEN__` without breaking native SDL2 builds.\n4. Verify Emscripten WASM, native SDL2, and Boost.Test builds pass cleanly for D1X and D2X.",
+      "depends_on": [
+        "P6-02"
+      ],
+      "target_files": [
+        "similar/main/menu.cpp",
+        "similar/main/config.cpp",
+        "similar/main/songs.cpp"
+      ],
+      "acceptance_criteria": [
+        "In Emscripten builds, the in-game main menu and Options submenus no longer show dead/native-only items (legacy multiplayer host/join menus, external OS music/jukebox paths, Redbook CD options).",
+        "Native SDL2 builds retain all original desktop options unchanged.",
+        "Emscripten WASM and native SDL2 builds pass cleanly for both D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Clean conditional compilation audit across D1X/D2X menus without breaking native SDL2 behavior."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-02",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Web Shell Polish: Complete Controls Settings Modal (Wider Single-Row Tabs), Pilot Data Export/Import & Fixed-Width Server Table Ping Column",
+      "description": "Polish the Browser Web Shell settings experience, pilot portability, and server browser table stability:\n1. Complete Settings & Controls parity (`gateway/web/play/settings.js`, `gateway/web/play/index.html`, `similar/main/kconfig.cpp`):\n   - Audit every bindable action and gameplay/audio/video/cockpit/input option in D1X and D2X (`kconfig.cpp`, `config.cpp`, `player.h`) — including all flight axes, primary/secondary weapon hotkeys (1-10), cycle weapons, flare, rearview, headlight, afterburner, energy-to-shield converter, drop bomb/proxy/marker, cruise control, automap, ship bank/slide modifiers, sensitivity/deadzone/invert sliders, and audio/HUD options — and ensure all of them are exposed and synced cleanly to the pilot `.plx` / `descent.cfg` files.\n2. Pilot Data Export & Import (`gateway/web/play/settings.js`, `gateway/web/play/zip.js`, `gateway/web/play/index.html`):\n   - Add **Export Pilot Data** and **Import Pilot Data** controls in the Settings modal (for D1 and D2).\n   - Support exporting the player's pilot files (`.plx` / `.plr` + `descent.cfg` + web shell settings JSON) as a downloadable `.zip` or raw `.plx` file directly from IDBFS/localStorage, and importing either an exported `.zip` bundle or a desktop D1X/D2X-Rebirth `.plx`/`.plr` file straight into IDBFS (with strict size/filename/format validation, safe callsign mapping, and instant refresh of Settings controls).\n3. Wider Settings Modal layout (`gateway/web/play/shell.css`, `gateway/web/play/index.html`):\n   - Increase the default Settings modal width (while staying responsive on smaller viewports) so all Settings tabs fit comfortably across a single horizontal row at the top without wrapping or crowding.\n4. Fixed-width Server Browser table & Ping column (`gateway/web/play/shell.css`, `gateway/web/play/browser.js`):\n   - Lock column widths (`table-layout: fixed`, explicit column widths, and `font-variant-numeric: tabular-nums` with reserved width on the RTT Ping cell) so server table rows and adjacent columns never shift or resize as ping fluctuates between 1, 2, 3, or 4 digits (or `--`).\n5. Tests:\n   - Update Node tests (`gateway/web/play_shell_test.js`) covering full settings round-trip serialization, all control bindings, pilot data export/import validation (`.plx` and `.zip` bundles), and fixed table/modal layout classes.",
+      "depends_on": [
+        "P7-01"
+      ],
+      "target_files": [
+        "gateway/web/play/settings.js",
+        "gateway/web/play/zip.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "Web Shell Settings modal exposes and persists all D1X and D2X game controls and relevant options cleanly to pilot/config storage.",
+        "Users can export their D1/D2 pilot data (.plx/.plr + descent.cfg + web settings) and import either exported bundles or desktop D1X/D2X .plx/.plr pilot files cleanly with validation and immediate UI/IDBFS sync.",
+        "Default Settings modal is wide enough for all tabs to fit on a single top row without wrapping on desktop viewports.",
+        "Server Browser table rows and columns do not jitter or resize when RTT ping values change digit count (e.g., 5 ms -> 125 ms -> 1024 ms).",
+        "Node shell tests and Go gateway tests pass cleanly."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Exact keybind index parity with D1X/D2X kconfig tables plus clean CSS layout polish."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-03",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Rejoin Player-Identity Slot Reclaim & Public vs Private Disconnected Player Pruning (D1X & D2X)",
+      "description": "Improve how `d{1,2}x-dedicated` and `dxx-gateway` track players who disconnect and rejoin:\n1. Rejoin identity detection & slot reclaim (`similar/main/net_udp.cpp`, `similar/main/multi.cpp`, `similar/main/dedicated.cpp`, `gateway/internal/bridge/`):\n   - Attach a stable per-client session/identity token (and future `account_id` hook) from the browser/gateway plus fallback matching on normalized callsign + remote IP/identity when a player reconnects to an ongoing match.\n   - When a reconnecting client matches an existing disconnected player slot (`CONNECT_DISCONNECTED`), reclaim and reactivate that same player slot (preserving their kills, deaths, score, and avoiding duplicate player entries on the scoreboard) instead of allocating a brand-new player slot.\n   - Ensure spoof prevention: do not allow a different IP/session to hijack an actively connected slot, and prefer signed session/account tokens over bare callsign matching.\n2. Public always-on vs Private server disconnected-player visibility:\n   - Add a server config/flag (e.g., `server_visibility` / `prune_disconnected_players`: default `true` for always-active public servers, `false` for private/player-created rooms).\n   - On **public always-active servers**, automatically clear/compact disconnected greyed-out players from the active scoreboard/player list (after a brief configurable reconnect grace window, e.g., 30-60s, or on departure) so long-running 24/7 servers stay clean and never fill up with greyed-out ghosts.\n   - On **private servers / player-created rooms**, retain disconnected players as greyed-out entries on the scoreboard for the duration of the match so players can see who played and reclaim their exact slot if they reconnect.\n3. Verification:\n   - Add Boost.Test coverage for same-player rejoin slot reclaim, anti-hijack checks, public-server disconnected pruning, and private-server greyed-out preservation across both D1X and D2X.",
+      "depends_on": [
+        "P7-02"
+      ],
+      "target_files": [
+        "similar/main/net_udp.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/dedicated.cpp",
+        "common/main/net_udp_v17.h",
+        "gateway/internal/bridge/",
+        "gateway/internal/rooms/",
+        "common/unittest/"
+      ],
+      "acceptance_criteria": [
+        "A player who disconnects and rejoins an active match reclaims their existing slot and score instead of appearing twice on the scoreboard.",
+        "Always-active public servers automatically remove stale greyed-out disconnected players while private/player-created rooms preserve greyed-out disconnected players on the scoreboard.",
+        "Reclaim logic cannot hijack another actively connected player's slot.",
+        "Dedicated builds, Boost.Test, and Go race tests pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Player slot lifecycle, multiplayer object/score synchronization, and reconnect security require careful protocol handling across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-04",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Local Custom Map Catalog (D1 & D2), Admin & Game-Creator Map Switching, and Join-In-Progress Toggle",
+      "description": "Expand custom mission management, map switching authority, and match join controls across D1X, D2X, and `dxx-gateway`:\n1. Local custom D1 & D2 map catalog integration (`gateway/internal/missions/`, `gateway/cmd/dxx-gateway/`, `scratch/run_smoke_stack.py`, `config/`):\n   - Pull and merge all custom multiplayer missions from the user's Google Drive Descent archives at `G:\\My Drive\\games\\descent` (`d1x-rebirth-win.zip` -> `d1x-rebirth-win/missions/` including `ANARCHY`, `ATHENA`, `Battledo`, `MEGADETH`, `MINERVA` [loose `.RDL`], `NOREST`, `OBLIVION`, `Phatcat`, `TILEMMA` [loose `.RDL`], `tot`; `d2x-rebirth-win.zip` -> `d2x-rebirth-win/missions/` including `argon2`, `camenae`, `chaos2`, `dmlshr`, `hermes`, `MEGADETH`, `metalgarden`, `PHOENIX`, `vulcanix`; plus any extra custom missions in `d2x-rebirth.7z`) together with `C:\\Games\\d2x-rebirth\\missions` into the gitignored `./data/missions` catalog (strictly excluding base retail files like `DESCENT.HOG`/`DESCENT2.HOG` from the custom mission catalog and git).\n   - Add a repeatable sync/import helper script (e.g., `scratch/sync_custom_missions.py`) and wire `./data/missions` cleanly into `scratch/run_smoke_stack.py` and `docker-compose.yml` (`-add-missions-dir /data/missions`).\n   - Support case-insensitive filenames (`.HOG`/`.hog`, `.MN2`/`.mn2`, `.MSN`/`.msn`, `.RDL`/`.rdl`, `.RL2`/`.rl2`), multi-level custom packs, AND **both** `.msn`/`.mn2` + `.hog` missions and loose `.msn` + `.rdl` / `.mn2` + `.rl2` missions (such as D1's `MINERVA` and `TILEMMA`) across `/api/missions` indexing, browser download (`missions.js`), and `d{1,2}x-dedicated` loading.\n   - **Segmented Mission Packs / Categories (`Default`, `Retail`, `All`):** Tag every mission in `GET /api/missions` with a pack/category (`default` for the curated custom multiplayer maps from the Descent installation `missions/` folders, `retail` for stock retail-shipped missions, plus extensible custom pack tags) and add a clean **Pack selector** (`Default` [default view], `Retail`, `All`) + search filter to the Create Game, Lobby, and Web Admin mission pickers so players are never overwhelmed by long mission lists.\n2. Admin & Game-Creator map switching (`gateway/internal/admin/`, `gateway/internal/rooms/`, `gateway/web/play/`, `similar/main/dedicated.cpp`):\n   - Upgrade the Web Admin Dashboard with a clean Mission + Level selector backed by the full `/api/missions` catalog so server admins can switch maps on any server with one click.\n   - Allow the **creator/host** of a player-created room (authenticated via `host_token` or logged-in creator account) to switch mission & starting level both in the pre-game/post-game lobby and during a live match via a host action API (`POST /api/rooms/{id}/switch-map`) wired to `dedicated` RPC `switch_map`.\n3. Allow Join-In-Progress setting (`similar/main/dedicated.cpp`, `similar/main/net_udp.cpp`, `gateway/internal/rooms/`, `gateway/web/play/`):\n   - Add a configurable `allow_join_in_progress` boolean setting (exposed in Create Game modal, Lobby settings, server JSON configs, and Web Admin Dashboard).\n   - When `allow_join_in_progress` is `false` and a match is live, reject direct mid-match player spawns cleanly on both the gateway and dedicated server, directing latecomers to wait in the room's lobby (or spectate once `P7-08` lands) for the next round; still permit an already-rostered player from the current match to reclaim their disconnected slot.\n4. Verification:\n   - Add Go race tests, Boost.Test coverage, and Node shell tests verifying custom D1/D2 mission indexing (including loose `.rdl`/`.rl2` missions and case-insensitive names), admin/host map switching authorization, and join-in-progress enforcement.",
+      "depends_on": [
+        "P7-03"
+      ],
+      "target_files": [
+        "gateway/internal/missions/",
+        "gateway/internal/admin/",
+        "gateway/internal/rooms/",
+        "gateway/internal/bridge/",
+        "gateway/web/play/",
+        "similar/main/dedicated.cpp",
+        "similar/main/net_udp.cpp",
+        "scratch/run_smoke_stack.py"
+      ],
+      "acceptance_criteria": [
+        "All local D1 and D2 custom maps from configured mission directories appear in the catalog, download cleanly, and load on dedicated servers.",
+        "Mission pickers (Create Game, Lobby, Web Admin) segment missions into clean packs (Default, Retail, All) with search filtering so players aren't overwhelmed.",
+        "Server admins can switch maps/levels on any server from Web Admin, and room creators/hosts can switch maps/levels for their rooms.",
+        "Setting allow_join_in_progress=false blocks new non-rostered players from spawning mid-match while allowing waiting in the lobby and allowing disconnected match participants to rejoin.",
+        "Dedicated builds, Boost.Test, Go race tests, and Node shell tests pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./...",
+        "node gateway/web/play_shell_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Spans mission indexing security, host/admin authorization boundaries, and dedicated server join-gate state transitions."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-05",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Persistent Post-Game Lobby Flow, Live In-Game <-> Lobby Chat Bridge & Direct Lobby Invite Links with In-Lobby Retail Data Loader",
+      "description": "Make player-created rooms and lobbies feel seamless across multi-round sessions, waiting players, and invited friends:\n1. Persistent Post-Game screen & lobby continuity (`gateway/internal/rooms/`, `gateway/web/play/`, `similar/main/dedicated.cpp`):\n   - When a match finishes in a player-created room, transition the room back to a **Post-Game / Lobby** state instead of tearing down the room or kicking everyone back to the Server Browser.\n   - Display a clean Post-Game summary banner/scoreboard inside the kept lobby (final kills/deaths/winner, map played), allow **new players to join the lobby**, let the host change map/level/settings, and let the host launch the entire group immediately into the next match.\n2. Bidirectional In-Game <-> Lobby chat bridge (`similar/main/dedicated.cpp`, `similar/main/admin_rpc.cpp`, `gateway/internal/rpcclient/`, `gateway/internal/rooms/lobby.go`):\n   - When a room's match is live and players are sitting in the lobby waiting to play (e.g., waiting for next round or join-in-progress disabled), stream in-game chat messages out of `d{1,2}x-dedicated` into the room's lobby chat (badged `[In-Game]`), and forward lobby chat messages into the live match's HUD chat (badged `[Lobby] <callsign>: ...`), with rate-limiting and length/character sanitization.\n3. Direct Lobby Invite Links & In-Lobby Retail Game Data Loader (`gateway/web/play/shell.js`, `gateway/web/play/zip.js`, `gateway/web/play/index.html`, `gateway/internal/rooms/`):\n   - Add a 1-click **Copy Invite Link** button in every lobby (`/?lobby=<roomId>`, compatible with unlisted rooms and password-protected rooms via inline password prompt).\n   - Opening a lobby invite link drops the user straight into that lobby screen (even if they haven't loaded D1/D2 retail game data yet!).\n   - Add an inline **Load Game Data** panel/dropzone right inside the lobby screen (drag-and-drop `.zip`, file picker, or URL import using the existing `zip.js` IDBFS installer) with a clear ready indicator so new friends invited via link can install their retail files and ready up without ever leaving the lobby.\n4. Tests:\n   - Go race tests for post-game room retention, live chat bridge fan-out/rate limits, and invite-link routing; Node shell tests for the post-game lobby UI, chat badges, invite URL boot flow, and in-lobby retail `.zip` installer.",
+      "depends_on": [
+        "P7-04"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/",
+        "gateway/internal/rpcclient/",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play/zip.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js",
+        "similar/main/dedicated.cpp",
+        "similar/main/admin_rpc.cpp"
+      ],
+      "acceptance_criteria": [
+        "Finishing a match in a room brings players to a post-game summary inside the same persistent lobby where new players can join and the host can immediately start another match.",
+        "In-game chat and lobby chat bridge bidirectionally while a match is live with clear origin labels and sanitization/rate limiting.",
+        "Pasting a lobby invite URL takes the user directly into that lobby (handling password auth cleanly), and users without game data can install their D1/D2 retail .zip directly from the lobby screen without losing their place.",
+        "Dedicated builds, Go race tests, and Node shell tests pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "cd gateway && go test -race -count=1 ./...",
+        "node gateway/web/play_shell_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Coordinates multi-round room state machine, IPC/WebSocket bidirectional chat bridging, and seamless invite/IDBFS onboarding."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-06",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Interactive Browser 3D Map Preview (Automap-Style Viewer with Powerup Spawns, Player Starts & Reactor for D1 & D2)",
+      "description": "Add an interactive Descent Automap-style 3D map preview directly inside the Browser Web Shell (Create Game modal, Lobby screen, and Server Browser info drawer):\n1. Shared browser binary level parser (`gateway/web/play/map_parser.js` or `editor/level_io.js` reusable by `P10-01`):\n   - Parse D1 `.hog` + `.rdl` (v1) and D2 `.hog` + `.rl2` (v7) level geometry (vertices, segments, sides/portals, walls/doors/energy centers) and object tables (`OBJ_PLAYER`, `OBJ_POWERUP`, `OBJ_CNTRLCEN` reactor) cleanly in pure JS with strict bounds checks.\n   - Load map bytes either from `/api/missions/{game}/{file}` (for custom maps) or directly from the user's locally installed retail IDBFS `/data` (`descent.hog` / `descent2.hog`) for stock campaign/anarchy levels.\n2. Interactive 3D Automap-style Canvas/WebGL viewer (`gateway/web/play/map_preview.js`):\n   - Render the mine wireframe/depth-cued cube geometry with orbit/rotate, pan, zoom, and reset-view controls modeled after Descent's iconic 3D Automap.\n   - Highlight key multiplayer landmarks with clear color-coded icons, tooltips/labels, and a toggleable legend:\n     - **All weapon & powerup spawns** (primary weapons, secondary missiles, cloak, invulnerability, shields/energy).\n     - **Reactor / Control Center** location (and exit tunnel when present).\n     - **Player spawn points** (`OBJ_PLAYER` 1-8) and energy centers.\n3. UI integration & tests:\n   - Embed the live preview in the Create Game mission/level picker, Lobby map card (updates live when host switches maps), and Server Browser server details.\n   - Add automated Node unit tests validating `.hog` extraction and `.rdl`/`.rl2` parsing (vertices, segments, powerup spawns, player starts, reactor detection, and malformed-input bounds safety).",
+      "depends_on": [
+        "P7-04"
+      ],
+      "target_files": [
+        "gateway/web/play/map_parser.js",
+        "gateway/web/play/map_preview.js",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "Browser Map Preview renders interactive 3D Automap-style geometry for both D1 (.rdl) and D2 (.rl2) stock and custom maps.",
+        "Preview clearly marks all weapon/powerup spawns, player start locations, and the reactor with a toggleable legend.",
+        "Preview appears in Create Game, Lobby, and Server Browser views and handles malformed/missing level data gracefully.",
+        "Node unit tests verify D1/D2 level parsing, object extraction, and bounds safety."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Exact D1 (.rdl) and D2 (.rl2) binary level parsing (bit-packed geometry/objects) plus interactive 3D wireframe projection."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-07",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Automap Weapon & Powerup Spawn Indicators (Active Spawns & Pending Respawns, D1X & D2X)",
+      "description": "Upgrade the in-game 3D Automap (`similar/main/automap.cpp`) to clearly show where weapons and key powerups are currently spawned or queued to respawn in multiplayer:\n1. Render distinct color-coded / labeled markers on the 3D Automap for active primary/secondary weapon and major powerup objects (e.g., Fusion, Plasma, Vulcan/Gauss, Helix, Phoenix, Omega, Smart/Mega/Earthshaker, Cloak, Invulnerability) visible in explored or full-map multiplayer arenas.\n2. Track respawnable powerup locations (from `PowerupsInMine` / `MaxPowerupsAllowed` / level spawn points in `multi.cpp`) so when a weapon/powerup has been picked up and is waiting to respawn, the Automap shows a dimmed/pulsing 'upcoming spawn' marker (and optional countdown when known) at its spawn site.\n3. Add a toggleable player preference (and optional server rule flag) to enable/disable weapon-spawn markers on the Automap.\n4. Add unit/headless verification for both D1X and D2X.",
+      "depends_on": [
+        "P7-01"
+      ],
+      "target_files": [
+        "similar/main/automap.cpp",
+        "similar/main/multi.cpp",
+        "common/main/automap.h",
+        "common/main/multi.h"
+      ],
+      "acceptance_criteria": [
+        "3D Automap displays clear markers for currently spawned weapons/major powerups on both D1X and D2X.",
+        "Empty weapon spawn points waiting to respawn display a distinct pending-spawn indicator on the Automap.",
+        "Feature can be toggled cleanly and builds/passes tests for WASM, native SDL2, and dedicated targets."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "3D Automap rendering + multiplayer powerup respawn tracking across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-08",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Multiplayer Spectate Mode: First-Person Follow-Cam, Free-Fly Spectator Camera & Spectator Slots (D1X & D2X)",
+      "description": "Add a full multiplayer Spectate Mode for both D1X and D2X dedicated servers and browser/native clients:\n1. Dedicated server & Protocol v17 spectator support (`similar/main/net_udp.cpp`, `similar/main/multi.cpp`, `similar/main/dedicated.cpp`, `common/main/net_udp_v17.h`):\n   - Allow clients to join a match as read-only spectators (even when all 8 playable ship slots are full, up to a configurable `max_spectators` cap), without occupying a playable player slot, spawning a ship, affecting kill/team counts, or being able to send fire/movement/pickup/kill commands (`authorize_client_command` rejects all gameplay mutations from spectators).\n   - Stream live world state (`pdata_v2`, fire/explosion/powerup/door/kill events, map changes, and chat) to connected spectators.\n   - Optionally allow switching between Spectator and Player (when an open slot exists and join-in-progress allows) or joining directly via a **Spectate** button in the Server Browser.\n2. Spectator camera & HUD (`similar/main/gamerend.cpp`, `similar/main/gamecntl.cpp`, `similar/main/gauges.cpp`):\n   - Support **Follow-Cam** (first-person / chase camera cycling across active players with click/keys, showing the followed player's name, shields/score HUD, and smoothed pose) and **Free-Fly** 6DOF noclip/mine-bounded spectator camera.\n   - Keep the 3D Automap (including `P7-07` weapon spawn indicators) and scoreboard accessible while spectating.\n3. Browser Server Browser & Gateway (`gateway/internal/registry/`, `gateway/web/play/`):\n   - Expose `spectators` / `max_spectators` in `GET /api/servers` and add a **Spectate** action button alongside **Join** (and allow spectating full servers).\n4. Tests:\n   - Boost.Test coverage verifying spectator slot isolation, opcode authorization blocking all spectator gameplay mutations, and spectator follow-cam / free-fly state handling across D1X and D2X.",
+      "depends_on": [
+        "P7-07"
+      ],
+      "target_files": [
+        "common/main/net_udp_v17.h",
+        "common/main/multi_authorize.h",
+        "similar/main/net_udp.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/dedicated.cpp",
+        "similar/main/gamerend.cpp",
+        "similar/main/gamecntl.cpp",
+        "similar/main/gauges.cpp",
+        "gateway/internal/registry/",
+        "gateway/web/play/"
+      ],
+      "acceptance_criteria": [
+        "Clients can join any dedicated match as read-only spectators (including full 8-player servers) without spawning a ship, affecting scores, or sending gameplay commands.",
+        "Spectators can cycle Follow-Cam across active players or toggle Free-Fly camera, and view the scoreboard and Automap.",
+        "Server Browser shows spectator counts and provides a Spectate button alongside Join.",
+        "Dedicated, WASM, native SDL2, Boost.Test, and Go race tests all pass cleanly for D1X and D2X."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Spectator slots outside the 8 playable ships, strict read-only opcode enforcement, and follow-cam/free-fly camera rendering across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-09",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Server-Recorded Match Replays & In-Browser Replay Player (Follow-Cam, Free-Fly, Speed/Scrubbing & Demo Download, D1X & D2X)",
+      "description": "Add automatic server-side match replay recording and an in-browser Replay viewer built on top of `P7-08` Spectate Mode:\n1. Dedicated server replay recorder (`similar/main/dedicated.cpp`, `similar/main/newdemo.cpp` or dedicated binary replay stream):\n   - Record full-match multiplayer replays on `d1x-dedicated` / `d2x-dedicated` (capturing initial level/mission/SHA-256 + timestamped snapshots/events for all players, weapons, kills, doors, powerups, and chat) into a bounded, rotated replay directory with configurable retention (`max_replays`, `max_replay_mb`).\n   - Write compact replay metadata JSON (match ID, game, mission/level, mode, timestamp, duration, final scoreboard/players, replay size & SHA-256).\n2. Gateway Replay API (`gateway/internal/replays/`, `gateway/cmd/dxx-gateway/`):\n   - Expose `GET /api/replays` (paginated/filterable list of recent recorded matches) and `GET /api/replays/{id}` (safe, size-bounded download with `os.OpenRoot` confinement) plus Web Admin delete/retention controls.\n3. Browser & WASM Replay Player (`gateway/web/play/`, `similar/main/newdemo.cpp`, `similar/main/gamecntl.cpp`):\n   - Add a **Replays** tab/modal in the Browser Web Shell listing recent matches (with scores, map, date, duration, Watch button, and Download button) plus drag-and-drop playback of local replay files.\n   - Clicking **Watch** loads the replay into the WASM client with Follow-Cam (switch between any player's POV), Free-Fly camera, Automap, playback speed controls (`0.25x` / `0.5x` / `1x` / `2x` / `4x`), pause/resume, and timeline scrubbing / kill-event bookmarks.\n4. Tests:\n   - Boost.Test coverage for replay recording/decoding bounds & malformed replay rejection, Go race tests for `gateway/internal/replays/`, and Node shell tests for the Replays UI.",
+      "depends_on": [
+        "P7-08"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "similar/main/newdemo.cpp",
+        "similar/main/gamecntl.cpp",
+        "gateway/internal/replays/",
+        "gateway/cmd/dxx-gateway/",
+        "gateway/web/play/"
+      ],
+      "acceptance_criteria": [
+        "Dedicated servers record complete D1X and D2X multiplayer matches with bounded disk retention and structured match metadata.",
+        "Gateway serves replay listings and downloads safely via /api/replays.",
+        "Players can browse, download, or watch replays directly in the browser with player POV switching (Follow-Cam), Free-Fly camera, pause/speed controls, and timeline scrubbing.",
+        "Dedicated, WASM, Boost.Test, Go race tests, and Node tests all pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "cd gateway && go test -race -count=1 ./..."
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Full-match replay serialization, bounded server retention, timeline scrubbing, and spectator-camera playback across D1X and D2X."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }
