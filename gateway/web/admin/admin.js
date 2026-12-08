@@ -95,6 +95,7 @@
     try { catalog = (await api("maps")).missions || []; } catch (e) { catalog = []; }
     renderMaps();
     loadAudit();
+    loadGatewayBans();
     connect();
   }
 
@@ -395,6 +396,62 @@
     } catch (e) { /* shown elsewhere */ }
   }
   setInterval(() => { if (csrf) loadAudit(); }, 15000);
+
+  // ---- gateway-wide bans ---------------------------------------------
+  // Different from the per-server bans above: these apply to every game,
+  // staging lobby, password exchange and room creation.
+  function renderGatewayBans(list) {
+    const ul = $("gateway-bans-list");
+    ul.replaceChildren();
+    for (const b of list) {
+      const when = b.expires ? "until " + new Date(b.expires).toLocaleString() : "permanent";
+      const what = [b.range, b.session ? "session " + b.session.slice(0, 8) + "…" : ""].filter(Boolean).join(" / ");
+      ul.append(el("li", null,
+        el("span", { class: "grow", text: what + " — " + when + (b.reason ? " — " + b.reason : "") + (b.public_only ? " (public only)" : "") }),
+        btn("✕", async () => {
+          try {
+            await api("bans/" + encodeURIComponent(b.id), { method: "DELETE" });
+            toast("Ban removed");
+            loadGatewayBans();
+            loadAudit();
+          } catch (e) { toast("Unban: " + e.message, true); }
+        })));
+    }
+    if (!list.length) ul.append(el("li", { class: "muted", text: "No gateway-wide bans" }));
+  }
+
+  async function loadGatewayBans() {
+    const ul = $("gateway-bans-list");
+    if (!ul) return;
+    try {
+      const data = await api("bans");
+      renderGatewayBans(data.bans || []);
+    } catch (e) {
+      ul.replaceChildren(el("li", { class: "muted", text: e.message }));
+    }
+  }
+
+  $("gban-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const range = $("gban-range").value.trim();
+    const session = $("gban-session").value.trim();
+    if (!range && !session) { toast("Enter an IP/CIDR or a browser session", true); return; }
+    const body = { duration_sec: parseInt($("gban-dur").value, 10) || 0, public_only: $("gban-public").checked };
+    if (range) body.range = range;
+    if (session) body.session = session;
+    const reason = $("gban-reason").value.trim();
+    if (reason) body.reason = reason;
+    try {
+      await api("bans", { method: "POST", body });
+      toast("Gateway ban applied");
+      $("gban-range").value = "";
+      $("gban-session").value = "";
+      $("gban-reason").value = "";
+      loadGatewayBans();
+      loadAudit();
+    } catch (e) { toast("Ban: " + e.message, true); }
+  });
+  setInterval(() => { if (csrf) loadGatewayBans(); }, 15000);
 
   if (window.__ADMIN_TEST__) window.__ADMIN_TEST__.render = render;
 

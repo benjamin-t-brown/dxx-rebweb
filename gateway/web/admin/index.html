@@ -106,6 +106,20 @@
       <ul id="bans" class="list"></ul>
     </section>
 
+    <section class="card wide" id="gateway-bans">
+      <h2>Gateway-wide Bans</h2>
+      <form id="gban-form" class="row">
+        <input id="gban-range" placeholder="IP or CIDR" aria-label="IP address or CIDR range">
+        <input id="gban-session" placeholder="Browser session or Discord ID (optional)" maxlength="128" aria-label="Signed browser session ID or Discord account ID">
+        <input id="gban-dur" type="number" min="0" value="0" aria-label="Seconds (0 = permanent)">
+        <input id="gban-reason" maxlength="120" placeholder="Reason" aria-label="Reason">
+        <label class="check"><input id="gban-public" type="checkbox"> Public servers only</label>
+        <button type="submit">Ban</button>
+      </form>
+      <p class="muted">Blocks the address, CIDR range, signed browser session or verified Discord account on every game, lobby, password exchange and room creation. Live matches are disconnected at once.</p>
+      <ul id="gateway-bans-list" class="list"></ul>
+    </section>
+
     <section class="card wide">
       <h2>Audit log</h2>
       <table id="audit">

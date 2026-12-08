@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/web"
 )
@@ -53,6 +54,8 @@ type Config struct {
 	// Passwords exposes and changes join passwords.  Nil disables the
 	// password endpoint.
 	Passwords Passwords
+	// Bans is the gateway-wide ban table.  Nil disables the ban endpoints.
+	Bans *bans.Table
 	// Missions returns the validated mission catalog.
 	Missions func() []*missions.Mission
 	// PasswordHash is an Argon2id PHC string (see HashPassword).
@@ -202,6 +205,9 @@ func (a *Admin) routes() {
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/stream", a.guard(a.handleStream))
 	a.mux.HandleFunc("GET /admin/api/servers/{id}/maps", a.guard(a.handleServerMaps))
 	a.mux.HandleFunc("POST /admin/api/servers/{id}/password", a.guard(a.handlePassword))
+	a.mux.HandleFunc("GET /admin/api/bans", a.guard(a.handleBans))
+	a.mux.HandleFunc("POST /admin/api/bans", a.guard(a.handleAddBan))
+	a.mux.HandleFunc("DELETE /admin/api/bans/{id}", a.guard(a.handleRemoveBan))
 	a.mux.HandleFunc("POST /admin/api/servers/{id}/{action}", a.guard(a.handleAction))
 	// Anything else under the API is an authenticated 404, never a static file.
 	a.mux.HandleFunc("/admin/api/", a.guard(func(w http.ResponseWriter, r *http.Request, p *principal) {

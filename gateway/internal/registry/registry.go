@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/auth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
@@ -39,6 +42,12 @@ type ServerConfig struct {
 	JoinPasswordEnv string `json:"join_password_env,omitempty"`
 	// JoinPassword sets the join password in code (rooms).  Never serialized.
 	JoinPassword string `json:"-"`
+	// Unlisted hides the server from GET /api/servers.  It stays joinable by
+	// its id through GET /api/servers/{id} and the invite link.
+	Unlisted bool `json:"unlisted,omitempty"`
+	// RequireLogin makes a verified Discord login mandatory for joining and
+	// for the password exchange (see auth.Gate).
+	RequireLogin bool `json:"require_login,omitempty"`
 }
 
 // Player is the public view of a connected player (never includes the IP).
@@ -75,6 +84,11 @@ type Server struct {
 	// PasswordRequired is true when joining needs a token from POST
 	// /api/servers/{id}/auth.  The password itself is never reported.
 	PasswordRequired bool `json:"password_required"`
+	// Unlisted servers are omitted from the browser listing but remain
+	// joinable through their invite link.
+	Unlisted bool `json:"unlisted,omitempty"`
+	// RequireLogin is true when a verified account is needed to join.
+	RequireLogin bool `json:"require_login,omitempty"`
 }
 
 // Caller is the part of rpcclient.Client the registry needs.
@@ -100,6 +114,13 @@ type Options struct {
 	// ClientIP returns the address used to rate-limit password attempts.  Nil
 	// uses the peer address.
 	ClientIP func(*http.Request) string
+	// Bans blocks banned clients from the password exchange and the invite
+	// lookup.  Nil disables the check.
+	Bans *bans.Table
+	// Session returns the verified browser session ID for a request.
+	Session func(*http.Request) string
+	// Login is the optional account gate.  Nil keeps every server zero-login.
+	Login *auth.Gate
 }
 
 const maxHeartbeatServers = 64
@@ -149,6 +170,9 @@ func New(o Options) *Registry {
 	for _, s := range o.Servers {
 		if err := r.addLocked(s); err != nil {
 			panic(fmt.Sprintf("registry: server %q: %v", s.ID, err))
+		}
+		if s.RequireLogin && o.Login != nil {
+			o.Login.SetRequired(s.ID, true)
 		}
 	}
 	return r
@@ -224,6 +248,7 @@ func (r *Registry) SetLobby(s Server) error {
 		return fmt.Errorf("bad lobby id %q", s.ID)
 	}
 	s.State, s.Source, s.Online = "lobby", "lobby", true
+	s.RequireLogin = r.loginRequired(s.ID)
 	if s.PlayerList == nil {
 		s.PlayerList = []Player{}
 	}
@@ -259,6 +284,7 @@ func (r *Registry) UnlistLobby(id string) {
 // Register mounts the browser API on mux.
 func (r *Registry) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/servers", r.handleServers)
+	mux.HandleFunc("GET /api/servers/{id}", r.handleServer)
 	mux.HandleFunc("GET /api/ping", r.handlePing)
 	mux.HandleFunc("POST /api/heartbeat", r.handleHeartbeat)
 	mux.HandleFunc("POST /api/servers/{id}/auth", r.handleAuth)
@@ -342,7 +368,7 @@ func (r *Registry) wsURL(cfg ServerConfig) string {
 func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 	cfg, c := e.cfg, e.caller
 	now := r.opts.Now()
-	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}}
+	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}, Unlisted: cfg.Unlisted, RequireLogin: r.loginRequired(cfg.ID)}
 	var st statusReply
 	start := time.Now()
 	if err := c.Call(ctx, "status", nil, &st); err != nil {
@@ -411,8 +437,12 @@ func (r *Registry) Servers() []Server {
 	out := make([]Server, 0, len(r.polled)+len(r.beats))
 	for _, id := range r.order {
 		if s := r.polled[id]; s != nil {
+			if s.Unlisted {
+				continue
+			}
 			v := *s
 			v.PasswordRequired = r.auth.Required(id)
+			v.RequireLogin = r.loginRequired(id)
 			out = append(out, v)
 		}
 	}
@@ -421,18 +451,76 @@ func (r *Registry) Servers() []Server {
 		extra = append(extra, *s)
 	}
 	for _, s := range r.lobbies {
+		if s.Unlisted {
+			continue
+		}
 		v := *s
 		v.PasswordRequired = r.auth.Required(s.ID)
+		v.RequireLogin = r.loginRequired(s.ID)
 		extra = append(extra, v)
 	}
 	sort.Slice(extra, func(i, j int) bool { return extra[i].ID < extra[j].ID })
 	return append(out, extra...)
 }
 
+// Get returns one server or staging lobby by id, including an unlisted one, so
+// an invite link can resolve it.  It is not a directory: the id must be known.
+func (r *Registry) Get(id string) (Server, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if s := r.polled[id]; s != nil {
+		v := *s
+		v.PasswordRequired = r.auth.Required(id)
+		v.RequireLogin = r.loginRequired(id)
+		return v, true
+	}
+	if s := r.lobbies[id]; s != nil {
+		v := *s
+		v.PasswordRequired = r.auth.Required(id)
+		v.RequireLogin = r.loginRequired(id)
+		return v, true
+	}
+	if s := r.beats[id]; s != nil {
+		v := *s
+		return v, true
+	}
+	return Server{}, false
+}
+
+// Unlisted reports whether id is hidden from the browser listing.
+func (r *Registry) Unlisted(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if s := r.polled[id]; s != nil {
+		return s.Unlisted
+	}
+	if s := r.lobbies[id]; s != nil {
+		return s.Unlisted
+	}
+	return false
+}
+
+func (r *Registry) loginRequired(id string) bool {
+	return r.opts.Login != nil && r.opts.Login.Required(id)
+}
+
 func (r *Registry) handleServers(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]any{"servers": r.Servers(), "now": r.opts.Now().UnixMilli()})
+}
+
+// handleServer returns one server by id, including an unlisted room reached
+// through its invite link.  It never lists the room in the browser.
+func (r *Registry) handleServer(w http.ResponseWriter, req *http.Request) {
+	s, ok := r.Get(req.PathValue("id"))
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "unknown server")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s)
 }
 
 // handlePing answers instantly with a tiny body so clients can time the round trip.
@@ -543,6 +631,25 @@ func (r *Registry) clientIP(req *http.Request) string {
 	return h
 }
 
+// blocked reports whether the gateway-wide ban table refuses this client.
+func (r *Registry) blocked(req *http.Request, public bool) bool {
+	if r.opts.Bans == nil {
+		return false
+	}
+	addr, _ := netip.ParseAddr(r.clientIP(req))
+	ids := []string{}
+	if r.opts.Session != nil {
+		ids = append(ids, r.opts.Session(req))
+	}
+	if r.opts.Login != nil {
+		if login, ok := r.opts.Login.Verified(req); ok {
+			ids = append(ids, login.UserID)
+		}
+	}
+	_, found := r.opts.Bans.MatchAny(addr, ids, public)
+	return found
+}
+
 // handleAuth exchanges a join password for a single-use, server-scoped token:
 // POST /api/servers/{id}/auth with {"password": "..."}.
 func (r *Registry) handleAuth(w http.ResponseWriter, req *http.Request) {
@@ -555,6 +662,14 @@ func (r *Registry) handleAuth(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !known {
 		writeJSONError(w, http.StatusNotFound, "unknown server")
+		return
+	}
+	if r.blocked(req, !r.Unlisted(id)) {
+		writeJSONError(w, http.StatusForbidden, "this address or session is banned from the gateway")
+		return
+	}
+	if r.opts.Login != nil && r.opts.Login.Required(id) && !r.opts.Login.Allowed(req) {
+		writeJSONError(w, http.StatusForbidden, "this server requires a verified login")
 		return
 	}
 	req.Body = http.MaxBytesReader(w, req.Body, 1<<10)

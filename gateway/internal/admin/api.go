@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
@@ -233,6 +234,88 @@ func (a *Admin) handlePassword(w http.ResponseWriter, r *http.Request, p *princi
 	entry.Result = "ok"
 	a.audit.write(entry)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "password_required": a.passwordRequired(srv.ID)})
+}
+
+// maxBanDuration caps an administrator-supplied ban, matching the dedicated
+// server's own banlist limit.
+const maxBanDuration = 10 * 365 * 24 * time.Hour
+
+func (a *Admin) handleBans(w http.ResponseWriter, r *http.Request, p *principal) {
+	if a.cfg.Bans == nil {
+		writeErr(w, http.StatusNotImplemented, "gateway bans are not configured")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bans": a.cfg.Bans.List()})
+}
+
+// handleAddBan adds a gateway-wide ban.  A duration of zero is permanent; the
+// entry may name an exact address, a CIDR prefix, a signed browser session or
+// both.  Adding it drops every live session it matches.
+func (a *Admin) handleAddBan(w http.ResponseWriter, r *http.Request, p *principal) {
+	if a.cfg.Bans == nil {
+		writeErr(w, http.StatusNotImplemented, "gateway bans are not configured")
+		return
+	}
+	body, err := readBody(w, r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "request body too large or unreadable")
+		return
+	}
+	var req struct {
+		Range       string `json:"range"`
+		Session     string `json:"session"`
+		Reason      string `json:"reason"`
+		DurationSec int    `json:"duration_sec"`
+		PublicOnly  bool   `json:"public_only"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "body must be a JSON object")
+		return
+	}
+	if req.DurationSec < 0 || req.DurationSec > int(maxBanDuration/time.Second) {
+		writeErr(w, http.StatusBadRequest, "duration_sec must be 0 (permanent) or at most 10 years")
+		return
+	}
+	entry := bans.Entry{Range: req.Range, Session: req.Session, Reason: req.Reason, PublicOnly: req.PublicOnly}
+	if req.DurationSec > 0 {
+		exp := a.cfg.Now().Add(time.Duration(req.DurationSec) * time.Second)
+		entry.Expires = &exp
+	}
+	params, _ := json.Marshal(map[string]any{
+		"range": req.Range, "session": req.Session, "reason": req.Reason,
+		"duration_sec": req.DurationSec, "public_only": req.PublicOnly,
+	})
+	audit := AuditEntry{Time: a.cfg.Now(), Actor: p.actor, Auth: p.kind, IP: p.ip, Action: "ban", Params: params}
+	added, err := a.cfg.Bans.Add(entry)
+	if err != nil {
+		audit.Result, audit.Error = "denied", err.Error()
+		a.audit.write(audit)
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	audit.Params, _ = json.Marshal(map[string]any{"id": added.ID, "range": added.Range, "session": added.Session, "reason": added.Reason})
+	audit.Result = "ok"
+	a.audit.write(audit)
+	writeJSON(w, http.StatusCreated, map[string]any{"ban": added})
+}
+
+func (a *Admin) handleRemoveBan(w http.ResponseWriter, r *http.Request, p *principal) {
+	if a.cfg.Bans == nil {
+		writeErr(w, http.StatusNotImplemented, "gateway bans are not configured")
+		return
+	}
+	id := r.PathValue("id")
+	audit := AuditEntry{Time: a.cfg.Now(), Actor: p.actor, Auth: p.kind, IP: p.ip, Action: "unban"}
+	audit.Params, _ = json.Marshal(map[string]string{"id": id})
+	if !a.cfg.Bans.Remove(id) {
+		audit.Result, audit.Error = "denied", "unknown ban"
+		a.audit.write(audit)
+		writeErr(w, http.StatusNotFound, "unknown ban")
+		return
+	}
+	audit.Result = "ok"
+	a.audit.write(audit)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (a *Admin) handleCatalog(w http.ResponseWriter, r *http.Request, p *principal) {

@@ -45,6 +45,8 @@ ol.list { list-style: decimal inside; }
 .list li .grow { flex: 1; }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .rules .full { grid-column: 1 / -1; }
+.row .check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.row .check input { width: auto; }
 .toast { position: fixed; right: 16px; bottom: 16px; padding: 10px 16px; border-radius: 4px; background: #12351c; border: 1px solid var(--ok); z-index: 5; max-width: 80vw; }
 .toast.bad { background: #3b1513; border-color: var(--bad); }
 @media (max-width: 600px) { .grid { grid-template-columns: 1fr; padding: 8px; } .bar { flex-wrap: wrap; } th:nth-child(3), td:nth-child(3) { display: none; } }

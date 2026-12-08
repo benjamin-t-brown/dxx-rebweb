@@ -22,6 +22,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/auth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 	"github.com/dxx-rebirth/dxx-gateway/internal/webrtc"
@@ -52,6 +54,20 @@ type Config struct {
 	// Auth gates servers that have a join password: their WebSocket must carry
 	// a live, unspent ?token= minted for that server.  Nil admits everyone.
 	Auth *joinauth.Store
+
+	// Bans is the gateway-wide ban table.  A matching address or browser
+	// session is refused before the join token is spent.
+	Bans *bans.Table
+	// Sessions signs the browser session cookie.  Nil disables session bans.
+	Sessions *bans.SessionCodec
+	// SecureCookies marks the session cookie Secure (set behind TLS).
+	SecureCookies bool
+	// Login is the optional account gate.  A server whose id the gate marks
+	// as requiring login refuses a connection without a verified account.
+	Login *auth.Gate
+	// Public reports whether a server is publicly listed.  Nil means public.
+	// The datacenter/VPN blocklist only applies to public servers.
+	Public func(id string) bool
 
 	WebRTC *webrtc.Server // optional shared UDP mux
 
@@ -200,6 +216,47 @@ func (b *Bridge) ServerConnections(id string) int {
 	return len(l.sessions)
 }
 
+func (b *Bridge) isPublic(id string) bool {
+	if b.cfg.Public == nil {
+		return true
+	}
+	return b.cfg.Public(id)
+}
+
+// DisconnectMatching ends every live game session whose address, browser
+// session or verified account satisfies match.  Public is reported per
+// session so a datacenter/VPN blocklist never ejects players from a private
+// room.  A close frame is sent to the dedicated server so it frees the slot at
+// once.
+func (b *Bridge) DisconnectMatching(match func(ip netip.Addr, sid, account string, public bool) bool) {
+	if match == nil {
+		return
+	}
+	b.mu.RLock()
+	links := make([]*link, 0, len(b.links))
+	for _, l := range b.links {
+		links = append(links, l)
+	}
+	b.mu.RUnlock()
+	for _, l := range links {
+		public := b.isPublic(l.id)
+		l.mu.Lock()
+		for id, s := range l.sessions {
+			if !match(s.ip, s.sid, s.account, public) {
+				continue
+			}
+			if l.conn != nil {
+				if frame, err := EncodeFrame(FrameClose, s.id, s.ip, s.port, nil); err == nil {
+					_ = l.writeLocked(l.conn, frame)
+				}
+			}
+			delete(l.sessions, id)
+			s.kill()
+		}
+		l.mu.Unlock()
+	}
+}
+
 // OriginAllowed applies the bridge's Origin rule to a WebSocket upgrade.  The
 // staging lobby socket uses the same rule as the game socket.
 func (b *Bridge) OriginAllowed(r *http.Request) bool { return b.originAllowed(r) }
@@ -282,6 +339,30 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad client address", http.StatusBadRequest)
 		return
 	}
+	sid := ""
+	if b.cfg.Sessions != nil {
+		sid = b.cfg.Sessions.Ensure(w, r, b.cfg.SecureCookies)
+	}
+	account := ""
+	if b.cfg.Login != nil {
+		if login, ok := b.cfg.Login.Verified(r); ok {
+			account = login.UserID
+		}
+	}
+	if b.cfg.Bans != nil {
+		ids := []string{sid}
+		if account != "" {
+			ids = append(ids, account)
+		}
+		if _, banned := b.cfg.Bans.MatchAny(ip, ids, b.isPublic(l.id)); banned {
+			http.Error(w, "this address or session is banned from the gateway", http.StatusForbidden)
+			return
+		}
+	}
+	if b.cfg.Login != nil && b.cfg.Login.Required(l.id) && !b.cfg.Login.Allowed(r) {
+		http.Error(w, "this server requires a verified login: "+b.cfg.Login.LoginURL("/"), http.StatusForbidden)
+		return
+	}
 	if b.total.Add(1) > int64(b.cfg.MaxConns) {
 		b.total.Add(-1)
 		http.Error(w, "server busy", http.StatusServiceUnavailable)
@@ -302,7 +383,7 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s := &session{ip: ip, out: make(chan []byte, 64), done: make(chan struct{})}
+	s := &session{ip: ip, sid: sid, account: account, out: make(chan []byte, 64), done: make(chan struct{})}
 	if err := l.attach(r.Context(), s); err != nil {
 		log.Printf("bridge: %s: attach: %v", l.id, err)
 		http.Error(w, "game server unavailable", http.StatusServiceUnavailable)
@@ -325,12 +406,14 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 
 // session is one browser connection.
 type session struct {
-	id   uint32
-	port uint16
-	ip   netip.Addr
-	out  chan []byte
-	done chan struct{}
-	once sync.Once
+	id      uint32
+	port    uint16
+	ip      netip.Addr
+	sid     string // signed browser session ID, when the session codec is set
+	account string // verified Discord user ID, when signed in
+	out     chan []byte
+	done    chan struct{}
+	once    sync.Once
 }
 
 func (s *session) kill() { s.once.Do(func() { close(s.done) }) }

@@ -673,23 +673,39 @@
 	function joinServer(s) {
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
-		// Game data is checked first, so a join without it opens Game Data.  Then validate before anything else
-		// so a rejected join never requests fullscreen.
-		withCurrentData(function () {
-			if (!hasCallsign()) {
-				promptCallsign();
-				return;
-			}
-			if (s.password_required) {
-				openPassword(s);
-				return;
-			}
-			if (DxxBrowser.isLobby(s)) {
-				openLobbyWindow(s, '');
-				return;
-			}
-			start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name);
+		// A login-gated server sends the player through Discord first.
+		requireVerifiedLogin(s, function () {
+			// Game data is checked first, so a join without it opens Game Data.  Then validate before anything else
+			// so a rejected join never requests fullscreen.
+			withCurrentData(function () {
+				if (!hasCallsign()) {
+					promptCallsign();
+					return;
+				}
+				if (s.password_required) {
+					openPassword(s);
+					return;
+				}
+				if (DxxBrowser.isLobby(s)) {
+					openLobbyWindow(s, '');
+					return;
+				}
+				start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name);
+			});
 		});
+	}
+
+	// A server or room marked require_login needs a verified account.  Anonymous
+	// players are sent to the OAuth start page and returned to this URL.
+	function requireVerifiedLogin(s, proceed) {
+		if (!s.require_login)
+			return proceed();
+		fetch('/auth/session', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (st) {
+			if (st && st.verified)
+				return proceed();
+			lobbyToast(2, 'This game requires a verified Discord login. Redirecting to sign in...');
+			location.href = '/auth/discord/login?next=' + encodeURIComponent(location.pathname + location.search);
+		}).catch(proceed);
 	}
 
 	/* ---- join passwords & Create Game ---- */
@@ -850,6 +866,9 @@
 		$('cg-kills').value = '20';
 		$('cg-time').value = '0';
 		$('cg-password').value = '';
+		$('cg-unlisted').checked = false;
+		$('cg-login').checked = false;
+		$('cg-login-row').hidden = !webConfig.login_enabled;
 		setFormError('cg-error', '');
 		openModal('create-modal');
 		$('cg-name').focus();
@@ -881,6 +900,10 @@
 			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value,
 			wait_in_lobby: $('cg-lobby').checked};
+		if ($('cg-unlisted').checked)
+			req.unlisted = true;
+		if (!$('cg-login-row').hidden && $('cg-login').checked)
+			req.require_login = true;
 		$('cg-submit').disabled = true;
 		setFormError('cg-error', req.wait_in_lobby ? 'Opening the lobby...' : 'Starting your game... this takes a few seconds.');
 		try {
@@ -892,6 +915,8 @@
 				closeModals();
 				openLobbyWindow(room, room.token, room.host_token);
 			} else {
+				if (room.invite_url)
+					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
 				gestureSetup(launchFullscreen());
 				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name);
@@ -1004,6 +1029,12 @@
 		$('lb-mode').textContent = MODE_LABELS[st.mode] || st.mode;
 		$('lb-map').textContent = (st.mission_title || 'Built-in Campaign') + ' - Level ' + st.level;
 		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none');
+		const invite = st.unlisted && st.invite_url ? st.invite_url : '';
+		$('lb-invite-row').hidden = !invite;
+		if (invite) {
+			$('lb-invite').href = invite;
+			$('lb-invite').textContent = invite;
+		}
 		$('lb-count').textContent = st.players.length + '/' + st.max_players;
 		renderRoster(st, lobby, host);
 		$('lb-host-controls').hidden = !host;
@@ -1388,12 +1419,29 @@
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;
 
+	// Opens an invite link (/?room=<id>): resolve the room by id, including an
+	// unlisted one, then use the normal join, password and lobby flow.
+	async function openInvite(id) {
+		try {
+			const r = await fetch('/api/servers/' + encodeURIComponent(id), {cache: 'no-store'});
+			if (!r.ok) {
+				lobbyToast(2, 'That invite link is invalid, or the room has closed.');
+				return;
+			}
+			joinServer(await r.json());
+		} catch (e) {
+			lobbyToast(2, 'Could not open that invite link.');
+		}
+	}
+
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
 		webConfig = cfg;
 		setGame(game);
 		pollServers();
 		pollTimer = setInterval(pollServers, 5000);
-		if (query.has('autostart'))
+		if (query.has('room'))
+			openInvite(query.get('room'));
+		else if (query.has('autostart'))
 			start(false, '');
 	});
 }());

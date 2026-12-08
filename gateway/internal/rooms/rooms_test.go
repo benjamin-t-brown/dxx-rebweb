@@ -170,16 +170,17 @@ func newHarness(t *testing.T, cfg Config, mut func(*Deps)) *harness {
 	cfg.D1XBin, cfg.D2XBin = bin, bin
 	cfg.D1DataDir, cfg.D2DataDir = data, data
 	auth := joinauth.New(joinauth.Options{})
-	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth})
-	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}, AllowEmptyOrigin: true}, nil)
 	deps := Deps{
-		Registry: reg, Bridge: br, Auth: auth, Missions: testMissions,
+		Auth: auth, Missions: testMissions,
 		PublicWSBase: "wss://play.example.test", Command: fakeCommand("serve"),
 		ReapEvery: 20 * time.Millisecond, ReadyTimeout: 5 * time.Second,
 	}
 	if mut != nil {
 		mut(&deps)
 	}
+	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth, Login: deps.Login, Bans: deps.Bans})
+	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}, AllowEmptyOrigin: true}, nil)
+	deps.Registry, deps.Bridge = reg, br
 	m, err := New(cfg, deps)
 	if err != nil {
 		t.Fatal(err)
@@ -864,5 +865,22 @@ func TestAnarchyOnlyMissionRefusedInCoopBeforeSpawn(t *testing.T) {
 	req.Mode = "anarchy"
 	if _, err := h.m.validate(req); err != nil {
 		t.Fatalf("anarchy-only mission refused in Anarchy: %v", err)
+	}
+}
+
+// Unlisted room IDs are also the invite secret, so they must be long enough
+// that the unauthenticated /api/servers/{id} and /ws/game/{id} lookups cannot
+// be enumerated.
+func TestRoomIDsCarryEnoughInviteEntropy(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 64; i++ {
+		id := newID()
+		if !strings.HasPrefix(id, "room-") || len(id) != len("room-")+24 {
+			t.Fatalf("id %q: want room- plus 24 hex characters (96 bits)", id)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate id %q", id)
+		}
+		seen[id] = true
 	}
 }

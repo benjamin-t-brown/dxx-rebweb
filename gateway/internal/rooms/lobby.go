@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode"
@@ -56,11 +57,14 @@ type lobby struct {
 // member is one player's socket on a lobby.  Frames for it go through out, and
 // its writer drains them onto the WebSocket.
 type member struct {
-	name   string
-	host   bool
-	out    chan frame
-	cancel context.CancelFunc // ends the socket
-	chat   *joinauth.Limiter
+	name    string
+	host    bool
+	addr    netip.Addr // the client's verified address, for gateway bans
+	sid     string     // signed browser session ID
+	account string     // verified Discord user ID, when signed in
+	out     chan frame
+	cancel  context.CancelFunc // ends the socket
+	chat    *joinauth.Limiter
 }
 
 // frame is one JSON event for a member.  last ends the socket after it.
@@ -78,6 +82,7 @@ type lobbyPatch struct {
 	TimeLimit  *int    `json:"time_limit"`
 	MaxPlayers *int    `json:"max_players"`
 	Password   *string `json:"password"`
+	Unlisted   *bool   `json:"unlisted"`
 }
 
 // lobbyState is the roster and settings every member sees.  It never carries a
@@ -95,6 +100,9 @@ type lobbyState struct {
 	TimeLimit        int           `json:"time_limit"`
 	MaxPlayers       int           `json:"max_players"`
 	PasswordRequired bool          `json:"password_required"`
+	Unlisted         bool          `json:"unlisted"`
+	RequireLogin     bool          `json:"require_login"`
+	InviteURL        string        `json:"invite_url,omitempty"`
 	Host             string        `json:"host"`
 	Players          []lobbyPlayer `json:"players"`
 }
@@ -182,7 +190,11 @@ func (m *Manager) openLobby(r *room, req Request, v validated) (Response, error)
 		return Response{}, errClosed
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.lobbyWSURL(r.id),
-		PasswordRequired: lb.protected, Lobby: true, HostToken: hostTok}
+		PasswordRequired: lb.protected, Lobby: true, HostToken: hostTok,
+		Unlisted: v.unlisted, RequireLogin: v.requireLogin}
+	if v.unlisted {
+		resp.InviteURL = m.inviteURL(r.id)
+	}
 	if lb.protected {
 		tok, err := m.deps.Auth.Issue(r.id)
 		if err != nil {
@@ -205,7 +217,7 @@ func (m *Manager) syncLobbyLocked(r *room) {
 	s := registry.Server{ID: r.id, Name: r.name, Game: g.key, Mode: lb.v.mode, Mission: lb.v.mission,
 		MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level, Players: len(lb.members),
 		MaxPlayers: lb.v.maxPlayers, PlayerList: players, Shareware: !g.retail, WSURL: m.lobbyWSURL(r.id),
-		UpdatedAt: m.deps.Now()}
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin, UpdatedAt: m.deps.Now()}
 	if mi, ok := m.missions[lb.v.mission]; ok {
 		s.MissionSHA256 = mi.SHA256
 	}
@@ -220,7 +232,11 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 	st := lobbyState{Type: "state", ID: r.id, Name: r.name, Game: m.games[r.game].key, Mode: lb.req.Mode,
 		Mission: lb.v.mission, MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level,
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
-		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members))}
+		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin}
+	if r.unlisted {
+		st.InviteURL = m.inviteURL(r.id)
+	}
 	for i, mem := range lb.members {
 		st.Players = append(st.Players, lobbyPlayer{Slot: i + 1, Name: mem.name, Host: mem.host})
 	}
@@ -513,12 +529,32 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "callsign must be 2 to 20 printable characters", http.StatusBadRequest)
 		return
 	}
+	sid := ""
+	if m.deps.Sessions != nil {
+		sid = m.deps.Sessions.Ensure(w, req, m.deps.SecureCookies)
+	}
+	account := ""
+	if m.deps.Login != nil {
+		if login, ok := m.deps.Login.Verified(req); ok {
+			account = login.UserID
+		}
+	}
+	addr, _ := netip.ParseAddr(m.deps.ClientIP(req))
 	m.mu.Lock()
 	r := m.rooms[id]
 	open := r != nil && r.lobby != nil && !r.lobby.starting
+	public := r == nil || !r.unlisted
 	m.mu.Unlock()
 	if !open {
 		http.Error(w, "no such lobby, or the game has started", http.StatusNotFound)
+		return
+	}
+	if m.banned(Requester{IP: m.deps.ClientIP(req), Session: sid, Account: account}, public) {
+		http.Error(w, "this address or session is banned from the gateway", http.StatusForbidden)
+		return
+	}
+	if m.deps.Login != nil && m.deps.Login.Required(id) && !m.deps.Login.Allowed(req) {
+		http.Error(w, "this lobby requires a verified login: "+m.deps.Login.LoginURL("/?room="+id), http.StatusForbidden)
 		return
 	}
 	if m.deps.Auth.Required(id) && !m.deps.Auth.Consume(id, req.URL.Query().Get("token")) {
@@ -527,7 +563,7 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
-	mem := &member{name: name, out: make(chan frame, memberBuffer), cancel: cancel,
+	mem := &member{name: name, addr: addr, sid: sid, account: account, out: make(chan frame, memberBuffer), cancel: cancel,
 		chat: joinauth.NewLimiter(chatBurst, chatWindow, m.deps.Now)}
 	if err := m.joinLobby(id, mem, req.Header.Get("X-Host-Token")); err != nil {
 		writeError(w, err)
@@ -681,6 +717,9 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	if p.MaxPlayers != nil {
 		next.MaxPlayers = *p.MaxPlayers
 	}
+	if p.Unlisted != nil {
+		next.Unlisted = *p.Unlisted
+	}
 	if p.Password != nil && (len(*p.Password) > maxPasswordLen || !printable(*p.Password)) {
 		return invalid("password must be up to %d printable characters", maxPasswordLen)
 	}
@@ -698,6 +737,7 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 		lb.protected = *p.Password != ""
 	}
 	lb.req, lb.v = next, v
+	r.unlisted = v.unlisted
 	level := v.level
 	lb.req.Level = &level
 	m.broadcastStateLocked(r)

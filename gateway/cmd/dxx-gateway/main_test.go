@@ -82,6 +82,7 @@ func TestBuildRejectsBadConfig(t *testing.T) {
 	for _, cfg := range []fileConfig{
 		{MissionsDir: dir, Servers: []registry.ServerConfig{{ID: "a"}, {ID: "a"}}},
 		{MissionsDir: dir, Servers: []registry.ServerConfig{{ID: "a", RPC: "tcp:evil.example.com:80"}}},
+		{MissionsDir: dir, Servers: []registry.ServerConfig{{ID: "a", RequireLogin: true}}},
 		{MissionsDir: dir, TrustedProxies: []string{"nope"}},
 		{MissionsDir: filepath.Join(dir, "missing")},
 	} {

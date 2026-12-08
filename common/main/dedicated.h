@@ -72,6 +72,17 @@ bool dedicated_mapvote_take_dirty();
 void dedicated_mapvote_sync_players();
 void dedicated_mapvote_notice(std::string_view text);
 
+/* Vote kick glue (similar/main/mapvote.cpp).  Votes last for a short window,
+ * every voter has a cooldown, and a successful kick records a temporary
+ * session ban under the target's callsign and address. */
+bool dedicated_votekick_handle_chat(unsigned pnum, std::string_view text);
+bool dedicated_votekick_name_banned(std::string_view name);
+bool dedicated_votekick_ingress_banned(const ::dcx::_sockaddr &);
+void dedicated_votekick_note_address(const ::dcx::_sockaddr &);
+void dedicated_votekick_tick();
+/* net_udp.cpp: kick a player by slot, recording the vote-kick session ban. */
+void dedicated_udp_kick_player(unsigned pnum);
+
 /* Administration (similar/main/admin_rpc.cpp). */
 struct dedicated_admin_settings
 {

@@ -2064,6 +2064,14 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
+#if DXX_DEDICATED
+	// A callsign under a live vote-kick session ban cannot rejoin.
+	if (dedicated_votekick_name_banned(static_cast<const char *>(their.callsign)))
+	{
+		multi::udp::dispatch->kick_player(udp_addr, kick_player_reason::kicked);
+		return;
+	}
+#endif
 	// Add a player to a game already in progress
 	WaitForRefuseAnswer=0;
 
@@ -3880,6 +3888,15 @@ bool dedicated_udp_set_team(const unsigned pnum, const bool red)
 	net_udp_send_netgame_update();
 	return true;
 }
+
+void dedicated_udp_kick_player(const unsigned pnum)
+{
+	if (pnum < 1 || pnum >= N_players)
+		return;
+	const auto &addr = Netgame.players[pnum].protocol.udp.addr;
+	dedicated_votekick_note_address(addr);
+	multi::udp::dispatch->kick_player(addr, kick_player_reason::kicked);
+}
 #endif
 
 void net_udp_send_server_notice(const udp_packet::server_notice_packet &packet)
@@ -3908,7 +3925,7 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 	}
 #if DXX_DEDICATED
 	// Banned addresses get nothing, except that a join attempt is told why it was refused.
-	if (dedicated_admin_ingress_banned(sender_addr))
+	if (dedicated_admin_ingress_banned(sender_addr) || dedicated_votekick_ingress_banned(sender_addr))
 	{
 		if (*cmd == upid::request)
 			multi::udp::dispatch->kick_player(sender_addr, kick_player_reason::kicked);
@@ -7567,6 +7584,7 @@ void dedicated_udp_wait(const int milliseconds)
 
 void dedicated_udp_pump()
 {
+	dedicated_votekick_tick();
 	multi::udp::dispatch->do_protocol_frame(0, 1);
 }
 

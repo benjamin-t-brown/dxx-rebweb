@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/admin"
+	"github.com/dxx-rebirth/dxx-gateway/internal/auth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
@@ -54,7 +56,14 @@ import (
 //	               "rpc":"unix:/run/dxx/d2-rpc.sock","ipc":"unix:/run/dxx/d2-ipc.sock",
 //	               "join_password_env":"DXX_D2_JOIN_PASSWORD"}],
 //	  "rooms": {"enabled": true, "d1x_bin": "/opt/dxx/d1x-dedicated", "d2x_bin": "/opt/dxx/d2x-dedicated",
-//	            "d1_data_dir": "/data/d1", "d2_data_dir": "/data/d2", "work_dir": "/var/lib/dxx/rooms"}
+//	            "d1_data_dir": "/data/d1", "d2_data_dir": "/data/d2", "work_dir": "/var/lib/dxx/rooms"},
+//	  "bans_file": "/var/lib/dxx/bans.json",
+//	  "datacenter_blocklist": "/etc/dxx/datacenter-cidrs.txt",
+//	  "session_secret_env": "DXX_SESSION_SECRET", "secure_cookies": true,
+//	  "discord": {"enabled": true, "client_id_env": "DXX_DISCORD_CLIENT_ID",
+//	              "client_secret_env": "DXX_DISCORD_CLIENT_SECRET",
+//	              "redirect_url": "https://play.example.com/auth/discord/callback",
+//	              "min_account_age_days": 7}
 //	}
 //
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
@@ -78,6 +87,31 @@ type fileConfig struct {
 	Servers           []registry.ServerConfig `json:"servers"`
 	// Rooms enables player-created dedicated rooms (see rooms.Config).
 	Rooms *rooms.Config `json:"rooms,omitempty"`
+	// BansFile persists gateway-wide IP/CIDR/session bans.  Empty keeps them
+	// in memory for the process lifetime.
+	BansFile string `json:"bans_file"`
+	// DatacenterBlocklist is an optional CIDR-per-line VPN/hosting blocklist
+	// that applies only to public servers.
+	DatacenterBlocklist string `json:"datacenter_blocklist"`
+	// SessionSecretEnv names the variable holding the browser session signing
+	// key.  Empty uses a random per-process key.
+	SessionSecretEnv string `json:"session_secret_env"`
+	// SecureCookies marks the session and login cookies Secure.
+	SecureCookies bool `json:"secure_cookies"`
+	// Discord enables the optional account gate.
+	Discord *discordConfig `json:"discord,omitempty"`
+}
+
+// discordConfig enables Discord OAuth2 sign-in.  Secrets come from the named
+// environment variables.  A server or room with require_login then demands a
+// verified account.
+type discordConfig struct {
+	Enabled           bool   `json:"enabled"`
+	ClientIDEnv       string `json:"client_id_env"`
+	ClientSecretEnv   string `json:"client_secret_env"`
+	RedirectURL       string `json:"redirect_url"`
+	MinAccountAgeDays int    `json:"min_account_age_days"`
+	SecureCookies     bool   `json:"secure_cookies"`
 }
 
 // adminConfig enables the Web Admin dashboard under /admin/.  When Listen is
@@ -168,6 +202,20 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go reg.Run(ctx)
+	if app.bans != nil {
+		go func() {
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					app.bans.Purge()
+				}
+			}
+		}()
+	}
 	if app.rooms != nil {
 		go app.rooms.Run(ctx)
 		// Rooms are child processes: stop them even if the HTTP servers exit first.
@@ -241,6 +289,7 @@ type app struct {
 	bridge *bridge.Bridge
 	rooms  *rooms.Manager // nil unless rooms are enabled
 	webrtc *webrtc.Server
+	bans   *bans.Table
 }
 
 // build wires the catalog, registry and bridge into one handler.
@@ -267,6 +316,26 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		MaxConns: cfg.MaxConns, MaxConnsPerIP: cfg.MaxConnsPerIP,
 		PacketsPerSecond: cfg.PacketsPerSecond, PacketBurst: cfg.PacketBurst,
 	}
+	targets := map[string]rpcclient.Endpoint{}
+	seen := map[string]bool{}
+	auth := joinauth.New(joinauth.Options{})
+	banTable, err := bans.New(bans.Options{Path: cfg.BansFile, BlocklistPath: cfg.DatacenterBlocklist})
+	if err != nil {
+		return nil, err
+	}
+	sessionSecret := ""
+	if cfg.SessionSecretEnv != "" {
+		sessionSecret = os.Getenv(cfg.SessionSecretEnv)
+		if sessionSecret == "" {
+			log.Printf("session secret variable %s is empty; browser sessions reset on restart", cfg.SessionSecretEnv)
+		}
+	}
+	sessions := bans.NewSessionCodec(sessionSecret)
+	login, err := buildLogin(cfg)
+	if err != nil {
+		return nil, err
+	}
+	bc.Bans, bc.Sessions, bc.SecureCookies, bc.Login = banTable, sessions, cfg.SecureCookies, login
 	for _, p := range cfg.TrustedProxies {
 		pre, err := netip.ParsePrefix(p)
 		if err != nil {
@@ -274,15 +343,15 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		}
 		bc.TrustedProxies = append(bc.TrustedProxies, pre)
 	}
-	targets := map[string]rpcclient.Endpoint{}
-	seen := map[string]bool{}
-	auth := joinauth.New(joinauth.Options{})
 	servers := make([]registry.ServerConfig, 0, len(cfg.Servers))
 	for _, s := range cfg.Servers {
 		if s.ID == "" || seen[s.ID] {
 			return nil, fmt.Errorf("server id %q is empty or duplicated", s.ID)
 		}
 		seen[s.ID] = true
+		if s.RequireLogin && login == nil {
+			return nil, fmt.Errorf("server %s requires login but Discord OAuth is not configured", s.ID)
+		}
 		for _, ep := range []rpcclient.Endpoint{s.RPC, s.IPC} {
 			if ep == "" {
 				continue
@@ -313,6 +382,13 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		}
 	}
 	bc.Auth = auth
+	var publicLookup func(string) bool
+	bc.Public = func(id string) bool {
+		if publicLookup == nil {
+			return true
+		}
+		return publicLookup(id)
+	}
 	rtc, err := webrtc.Listen(webrtc.Config{Port: cfg.WebRTCUDPPort, PublicIP: cfg.WebRTCPublicIP})
 	if err != nil {
 		return nil, err
@@ -332,7 +408,8 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	}
 	reg := registry.New(registry.Options{
 		Servers: servers, PublicWSBase: cfg.PublicWSBase, HeartbeatToken: token,
-		Auth: auth, ClientIP: clientIP,
+		Auth: auth, ClientIP: clientIP, Bans: banTable, Login: login,
+		Session: func(r *http.Request) string { return sessions.Session(r) },
 		MissionSHA: func(slug string) (string, bool) {
 			if m, ok := cat.Get(slug); ok {
 				return m.SHA256, true
@@ -345,8 +422,11 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	cat.Register(mux)
 	reg.Register(mux)
 	br.Register(mux)
+	if login != nil {
+		login.Register(mux)
+	}
 
-	out := &app{public: mux, reg: reg, bridge: br, webrtc: rtc}
+	out := &app{public: mux, reg: reg, bridge: br, webrtc: rtc, bans: banTable}
 	if cfg.Rooms != nil && cfg.Rooms.Enabled {
 		roomCfg := *cfg.Rooms
 		if roomCfg.MissionsDir == "" {
@@ -354,13 +434,14 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		}
 		rm, err := rooms.New(roomCfg, rooms.Deps{
 			Registry: reg, Bridge: br, Auth: auth, PublicWSBase: cfg.PublicWSBase, ClientIP: clientIP,
-			Missions: cat.List,
+			Missions: cat.List, Bans: banTable, Login: login, Sessions: sessions, SecureCookies: cfg.SecureCookies,
 		})
 		if err != nil {
 			return nil, err
 		}
 		rm.Register(mux)
 		out.rooms = rm
+		publicLookup = rm.Public
 	}
 
 	if cfg.Web != nil && cfg.Web.Enabled {
@@ -372,6 +453,7 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 			Assets: assets, WasmDir: cfg.Web.WasmDir,
 			SharewareDir: cfg.Web.SharewareDir, SharewareURLs: cfg.Web.SharewareURLs,
 			LocalRetailDir: cfg.Web.LocalRetailDir,
+			LoginEnabled:   login != nil && login.Enabled(),
 		}
 		if out.rooms != nil {
 			wc.Rooms = out.rooms.Options()
@@ -382,7 +464,7 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	}
 
 	if cfg.Admin != nil && cfg.Admin.Enabled {
-		ah, err := buildAdmin(cfg, cat, br, auth, out.rooms)
+		ah, err := buildAdmin(cfg, cat, br, auth, banTable, out.rooms)
 		if err != nil {
 			return nil, err
 		}
@@ -394,15 +476,51 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 			ah.Register(mux)
 		}
 	}
+	banTable.OnAdd(func(e bans.Entry) {
+		match := func(ip netip.Addr, sid, account string, public bool) bool {
+			if banTable.Matches(e, ip, sid, public) {
+				return true
+			}
+			return account != "" && banTable.Matches(e, ip, account, public)
+		}
+		br.DisconnectMatching(match)
+		if out.rooms != nil {
+			out.rooms.DisconnectMatching(match)
+		}
+	})
+	out.public = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sid := sessions.Ensure(w, r, cfg.SecureCookies)
+		mux.ServeHTTP(w, r.WithContext(bans.WithSession(r.Context(), sid)))
+	})
 	return out, nil
 }
 
-func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, rm *rooms.Manager) (*admin.Admin, error) {
+// buildLogin constructs the optional Discord gate.  No configuration leaves
+// it nil, so every route, cookie and check stays off.
+func buildLogin(cfg fileConfig) (*auth.Gate, error) {
+	if cfg.Discord == nil || !cfg.Discord.Enabled {
+		return nil, nil
+	}
+	dc := cfg.Discord
+	id := os.Getenv(dc.ClientIDEnv)
+	secret := os.Getenv(dc.ClientSecretEnv)
+	if id == "" || secret == "" || dc.RedirectURL == "" {
+		return nil, errors.New("discord login is enabled but its client id/secret environment variables or redirect_url are missing")
+	}
+	return auth.New(auth.Config{
+		ClientID: id, ClientSecret: secret, RedirectURL: dc.RedirectURL,
+		MinAccountAge: time.Duration(dc.MinAccountAgeDays) * 24 * time.Hour,
+		SecureCookies: dc.SecureCookies || cfg.SecureCookies,
+	})
+}
+
+func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, banTable *bans.Table, rm *rooms.Manager) (*admin.Admin, error) {
 	ac := cfg.Admin
 	acfg := admin.Config{
 		Missions:      cat.List,
 		SecureCookies: ac.SecureCookies,
 		Passwords:     auth,
+		Bans:          banTable,
 		ClientIP: func(r *http.Request) string {
 			if ip, ok := br.ClientIP(r); ok {
 				return ip.String()

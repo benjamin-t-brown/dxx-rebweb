@@ -54,6 +54,9 @@ type Config struct {
 	// Rooms lists the games, modes and missions players can pick when they
 	// create a room.  Empty disables the Create Game button.
 	Rooms map[string]rooms.GameOptions
+	// LoginEnabled advertises the optional account gate, so Create Game can
+	// offer a require_login choice and the shell can show the sign-in link.
+	LoginEnabled bool
 }
 
 // SharewareNames lists the files each game needs in /data.
@@ -68,6 +71,7 @@ type webConfig struct {
 	RoomsEnabled bool                         `json:"rooms_enabled"`
 	Rooms        map[string]rooms.GameOptions `json:"rooms,omitempty"`
 	LocalRetail  []LocalRetailFile            `json:"local_retail,omitempty"`
+	LoginEnabled bool                         `json:"login_enabled"`
 }
 
 func hashFile(path string) (string, int64, error) {
@@ -128,7 +132,7 @@ func ScanLocalRetail(dir string) ([]LocalRetailFile, error) {
 
 // Register adds the shell routes to mux.
 func Register(mux *http.ServeMux, cfg Config) error {
-	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}, RoomsEnabled: len(cfg.Rooms) > 0, Rooms: cfg.Rooms}
+	cfg_ := webConfig{Shareware: map[string][]SharewareFile{}, RoomsEnabled: len(cfg.Rooms) > 0, Rooms: cfg.Rooms, LoginEnabled: cfg.LoginEnabled}
 	if cfg.LocalRetailDir != "" {
 		files, err := ScanLocalRetail(cfg.LocalRetailDir)
 		if err != nil {

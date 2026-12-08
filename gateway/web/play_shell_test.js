@@ -87,7 +87,7 @@ const pwModal = html.slice(at('id="password-modal"'), at('id="create-modal"'));
 for (const id of ['pw-form', 'pw-input', 'pw-error', 'pw-submit', 'pw-server'])
 	assert.ok(pwModal.includes('id="' + id + '"'), 'password modal has #' + id);
 const cgModal = html.slice(at('id="create-modal"'), at('<script src="/missions.js">'));
-for (const id of ['create-form', 'cg-name', 'cg-mission', 'cg-level-row', 'cg-level', 'cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-error', 'cg-submit'])
+for (const id of ['create-form', 'cg-name', 'cg-mission', 'cg-level-row', 'cg-level', 'cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-unlisted', 'cg-login', 'cg-login-row', 'cg-error', 'cg-submit'])
 	assert.ok(cgModal.includes('id="' + id + '"'), 'create modal has #' + id);
 for (const label of ['Server Name', 'Map / Mission', 'Starting Level', 'Mode', 'Max Players', 'Kill Goal', 'Time Limit', 'Optional Join Password'])
 	assert.ok(cgModal.includes(label), 'Create Game asks for ' + label);
@@ -212,10 +212,12 @@ assert.ok(!html.includes('font.js'), 'index.html no longer loads the bitmap font
 
 // ---- staging lobby: the Create Game checkbox, the Game Lobby window, the LOBBY badge ----
 assert.ok(/<input id="cg-lobby" type="checkbox" checked>\s*Wait in lobby until I click Start/.test(cgModal), 'Create Game offers Wait in lobby, checked by default');
+assert.ok(/<input id="cg-unlisted" type="checkbox">\s*Unlisted: join only by invite link/.test(cgModal), 'Create Game offers an unlisted invite-only room');
+assert.ok(/id="cg-login-row"[^>]*\bhidden\b/.test(cgModal), 'the Discord login choice starts hidden when login is off');
 assert.ok(/id="lobby-modal" class="modal" hidden/.test(html), 'the Game Lobby window starts hidden');
 const lobbyHtml = html.slice(at('id="lobby-modal"'), at('<script src="/missions.js">'));
 for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-host-controls', 'lb-mission', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time',
-	'lb-players', 'lb-wait', 'lb-count', 'lb-roster', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
+	'lb-players', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'Game Lobby has #' + id);
 assert.ok(/<h2 data-bitmap="3">Game Lobby<\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
 for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Kill Goal', 'Time Limit', 'Max Players'])

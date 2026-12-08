@@ -28,6 +28,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -126,7 +127,16 @@ struct chat_result
 	if (text.empty() || text.front() != '/')
 		return false;
 	const auto command = lower_ascii(text.substr(0, text.find_first_of(" 	")));
-	return command == "/maps" || command == "/nominate" || command == "/rtv" || command == "/vote";
+	return command == "/maps" || command == "/nominate" || command == "/rtv" || command == "/vote" || command == "/votekick";
+}
+
+[[nodiscard]] inline bool is_votekick_command(std::string_view text)
+{
+	while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+		text.remove_prefix(1);
+	if (text.empty() || text.front() != '/')
+		return false;
+	return lower_ascii(text.substr(0, text.find_first_of(" 	"))) == "/votekick";
 }
 
 [[nodiscard]] inline std::string sanitize_title(std::string_view title, const std::size_t limit = max_title_length)
@@ -586,6 +596,239 @@ private:
 		cast_vote(player, number - 1);
 		r.to_sender.push_back(std::string(changed ? "Vote changed to " : "Voted for ") + std::to_string(number) + ". " + options[number - 1].map.title);
 		r.vote_changed = true;
+	}
+};
+
+/* ------------------------------------------------------------- vote kick */
+
+/* Temporary vote-kick address bans.  The key is the IP address only, never
+ * the source port: a browser client reaches the dedicated server through the
+ * gateway bridge, which assigns a fresh port to every session, and a native
+ * client can rebind too.  A port-sensitive key would let a kicked player
+ * reconnect straight past the ban.
+ *
+ * IPv4 is stored in IPv4-mapped IPv6 form (::ffff:a.b.c.d), matching
+ * dcx::udp_packet::request_ip, so one table covers both families.
+ */
+class address_ban_list
+{
+public:
+	using key = std::array<uint8_t, 16>;
+
+	/* Bound the table: a long-running match can eject many players. */
+	static constexpr std::size_t max_entries = 256;
+
+	/* Record addr as banned until `until` (monotonic seconds).  Re-banning an
+	 * address refreshes its expiry instead of adding a duplicate row.
+	 */
+	void add(const key &address, const double until)
+	{
+		std::erase_if(entries, [&](const entry &e) { return e.address == address; });
+		entries.push_back({address, until});
+		while (entries.size() > max_entries)
+			entries.pop_front();
+	}
+
+	[[nodiscard]] bool contains(const key &address, const double now) const
+	{
+		return std::ranges::any_of(entries, [&](const entry &e) {
+			return e.address == address && e.until > now;
+		});
+	}
+
+	void purge(const double now)
+	{
+		std::erase_if(entries, [&](const entry &e) { return e.until <= now; });
+	}
+
+	void clear() { entries.clear(); }
+	[[nodiscard]] std::size_t size() const { return entries.size(); }
+
+private:
+	struct entry
+	{
+		key address{};
+		double until = 0;
+	};
+
+	std::deque<entry> entries;
+};
+
+/* Majority /votekick.  The controller is pure: the caller supplies the current
+ * monotonic time, the target's player slot, and the number of players in the
+ * match, and acts on the result.  A passed vote records a temporary session
+ * ban under the target's callsign so a rejoin under the same name is refused
+ * until it expires.
+ */
+struct votekick_config
+{
+	unsigned min_players = 2;	// below this there is nobody to vote
+	unsigned min_votes = 2;	// never let one player eject another alone
+	double threshold = 0.60;	// share of the other players needed
+	unsigned cooldown_sec = 60;	// per-voter delay between kick requests
+	unsigned window_sec = 30;	// how long an open poll accepts votes
+	unsigned session_ban_sec = 300;	// callsign ban after a successful kick
+};
+
+class votekick_controller
+{
+public:
+	enum class status : uint8_t
+	{
+		started,
+		counted,
+		passed,
+		already_voted,
+		cooldown,
+		no_target,
+		self,
+		poll_open,
+	};
+
+	struct vote_result
+	{
+		status outcome = status::no_target;
+		std::string target;
+		unsigned votes = 0;
+		unsigned needed = 0;
+		unsigned cooldown_left = 0;
+	};
+
+	explicit votekick_controller(votekick_config c = {}) : cfg{c} {}
+
+	const votekick_config &settings() const { return cfg; }
+
+	/* now is monotonic seconds; eligible is the number of players in the
+	 * match, including the target.  The target never votes for itself.
+	 */
+	[[nodiscard]] vote_result request(const unsigned voter, const unsigned target, const std::string_view name, const double now, const unsigned eligible)
+	{
+		vote_result r;
+		r.target = sanitize_title(name, 20);
+		if (!target || target == voter)
+		{
+			r.outcome = target == voter ? status::self : status::no_target;
+			return r;
+		}
+		if (eligible < cfg.min_players)
+		{
+			r.outcome = status::no_target;
+			return r;
+		}
+		const unsigned voters = eligible - 1u;
+		if (voters < cfg.min_votes)
+		{
+			r.outcome = status::no_target;
+			return r;
+		}
+		if (const auto c = cooldowns.find(voter); c != cooldowns.end() && c->second > now)
+		{
+			r.outcome = status::cooldown;
+			r.cooldown_left = static_cast<unsigned>(std::ceil(c->second - now));
+			return r;
+		}
+		r.needed = std::max(cfg.min_votes, static_cast<unsigned>(std::ceil(cfg.threshold * voters - 1e-9)));
+		if (poll && poll->target == target && normalize(poll->name) != normalize(name))
+		{
+			// The slot was reused by a different player.  The old poll belongs to
+			// the player who left, so the newcomer must not inherit its votes.
+			poll.reset();
+		}
+		if (poll && poll->target != target)
+		{
+			if (now < poll->started + cfg.window_sec)
+			{
+				r.outcome = status::poll_open;
+				r.target = poll->name;
+				return r;
+			}
+			poll.reset();
+		}
+		bool started_now = false;
+		if (!poll)
+		{
+			poll.emplace();
+			poll->target = target;
+			poll->name = std::string(name);
+			poll->started = now;
+			started_now = true;
+		}
+		const bool added = poll->votes.insert(voter).second;
+		cooldowns[voter] = now + cfg.cooldown_sec;
+		r.votes = static_cast<unsigned>(poll->votes.size());
+		if (r.votes >= r.needed)
+		{
+			banned_names[normalize(name)] = now + cfg.session_ban_sec;
+			r.outcome = status::passed;
+			poll.reset();
+			return r;
+		}
+		if (!added)
+			r.outcome = status::already_voted;
+		else
+			r.outcome = started_now ? status::started : status::counted;
+		return r;
+	}
+
+	/* A player left or reconnected: drop its vote and cooldown.  A poll
+	 * against a departed target ends immediately.
+	 */
+	void drop_player(const unsigned player)
+	{
+		cooldowns.erase(player);
+		if (!poll)
+			return;
+		poll->votes.erase(player);
+		if (poll->target == player)
+			poll.reset();
+	}
+
+	[[nodiscard]] bool name_banned(const std::string_view name, const double now) const
+	{
+		const auto i = banned_names.find(normalize(name));
+		return i != banned_names.end() && i->second > now;
+	}
+
+	[[nodiscard]] unsigned ban_seconds_left(const std::string_view name, const double now) const
+	{
+		const auto i = banned_names.find(normalize(name));
+		if (i == banned_names.end() || i->second <= now)
+			return 0;
+		return static_cast<unsigned>(std::ceil(i->second - now));
+	}
+
+	void purge(const double now)
+	{
+		std::erase_if(banned_names, [&](const auto &b) { return b.second <= now; });
+		std::erase_if(cooldowns, [&](const auto &c) { return c.second <= now; });
+		if (poll && now >= poll->started + cfg.window_sec)
+			poll.reset();
+	}
+
+	void reset()
+	{
+		poll.reset();
+		cooldowns.clear();
+		banned_names.clear();
+	}
+
+private:
+	struct kick_poll
+	{
+		unsigned target = 0;
+		std::string name;
+		std::set<unsigned> votes;
+		double started = 0;
+	};
+
+	votekick_config cfg;
+	std::optional<kick_poll> poll;
+	std::map<unsigned, double> cooldowns;
+	std::map<std::string, double> banned_names;
+
+	[[nodiscard]] static std::string normalize(const std::string_view name)
+	{
+		return lower_ascii(name);
 	}
 };
 

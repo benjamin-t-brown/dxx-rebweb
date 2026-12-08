@@ -12567,10 +12567,235 @@
         "rationale": "Authentication, CIDR/global ban enforcement, and anti-abuse votekick rules require careful security review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-07T23:44:31Z",
+          "finished_at": "2026-12-08T00:13:11Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P6-02\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1592.36,
+            "status": "DONE",
+            "summary": "Implemented Phase 6 moderation end-to-end for both gateway and dedicated servers. Added a persistent gateway-wide ban table (exact IP, IPv4/IPv6 CIDR, signed browser session, and verified Discord account IDs) with JSON persistence, admin API/UI, optional datacenter/VPN public-only blocklist, and immediate live-session disconnect hooks. Enforced bans and require_login centrally on /ws/game/{id}, /ws/lobby/{id}, /api/servers/{id}/auth, and POST /api/rooms. Added unlisted invite-only rooms: Create Game toggle, hidden from GET /api/servers, resolvable via GET /api/servers/{id}, and joinable through /?room=<id> with existing password/lobby flow and invite-link display. Added optional Discord OAuth2 gate with signed login cookies, state validation, account-age minimum, and per-server/room require_login enforcement that stays entirely off when unconfigured. Added in-game /votekick with majority thresholds (minimum 2 votes), per-voter cooldowns, poll windows, target matching, callsign/address temporary session bans, and join-time enforcement. Added Go and Boost.Test coverage for bans, CIDR/IPv6/session/account matching, unlisted rooms, lobby/game/room-creation enforcement, OAuth off/on behavior, Discord account-age parsing, and vote-kick state machine. Verified with go test -race ./..., the dedicated scons build (D1X and D2X), the mapvote Boost.Test binary, and silent D1/D2 dedicated startup smoke runs.",
+            "files_changed": [
+              "common/main/dedicated.h",
+              "common/main/mapvote.h",
+              "common/unittest/mapvote.cpp",
+              "similar/main/mapvote.cpp",
+              "similar/main/net_udp.cpp",
+              "gateway/internal/bans/bans.go",
+              "gateway/internal/bans/bans_test.go",
+              "gateway/internal/auth/auth.go",
+              "gateway/internal/auth/auth_test.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/moderation_test.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/moderation_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/moderation_test.go",
+              "gateway/internal/admin/admin.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/admin/bans_test.go",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/main_test.go",
+              "gateway/cmd/dxx-gateway/moderation_test.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/admin.css"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass under the race detector, including new bans/auth/moderation tests and the JS-backed web package."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries compiled cleanly with the new /votekick and ban hooks; final run reported up to date."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests build-tests/common/test-mapvote && ./build-tests/common/test-mapvote.exe",
+                "passed": true,
+                "notes": "21 Boost.Test cases pass, including new vote-kick majority, cooldown, duel anti-abuse, single-poll, and session-ban expiry tests."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 5 ./build-dedicated/d1x-rebirth/d1x-dedicated.exe -hogdir shareware-data/d1 -server-config scratch/...",
+                "passed": true,
+                "notes": "Silent headless D1 shareware startup reached LoadingMission and WaitingForPlayers; no desktop/audio output."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 5 ./build-dedicated/d2x-rebirth/d2x-dedicated.exe -hogdir shareware-data/d2 -server-config scratch/...",
+                "passed": true,
+                "notes": "Silent headless D2 shareware startup reached LoadingMission and WaitingForPlayers; no desktop/audio output."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 127.59,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Gateway side is solid, but the /votekick address-ban does not hold. The vote-kick address ban compares IP and port, and the bridge gives every browser session a new port, so a kicked browser player who rejoins gets past it. `cd gateway && go test -race -count=1 ./...` passes for every package. The scons dedicated build exits 0, though it reported \"up to date\"; the binaries post-date the last source edits. `test-mapvote.exe` passes 21 cases. Unlisted rooms, gateway-wide IP/CIDR/session/account bans, the datacenter blocklist and the optional Discord gate are implemented and tested. The gate is nil and mounts no routes when unconfigured. The majority/cooldown logic of /votekick is also fine, but its post-kick ban is the defect below. The two builds share similar/ code, so D1X and D2X are in lockstep.",
+            "acceptance_checks": [
+              {
+                "criterion": "Unlisted rooms are omitted from GET /api/servers and joinable cleanly via invite URL.",
+                "passed": true,
+                "evidence": "registry.Servers() skips polled and lobby entries with Unlisted. GET /api/servers/{id} resolves them. Create returns invite_url as /?room=<id>. shell.js adds the Create Game toggle and openInvite(), which reuses the password/lobby flow. Tests: TestUnlistedRoomIsHiddenButResolvable, TestUnlistedLobbyIsHidden and TestUnlistedServerIsHiddenButResolvable pass under -race. Room IDs are only 32 bits (see issues)."
+              },
+              {
+                "criterion": "Gateway-wide IP/CIDR bans immediately disconnect and block matching clients across all servers, lobbies, and room creation endpoints.",
+                "passed": true,
+                "evidence": "The bans.Table matches exact IP, IPv4/IPv6 CIDR, signed session and Discord account ID, and persists to JSON. Checks run in bridge.handleWS (/ws/game/{id}), rooms.handleLobbyWS (/ws/lobby/{id}), registry.handleAuth (/api/servers/{id}/auth) and rooms.CreateRequest (POST /api/rooms). main.go's banTable.OnAdd calls br.DisconnectMatching and rooms.DisconnectMatching, which drop live sessions at once. WebRTC signals over the same WS session, so it is covered. TestBannedAddressAndSessionRejected, TestDisconnectMatchingEndsLiveSession, TestBannedClientCannotCreateRoom, TestBannedClientCannotAuthenticate and TestBlocklistAppliesOnlyToPublicServers pass. The optional datacenter/VPN blocklist is public-only."
+              },
+              {
+                "criterion": "/votekick works in public dedicated matches with cooldown and anti-abuse guards.",
+                "passed": false,
+                "evidence": "Controller logic is good: majority threshold, minimum 2 votes, 60s per-voter cooldown, 30s poll window, no self-kick, no two-player duel kick, and callsign ban on rejoin. The Boost vote-kick tests pass. However the 'temporary session ban' by address is keyed on ip:port: dedicated_votekick_ingress_banned uses `b.addr == addr` and _sockaddr::operator== (common/main/multi.h) compares sin_port. bridge.go:459 sets s.port = 1024 + s.id%64000, so a browser rejoin gets a new port and bypasses the address ban. Only the callsign ban remains, and a new callsign avoids it. The existing admin ban, via to_ip(), is IP-only."
+              },
+              {
+                "criterion": "Optional Discord OAuth gate enforces verified login when enabled and stays completely off when unconfigured.",
+                "passed": true,
+                "evidence": "auth.New rejects partial config. buildLogin returns nil unless discord.enabled, so no routes are mounted, no cookie is read or written, and require_login on a server is a startup error. When enabled, state-cookie CSRF check, safeNext open-redirect guard, HMAC-signed login cookie and min-account-age (snowflake-derived) are implemented. Gate.Allowed is enforced on ws/game, ws/lobby, auth and room creation. Tests: TestDiscordGateOffByDefault, TestOAuthFlow, TestMinAccountAge, TestStateAndNextSafety, TestRequireLoginRoom, TestRequireLoginOffByDefault pass."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/mapvote.cpp",
+                "description": "Vote-kick address ban never blocks a rejoining player from the same IP. dedicated_votekick_note_address stores the full _sockaddr and dedicated_votekick_ingress_banned compares with `b.addr == addr`. _sockaddr::operator== also compares the port. Browser clients reach the dedicated server through the gateway bridge, which assigns each session a distinct port (bridge.go:459, s.port = 1024 + s.id%64000), and native clients can rebind too. A kicked troll who reconnects gets a new port, escapes the address ban, and only needs a new callsign to escape the name ban. The existing admin ban already matches on IP only (to_ip(), no port). The spec requires a temporary session ban, and the implementor report says callsign/address.",
+                "required_fix": "Compare only the IP (family plus address bytes, ignoring port) when recording and checking vote-kick address bans, as to_ip()/slot_ip() do in admin_rpc.cpp. Prefer reusing that helper so IPv4 and IPv6 are both handled. Add a test that a second sockaddr with the same IP but a different port is refused during the ban window and accepted after it expires. A controller-level test of the IP-keyed ban list would suffice; the Boost suite currently covers only votekick_controller."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/mapvote.cpp",
+                "description": "vote_kick_sync_players() (which drops stale votes and cooldowns for departed slots) runs only when a /votekick command is processed. If the target leaves and a different player takes the same slot within the 30s poll window with no intervening command, the new player inherits the open poll's votes, because poll->target is a slot number.",
+                "required_fix": "Also call vote_kick_sync_players() from dedicated_votekick_tick() / the pump, or key the poll on slot plus callsign and invalidate it when the callsign at that slot changes."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "newID() uses only 4 random bytes (32 bits). For unlisted rooms the ID is the invite secret, and GET /api/servers/{id} and /ws/game/{id} have no per-IP lookup rate limit, so enumeration is feasible when a few rooms are live. The optional password remains the stronger gate.",
+                "required_fix": "Use at least 96 bits of randomness for unlisted room IDs (or all rooms), and/or rate-limit unknown-ID lookups per client IP."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/admin/api.go",
+                "description": "handleAddBan checks `time.Duration(req.DurationSec)*time.Second > maxBanDuration`, but a very large int duration_sec overflows int64 nanoseconds and can wrap to an in-range or negative value, bypassing the cap. The endpoint is admin-authenticated, so the impact is a self-inflicted wrong expiry.",
+                "required_fix": "Compare req.DurationSec against int(maxBanDuration/time.Second) before multiplying."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T00:13:11Z",
+          "finished_at": "2026-12-08T00:20:34Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P6-02\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 358.83,
+            "status": "DONE",
+            "summary": "Fixed all reviewer findings from attempt 1. (1) The vote-kick temporary session ban is now keyed on the port-free client IP instead of the full sockaddr. `common/main/mapvote.h` gained a tested `address_ban_list` (IPv4 canonicalised as ::ffff:a.b.c.d, bounded to 256 entries, deduplicated by address), and `similar/main/mapvote.cpp` converts packets with the existing `dcx::udp_packet::request_ip` helper, so a gateway-bridged browser player who reconnects with a fresh bridge port (or a native client that rebinds) is still refused while the ban window lasts, and different clients on the same host stay unaffected. Because the IPC bridge carries each session's real client IP, IP-only bans are correctly scoped per client, not per gateway. (2) Slot reuse no longer inherits an open poll: `votekick_controller::request` invalidates a poll when the callsign at the target slot no longer matches, and `dedicated_votekick_tick` now also calls `vote_kick_sync_players()` so departed voters/cooldowns are pruned every pump without needing a new command. (3) Room IDs now use 12 random bytes (96 bits) instead of 4, since unlisted IDs double as invite secrets. (4) `handleAddBan` validates `duration_sec` against `int(maxBanDuration/time.Second)` before multiplying, closing the int64-nanosecond overflow. Added Boost tests for IP-keyed ban matching across differing ports, expiry, distinct addresses, and poll non-inheritance on slot reuse, plus Go tests for the 96-bit room IDs and the oversized-duration rejection. Verification: full gateway race suite passes, dedicated build (D1X+D2X) is clean, test-mapvote passes all 23 cases, and both dedicated binaries boot silently to WaitingForPlayers.",
+            "files_changed": [
+              "common/main/mapvote.h",
+              "common/unittest/mapvote.cpp",
+              "similar/main/mapvote.cpp",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/admin/bans_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including admin (duration overflow test), rooms (ID entropy test), bridge, registry, auth, bans and web."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0, no compiler warnings; both d1x-dedicated.exe and d2x-dedicated.exe relinked with the updated mapvote code."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests build-tests/common/test-mapvote && ./build-tests/common/test-mapvote.exe",
+                "passed": true,
+                "notes": "23 test cases, including votekick_address_ban_ignores_source_port and votekick_slot_reuse_does_not_inherit_poll: 'No errors detected'."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 8 ./build-dedicated/d1x-rebirth/d1x-dedicated.exe -hogdir shareware-data/d1",
+                "passed": true,
+                "notes": "Silent 8s smoke run reached 'WaitingForPlayers on UDP port 42424'; timeout exit 124 means the process stayed healthy."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 8 ./build-dedicated/d2x-rebirth/d2x-dedicated.exe -hogdir shareware-data/d2",
+                "passed": true,
+                "notes": "Silent 8s smoke run loaded d2demo level 1 and reached 'WaitingForPlayers'; timeout exit 124 means the process stayed healthy."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 84.08,
+            "verdict": "APPROVE",
+            "summary": "The attempt-1 findings are fixed and every acceptance criterion is met. I ran the gateway Go suite with -race, the dedicated build, and the C++ vote-kick tests myself, and all three pass. I did not exercise the Discord flow against a live Discord endpoint, the browser invite flow in a real browser, or a live bridged vote-kick; those were read in the diff and covered by the unit tests only. Vote-kick lives in shared `similar/` and `common/` code, so D1X and D2X are covered together, and `scons` compiled both dedicated binaries cleanly. The IP-only vote-kick address ban, slot-reuse poll invalidation, 96-bit room IDs and the `duration_sec` overflow guard are all in the diff.",
+            "acceptance_checks": [
+              {
+                "criterion": "Unlisted rooms are omitted from GET /api/servers and joinable cleanly via invite URL.",
+                "passed": true,
+                "evidence": "`registry.Servers()` skips `Unlisted` polled servers and lobbies. `GET /api/servers/{id}` resolves a room by id, and `rooms.inviteURL` builds `/?room=<id>`. `shell.js` `openInvite()` calls `GET /api/servers/{id}` and then `joinServer`, so the password and lobby flow still apply. Create Game has the `cg-unlisted` toggle and the lobby `unlisted` patch updates the room. Room IDs are 96 bits (`newID` uses 12 random bytes), so an unlisted ID cannot be guessed. Go race tests in `rooms` and `registry` pass."
+              },
+              {
+                "criterion": "Gateway-wide IP/CIDR bans immediately disconnect and block matching clients across all servers, lobbies, and room creation endpoints.",
+                "passed": true,
+                "evidence": "`bans.Table` handles exact IPs, IPv4/IPv6 CIDR, signed session IDs and Discord account IDs; IPv4-mapped addresses are unmapped, and entries persist to JSON. It is enforced in `bridge.handleWS` (/ws/game/{id}), `rooms.handleLobbyWS` (/ws/lobby/{id}), `registry.handleAuth` (/api/servers/{id}/auth) and `rooms.CreateRequest` (POST /api/rooms). `banTable.OnAdd` calls `bridge.DisconnectMatching` and `rooms.DisconnectMatching`, which close live sessions and sockets at once. The datacenter/VPN blocklist applies only to public servers (`public` is `!unlisted`). The admin add/remove ban endpoints are audited and validate `duration_sec` against overflow. `go test -race -count=1 ./...` passes for admin, bans, bridge, registry, rooms and cmd."
+              },
+              {
+                "criterion": "/votekick works in public dedicated matches with cooldown and anti-abuse guards.",
+                "passed": true,
+                "evidence": "`votekick_controller` requires at least 2 players and at least 2 votes, a 60% threshold, a 60s per-voter cooldown, a 30s poll window, no self-kick, and a single open poll. A voter's vote and cooldown are dropped when they leave. A poll is invalidated when a slot is reused by a different callsign. A passed vote bans the callsign for 300s via the `dedicated_votekick_name_banned` check in `net_udp_welcome_player`. It also bans the client IP, keyed on the port-free address through `address_ban_list` (256-entry cap, deduplicated), checked at packet ingress in `net_udp_process_packet`. `dedicated_votekick_tick` runs in `dedicated_udp_pump`. The vote-kick code is in shared `similar/` and `common/`, so D1X and D2X are covered together. `test-mapvote` passes all 23 cases, including IP-ban-ignores-source-port and slot-reuse-does-not-inherit-poll. The scons dedicated build exited 0 for both binaries."
+              },
+              {
+                "criterion": "Optional Discord OAuth gate enforces verified login when enabled and stays completely off when unconfigured.",
+                "passed": true,
+                "evidence": "`buildLogin` returns nil unless `discord.enabled`, so no routes, cookies or checks exist when it is off. `auth.Gate` verifies state-cookie CSRF, restricts `next` to local paths (open-redirect guard), derives account age from the snowflake and enforces the minimum age on callback and on every cookie check, and signs the login cookie with HMAC. `require_login` is enforced at the game socket, lobby socket, `/auth/` password exchange and room creation. A server config that sets `require_login` without Discord configured fails startup, and a room `require_login` request is rejected with `errNoAuth` when the gate is absent. The `auth` package and `cmd` tests pass."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2163.31
     }
   ]
 }

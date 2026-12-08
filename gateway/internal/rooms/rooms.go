@@ -19,6 +19,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dxx-rebirth/dxx-gateway/internal/auth"
+	"github.com/dxx-rebirth/dxx-gateway/internal/bans"
 	"github.com/dxx-rebirth/dxx-gateway/internal/bridge"
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/missions"
@@ -62,6 +65,16 @@ type Deps struct {
 	Registry *registry.Registry
 	Bridge   *bridge.Bridge
 	Auth     *joinauth.Store
+	// Bans is the gateway-wide ban table; a matching client cannot create a
+	// room or join a lobby.
+	Bans *bans.Table
+	// Login is the optional account gate.  Rooms created with RequireLogin
+	// stay zero-login when the gate is unconfigured.
+	Login *auth.Gate
+	// Sessions issues the signed browser session cookie used for session bans.
+	Sessions *bans.SessionCodec
+	// SecureCookies marks the session cookie Secure.
+	SecureCookies bool
 	// Missions returns the validated catalog; rooms may only use its entries.
 	Missions func() []*missions.Mission
 	// PublicWSBase is the browser-facing base, e.g. "wss://play.example.com".
@@ -114,6 +127,12 @@ type Request struct {
 	TimeLimit   int    `json:"time_limit"`
 	Password    string `json:"password,omitempty"`
 	WaitInLobby bool   `json:"wait_in_lobby,omitempty"`
+	// Unlisted hides the room from GET /api/servers.  It remains joinable
+	// through its invite link (/?room=<id>) and /api/servers/{id}.
+	Unlisted bool `json:"unlisted,omitempty"`
+	// RequireLogin demands a verified Discord login.  It is refused when the
+	// gateway has no OAuth client configured.
+	RequireLogin bool `json:"require_login,omitempty"`
 }
 
 // Response is the reply to a successful POST /api/rooms.  Token is set only
@@ -127,9 +146,20 @@ type Response struct {
 	Game             string `json:"game"`
 	WSURL            string `json:"ws_url"`
 	PasswordRequired bool   `json:"password_required"`
+	Unlisted         bool   `json:"unlisted,omitempty"`
+	RequireLogin     bool   `json:"require_login,omitempty"`
+	InviteURL        string `json:"invite_url,omitempty"`
 	Token            string `json:"token,omitempty"`
 	Lobby            bool   `json:"lobby,omitempty"`
 	HostToken        string `json:"host_token,omitempty"`
+}
+
+// Requester is the authenticated context of a room creation or lobby join.
+type Requester struct {
+	IP            string
+	Session       string
+	Account       string // verified Discord user ID, when signed in
+	LoginVerified bool
 }
 
 // Error is a request failure with the HTTP status it maps to.
@@ -146,6 +176,9 @@ var (
 	errPerIP  = &Error{http.StatusTooManyRequests, "you already have the maximum number of rooms"}
 	errRate   = &Error{http.StatusTooManyRequests, "too many rooms requested, wait a minute"}
 	errStart  = &Error{http.StatusServiceUnavailable, "the room failed to start"}
+	errBanned = &Error{http.StatusForbidden, "this address or session is banned from the gateway"}
+	errLogin  = &Error{http.StatusForbidden, "this room requires a verified login; sign in with Discord first"}
+	errNoAuth = &Error{http.StatusBadRequest, "this gateway has no account login configured, so require_login cannot be requested"}
 	// errIncompatible is the engine refusing a mission its game data cannot run.
 	errIncompatible = errors.New("mission does not run with this game data")
 )
@@ -213,13 +246,15 @@ func builtinLevels(game string, retail bool) int {
 // room is one running dedicated server.  Fields below mu are guarded by
 // Manager.mu.
 type room struct {
-	id    string
-	name  string
-	game  string
-	owner string // requester IP; never shown to clients
-	dir   string
-	rpc   rpcclient.Endpoint
-	ipc   rpcclient.Endpoint
+	id           string
+	name         string
+	game         string
+	owner        string // requester IP; never shown to clients
+	unlisted     bool
+	requireLogin bool
+	dir          string
+	rpc          rpcclient.Endpoint
+	ipc          rpcclient.Endpoint
 
 	started    time.Time
 	exited     chan struct{} // closed once the process has exited
@@ -454,7 +489,17 @@ func (m *Manager) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, invalid("bad request body"))
 		return
 	}
-	resp, err := m.Create(r.Context(), m.deps.ClientIP(r), req)
+	who := Requester{IP: m.deps.ClientIP(r)}
+	if m.deps.Sessions != nil {
+		who.Session = m.deps.Sessions.Ensure(w, r, m.deps.SecureCookies)
+	}
+	if m.deps.Login != nil {
+		if login, ok := m.deps.Login.Verified(r); ok {
+			who.LoginVerified = true
+			who.Account = login.UserID
+		}
+	}
+	resp, err := m.CreateRequest(r.Context(), who, req)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -475,16 +520,33 @@ func writeError(w http.ResponseWriter, err error) {
 }
 
 // Create validates req, starts a room for ip and registers it.  The room is
-// running and joinable when Create returns.
+// running and joinable when Create returns.  Callers that have a browser
+// session or login use CreateRequest.
 func (m *Manager) Create(ctx context.Context, ip string, req Request) (Response, error) {
-	if !m.limiter.Allow(ip) {
+	return m.CreateRequest(ctx, Requester{IP: ip, LoginVerified: true}, req)
+}
+
+// CreateRequest creates a room for an authenticated requester.
+func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request) (Response, error) {
+	if m.banned(who, !req.Unlisted) {
+		return Response{}, errBanned
+	}
+	if req.RequireLogin {
+		if m.deps.Login == nil || !m.deps.Login.Enabled() {
+			return Response{}, errNoAuth
+		}
+		if !who.LoginVerified {
+			return Response{}, errLogin
+		}
+	}
+	if !m.limiter.Allow(who.IP) {
 		return Response{}, errRate
 	}
 	v, err := m.validate(req)
 	if err != nil {
 		return Response{}, err
 	}
-	r, err := m.reserve(ip, v)
+	r, err := m.reserve(who.IP, v)
 	if err != nil {
 		return Response{}, err
 	}
@@ -506,7 +568,11 @@ func (m *Manager) Create(ctx context.Context, ip string, req Request) (Response,
 		m.remove(r)
 		return Response{}, errClosed
 	}
-	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.wsURL(r.id), PasswordRequired: v.password != ""}
+	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.wsURL(r.id),
+		PasswordRequired: v.password != "", Unlisted: v.unlisted, RequireLogin: v.requireLogin}
+	if v.unlisted {
+		resp.InviteURL = m.inviteURL(r.id)
+	}
 	if v.password != "" {
 		tok, err := m.deps.Auth.Issue(r.id)
 		if err != nil {
@@ -518,17 +584,66 @@ func (m *Manager) Create(ctx context.Context, ip string, req Request) (Response,
 	return resp, nil
 }
 
+// banned reports whether the gateway-wide ban table refuses this requester.
+// public selects whether datacenter blocklist entries apply.
+func (m *Manager) banned(who Requester, public bool) bool {
+	if m.deps.Bans == nil {
+		return false
+	}
+	addr, _ := netip.ParseAddr(who.IP)
+	ids := []string{who.Session}
+	if who.Account != "" {
+		ids = append(ids, who.Account)
+	}
+	_, found := m.deps.Bans.MatchAny(addr, ids, public)
+	return found
+}
+
+// DisconnectMatching ends every lobby member whose address, browser session
+// or verified account satisfies match.  Public is reported for the room so a
+// datacenter blocklist never ejects a private room.
+func (m *Manager) DisconnectMatching(match func(addr netip.Addr, sid, account string, public bool) bool) {
+	if match == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rooms {
+		if r.lobby == nil {
+			continue
+		}
+		public := !r.unlisted
+		for _, mem := range append([]*member(nil), r.lobby.members...) {
+			if match(mem.addr, mem.sid, mem.account, public) {
+				m.sendLocked(mem, eventFrame(true, map[string]any{"type": "kicked", "message": "You were removed by a gateway ban."}))
+				mem.cancel()
+			}
+		}
+	}
+}
+
+// Public reports whether a server id is publicly listed.  Unknown ids (static
+// servers) are public.
+func (m *Manager) Public(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.rooms[id]
+	return r == nil || !r.unlisted
+}
+
 // validated is a Request after every check passed.
 type validated struct {
-	game       string
-	name       string
-	mode       string // engine name
-	mission    string
-	level      int // starting level, 1 to the mission's level count
-	maxPlayers int
-	killGoal   int
-	timeLimit  int
-	password   string
+	game         string
+	name         string
+	mode         string // engine name
+	mission      string
+	level        int // starting level, 1 to the mission's level count
+	maxPlayers   int
+	killGoal     int
+	timeLimit    int
+	password     string
+	unlisted     bool
+	requireLogin bool
 }
 
 func printable(s string) bool {
@@ -592,6 +707,7 @@ func (m *Manager) validate(req Request) (validated, error) {
 		return v, invalid("password must be up to %d printable characters", maxPasswordLen)
 	}
 	v.maxPlayers, v.killGoal, v.timeLimit, v.password = req.MaxPlayers, req.KillGoal, req.TimeLimit, req.Password
+	v.unlisted, v.requireLogin = req.Unlisted, req.RequireLogin
 	return v, nil
 }
 
@@ -622,13 +738,20 @@ func (m *Manager) reserve(ip string, v validated) (*room, error) {
 		return nil, errPerIP
 	}
 	id := newID()
-	r := &room{id: id, name: v.name, game: v.game, owner: ip, started: m.deps.Now(), exited: make(chan struct{})}
+	r := &room{id: id, name: v.name, game: v.game, owner: ip, started: m.deps.Now(), exited: make(chan struct{}),
+		unlisted: v.unlisted, requireLogin: v.requireLogin}
 	m.rooms[id] = r
+	if v.requireLogin && m.deps.Login != nil {
+		m.deps.Login.SetRequired(id, true)
+	}
 	return r, nil
 }
 
 func newID() string {
-	id, err := randomHex(4)
+	// Unlisted room IDs double as the invite secret, so use 96 bits of
+	// randomness: GET /api/servers/{id} and /ws/game/{id} are unauthenticated
+	// and an enumerable ID would let anyone join a private room.
+	id, err := randomHex(12)
 	if err != nil {
 		panic(err)
 	}
@@ -645,6 +768,14 @@ func randomHex(n int) (string, error) {
 
 func (m *Manager) wsURL(id string) string {
 	return m.publicURL("/ws/game/" + id)
+}
+
+// inviteURL is the shareable page for an unlisted room.
+func (m *Manager) inviteURL(id string) string {
+	base := strings.TrimRight(m.deps.PublicWSBase, "/")
+	base = strings.Replace(base, "wss://", "https://", 1)
+	base = strings.Replace(base, "ws://", "http://", 1)
+	return base + "/?room=" + id
 }
 
 // publicURL places path on the public WebSocket base.  Without one, the path stands alone.
@@ -741,6 +872,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	cfg := registry.ServerConfig{
 		ID: r.id, Game: g.key, Name: v.name, RPC: r.rpc, IPC: r.ipc,
 		Shareware: !g.retail, JoinPassword: v.password,
+		Unlisted: v.unlisted, RequireLogin: v.requireLogin,
 	}
 	// The lobby's listing goes; its join password (held as a digest) stays for the live server.
 	m.deps.Registry.UnlistLobby(r.id)
@@ -871,6 +1003,9 @@ func (m *Manager) teardown(r *room) {
 	}
 	m.deps.Registry.RemoveLobby(r.id)
 	m.deps.Bridge.RemoveServer(r.id)
+	if m.deps.Login != nil {
+		m.deps.Login.SetRequired(r.id, false)
+	}
 	if proc != nil {
 		_ = proc.Process.Kill()
 		select {
