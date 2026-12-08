@@ -885,6 +885,13 @@ def default_agent_executor(
     result_path = attempt_dir / f"{role}_result.json"
     codex_last_msg_path = (attempt_dir / f"{role}_codex_last.json") if resolved.runner == "codex" else None
 
+    # Clear stale output artifacts from prior runs reusing this attempt directory
+    # (e.g. after `unblock --reset-attempts`) so a failed invocation can never
+    # accidentally parse an older attempt's JSON result.
+    for stale_path in (result_path, codex_last_msg_path):
+        if stale_path is not None and stale_path.exists():
+            stale_path.unlink()
+
     prompt_path.write_text(prompt, encoding="utf-8")
 
     cmd = build_cli_command(
