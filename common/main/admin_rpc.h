@@ -1174,6 +1174,8 @@ public:
 	virtual result move_team(unsigned slot, team_choice) = 0;
 	virtual result mute(unsigned slot, bool muted) = 0;
 	virtual result say(std::string_view text) = 0;
+	/* Show a lobby line in the match's HUD chat, badged with its callsign. */
+	virtual result lobby_say(std::string_view callsign, std::string_view text) = 0;
 	virtual void notify(unsigned slot, std::string_view text) = 0;
 	/* Disconnect every connected player that a ban now covers. */
 	virtual unsigned enforce_bans(const banlist &, int64_t now) = 0;
@@ -1239,6 +1241,50 @@ private:
 	uint64_t sequence = 0;
 };
 
+/* ------------------------------------------------------------- chat feed */
+
+/* In-game chat lines the gateway streams into a waiting lobby.  The engine
+ * sanitizes and rate-limits a line before it is pushed; the bounded ring keeps
+ * the gateway's poll cheap and lets it resume from the last sequence it saw. */
+class chat_log
+{
+public:
+	static constexpr std::size_t capacity = 64;
+	void push(std::string from, std::string text)
+	{
+		if (lines.size() == capacity)
+			lines.pop_front();
+		lines.push_back({++sequence, std::move(from), std::move(text)});
+	}
+	[[nodiscard]] json::value since(const int64_t after) const
+	{
+		auto o = json::value::make_object();
+		o.set("seq", static_cast<int64_t>(sequence));
+		auto list = json::value::make_array();
+		for (const auto &line : lines)
+			if (static_cast<int64_t>(line.seq) > after)
+			{
+				auto m = json::value::make_object();
+				m.set("seq", static_cast<int64_t>(line.seq));
+				m.set("from", line.from);
+				m.set("text", line.text);
+				list.push_back(std::move(m));
+			}
+		o.set("messages", std::move(list));
+		return o;
+	}
+	[[nodiscard]] std::size_t size() const { return lines.size(); }
+private:
+	struct item
+	{
+		uint64_t seq;
+		std::string from;
+		std::string text;
+	};
+	std::deque<item> lines;
+	uint64_t sequence = 0;
+};
+
 /* ------------------------------------------------------------ admin core */
 
 /* Operations shared by the RPC socket and the /admin chat commands. */
@@ -1255,6 +1301,7 @@ public:
 	player_control &players;
 	banlist &bans;
 	event_log &events;
+	chat_log chats;
 
 	result kick(const std::string_view target, const std::string_view reason, const std::string_view actor)
 	{
@@ -1439,6 +1486,20 @@ public:
 			return success(core.events.recent(static_cast<std::size_t>(limit)));
 		}
 
+		if (method == "chat_feed")
+		{
+			if (const auto e = allow_only(params, {"since"}))
+				return bad(*e);
+			int64_t since = 0;
+			if (const auto *s = params.find("since"))
+			{
+				if (!s->is_integer() || s->as_integer() < 0)
+					return bad("since must be a nonnegative integer");
+				since = s->as_integer();
+			}
+			return success(core.chats.since(since));
+		}
+
 		// Mutations.
 		if (method == "switch_map" || method == "queue_next_map")
 		{
@@ -1614,6 +1675,21 @@ public:
 			auto r = core.players.say(message->as_string());
 			if (r.ok)
 				core.log("say", "rpc: " + message->as_string());
+			return from(r);
+		}
+		if (method == "lobby_say")
+		{
+			if (const auto e = allow_only(params, {"callsign", "text"}))
+				return bad(*e);
+			const auto *callsign = params.find("callsign");
+			const auto *text = params.find("text");
+			if (!callsign || !callsign->is_string() || !valid_text(callsign->as_string(), 20))
+				return bad("callsign must be 1 to 20 printable ASCII characters");
+			if (!text || !text->is_string() || !valid_text(text->as_string(), 200))
+				return bad("text must be 1 to 200 printable ASCII characters");
+			auto r = core.players.lobby_say(callsign->as_string(), text->as_string());
+			if (r.ok)
+				core.log("lobby_say", "rpc: " + callsign->as_string());
 			return from(r);
 		}
 		return outcome{false, rpc_error::method_not_found, "method not found: " + sanitize_text(method, 40), {}};

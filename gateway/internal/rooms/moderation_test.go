@@ -17,7 +17,7 @@ func TestUnlistedRoomIsHiddenButResolvable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resp.Unlisted || resp.InviteURL != "https://play.example.test/?room="+resp.ID {
+	if !resp.Unlisted || resp.InviteURL != "https://play.example.test/?lobby="+resp.ID {
 		t.Fatalf("response: %+v", resp)
 	}
 	for _, s := range h.reg.Servers() {

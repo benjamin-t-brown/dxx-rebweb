@@ -20,6 +20,19 @@
 			return {getItem: function () { return null; }, setItem: function () {}};
 		}
 	}());
+	// The room host token survives the post-game page reload; session storage
+	// is scoped to this tab and cleared when it closes.
+	const sessionStore = (function () {
+		try {
+			sessionStorage.getItem('x');
+			return sessionStorage;
+		} catch (e) {
+			const data = {};
+			return {getItem: function (k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+				setItem: function (k, v) { data[k] = String(v); }, removeItem: function (k) { delete data[k]; }};
+		}
+	}());
+	function hostTokenKey(id) { return 'dxx.hostToken.' + id; }
 
 	let game = query.get('game') === 'd2' || (!query.get('game') && store.getItem('dxx.game') === 'd2') ? 'd2' : 'd1';
 	let webConfig = {shareware: {}};
@@ -43,6 +56,9 @@
 	let rtt = null;
 	let booted = false;
 	let installing = false;
+	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
+	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
+	let lobbyView = null;
 	let settings = DxxSettings.load(store);
 	let importing = false;
 	// Bumped by every explicit edit or import.  A native-file seed that
@@ -389,6 +405,7 @@
 			renderServers();
 			renderBadge();
 			renderDataModal();
+			renderLobbyData();
 			const waiting = dataWaiters;
 			dataWaiters = [];
 			for (const fn of waiting)
@@ -413,8 +430,9 @@
 	});
 
 	// Demo or stale shareware-sized files open the Game Data modal with the reason, so the player loads retail data.
+	// A lobby has its own inline loader, so it is never covered by that modal.
 	function promptRetailIfStale() {
-		if (cachedEdition === 'shareware')
+		if (cachedEdition === 'shareware' && !lobbyView)
 			openDataModal(RETAIL_NEEDED + ': the ' + GAME_NAME[game] + ' files in this browser are the shareware demo. Load your retail .zip to play.');
 	}
 
@@ -587,6 +605,142 @@
 			$('data-file').click();
 	}
 
+	/* ---- in-lobby retail game data loader ---- */
+
+	// A friend who arrives through an invite link may have no game data yet.
+	// The lobby installs a retail .zip in place, using the same IDBFS path as
+	// the Game Data modal, so the player never leaves the lobby.
+	let lobbyInstalling = false;
+
+	function lobbyDataTarget() {
+		return (lobbyView && lobbyView.reqGame) || game;
+	}
+
+	function renderLobbyData() {
+		if (!$('lb-data-status'))
+			return;
+		const target = lobbyDataTarget();
+		const name = GAME_NAME[target] || 'Descent';
+		const status = $('lb-data-status');
+		let text;
+		if (dataReady && target === game) {
+			text = name + ' retail data ready';
+			status.className = 'lb-data-status ok';
+		} else if (cachedEdition === 'shareware' && target === game) {
+			text = RETAIL_NEEDED + ': load your ' + name + ' retail .zip to play';
+			status.className = 'lb-data-status need';
+		} else {
+			text = 'No ' + name + ' game data yet: load your retail .zip to play';
+			status.className = 'lb-data-status need';
+		}
+		status.textContent = text;
+		$('lb-data-ready').hidden = !(dataReady && target === game);
+		$('lb-data-dropzone').classList.toggle('busy', lobbyInstalling);
+		$('lb-data-url').disabled = lobbyInstalling;
+		$('lb-data-url-load').disabled = lobbyInstalling;
+	}
+
+	function lobbySetDetail(text, cls) {
+		const detail = $('lb-data-detail');
+		detail.textContent = text;
+		detail.className = 'field-msg' + (cls ? ' ' + cls : '');
+	}
+
+	function lobbyProgress(text, fraction) {
+		$('lb-data-fill').style.width = Math.round(100 * Math.max(0, Math.min(1, fraction))) + '%';
+		lobbySetDetail(text, '');
+	}
+
+	function lobbyZipReport(p) {
+		if (p.phase === 'download')
+			return lobbyProgress('Downloading ' + fmtBytes(p.received) + (p.total ? ' of ' + fmtBytes(p.total) : '') + '...',
+				p.total ? p.received / p.total : 0);
+		if (p.phase === 'extract')
+			return lobbyProgress('Unpacking ' + p.name + ' (' + p.index + '/' + p.count + ')...', p.index / p.count);
+		return lobbyProgress('Saving to browser storage...', 1);
+	}
+
+	async function runLobbyInstall(task) {
+		if (lobbyInstalling)
+			return;
+		lobbyInstalling = true;
+		$('lb-data-bar').hidden = false;
+		$('lb-data-fill').style.width = '0';
+		renderLobbyData();
+		try {
+			lobbySetDetail(await task(), 'ok');
+		} catch (e) {
+			lobbySetDetail(String(e && e.message || e), 'err');
+		}
+		lobbyInstalling = false;
+		$('lb-data-bar').hidden = true;
+		bumpDataEpoch();
+		await refreshData();
+		renderLobbyData();
+	}
+
+	function loadLobbyZipFile(file) {
+		if (!file)
+			return;
+		const target = lobbyDataTarget();
+		if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') {
+			lobbySetDetail('Choose a .zip file of your ' + (GAME_NAME[target] || '') + ' game data.', 'err');
+			return;
+		}
+		return runLobbyInstall(async function () {
+			const names = await DxxShareware.installFromZipFile(window.indexedDB, target, file, lobbyZipReport);
+			return (GAME_NAME[target] || '') + ' retail data installed (' + names.length + ' files from ' + file.name + ').';
+		});
+	}
+
+	function loadLobbyZipUrl() {
+		const target = lobbyDataTarget();
+		const url = $('lb-data-url').value.trim();
+		if (!/^https?:\/\/\S+$/i.test(url)) {
+			lobbySetDetail('Paste a link that starts with http:// or https://.', 'err');
+			return;
+		}
+		return runLobbyInstall(async function () {
+			const names = await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, target, url, lobbyZipReport);
+			$('lb-data-url').value = '';
+			return (GAME_NAME[target] || '') + ' retail data installed (' + names.length + ' files).';
+		});
+	}
+
+	function openLobbyFileChooser() {
+		if (!lobbyInstalling)
+			$('lb-data-file').click();
+	}
+
+	// Copy the room's invite link.  navigator.clipboard is unavailable on
+	// insecure origins, so a selected hidden input is the fallback.
+	function copyLobbyInvite() {
+		const lobby = lobbyView;
+		const st = lobby && lobby.state;
+		if (!st)
+			return;
+		const url = st.invite_url || DxxBrowser.inviteUrl({id: lobby.id}, location);
+		const done = function () { lobbyToast(1, 'Invite link copied: ' + url); };
+		const fallback = function () {
+			try {
+				const input = document.createElement('input');
+				input.value = url;
+				document.body.appendChild(input);
+				if (input.select)
+					input.select();
+				if (document.execCommand)
+					document.execCommand('copy');
+				input.remove();
+			} catch (e) { /* clipboard unavailable */ }
+			done();
+		};
+		if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(url).then(done, fallback);
+			return;
+		}
+		fallback();
+	}
+
 	/* ---- server browser ---- */
 
 	function rttClass(ms) { return ms < 60 ? 'rtt-good' : ms < 150 ? 'rtt-ok' : 'rtt-bad'; }
@@ -649,8 +803,9 @@
 				if (i === 0 && DxxBrowser.isLobby(s)) {
 					const badge = document.createElement('span');
 					badge.className = 'server-lobby';
-					badge.textContent = 'LOBBY';
-					badge.title = 'Waiting for the host to start the game';
+					const post = DxxBrowser.isPostGame(s);
+					badge.textContent = post ? 'POST-GAME' : 'LOBBY';
+					badge.title = post ? 'Match finished; join the lobby for the next round' : 'Waiting for the host to start the game';
 					td.appendChild(badge);
 				}
 				if (i === 0 && s.password_required)
@@ -907,6 +1062,7 @@
 			postRun: [function () {
 				window.dxxRunning = true;
 				canvas.focus();
+				watchBootRoom();
 				if (opts.join) {
 					if (!Module.dxxWebConnectServer(opts.join, pilotName(), opts.joinName))
 						toast(2, 'Could not join: invalid server address');
@@ -946,25 +1102,27 @@
 	}
 
 	// Without game data, Start opens the Game Data modal instead of fetching anything behind the player's back.
-	function start(fullscreen, join, name) {
+	function start(fullscreen, join, name, room) {
 		if (importing) {
 			setPilotStatus('Wait for the pilot import to finish before starting.', 'err');
 			return;
 		}
 		withCurrentData(function () {
 			gestureSetup(fullscreen);
-			bootAfterGesture(join, name);
+			bootAfterGesture(join, name, room);
 		});
 	}
 
 	// Boots straight into a server URL once the gesture setup has run.  name is the server's display name, which the
-	// game's join screen shows instead of an address.
-	function bootAfterGesture(join, name) {
+	// game's join screen shows instead of an address.  room identifies the gateway room, so a finished match can
+	// return this player to the persistent post-game lobby.
+	function bootAfterGesture(join, name, room) {
 		if (importing) {
 			lobbyToast(2, 'Wait for the pilot import to finish before launching.');
 			return;
 		}
 		audioSetup();
+		bootRoom = room || null;
 		const launchGame = game;
 		const launchProfile = ensureProfile();
 		whenSettingsReady(function () {
@@ -977,6 +1135,41 @@
 			}
 			boot({join: join, joinName: name || ''});
 		});
+	}
+
+	/* ---- live game -> persistent post-game lobby ---- */
+
+	// While the engine runs in a gateway room, poll its browser entry.  When
+	// the match ends the room becomes a post-game lobby; reloading into that
+	// lobby's invite link shows the summary and keeps the player seated for the
+	// next round.  A native client or a non-room server has no id and is not
+	// polled.
+	let bootRoom = null;
+	let roomStateTimer = 0;
+
+	function watchBootRoom() {
+		clearInterval(roomStateTimer);
+		roomStateTimer = 0;
+		if (!bootRoom || !bootRoom.id)
+			return;
+		roomStateTimer = setInterval(pollBootRoom, 4000);
+	}
+
+	async function pollBootRoom() {
+		const room = bootRoom;
+		if (!room || !room.id)
+			return;
+		try {
+			const r = await fetch('/api/servers/' + encodeURIComponent(room.id), {cache: 'no-store'});
+			if (!r.ok)
+				return;
+			const s = await r.json();
+			if (DxxBrowser.isPostGame(s) && bootRoom === room) {
+				clearInterval(roomStateTimer);
+				roomStateTimer = 0;
+				location.assign('/?lobby=' + encodeURIComponent(room.id));
+			}
+		} catch (e) { /* retry next tick */ }
 	}
 
 	async function joinServer(s) {
@@ -1006,8 +1199,22 @@
 		}
 		// A login-gated server sends the player through Discord first.
 		requireVerifiedLogin(s, function () {
-			// Game data is checked first, so a join without it opens Game Data.  Then validate before anything else
-			// so a rejected join never requests fullscreen.
+			// A lobby invite works before game data is loaded: the lobby has its
+			// own retail .zip installer, so a friend never loses their place.
+			if (DxxBrowser.isLobby(s)) {
+				if (!hasCallsign()) {
+					promptCallsign();
+					return;
+				}
+				if (s.password_required) {
+					openPassword(s);
+					return;
+				}
+				openLobbyWindow(s, '', sessionStore.getItem(hostTokenKey(s.id)) || '');
+				return;
+			}
+			// A live game still needs data before the engine can boot.  Validate
+			// before anything else so a rejected join never requests fullscreen.
 			withCurrentData(function () {
 				if (!hasCallsign()) {
 					promptCallsign();
@@ -1017,11 +1224,7 @@
 					openPassword(s);
 					return;
 				}
-				if (DxxBrowser.isLobby(s)) {
-					openLobbyWindow(s, '');
-					return;
-				}
-				start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name);
+				start(launchFullscreen(), DxxBrowser.joinUrl(s, location), s.name, {id: s.id, game: game});
 			});
 		});
 	}
@@ -1042,6 +1245,8 @@
 	/* ---- join passwords & Create Game ---- */
 
 	let pendingServer = null;
+	// A lobby invite that is waiting for the callsign modal to be answered.
+	let pendingInvite = null;
 
 	function netDeps() {
 		return {fetch: window.fetch.bind(window)};
@@ -1089,25 +1294,25 @@
 			setFormError('pw-error', 'Enter the server password.');
 			return;
 		}
-		if (!(dataIsCurrent() ? dataReady : await currentDataReady())) {
+		const targetLobby = DxxBrowser.isLobby(s);
+		if (!targetLobby && !(dataIsCurrent() ? dataReady : await currentDataReady())) {
 			setFormError('pw-error', 'Game data is missing; load it from Game Data first.');
 			return;
 		}
 		$('pw-submit').disabled = true;
 		try {
 			const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
-			if (!(await dataStillReady(reqGame)))
+			if (!targetLobby && !(await dataStillReady(reqGame)))
 				return;
 			$('pw-input').value = '';
 			pendingServer = null;
-			if (DxxBrowser.isLobby(s)) {
+			if (targetLobby) {
 				closeModals();
-				openLobbyWindow(s, token);
+				openLobbyWindow(s, token, sessionStore.getItem(hostTokenKey(s.id)) || '');
 			} else {
 				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
-				// A lobby waits for its host, whose Start click takes fullscreen.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name);
+				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, game: reqGame});
 			}
 		} catch (err) {
 			leaveFullscreen();
@@ -1309,6 +1514,8 @@
 			if (!(await dataStillReady(reqGame)))
 				return;
 			$('cg-password').value = '';
+			if (room.host_token)
+				sessionStore.setItem(hostTokenKey(room.id), room.host_token);
 			if (room.lobby) {
 				closeModals();
 				openLobbyWindow(room, room.token, room.host_token);
@@ -1319,7 +1526,7 @@
 					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name);
+				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name, {id: room.id, game: reqGame});
 			}
 		} catch (err) {
 			leaveFullscreen();
@@ -1333,7 +1540,6 @@
 
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
 	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
-	let lobbyView = null;
 	// The room this browser created and still hosts.  Its host token stays in
 	// memory after the lobby closes, so the creator can change the map during
 	// the live match as well as before it starts.
@@ -1384,7 +1590,7 @@
 			lobby.state = ev;
 			renderLobby();
 		} else if (ev.type === 'chat')
-			appendChat(ev.from + ': ' + ev.text);
+			appendChat(ev.from + ': ' + ev.text, ev.badge);
 		else if (ev.type === 'host_token') {
 			lobby.hostToken = ev.token;
 			renderLobby();
@@ -1422,7 +1628,7 @@
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
-				bootAfterGesture(url, lobby.name);
+				bootAfterGesture(url, lobby.name, {id: lobby.id, game: lobby.reqGame});
 		});
 	}
 
@@ -1493,12 +1699,14 @@
 		$('lb-map').textContent = (st.mission_title || 'Built-in Campaign') + ' - Level ' + st.level;
 		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none') +
 			', join in progress ' + (st.allow_join_in_progress === false ? 'off' : 'on');
-		const invite = st.unlisted && st.invite_url ? st.invite_url : '';
+		// Every lobby has an invite link; an unlisted room is reachable only by it.
+		const invite = st.invite_url || DxxBrowser.inviteUrl({id: lobby.id}, location);
 		$('lb-invite-row').hidden = !invite;
 		if (invite) {
 			$('lb-invite').href = invite;
 			$('lb-invite').textContent = invite;
 		}
+		renderLobbySummary(st);
 		$('lb-count').textContent = st.players.length + '/' + st.max_players;
 		renderRoster(st, lobby, host);
 		$('lb-host-controls').hidden = !host;
@@ -1506,8 +1714,36 @@
 		$('lb-start').hidden = !host;
 		$('lb-cancel').hidden = !host;
 		$('lb-leave').hidden = host;
+		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
+		$('lb-cancel').textContent = st.post_game ? 'End Room' : 'Cancel Lobby';
+		$('lb-wait').textContent = st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
 		if (host)
 			syncHostControls(st);
+		renderLobbyData();
+	}
+
+	// The post-game banner: the map just played and its final scoreboard.
+	function renderLobbySummary(st) {
+		const box = $('lb-summary');
+		const s = st && st.post_game ? st.summary : null;
+		if (!box)
+			return;
+		box.hidden = !s;
+		if (!s)
+			return;
+		$('lb-summary-title').textContent = 'Match finished: ' + (s.mission_title || 'Built-in Campaign') + ' - Level ' + (s.level || 1);
+		$('lb-summary-winner').textContent = s.winner ? 'Winner: ' + s.winner : '';
+		const body = $('lb-score-body');
+		body.textContent = '';
+		for (const p of (s.players || [])) {
+			const tr = document.createElement('tr');
+			for (const value of [p.name, p.kills, p.deaths]) {
+				const td = document.createElement('td');
+				td.textContent = String(value);
+				tr.appendChild(td);
+			}
+			body.appendChild(tr);
+		}
 	}
 
 	// The roster, with the host marked and, for the host, a Kick button beside each other player.
@@ -1643,11 +1879,21 @@
 		input.value = '';
 	}
 
-	function appendChat(line) {
+	function appendChat(line, badge) {
 		const log = $('lb-chat-log');
 		const item = document.createElement('div');
 		item.className = 'lb-chat-line';
-		item.textContent = line;
+		if (badge) {
+			const tag = document.createElement('span');
+			tag.className = 'lb-chat-badge';
+			tag.textContent = '[' + badge + ']';
+			item.appendChild(tag);
+			const body = document.createElement('span');
+			body.textContent = ' ' + line;
+			item.appendChild(body);
+		} else {
+			item.textContent = line;
+		}
 		log.appendChild(item);
 		log.scrollTop = log.scrollHeight;
 	}
@@ -2576,7 +2822,41 @@
 	$('lb-kills').addEventListener('change', function () { lobbyPatch({kill_goal: Number($('lb-kills').value)}); });
 	$('lb-time').addEventListener('change', function () { lobbyPatch({time_limit: Number($('lb-time').value)}); });
 	$('lb-players').addEventListener('change', function () { lobbyPatch({max_players: Number($('lb-players').value)}); });
-	$('cs-ok').addEventListener('click', function () { closeModals(); $('s-callsign').focus(); });
+	$('lb-copy-invite').addEventListener('click', copyLobbyInvite);
+	$('lb-data-dropzone').addEventListener('click', openLobbyFileChooser);
+	$('lb-data-dropzone').addEventListener('keydown', function (e) {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			openLobbyFileChooser();
+		}
+	});
+	$('lb-data-dropzone').addEventListener('dragover', function (e) {
+		e.preventDefault();
+		$('lb-data-dropzone').classList.add('over');
+	});
+	$('lb-data-dropzone').addEventListener('dragleave', function () {
+		$('lb-data-dropzone').classList.remove('over');
+	});
+	$('lb-data-dropzone').addEventListener('drop', function (e) {
+		e.preventDefault();
+		$('lb-data-dropzone').classList.remove('over');
+		if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)
+			loadLobbyZipFile(e.dataTransfer.files[0]);
+	});
+	$('lb-data-file').addEventListener('change', function () {
+		const file = $('lb-data-file').files && $('lb-data-file').files[0];
+		loadLobbyZipFile(file);
+	});
+	$('lb-data-url-form').addEventListener('submit', function (e) {
+		e.preventDefault();
+		loadLobbyZipUrl();
+	});
+	$('cs-ok').addEventListener('click', function () {
+		closeModals();
+		$('s-callsign').focus();
+		if (pendingInvite)
+			resumeInviteLobby();
+	});
 	$('pw-form').addEventListener('submit', submitPassword);
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
@@ -2634,12 +2914,15 @@
 		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, openDataModal: openDataModal,
 		exportPilot: exportPilot, importPilotFile: importPilotFile, pilotFileBase: DxxSettings.pilotFileBase,
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
-		lobby: function () { return lobbyView; },
+		lobby: function () { return lobbyView; }, openInvite: openInvite,
+		loadLobbyZipFile: loadLobbyZipFile, loadLobbyZipUrl: loadLobbyZipUrl, copyLobbyInvite: copyLobbyInvite,
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;
 
-	// Opens an invite link (/?room=<id>): resolve the room by id, including an
-	// unlisted one, then use the normal join, password and lobby flow.
+	// Opens an invite link (/?lobby=<id>, or the older /?room=<id>): resolve the
+	// room by id, including an unlisted one.  A lobby opens at once, even with
+	// no game data yet, so the invited friend installs retail files without
+	// leaving the lobby; a live match uses the normal join flow.
 	async function openInvite(id) {
 		try {
 			const r = await fetch('/api/servers/' + encodeURIComponent(id), {cache: 'no-store'});
@@ -2647,10 +2930,37 @@
 				lobbyToast(2, 'That invite link is invalid, or the room has closed.');
 				return;
 			}
-			joinServer(await r.json());
+			const s = await r.json();
+			if (!DxxBrowser.isLobby(s)) {
+				joinServer(s);
+				return;
+			}
+			const inviteGame = DxxBrowser.gameKey(s.game);
+			if (inviteGame && inviteGame !== game)
+				setGame(inviteGame);
+			pendingInvite = s;
+			if (!hasCallsign()) {
+				promptCallsign();
+				return;
+			}
+			resumeInviteLobby();
 		} catch (e) {
 			lobbyToast(2, 'Could not open that invite link.');
 		}
+	}
+
+	// Continues a lobby invite once a callsign is known: a passworded lobby
+	// asks for its password inline, otherwise the lobby window opens directly.
+	function resumeInviteLobby() {
+		const s = pendingInvite;
+		pendingInvite = null;
+		if (!s)
+			return;
+		if (s.password_required) {
+			openPassword(s);
+			return;
+		}
+		openLobbyWindow(s, '', sessionStore.getItem(hostTokenKey(s.id)) || '');
 	}
 
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
@@ -2658,8 +2968,9 @@
 		setGame(game);
 		pollServers();
 		pollTimer = setInterval(pollServers, 5000);
-		if (query.has('room'))
-			openInvite(query.get('room'));
+		const invite = DxxBrowser.inviteRoomId(query);
+		if (invite)
+			openInvite(invite);
 		else if (query.has('autostart'))
 			start(false, '');
 	});

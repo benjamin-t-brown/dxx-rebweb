@@ -15632,10 +15632,122 @@
         "rationale": "Coordinates multi-round room state machine, IPC/WebSocket bidirectional chat bridging, and seamless invite/IDBFS onboarding."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T10:10:33Z",
+          "finished_at": "2026-12-08T10:35:19Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-05\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1351.99,
+            "status": "DONE",
+            "summary": "Implemented persistent post-game lobbies, a bidirectional in-game/lobby chat bridge, and lobby invite links with an in-lobby retail data loader across the Go gateway, dedicated C++ server, and web shell. The rooms manager now detects a finished round, keeps the room alive as a 'postgame' lobby with a captured final scoreboard (winner/kills/deaths/map), lists it in place of the live server, admits newcomers, and starts the next round on the same dedicated process via switch_map + set_rules. Added dedicated admin RPC methods chat_feed and lobby_say with engine-side sanitization/rate limiting (6/10s) and public-chat-only relaying, polled by the gateway into lobby sockets badged [In-Game] and forwarded back into HUD chat as '[Lobby] <callsign>: ...'. Added /?lobby=<id> invite links for every lobby (password prompt inline, old /?room= still accepted), an in-lobby .zip dropzone/file/URL installer reusing zip.js/IDBFS, post-game summary UI, Copy Invite Link, and redirect of in-game web players into the kept lobby when the room state becomes postgame. Verified with D1X+D2X dedicated builds, Go race tests, C++ admin RPC unit tests, Node shell/join tests, and a headless real d2x-dedicated RPC smoke test.",
+            "files_changed": [
+              "common/main/admin_rpc.h",
+              "common/main/dedicated.h",
+              "common/unittest/admin_rpc.cpp",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/moderation_test.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js",
+              "similar/main/admin_rpc.cpp",
+              "similar/main/net_udp.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries built with no compiler warnings."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages pass under the race detector, including new post-game retention, restart, invite, and chat-bridge tests."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Shell/join suites pass, covering post-game UI, chat badges, invite boot/password flow, and in-lobby .zip loader wiring."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated register_runtime_test_link_targets=1 build-dedicated/common/test-admin-rpc && ./build-dedicated/common/test-admin-rpc",
+                "passed": true,
+                "notes": "C++ admin RPC suite passes, including chat_feed and lobby_say validation."
+              },
+              {
+                "command": "SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-dedicated/d2x-rebirth/d2x-dedicated.exe -hogdir shareware-data/d2 -server-config <temp> + JSON-RPC chat_feed/lobby_say calls",
+                "passed": true,
+                "notes": "Real dedicated binary answered status/chat_feed/lobby_say headlessly; invalid lobby_say input was rejected."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 133.44,
+            "verdict": "APPROVE",
+            "summary": "All three verification commands pass independently: the D1X and D2X dedicated builds compile with no warnings, `go test -race -count=1 ./...` passes in every gateway package, and `node gateway/web/play_shell_test.js` passes (play_join_test.js and play_shell_test.js both report ok). I also rebuilt and ran the C++ `test-admin-rpc` suite (exit 0, no failures) and reran the post-game Go tests verbosely under -race (all PASS). The changes are well scoped, and each acceptance criterion maps to concrete code and tests. The only caveats are minor and listed below. I did not run the live headless browser join, which the instructions did not require.",
+            "acceptance_checks": [
+              {
+                "criterion": "Finishing a match brings players to a post-game summary inside the same persistent lobby, where new players can join and the host can immediately start another match",
+                "passed": true,
+                "evidence": "`reapTarget` in rooms.go captures the live scoreboard, then `openPostGame` converts the finished room into a lobby with `postGame=true` and a `matchSummary` (mission, level, winner, kills/deaths). `Registry.SetPostGame` lists it as 'postgame' and hides the live listing. `handleLobbyStart` on a post-game lobby calls `switch_map` and `set_rules` on the running dedicated server and issues join tokens. The browser polls and redirects live players to `/?lobby=<id>`, and `renderLobbySummary` shows the banner and scoreboard. `TestPostGameLobbyRetainedAndRestartable` and `TestPostGameLobbyEndsWhenAbandoned` pass under -race."
+              },
+              {
+                "criterion": "In-game chat and lobby chat bridge bidirectionally with clear origin labels, sanitization and rate limiting",
+                "passed": true,
+                "evidence": "Engine side: `dedicated_chat_observe` (admin_rpc.cpp) is called from net_udp.cpp only for public client chat, runs `sanitize_text` at 200 characters, applies a per-slot budget of 6 per 10s, and pushes into the bounded `chat_log` ring served by the `chat_feed` RPC. Gateway side: `relayIngameChat` polls `chat_feed`, re-sanitizes with `cleanChat`, and emits chat events badged 'In-Game'. `chat()` forwards lobby lines through `lobby_say`, which prefixes '[Lobby] <callsign>: ...' and sanitizes before the HUD notice. The per-member rate limiter in `chat()` is retained. `TestPostGameChatBridgesBothWays` covers both directions, and `chatLabel` and `appendChat` render the badge in the shell."
+              },
+              {
+                "criterion": "Pasting a lobby invite URL goes straight into that lobby (with clean password handling), and users without game data can install a D1/D2 retail .zip from the lobby screen without losing their place",
+                "passed": true,
+                "evidence": "`inviteURL` now returns `/?lobby=<id>` for every lobby, and `DxxBrowser.inviteRoomId` also accepts the legacy `?room=`. `openInvite` opens a lobby before any data check, prompts for a callsign if missing, and prompts inline for a password via `openPassword`. A Copy Invite Link button is wired to `copyLobbyInvite`. The new in-lobby 'Game Data' section has a dropzone, file picker and URL form that reuse `DxxShareware.installFromZipFile` and `installFromZipUrl`, with a ready indicator rendered by `renderLobbyData`. The host token is kept in sessionStorage across the post-game reload. play_join_test.js and play_shell_test.js cover the invite boot flow and the loader wiring, and both pass."
+              },
+              {
+                "criterion": "Dedicated builds, Go race tests and Node shell tests pass cleanly",
+                "passed": true,
+                "evidence": "The scons dedicated build finished with 'done building targets' and no warnings for both d1x-dedicated.exe and d2x-dedicated.exe. `go test -race -count=1 ./...` returned ok for every package and `go vet` was clean. `node gateway/web/play_shell_test.js` printed 'play_join_test.js ok' and 'play_shell_test.js ok'. test-admin-rpc passes."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "The `openPost` condition fires on any state other than 'playing' once the room has been occupied and has been live. The engine moves to 'waiting_for_players' when every player leaves mid-round, so an abandoned room opens an empty post-game lobby with a stale scoreboard and 'winner' until the grace period expires, instead of being reaped at once. The comment above the condition says this case is still reaped. This is a resource-hygiene problem, not a correctness failure.",
+                "required_fix": "Gate `openPost` on a genuine end-of-round signal, for example `st.State == \"intermission\"` or having observed an intermission, or on players still being present. Alternatively skip opening the post-game lobby when `st.Players == 0` and the previous capture had no players."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/lobby.go",
+                "description": "The bridge streams chat only while the room is in the post-game lobby state, because a staging lobby's members are cleared once Start spawns the match. Waiting lobby members who are not in the engine therefore only see in-game chat during the post-game window, while any stragglers are still connected. This is a narrower reading of 'while a match is live' than the spec text, though consistent with the design.",
+                "required_fix": "None required. Consider documenting the limitation, or extending the bridge to lobbies that stay open while a match is live (join-in-progress off) in a follow-up task."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1485.64
     },
     {
       "id": "P7-06",

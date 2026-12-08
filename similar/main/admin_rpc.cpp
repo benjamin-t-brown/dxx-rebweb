@@ -274,6 +274,14 @@ public:
 		return admin::result::success();
 	}
 
+	admin::result lobby_say(const std::string_view callsign, const std::string_view text) override
+	{
+		/* A lobby line appears in the live match's HUD chat, badged so players
+		 * can tell it came from the waiting lobby rather than a pilot. */
+		dedicated_udp_send_notice(-1, admin::sanitize_text("[Lobby] " + std::string(callsign) + ": " + std::string(text), 200));
+		return admin::result::success();
+	}
+
 	void notify(const unsigned slot, const std::string_view text) override
 	{
 		dedicated_udp_send_notice(static_cast<int>(slot), admin::sanitize_text(text, 200));
@@ -317,6 +325,14 @@ struct admin_state
 	admin::banlist bans;
 	admin::event_log events;
 	server_players players;
+	struct chat_budget
+	{
+		int64_t window = 0;
+		unsigned count = 0;
+	};
+	/* Engine-side flood guard for the chat that is relayed to a lobby.  The
+	 * gateway rate-limits again on its side. */
+	std::array<chat_budget, MAX_PLAYERS> chat_budgets{};
 	std::filesystem::path bans_path;
 	std::unique_ptr<admin::admin_core> core;
 	std::unique_ptr<admin::rpc_dispatcher> rpc;
@@ -627,6 +643,33 @@ void dedicated_admin_event(const std::string_view type, const std::string_view m
 {
 	if (state)
 		state->events.push(unix_now(), std::string(type), std::string(message));
+}
+
+void dedicated_chat_observe(const unsigned pnum, const std::string_view text)
+{
+	if (!state || pnum == 0 || pnum >= MAX_PLAYERS)
+		return;
+	if (slot_ip(pnum).empty())
+		return;
+	const auto name = slot_name(pnum);
+	if (name.empty())
+		return;
+	// /admin and vote commands are consumed before this hook is reached; clean
+	// the line again so no control character reaches the gateway.
+	const auto clean = admin::sanitize_text(text, 200);
+	if (clean.empty())
+		return;
+	auto &budget = state->chat_budgets[pnum];
+	const auto now = steady_ms();
+	if (!budget.window || now - budget.window >= 10000)
+	{
+		budget.window = now;
+		budget.count = 0;
+	}
+	if (budget.count >= 6)
+		return;
+	++budget.count;
+	state->core->chats.push(name, clean);
 }
 
 }

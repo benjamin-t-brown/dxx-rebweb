@@ -93,6 +93,11 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 	var req struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params struct {
+			Since    json.Number `json:"since"`
+			Callsign string      `json:"callsign"`
+			Text     string      `json:"text"`
+		} `json:"params"`
 	}
 	_ = json.Unmarshal(line, &req)
 	if req.Method == "status" {
@@ -141,12 +146,45 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		_ = os.WriteFile(filepath.Join(dir, "switch_map.json"), line, 0o600)
 		res = `{"slug":"switched","level":1}`
 	case "players":
+		if b, err := os.ReadFile(filepath.Join(dir, "scores.json")); err == nil {
+			res = string(b)
+			break
+		}
 		list := make([]map[string]any, 0, players)
 		for i := 0; i < players; i++ {
 			list = append(list, map[string]any{"slot": i + 1, "name": "pilot", "state": "playing", "kills": 0, "deaths": 0})
 		}
 		b, _ := json.Marshal(list)
 		res = string(b)
+	case "chat_feed":
+		var feed struct {
+			Seq      int64 `json:"seq"`
+			Messages []any `json:"messages"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "chat.json")); err == nil {
+			_ = json.Unmarshal(raw, &feed)
+		}
+		if feed.Messages == nil {
+			feed.Messages = []any{}
+		}
+		var since int64
+		if n, err := req.Params.Since.Int64(); err == nil {
+			since = n
+		}
+		kept := []any{}
+		for _, m := range feed.Messages {
+			row, _ := m.(map[string]any)
+			seq, _ := row["seq"].(float64)
+			if int64(seq) > since {
+				kept = append(kept, row)
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"seq": feed.Seq, "messages": kept})
+		res = string(b)
+	case "lobby_say":
+		body, _ := json.Marshal(map[string]any{"callsign": req.Params.Callsign, "text": req.Params.Text})
+		_ = os.WriteFile(filepath.Join(dir, "lobby_say.json"), body, 0o600)
+		res = `{"ok":true}`
 	}
 	_, _ = c.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":` + res + "}\n"))
 }

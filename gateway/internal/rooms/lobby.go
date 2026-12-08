@@ -28,6 +28,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
+	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
 
 const (
@@ -51,6 +52,29 @@ type lobby struct {
 	members    []*member // in join order
 	everJoined bool      // someone joined, so an empty lobby ends at once
 	starting   bool      // Start was accepted; the roster is frozen
+	// postGame marks the lobby that replaces a finished match.  Its dedicated
+	// server is still running; starting it switches that server to the next
+	// round instead of spawning a new one.
+	postGame bool
+	summary  *matchSummary
+}
+
+// matchSummary is the post-game banner: the map that was played and the final
+// scoreboard.  It never carries a password or an address.
+type matchSummary struct {
+	Mission      string       `json:"mission"`
+	MissionTitle string       `json:"mission_title"`
+	Level        int          `json:"level"`
+	Winner       string       `json:"winner,omitempty"`
+	Players      []matchScore `json:"players"`
+}
+
+// matchScore is one final scoreboard row.
+type matchScore struct {
+	Name   string `json:"name"`
+	Team   string `json:"team,omitempty"`
+	Kills  int    `json:"kills"`
+	Deaths int    `json:"deaths"`
 }
 
 // member is one player's socket on a lobby.  Frames for it go through out, and
@@ -105,10 +129,14 @@ type lobbyState struct {
 	RequireLogin     bool   `json:"require_login"`
 	// AllowJoinInProgress tells the players whether the host admits latecomers
 	// once the match is live.
-	AllowJoinInProgress bool          `json:"allow_join_in_progress"`
-	InviteURL           string        `json:"invite_url,omitempty"`
-	Host                string        `json:"host"`
-	Players             []lobbyPlayer `json:"players"`
+	AllowJoinInProgress bool   `json:"allow_join_in_progress"`
+	InviteURL           string `json:"invite_url,omitempty"`
+	// PostGame is true for the persistent lobby that replaces a finished
+	// match, and Summary is its final scoreboard.
+	PostGame bool          `json:"post_game,omitempty"`
+	Summary  *matchSummary `json:"summary,omitempty"`
+	Host     string        `json:"host"`
+	Players  []lobbyPlayer `json:"players"`
 }
 
 type lobbyPlayer struct {
@@ -221,7 +249,13 @@ func (m *Manager) syncLobbyLocked(r *room) {
 	if mi, ok := m.missions[lb.v.mission]; ok {
 		s.MissionSHA256 = mi.SHA256
 	}
-	if err := m.deps.Registry.SetLobby(s); err != nil {
+	var err error
+	if lb.postGame {
+		err = m.deps.Registry.SetPostGame(s)
+	} else {
+		err = m.deps.Registry.SetLobby(s)
+	}
+	if err != nil {
 		log.Printf("rooms: %s: list lobby: %v", r.id, err)
 	}
 }
@@ -233,10 +267,11 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		Mission: lb.v.mission, MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level,
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
-		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress}
-	if r.unlisted {
-		st.InviteURL = m.inviteURL(r.id)
-	}
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress,
+		PostGame: lb.postGame, Summary: lb.summary}
+	// Every lobby offers an invite link, listed or not.  Unlisted rooms depend
+	// on it, and a post-game room keeps the same link across rounds.
+	st.InviteURL = m.inviteURL(r.id)
 	for i, mem := range lb.members {
 		st.Players = append(st.Players, lobbyPlayer{Slot: i + 1, Name: mem.name, Host: mem.host})
 	}
@@ -368,6 +403,14 @@ func (m *Manager) leaveLobby(id string, mem *member) {
 	wasHost := mem.host
 	lb.remove(mem)
 	if len(lb.members) == 0 {
+		if lb.postGame {
+			// The persistent lobby keeps the room alive: reapOnce removes it
+			// once the grace period after the last player leaves expires.
+			r.started = m.deps.Now()
+			m.syncLobbyLocked(r)
+			m.mu.Unlock()
+			return
+		}
 		end := lb.everJoined && !lb.starting
 		m.mu.Unlock()
 		if end {
@@ -463,26 +506,122 @@ func (m *Manager) notify(id string, mem *member, msg string) {
 	}
 }
 
-// chat relays a sanitized, rate-limited chat line to everyone in the lobby.
+// chat relays a sanitized, rate-limited chat line to everyone in the lobby,
+// and, while the room is between rounds, forwards it into the live match's HUD
+// chat as "[Lobby] <callsign>: ...".
 func (m *Manager) chat(id string, mem *member, text string) {
 	clean := cleanChat(text)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	r := m.seatedLocked(id, mem)
 	if r == nil {
+		m.mu.Unlock()
 		return
 	}
 	if clean == "" {
 		m.sendLocked(mem, errorFrame("chat message is empty"))
+		m.mu.Unlock()
 		return
 	}
 	if !mem.chat.Allow("chat") {
 		m.sendLocked(mem, errorFrame("you are sending chat too fast"))
+		m.mu.Unlock()
 		return
 	}
-	f := eventFrame(false, map[string]any{"type": "chat", "from": mem.name, "text": clean})
+	name := mem.name
+	f := eventFrame(false, map[string]any{"type": "chat", "from": name, "text": clean})
 	for _, o := range r.lobby.members {
 		m.sendLocked(o, f)
+	}
+	post, ep := r.lobby.postGame, r.rpc
+	m.mu.Unlock()
+	if post && ep != "" {
+		// The RPC has its own deadline; a slow server must not stall the
+		// lobby's read loop, so it runs on its own goroutine.
+		go m.forwardLobbyChat(ep, name, clean)
+	}
+}
+
+// forwardLobbyChat shows a lobby line in the live match's HUD chat.
+func (m *Manager) forwardLobbyChat(ep rpcclient.Endpoint, callsign, text string) {
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	var out json.RawMessage
+	if err := rpcclient.New(ep).Call(ctx, "lobby_say", map[string]any{"callsign": callsign, "text": text}, &out); err != nil {
+		log.Printf("rooms: lobby chat forward: %v", err)
+	}
+}
+
+// seedChatSeq records the engine's current in-game chat cursor as the lobby
+// opens, so only chat sent after that point is bridged.
+func (m *Manager) seedChatSeq(r *room) {
+	m.mu.Lock()
+	ep := r.rpc
+	m.mu.Unlock()
+	if ep == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	var feed chatFeed
+	if err := rpcclient.New(ep).Call(ctx, "chat_feed", map[string]any{"since": 0}, &feed); err != nil {
+		return
+	}
+	m.mu.Lock()
+	if m.rooms[r.id] == r {
+		r.chatSeq = feed.Seq
+	}
+	m.mu.Unlock()
+}
+
+// chatFeed is the reply to the dedicated server's chat_feed RPC.
+type chatFeed struct {
+	Seq      int64 `json:"seq"`
+	Messages []struct {
+		Seq  int64  `json:"seq"`
+		From string `json:"from"`
+		Text string `json:"text"`
+	} `json:"messages"`
+}
+
+// relayIngameChat streams in-game chat into a post-game lobby, badged so it is
+// clear the line came from the live match.  The engine sanitizes and rate-limits
+// its own chat; this bounds the text again at the gateway.
+func (m *Manager) relayIngameChat(r *room, ep rpcclient.Endpoint) {
+	m.mu.Lock()
+	if m.rooms[r.id] != r || r.lobby == nil || !r.lobby.postGame {
+		m.mu.Unlock()
+		return
+	}
+	since := r.chatSeq
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	var feed chatFeed
+	if err := rpcclient.New(ep).Call(ctx, "chat_feed", map[string]any{"since": since}, &feed); err != nil {
+		return
+	}
+	if len(feed.Messages) == 0 && feed.Seq <= since {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rooms[r.id] != r || r.lobby == nil || !r.lobby.postGame {
+		return
+	}
+	if feed.Seq > r.chatSeq {
+		r.chatSeq = feed.Seq
+	}
+	for _, msg := range feed.Messages {
+		text := cleanChat(msg.Text)
+		from := cleanChat(msg.From)
+		if text == "" || from == "" {
+			continue
+		}
+		f := eventFrame(false, map[string]any{"type": "chat", "from": from, "text": text,
+			"badge": "In-Game", "origin": "ingame"})
+		for _, mem := range r.lobby.members {
+			m.sendLocked(mem, f)
+		}
 	}
 }
 
@@ -554,7 +693,7 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if m.deps.Login != nil && m.deps.Login.Required(id) && !m.deps.Login.Allowed(req) {
-		http.Error(w, "this lobby requires a verified login: "+m.deps.Login.LoginURL("/?room="+id), http.StatusForbidden)
+		http.Error(w, "this lobby requires a verified login: "+m.deps.Login.LoginURL("/?lobby="+id), http.StatusForbidden)
 		return
 	}
 	if m.deps.Auth.Required(id) && !m.deps.Auth.Consume(id, req.URL.Query().Get("token")) {
@@ -590,20 +729,76 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// handleLobbyStart: the host starts the game.  The server is spawned with the
-// lobby's settings, and each member is sent the new game's address and its own
-// single-use join token.
+// handleLobbyStart: the host starts the game.  A staging lobby spawns the
+// dedicated server; a post-game lobby switches the running server to the next
+// round.  Each member is sent the game's address and its own single-use join
+// token.
 func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
-	r, err := m.beginStart(req)
+	m.mu.Lock()
+	r, err := m.hostLobbyLocked(req)
 	if err != nil {
+		m.mu.Unlock()
 		writeError(w, err)
 		return
 	}
-	m.mu.Lock()
-	v := r.lobby.v
+	lb := r.lobby
+	switch {
+	case lb.starting:
+		m.mu.Unlock()
+		writeError(w, &Error{http.StatusConflict, "the game is already starting"})
+		return
+	case len(lb.members) == 0:
+		m.mu.Unlock()
+		writeError(w, &Error{http.StatusConflict, "nobody is in the lobby yet"})
+		return
+	}
+	v := lb.v
+	if lb.postGame {
+		/* The waiting players are part of the next round's roster even if
+		 * their game connection completes after the first player spawned. */
+		for _, mem := range lb.members {
+			r.addJoinRoster(mem.sid, mem.account)
+		}
+		lb.starting = true
+		game, ep := r.game, r.rpc
+		m.mu.Unlock()
+		// The switch_map RPC takes a moment; the lobby must not be held locked.
+		if err := m.switchLiveRound(req.Context(), ep, game, v); err != nil {
+			m.mu.Lock()
+			if m.rooms[r.id] == r && r.lobby == lb {
+				lb.starting = false
+			}
+			m.mu.Unlock()
+			writeError(w, &Error{http.StatusBadGateway, "the server refused the next round: " + err.Error()})
+			return
+		}
+		m.mu.Lock()
+		if m.rooms[r.id] != r || r.lobby != lb {
+			m.mu.Unlock()
+			m.remove(r)
+			writeError(w, errClosed)
+			return
+		}
+		// The post-game override listing goes; the polled live server returns.
+		m.deps.Registry.UnlistLobby(r.id)
+		r.lobby = nil
+		r.started = m.deps.Now()
+		r.wasLive = false
+		wsURL := m.wsURL(r.id)
+		for _, mem := range lb.members {
+			m.rememberRosterLocked(r, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
+			token := m.joinTokenLocked(r.id, lb, mem)
+			m.sendLocked(mem, eventFrame(true, map[string]any{"type": "starting", "ws_url": wsURL, "token": token}))
+		}
+		lb.members = nil
+		m.mu.Unlock()
+		writeJSON(w, map[string]string{"id": r.id, "ws_url": wsURL})
+		return
+	}
+	lb.starting = true
 	/* Everyone waiting in the lobby is part of the round's roster, even if
 	 * their first game connection completes after the first player spawned. */
-	for _, mem := range r.lobby.members {
+	for _, mem := range lb.members {
 		r.addJoinRoster(mem.sid, mem.account)
 	}
 	m.mu.Unlock()
@@ -626,28 +821,20 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 		writeError(w, errClosed)
 		return
 	}
-	lb := r.lobby
+	lb = r.lobby
 	r.lobby = nil
 	// The startup grace runs from the moment the server is up: the members have
 	// yet to load the game and join it, and a lobby that stood long must not
 	// have its new server reaped as empty.
 	r.started = m.deps.Now()
+	r.wasLive = false
 	wsURL := m.wsURL(r.id)
 	for _, mem := range lb.members {
 		// Every waiting player is now part of the match, even when
 		// join-in-progress is off: their browser identity may reclaim the
 		// slot after a disconnect.
 		m.rememberRosterLocked(r, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
-		token := ""
-		if lb.protected {
-			tok, err := m.deps.Auth.Issue(r.id)
-			if err != nil {
-				log.Printf("rooms: %s: join token for %s: %v", r.id, mem.name, err)
-				m.sendLocked(mem, eventFrame(true, map[string]any{"type": "closed", "message": "The game started, but your join token could not be issued."}))
-				continue
-			}
-			token = tok
-		}
+		token := m.joinTokenLocked(r.id, lb, mem)
 		m.sendLocked(mem, eventFrame(true, map[string]any{"type": "starting", "ws_url": wsURL, "token": token}))
 	}
 	lb.members = nil
@@ -655,22 +842,39 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, map[string]string{"id": r.id, "ws_url": wsURL})
 }
 
-// beginStart checks that the host may start the lobby, and marks it starting.
-func (m *Manager) beginStart(req *http.Request) (*room, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	r, err := m.hostLobbyLocked(req)
+// joinTokenLocked issues a member's single-use join token for a protected
+// room, or "" when no password is set.  m.mu must be held.
+func (m *Manager) joinTokenLocked(id string, lb *lobby, mem *member) string {
+	if !lb.protected {
+		return ""
+	}
+	tok, err := m.deps.Auth.Issue(id)
 	if err != nil {
-		return nil, err
+		log.Printf("rooms: %s: join token for %s: %v", id, mem.name, err)
+		m.sendLocked(mem, eventFrame(true, map[string]any{"type": "closed", "message": "The game started, but your join token could not be issued."}))
+		return ""
 	}
-	switch {
-	case r.lobby.starting:
-		return nil, &Error{http.StatusConflict, "the game is already starting"}
-	case len(r.lobby.members) == 0:
-		return nil, &Error{http.StatusConflict, "nobody is in the lobby yet"}
+	return tok
+}
+
+// switchLiveRound points the running dedicated server at the lobby's next
+// map, level, mode and rules.
+func (m *Manager) switchLiveRound(ctx context.Context, ep rpcclient.Endpoint, game string, v validated) error {
+	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	client := rpcclient.New(ep)
+	params := map[string]any{"slug": m.engineMissionSlug(game, v.mission), "level": v.level, "mode": v.mode}
+	var out json.RawMessage
+	if err := client.Call(ctx, "switch_map", params, &out); err != nil {
+		return err
 	}
-	r.lobby.starting = true
-	return r, nil
+	patch := map[string]any{
+		"kill_goal":              v.killGoal,
+		"playtime_seconds":       v.timeLimit * 60,
+		"max_players":            v.maxPlayers,
+		"allow_join_in_progress": v.allowJoinInProgress,
+	}
+	return client.Call(ctx, "set_rules", map[string]any{"patch": patch}, &out)
 }
 
 // handleLobbyPatch: the host changes the map, level, mode, rules or password

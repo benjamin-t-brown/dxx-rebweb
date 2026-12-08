@@ -267,8 +267,28 @@ func (r *Registry) SetLobby(s Server) error {
 	return nil
 }
 
-// RemoveLobby drops a staging lobby, along with its join password and tokens.
-// Unknown ids are ignored, so a room that never was a lobby is untouched.
+// SetPostGame overrides a running room's browser listing with its persistent
+// post-game lobby.  The match is over, but the room stays joinable and the
+// host can start the next round from the same lobby.  The server keeps its
+// configuration entry, so a later RemoveLobby uncovers the live listing again.
+func (r *Registry) SetPostGame(s Server) error {
+	if !idRe.MatchString(s.ID) {
+		return fmt.Errorf("bad post-game id %q", s.ID)
+	}
+	s.State, s.Source, s.Online = "postgame", "postgame", true
+	s.RequireLogin = r.loginRequired(s.ID)
+	if s.PlayerList == nil {
+		s.PlayerList = []Player{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lobbies[s.ID] = &s
+	return nil
+}
+
+// RemoveLobby drops a staging or post-game lobby, along with its join password
+// and tokens.  Unknown ids are ignored, so a room that never was a lobby is
+// untouched.
 func (r *Registry) RemoveLobby(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -452,6 +472,11 @@ func (r *Registry) Servers() []Server {
 			if s.Unlisted {
 				continue
 			}
+			// A post-game lobby overrides the still-running server's listing:
+			// the match is over, so the browser must offer the lobby instead.
+			if r.lobbies[id] != nil {
+				continue
+			}
 			v := *s
 			v.PasswordRequired = r.auth.Required(id)
 			v.RequireLogin = r.loginRequired(id)
@@ -480,13 +505,13 @@ func (r *Registry) Servers() []Server {
 func (r *Registry) Get(id string) (Server, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if s := r.polled[id]; s != nil {
+	if s := r.lobbies[id]; s != nil {
 		v := *s
 		v.PasswordRequired = r.auth.Required(id)
 		v.RequireLogin = r.loginRequired(id)
 		return v, true
 	}
-	if s := r.lobbies[id]; s != nil {
+	if s := r.polled[id]; s != nil {
 		v := *s
 		v.PasswordRequired = r.auth.Required(id)
 		v.RequireLogin = r.loginRequired(id)

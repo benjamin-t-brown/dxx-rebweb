@@ -278,6 +278,23 @@ assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #
 assert.ok(/<button type="button" id="lb-start" data-bitmap="3">Start Game<\/button>/.test(lobbyHtml), 'Start Game is a Descent-font button');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
 assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
+
+// ---- persistent post-game lobby, invite links and the in-lobby data loader ----
+for (const id of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body', 'lb-copy-invite',
+	'lb-data', 'lb-data-status', 'lb-data-ready', 'lb-data-dropzone', 'lb-data-file', 'lb-data-url', 'lb-data-url-load', 'lb-data-bar', 'lb-data-detail'])
+	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'post-game lobby has #' + id);
+assert.ok(/id="lb-score-body"/.test(lobbyHtml) && /<th>Kills<\/th><th>Deaths<\/th>/.test(lobbyHtml), 'the post-game summary carries a kills/deaths scoreboard');
+assert.ok(/<button type="button" id="lb-copy-invite"[^>]*>Copy Invite Link<\/button>/.test(lobbyHtml), 'every lobby offers a Copy Invite Link button');
+assert.ok(/id="lb-data-dropzone"[^>]*role="button"/.test(lobbyHtml) && /id="lb-data-file"[^>]*accept="\.zip,application\/zip"/.test(lobbyHtml), 'the in-lobby loader takes a dropped or picked retail .zip');
+assert.ok(/id="lb-data-url-form"/.test(lobbyHtml) && /id="lb-data-url"[^>]*type="url"/.test(lobbyHtml), 'the in-lobby loader also takes a .zip URL');
+assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-data-dropzone\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary, data dropzone and chat badges have styles');
+assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
+assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lobby=/.test(js), 'invite links use /?lobby=<roomId>');
+assert.ok(/DxxBrowser\.isPostGame\(s\)/.test(js) && /location\.assign\('\/\?lobby='/.test(js), 'a finished match returns the player to the persistent lobby');
+assert.ok(/function loadLobbyZipFile\(/.test(js) && /function loadLobbyZipUrl\(/.test(js) && /runLobbyInstall/.test(js),
+	'the lobby installs retail data in place through the existing zip.js path');
+assert.ok(/ev\.badge/.test(js) && /\[In-Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'In-Game'})),
+	'bridge chat lines carry their origin badge');
 // A room creator can switch the live match's mission and level as well as the staging lobby.
 assert.ok(/id="host-map-bar"[^>]*\bhidden\b/.test(html) && /id="host-map-open"/.test(html), 'the in-game host map control starts hidden');
 assert.ok(/id="host-map-modal" class="modal" hidden/.test(html), 'the live host map window starts hidden');
@@ -297,8 +314,20 @@ async function lobbyHelperChecks() {	const DxxBrowser = require('./play/browser.
 	assert.strictEqual(DxxBrowser.joinLabel({state: ''}), 'Join', 'a started game says Join');
 	assert.strictEqual(DxxBrowser.joinLabel({}), 'Join');
 	assert.strictEqual(DxxBrowser.isLobby({state: 'lobby'}), true);
+	assert.strictEqual(DxxBrowser.isLobby({state: 'postgame'}), true, 'a post-game room is still a lobby');
+	assert.strictEqual(DxxBrowser.isPostGame({state: 'postgame'}), true);
+	assert.strictEqual(DxxBrowser.isPostGame({state: 'lobby'}), false);
+	assert.strictEqual(DxxBrowser.joinLabel({state: 'postgame'}), 'Join Lobby', 'a post-game row says Join Lobby');
 	assert.strictEqual(DxxBrowser.isLobby({state: 'waiting_for_players'}), false);
 	const where = {protocol: 'https:', host: 'play.test'};
+	assert.strictEqual(DxxBrowser.inviteUrl({id: 'room-1'}, where), 'https://play.test/?lobby=room-1', 'invite link form');
+	assert.strictEqual(DxxBrowser.inviteUrl({id: 'room-1', invite_url: 'https://x.test/?lobby=room-1'}, where),
+		'https://x.test/?lobby=room-1', 'the gateway invite_url wins');
+	assert.strictEqual(DxxBrowser.inviteRoomId('?lobby=room-1'), 'room-1');
+	assert.strictEqual(DxxBrowser.inviteRoomId('?room=room-2'), 'room-2', 'older /?room= links still work');
+	assert.strictEqual(DxxBrowser.inviteRoomId('?game=d2'), '');
+	assert.strictEqual(DxxBrowser.chatLabel({from: 'Ace', text: 'gg', badge: 'In-Game'}), '[In-Game] Ace: gg');
+	assert.strictEqual(DxxBrowser.chatLabel({from: 'Ace', text: 'gg'}), 'Ace: gg');
 	assert.strictEqual(DxxBrowser.lobbyUrl({ws_url: '/ws/lobby/room-1'}, where, 'Ace B', 'tok/1'),
 		'wss://play.test/ws/lobby/room-1?callsign=Ace%20B&token=tok%2F1', 'relative lobby URL with callsign and token');
 	assert.strictEqual(DxxBrowser.lobbyUrl({ws_url: 'wss://x.test/ws/lobby/room-1'}, where, 'Ace'),

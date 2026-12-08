@@ -300,6 +300,21 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-box { width: min(760px, 100%); }
 .lb-grid { display: flex; flex-wrap: wrap; gap: 18px; }
 .lb-settings, .lb-people { flex: 1 1 260px; min-width: 0; }
+.lb-summary { margin: 0 0 12px; padding: 8px 10px; border: 1px solid #664c1a; background: #141005; }
+.lb-summary h3 { margin: 0 0 4px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.lb-summary-winner { margin: 0 0 6px; color: #9c9; }
+.lb-score { width: 100%; border-collapse: collapse; color: #ddd; font-size: 14px; }
+.lb-score th, .lb-score td { padding: 2px 6px; text-align: left; border-bottom: 1px solid #333; }
+.lb-data { flex: 1 1 100%; min-width: 0; }
+.lb-data h3 { margin: 4px 0 4px; color: #ffb020; font: normal 18px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.lb-data-status { margin: 0 0 6px; }
+.lb-data-status.ok { color: #9c9; }
+.lb-data-status.need { color: #f66; }
+.lb-data-ready { margin: 0 0 6px; color: #9c9; }
+.lb-data-dropzone { padding: 14px; margin: 0 0 6px; text-align: center; color: #ddd; border: 2px dashed #66501a; background: #0a0a0a; cursor: pointer; }
+.lb-data-dropzone.over, .lb-data-dropzone.busy { border-color: #ffb020; color: #ffb020; }
+.lb-data-url { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 0 0 6px; }
+.lb-data-url input { box-sizing: border-box; width: 100%; padding: 3px 6px; font: inherit; color: #fff; background: #000; border: 1px solid #555; }
 .lb-people h3 { margin: 0 0 6px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 .lb-people h3 span { color: #aaa; }
 .lb-line { margin: 0 0 6px; color: #ddd; }
@@ -310,9 +325,11 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #lb-roster li { margin: 2px 0; }
 .lb-invite { margin: 0 0 8px; color: #ddd; font-size: 14px; overflow-wrap: anywhere; }
 .lb-invite a { color: #ffb020; }
+.lb-invite .link-btn { margin-left: 6px; font-size: 14px; }
 .lb-kick { margin-left: 8px; font-size: 12px; color: #f88; background: none; border: 1px solid #844; cursor: pointer; }
 .lb-chat-log { height: 150px; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 14px; }
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
+.lb-chat-badge { color: #ffb020; font-weight: bold; }
 .lb-actions { gap: 10px; }
 
 /* In-game overlays (never floating action buttons) */

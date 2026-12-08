@@ -45,7 +45,7 @@ struct fake_players : player_control
 		int team = 0;
 	};
 	std::map<unsigned, player> table;
-	std::vector<std::string> said, notices, kicked;
+	std::vector<std::string> said, notices, kicked, lobby_said;
 	unsigned enforced = 0;
 
 	json::value players() override
@@ -88,6 +88,11 @@ struct fake_players : player_control
 	result say(const std::string_view text) override
 	{
 		said.emplace_back(text);
+		return result::success();
+	}
+	result lobby_say(const std::string_view callsign, const std::string_view text) override
+	{
+		lobby_said.push_back(std::string(callsign) + ": " + std::string(text));
 		return result::success();
 	}
 	void notify(const unsigned, const std::string_view text) override { notices.emplace_back(text); }
@@ -490,6 +495,24 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 	BOOST_TEST(invalid(R"({"id":1,"method":"say","params":{"message":""}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"say","params":{"message":"line\nbreak"}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"say","params":{"message":5}})"));
+	BOOST_TEST(ok(R"({"id":1,"method":"lobby_say","params":{"callsign":"alice","text":"one more?"}})"));
+	BOOST_TEST(h.players.lobby_said.at(0) == "alice: one more?");
+	BOOST_TEST(invalid(R"({"id":1,"method":"lobby_say","params":{"callsign":"","text":"hi"}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"lobby_say","params":{"callsign":"alice","text":""}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"lobby_say","params":{"callsign":"a\nb","text":"hi"}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"lobby_say","params":{"callsign":"alice","text":"hi","extra":1}})"));
+	// The in-game chat feed resumes from the caller's cursor.
+	BOOST_TEST(h.call(R"({"id":1,"method":"chat_feed"})").find("result")->find("seq")->as_integer() == 0);
+	h.core.chats.push("alice", "gg");
+	h.core.chats.push("bob", "wp");
+	auto reply = h.call(R"({"id":1,"method":"chat_feed","params":{"since":1}})");
+	const auto *feed = reply.find("result");
+	BOOST_REQUIRE(feed);
+	BOOST_TEST(feed->find("seq")->as_integer() == 2);
+	BOOST_TEST(feed->find("messages")->as_array().size() == 1u);
+	BOOST_TEST(feed->find("messages")->as_array()[0].find("from")->as_string() == "bob");
+	BOOST_TEST(invalid(R"({"id":1,"method":"chat_feed","params":{"since":-1}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"chat_feed","params":{"since":"0"}})"));
 
 	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"kill_goal":20,"rtv_threshold":0.5,"allow_extend_current":true}}})"));
 	BOOST_TEST(h.match.last.starts_with("rules "));

@@ -309,6 +309,14 @@
 		<div class="modal-box lb-box">
 			<button type="button" class="modal-close" data-close="lobby-modal" aria-label="Leave lobby">&times;</button>
 			<h2 data-bitmap="3">Game Lobby</h2>
+			<div id="lb-summary" class="lb-summary" hidden aria-live="polite">
+				<h3 id="lb-summary-title"></h3>
+				<p id="lb-summary-winner" class="lb-summary-winner"></p>
+				<table class="lb-score">
+					<thead><tr><th>Player</th><th>Kills</th><th>Deaths</th></tr></thead>
+					<tbody id="lb-score-body"></tbody>
+				</table>
+			</div>
 			<div class="lb-grid">
 				<section class="lb-settings" aria-label="Match settings">
 					<p class="lb-line"><strong id="lb-name"></strong></p>
@@ -334,11 +342,24 @@
 				<section class="lb-people" aria-label="Players and chat">
 					<h3>Players <span id="lb-count"></span></h3>
 					<ul id="lb-roster"></ul>
-					<p id="lb-invite-row" class="lb-invite" hidden>Invite link: <a id="lb-invite" href="#" target="_blank" rel="noopener"></a></p>
+					<div id="lb-invite-row" class="lb-invite" hidden>Invite link: <a id="lb-invite" href="#" target="_blank" rel="noopener"></a> <button type="button" id="lb-copy-invite" class="link-btn" data-bitmap="2">Copy Invite Link</button></div>
 					<div id="lb-chat-log" class="lb-chat-log" aria-live="polite"></div>
 					<form id="lb-chat-form" autocomplete="off">
 						<input id="lb-chat-input" maxlength="200" placeholder="Say something to the lobby" autocomplete="off" spellcheck="false" aria-label="Lobby chat">
 					</form>
+				</section>
+				<section id="lb-data" class="lb-data" aria-label="Load game data">
+					<h3>Game Data</h3>
+					<p id="lb-data-status" class="lb-data-status need" role="status">Checking game data...</p>
+					<p id="lb-data-ready" class="lb-data-ready" hidden>Retail data ready: Start Next Match launches the game.</p>
+					<div id="lb-data-dropzone" class="lb-data-dropzone" role="button" tabindex="0" aria-label="Drop a retail .zip here, or press Enter to browse for one">Drop a retail .zip here, or click to browse</div>
+					<input id="lb-data-file" type="file" accept=".zip,application/zip" hidden>
+					<form id="lb-data-url-form" class="lb-data-url" autocomplete="off">
+						<label>Or paste a .zip URL <input id="lb-data-url" type="url" maxlength="2048" placeholder="https://example.com/retail.zip" spellcheck="false"></label>
+						<button type="submit" id="lb-data-url-load" data-bitmap="2">Load</button>
+					</form>
+					<div id="lb-data-bar" class="bar" hidden><div id="lb-data-fill"></div></div>
+					<div id="lb-data-detail" class="field-msg" role="status"></div>
 				</section>
 			</div>
 			<div id="lb-error" class="field-msg" role="alert"></div>

@@ -131,7 +131,7 @@ type Request struct {
 	Password    string `json:"password,omitempty"`
 	WaitInLobby bool   `json:"wait_in_lobby,omitempty"`
 	// Unlisted hides the room from GET /api/servers.  It remains joinable
-	// through its invite link (/?room=<id>) and /api/servers/{id}.
+	// through its invite link (/?lobby=<id>) and /api/servers/{id}.
 	Unlisted bool `json:"unlisted,omitempty"`
 	// RequireLogin demands a verified Discord login.  It is refused when the
 	// gateway has no OAuth client configured.
@@ -291,8 +291,21 @@ type room struct {
 	registered bool
 	occupied   bool
 	// lobby is set while the room is a staging lobby with no server running
-	// yet.  Start clears it once the server is up.
+	// yet, and again after a match finishes: the persistent post-game lobby
+	// shares the live server.  Start clears it once the next round is up.
 	lobby *lobby
+	// lastScores is the scoreboard captured while the match was live, so the
+	// post-game summary can show final kills and deaths after the round ends.
+	lastScores  []matchScore
+	lastMission string
+	lastTitle   string
+	lastLevel   int
+	// chatSeq is the last in-game chat line relayed to the room's lobby.
+	chatSeq int64
+	// wasLive is true once the current round actually reached play, so a room
+	// whose intermission was shorter than the reap tick still opens its
+	// post-game lobby on the next state.
+	wasLive bool
 }
 
 // Manager owns the spawned rooms.
@@ -489,7 +502,7 @@ func (m *Manager) Servers() []Server {
 	defer m.mu.Unlock()
 	out := make([]Server, 0, len(m.rooms))
 	for _, r := range m.rooms {
-		if r.lobby != nil {
+		if r.lobby != nil && !r.lobby.postGame {
 			continue // no server yet, so nothing to administer
 		}
 		out = append(out, Server{ID: r.id, Name: r.name, Game: m.games[r.game].key, RPC: r.rpc})
@@ -757,17 +770,7 @@ func (m *Manager) handleSwitchMap(w http.ResponseWriter, req *http.Request) {
 	/* The dedicated server's switch_map takes the resolved mission slug.  An
 	 * empty slug is the Built-in Campaign in the room API, but the live RPC
 	 * needs the engine's built-in name. */
-	slug := body.Mission
-	if slug == "" {
-		slug = "descent"
-		if game == "d2" {
-			if m.games[game].retail {
-				slug = "d2"
-			} else {
-				slug = "d2demo"
-			}
-		}
-	}
+	slug := m.engineMissionSlug(game, body.Mission)
 	params := map[string]any{"slug": slug, "level": level}
 	if body.Mode != nil {
 		/* v.mode is the engine name (cooperative/bounty); body.Mode is the
@@ -1136,12 +1139,28 @@ func (m *Manager) wsURL(id string) string {
 	return m.publicURL("/ws/game/" + id)
 }
 
-// inviteURL is the shareable page for an unlisted room.
+// inviteURL is the shareable page for a room or lobby.  Every lobby offers
+// one; an unlisted room is reachable only through it.
 func (m *Manager) inviteURL(id string) string {
 	base := strings.TrimRight(m.deps.PublicWSBase, "/")
 	base = strings.Replace(base, "wss://", "https://", 1)
 	base = strings.Replace(base, "ws://", "http://", 1)
-	return base + "/?room=" + id
+	return base + "/?lobby=" + id
+}
+
+// engineMissionSlug resolves an empty room-API mission (the built-in campaign)
+// to the engine's name for the game's data set.
+func (m *Manager) engineMissionSlug(game, mission string) string {
+	if mission != "" {
+		return mission
+	}
+	if game == "d2" {
+		if m.games[game].retail {
+			return "d2"
+		}
+		return "d2demo"
+	}
+	return "descent"
 }
 
 // publicURL places path on the public WebSocket base.  Without one, the path stands alone.
@@ -1441,7 +1460,7 @@ func (m *Manager) reapOnce(now time.Time) {
 
 func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 	m.mu.Lock()
-	staging := r.lobby != nil
+	staging := r.lobby != nil && !r.lobby.postGame
 	m.mu.Unlock()
 	if staging {
 		m.reapLobby(now, r)
@@ -1453,46 +1472,189 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 		return
 	default:
 	}
-	players, everOccupied, err := m.players(ep)
+	st, err := m.status(ep)
 	if err != nil {
 		return
+	}
+	// A live match's scoreboard is captured now: after the round ends the
+	// engine may already have zeroed the per-player totals.
+	if st.State == "playing" && st.Players > 0 {
+		m.captureScoreboard(r, ep, st)
 	}
 	m.mu.Lock()
 	if m.rooms[r.id] != r {
 		m.mu.Unlock()
 		return
 	}
-	if players > 0 {
+	if st.Players > 0 {
 		r.occupied = true
-	} else if everOccupied && !r.occupied {
+	} else if st.EverOccupied && !r.occupied {
 		// The engine latches successful joins so a player who joins and
 		// leaves between gateway polls still ends startup grace.
 		r.occupied = true
 	}
-	expired := players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
+	if st.State == "playing" && st.Players > 0 {
+		r.wasLive = true
+	}
+	post := r.lobby != nil && r.lobby.postGame
+	// A match that has finished keeps its lobby instead of the room being torn
+	// down: newcomers may join and the host may start the next round.  A room
+	// whose players simply left mid-round is still reaped.
+	openPost := !post && r.occupied && r.lobby == nil && r.wasLive && st.State != "playing"
+	expired := false
+	if !openPost {
+		if post {
+			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.grace
+		} else if r.lobby == nil {
+			expired = st.Players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
+		}
+	}
 	m.mu.Unlock()
+	if openPost {
+		m.openPostGame(now, r, st)
+		return
+	}
 	if expired {
 		log.Printf("rooms: reaping empty room %s", r.id)
 		m.remove(r)
+		return
+	}
+	if post {
+		m.relayIngameChat(r, ep)
 	}
 }
 
-// players asks a room's RPC how many players it has.
-func (m *Manager) players(ep rpcclient.Endpoint) (int, bool, error) {
+// status asks a room's RPC for its view of the round.
+func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var st struct {
-		Players      int  `json:"players"`
-		Occupancy    *int `json:"occupancy_players"`
-		EverOccupied bool `json:"ever_occupied"`
+		Players      int    `json:"players"`
+		Occupancy    *int   `json:"occupancy_players"`
+		EverOccupied bool   `json:"ever_occupied"`
+		State        string `json:"state"`
+		Mission      string `json:"mission"`
+		Title        string `json:"title"`
+		Level        int    `json:"level"`
 	}
 	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
-		return 0, false, err
+		return roomStatus{}, err
 	}
+	out := roomStatus{Players: st.Players, EverOccupied: st.EverOccupied, State: st.State,
+		Mission: st.Mission, Title: st.Title, Level: st.Level}
 	if st.Occupancy != nil {
-		return *st.Occupancy, st.EverOccupied, nil
+		out.Players = *st.Occupancy
 	}
-	return st.Players, st.EverOccupied, nil
+	return out, nil
+}
+
+// roomStatus is the subset of a dedicated server's status the room manager
+// uses for reaping and the post-game summary.
+type roomStatus struct {
+	Players      int
+	EverOccupied bool
+	State        string
+	Mission      string
+	Title        string
+	Level        int
+}
+
+// captureScoreboard records the live match's scoreboard for the post-game
+// summary.  A failure leaves the previous capture in place.
+func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatus) {
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	defer cancel()
+	var list []struct {
+		Name   string  `json:"name"`
+		Team   *string `json:"team"`
+		Kills  int     `json:"kills"`
+		Deaths int     `json:"deaths"`
+	}
+	if err := rpcclient.New(ep).Call(ctx, "players", nil, &list); err != nil {
+		log.Printf("rooms: capture scoreboard %s: %v", r.id, err)
+		return
+	}
+	scores := make([]matchScore, 0, len(list))
+	for _, p := range list {
+		row := matchScore{Name: cleanChat(p.Name), Kills: p.Kills, Deaths: p.Deaths}
+		if p.Team != nil {
+			row.Team = cleanChat(*p.Team)
+		}
+		scores = append(scores, row)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rooms[r.id] != r {
+		return
+	}
+	r.lastScores = scores
+	r.lastMission, r.lastTitle, r.lastLevel = st.Mission, st.Title, st.Level
+}
+
+// openPostGame turns a finished match into a persistent lobby on the same
+// room.  The dedicated server stays up: the host's next Start calls its
+// switch_map and admits the waiting players to the new round.
+func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus) {
+	m.mu.Lock()
+	if m.rooms[r.id] != r || r.lobby != nil || !r.occupied {
+		m.mu.Unlock()
+		return
+	}
+	req := r.req
+	mission, title, played := st.Mission, st.Title, st.Level
+	if r.lastMission != "" {
+		mission, title, played = r.lastMission, r.lastTitle, r.lastLevel
+	}
+	// The engine reports its built-in campaign by data-set slug; the room API
+	// names it with an empty mission.
+	switch mission {
+	case "d2", "d2demo", "descent":
+		mission = ""
+	}
+	if played < 1 {
+		played = 1
+	}
+	if mission == "" {
+		mission = r.v.mission
+		title = m.missionTitle(mission)
+	}
+	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, Players: append([]matchScore(nil), r.lastScores...)}
+	summary.Winner = winningName(summary.Players)
+	// The next round defaults to the map just played; the host may change it.
+	req.Mission = mission
+	req.Level = &played
+	v := r.v
+	v.mission, v.level = mission, played
+	lb := &lobby{req: req, v: v, protected: m.deps.Auth.Required(r.id), postGame: true, summary: summary}
+	r.v = v
+	r.lobby = lb
+	r.started = now
+	m.syncLobbyLocked(r)
+	m.mu.Unlock()
+	log.Printf("rooms: %s entered post-game lobby", r.id)
+	// Seed the chat cursor so only chat sent after the lobby opened is bridged.
+	m.seedChatSeq(r)
+}
+
+// winningName reports the match leader's callsign, or "Tie".  An empty
+// scoreboard has no winner.
+func winningName(rows []matchScore) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	best := rows[0]
+	ties := 0
+	for _, row := range rows[1:] {
+		if row.Kills > best.Kills {
+			best, ties = row, 0
+		} else if row.Kills == best.Kills {
+			ties++
+		}
+	}
+	if ties > 0 || len(rows) == 1 && best.Kills == 0 {
+		return "Tie"
+	}
+	return best.Name
 }
 
 func freeTCPPort() (int, error) {

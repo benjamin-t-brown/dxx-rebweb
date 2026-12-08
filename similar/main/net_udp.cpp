@@ -6701,7 +6701,8 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 		{
 			std::array<char, MAX_MESSAGE_LEN + 1> message;
 			copy_multiplayer_display_text(command->bytes.subspan(2), message);
-			chat_recipients = multi_chat_recipients(multi_chat_addressee(message.data()), origin);
+			const auto addressee = multi_chat_addressee(message.data());
+			chat_recipients = multi_chat_recipients(addressee, origin);
 #if DXX_DEDICATED
 			// /admin lines (including their passwords) are handled here and never relayed,
 			// not even to the server's own chat display or to an addressed player.
@@ -6718,6 +6719,11 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 			}
 			else if (from_client && dedicated_admin_is_muted(origin))
 				continue;
+			else if (from_client && addressee.empty())
+				// Stream the public line to a waiting lobby.  Addressed chat
+				// stays private, and the engine-side hook sanitizes and
+				// rate-limits the line before the gateway sees it.
+				dedicated_chat_observe(origin, message.data());
 #endif
 		}
 

@@ -139,13 +139,59 @@
 		return res.body;
 	}
 
-	// A staging lobby is listed with state "lobby": its game has not started, and its button says Join Lobby.
+	// A staging or post-game lobby is listed with state "lobby" or "postgame":
+	// its dedicated server is not offering a new round yet, and its button says
+	// Join Lobby.
 	function isLobby(server) {
-		return !!server && server.state === 'lobby';
+		return !!server && (server.state === 'lobby' || server.state === 'postgame');
+	}
+
+	function isPostGame(server) {
+		return !!server && server.state === 'postgame';
 	}
 
 	function joinLabel(server) {
 		return isLobby(server) ? 'Join Lobby' : 'Join';
+	}
+
+	/*
+	 * The page link that drops a friend straight into a room's lobby.  The
+	 * gateway supplies an absolute invite_url; otherwise fall back to the
+	 * canonical /?lobby=<id> form.
+	 */
+	function inviteUrl(server, location) {
+		if (server && server.invite_url)
+			return String(server.invite_url);
+		const id = String(server && server.id || '');
+		if (!id)
+			return '';
+		const loc = location || {};
+		const origin = loc.origin || ((loc.protocol || 'https:') + '//' + (loc.host || ''));
+		return origin + '/?lobby=' + encodeURIComponent(id);
+	}
+
+	// The room id in an invite link: /?lobby=<id> is canonical, /?room=<id> is
+	// accepted for older links.  Returns '' when the page is not an invite.
+	function inviteRoomId(search) {
+		let query;
+		try {
+			query = search instanceof URLSearchParams ? search : new URLSearchParams(String(search || ''));
+		} catch (e) {
+			return '';
+		}
+		return String(query.get('lobby') || query.get('room') || '');
+	}
+
+	/*
+	 * One lobby chat line: in-game lines carry a [In-Game] badge, plain lobby
+	 * lines read "<callsign>: <text>".
+	 */
+	function chatLabel(message) {
+		const from = String((message && message.from) || '');
+		const text = String((message && message.text) || '');
+		const badge = String((message && message.badge) || '');
+		const body = from ? from + ': ' + text : text;
+		return badge ? '[' + badge + '] ' + body : body;
 	}
 
 	// A live match whose host disallows join-in-progress refuses a newcomer at
@@ -213,7 +259,8 @@
 
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
 		fetchServers: fetchServers, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
-		isLobby: isLobby, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
+		isLobby: isLobby, isPostGame: isPostGame, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
+		inviteUrl: inviteUrl, inviteRoomId: inviteRoomId, chatLabel: chatLabel,
 		lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;

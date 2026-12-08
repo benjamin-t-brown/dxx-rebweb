@@ -122,6 +122,8 @@ bool dedicated_admin_ingress_banned(const ::dcx::_sockaddr &);
 bool dedicated_admin_is_muted(unsigned pnum);
 /* Handle a /admin chat line from a player.  The line is never relayed. */
 void dedicated_admin_chat(unsigned pnum, std::string_view text);
+/* Record an in-game chat line for the gateway's post-game lobby bridge. */
+void dedicated_chat_observe(unsigned pnum, std::string_view text);
 void dedicated_admin_event(std::string_view type, std::string_view message);
 /* net_udp.cpp: move a player to a team and tell everyone.  False if not a team game. */
 bool dedicated_udp_set_team(unsigned pnum, bool red);

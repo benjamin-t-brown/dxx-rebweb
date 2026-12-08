@@ -101,6 +101,11 @@ function makeShell(cfg, pathname, data, search) {
 		if (url === '/api/ping') return reply({status: 200, body: {pong: true}});
 		if (/\/api\/servers\/[^/]+\/auth$/.test(url)) return reply(await replies.auth(body));
 		if (/\/api\/servers\/[^/]+\/join-check$/.test(url)) return reply(await replies.joinCheck(url, opts));
+		if (/^\/api\/servers\/[^/]+$/.test(url)) {
+			const id = decodeURIComponent(url.split('/').pop());
+			const found = SERVERS.find((s) => s.id === id);
+			return found ? reply({status: 200, body: found}) : reply({status: 404, body: {error: 'unknown server'}});
+		}
 		if (url === '/api/rooms') return reply(await replies.rooms(body));
 		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close|switch-map))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
@@ -1093,6 +1098,79 @@ async function joinInProgressBrowserChecks() {
 	assert.deepStrictEqual(await call(404, {}), {ok: true, unchecked: true}, 'an older gateway without the check does not block');
 }
 
+// Direct lobby invite links, the persistent post-game summary, chat origin
+// badges and the in-lobby retail data loader, all driven through the shell.
+async function postGameInviteScenarios() {
+	// /?lobby=<id> opens a listed lobby before any browser click, and before
+	// game data is loaded.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', true, '?game=d2&lobby=room-open');
+		const {el, scripts, sockets} = shell;
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(el('lobby-modal').hidden, false, 'an invite link opens the lobby directly');
+		assert.strictEqual(scripts.length, 0, 'the invite link does not boot the engine');
+		assert.strictEqual(sockets.length, 1, 'the lobby socket opens');
+		const ws = sockets[0];
+		assert.strictEqual(ws.url, 'wss://play.test/ws/lobby/room-open?callsign=Ace', 'the invite socket carries the callsign');
+		assert.ok(/retail data ready/i.test(el('lb-data-status').textContent), 'the in-lobby loader reports installed retail data');
+		ws.open();
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}],
+			invite_url: 'https://play.test/?lobby=room-open'}));
+		assert.strictEqual(el('lb-invite').href, 'https://play.test/?lobby=room-open', 'the lobby shows its invite link');
+		assert.ok(el('lb-copy-invite'), 'every lobby has a Copy Invite Link button');
+
+		// In-game chat is badged; a lobby line is not.
+		ws.receive({type: 'chat', from: 'Host', text: 'gg', badge: 'In-Game'});
+		const log = el('lb-chat-log');
+		assert.strictEqual(log.children.length, 1, 'the bridged line reaches the lobby chat');
+		assert.strictEqual(log.children[0].children[0].textContent, '[In-Game]', 'the line is badged as in-game');
+		assert.strictEqual(log.children[0].children[1].textContent, ' Host: gg');
+		ws.receive({type: 'chat', from: 'Ace', text: 'one more?'});
+		assert.strictEqual(log.children[1].textContent, 'Ace: one more?', 'a lobby line has no badge');
+
+		// A finished match keeps the lobby and shows its summary.
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', post_game: true,
+			players: [{slot: 1, name: 'Host', host: true}],
+			summary: {mission: '', mission_title: 'Built-in Campaign', level: 1, winner: 'Host',
+				players: [{name: 'Host', kills: 7, deaths: 2}, {name: 'Ace', kills: 3, deaths: 5}]}}));
+		assert.strictEqual(el('lb-summary').hidden, false, 'the post-game summary is shown');
+		assert.ok(/Match finished/.test(el('lb-summary-title').textContent) && /Built-in Campaign/.test(el('lb-summary-title').textContent));
+		assert.strictEqual(el('lb-summary-winner').textContent, 'Winner: Host');
+		assert.strictEqual(el('lb-score-body').children.length, 2, 'the final scoreboard lists both players');
+		assert.deepStrictEqual(el('lb-score-body').children[1].children.map((c) => c.textContent), ['Ace', '3', '5']);
+		assert.strictEqual(el('lb-start').textContent, 'Start Next Match', 'the host launches the next round from the same lobby');
+		assert.strictEqual(el('lb-cancel').textContent, 'End Room');
+		assert.ok(/next match/.test(el('lb-wait').textContent));
+
+		// The in-lobby loader validates its inputs through the existing zip path.
+		el('lb-data-url').value = 'not-a-url';
+		el('lb-data-url-form').listeners.submit({preventDefault() {}});
+		await shell.settle();
+		assert.ok(/http:\/\/ or https:\/\//.test(el('lb-data-detail').textContent), 'the URL loader asks for http(s)');
+		el('lb-data-dropzone').listeners.drop({preventDefault() {}, dataTransfer: {files: [{name: 'notes.txt', type: 'text/plain'}]}});
+		await shell.settle();
+		assert.ok(/\.zip/.test(el('lb-data-detail').textContent), 'the dropzone refuses a non-zip file');
+	}
+
+	// /?lobby=<passworded id> prompts for the password, then opens the lobby.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', true, '?game=d2&lobby=room-vault');
+		const {el, scripts, sockets} = shell;
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(el('password-modal').hidden, false, 'a protected invite prompts for its password');
+		assert.strictEqual(sockets.length, 0, 'no lobby socket before the password is accepted');
+		el('pw-input').value = 'sesame';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		await shell.settle();
+		assert.strictEqual(el('lobby-modal').hidden, false, 'the accepted password opens the lobby');
+		assert.strictEqual(sockets.length, 1);
+		assert.ok(/token=tok-1/.test(sockets[0].url), 'the lobby socket carries the join token');
+		assert.strictEqual(scripts.length, 0, 'a protected lobby invite boots no engine');
+	}
+}
+
 async function run() {
 	await lobbyScenarios();
 	await passwordScenarios();
@@ -1102,6 +1180,7 @@ async function run() {
 	await missionPickerScenarios();
 	await missionPackScenario();
 	await lobbyMapSwitchScenarios();
+	await postGameInviteScenarios();
 	await joinInProgressBrowserChecks();
 	await anarchyOnlyModeScenario();
 	await createFailureScenario();
