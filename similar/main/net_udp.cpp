@@ -472,8 +472,8 @@ static per_player_array<udp_packet::token_bucket> UDP_plp_ingress;
  * and player-created rooms retain them for the match.  Set by the dedicated
  * server from its configuration.
  */
-static bool UDP_prune_disconnected_players{true};
-static fix64 UDP_reconnect_grace_ticks{F1_0 * 45};
+[[maybe_unused]] static bool UDP_prune_disconnected_players{true};
+[[maybe_unused]] static fix64 UDP_reconnect_grace_ticks{F1_0 * 45};
 /* New players may enter a live match.  When false, a newcomer is refused while
  * the match is playing; a retained slot may still be reclaimed by its owner.
  */
@@ -4596,6 +4596,7 @@ constexpr std::integral_constant<unsigned, 5 * reactor_invul_time_mini_scale> re
 	DXX_MENUITEM(VERB, TEXT, "", blank_3)                                     \
 	DXX_MENUITEM(VERB, TEXT, "Misc. Options", misc_label)	                    \
 	DXX_MENUITEM(VERB, CHECK, TXT_SHOW_ON_MAP, opt_show_on_map, game_flag_show_all_players_on_automap)	\
+	DXX_MENUITEM(VERB, CHECK, "No powerup markers on Automap", opt_no_powerup_markers, game_flag_no_automap_powerup_markers)	\
 	D2X_UDP_MENU_OPTIONS(VERB)	                                        \
 	DXX_MENUITEM(VERB, CHECK, "Bright player ships", opt_bright, Netgame.BrightPlayers)	\
 	DXX_MENUITEM(VERB, CHECK, "Show enemy names on HUD", opt_show_names, Netgame.ShowEnemyNames)	\
@@ -4831,6 +4832,7 @@ public:
 #endif
 		const unsigned PlayTimeAllowed = std::chrono::duration_cast<std::chrono::duration<int, netgame_info::play_time_allowed_abi_ratio>>(Netgame.PlayTimeAllowed).count();
 		const auto game_flag_show_all_players_on_automap{underlying_value(Netgame.game_flag & netgame_rule_flags::show_all_players_on_automap)};
+		const auto game_flag_no_automap_powerup_markers{underlying_value(Netgame.game_flag & netgame_rule_flags::no_automap_powerup_markers)};
 		DXX_UDP_MENU_OPTIONS(ADD);
 #if DXX_USE_TRACKER
 		const auto &tracker_addr = CGameArg.MplTrackerAddr;
@@ -4859,6 +4861,7 @@ public:
 #endif
 		unsigned PlayTimeAllowed;
 		uint8_t game_flag_show_all_players_on_automap;
+		uint8_t game_flag_no_automap_powerup_markers;
 		DXX_UDP_MENU_OPTIONS(READ);
 		Netgame.difficulty = cast_clamp_difficulty(difficulty);
 		Netgame.PlayTimeAllowed = std::chrono::duration<int, netgame_info::play_time_allowed_abi_ratio>(PlayTimeAllowed);
@@ -4866,6 +4869,10 @@ public:
 			Netgame.game_flag |= netgame_rule_flags::show_all_players_on_automap;
 		else
 			Netgame.game_flag &= ~netgame_rule_flags::show_all_players_on_automap;
+		if (game_flag_no_automap_powerup_markers)
+			Netgame.game_flag |= netgame_rule_flags::no_automap_powerup_markers;
+		else
+			Netgame.game_flag &= ~netgame_rule_flags::no_automap_powerup_markers;
 		auto &items = Netgame.DuplicatePowerups;
 		items.set_primary_count(primary);
 		items.set_secondary_count(secondary);

@@ -1101,6 +1101,7 @@ window_event_result multi_do_frame()
 		// Repopulate the level if necessary
 		if (timer_query() >= last_repo_time + (F1_0/2))
 		{
+			multi_automap_update_spawn_sites();
 			MultiLevelInv_Repopulate((F1_0/2));
 			last_repo_time = timer_query();
 		}
@@ -5368,13 +5369,15 @@ static void multi_do_player_inventory(const playernum_t pnum, const multiplayer_
  * In 'current', also consider player inventories (and the thief bot).
  * NOTE: We add actual ammo amount - we do not want to count in 'amount of powerups'. Makes it easier to keep track of overhead (proximities, vulcan ammo)
  */
-static void MultiLevelInv_CountLevelPowerups()
+static void MultiLevelInv_CountLevelPowerups(const bool record_spawn_sites)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptridx = Objects.vmptridx;
         if (!(Game_mode & GM_MULTI) || +(Game_mode & GM_MULTI_COOP))
                 return;
         MultiLevelInv.Current = {};
+        if (record_spawn_sites)
+                MultiLevelInv.NumSpawnSites = 0;
 
         range_for (const auto &&objp, vmobjptridx)
         {
@@ -5391,6 +5394,8 @@ static void MultiLevelInv_CountLevelPowerups()
                 if (objp->type != object_type::OBJ_POWERUP)
                         continue;
                 auto pid = get_powerup_id(objp);
+                if (record_spawn_sites && automap_tracks_powerup_spawn(pid))
+                        MultiLevelInv.record_spawn_site(objp->pos, objp->segnum, pid);
                 switch (pid)
                 {
 					case powerup_type_t::POW_VULCAN_WEAPON:
@@ -5544,15 +5549,86 @@ static void MultiLevelInv_CountPlayerInventory()
 
 void MultiLevelInv_InitializeCount()
 {
-	MultiLevelInv_CountLevelPowerups();
+	MultiLevelInv_CountLevelPowerups(true);
 	MultiLevelInv.Initial = MultiLevelInv.Current;
 	MultiLevelInv.RespawnTimer = {};
 }
 
 void MultiLevelInv_Recount()
 {
-	MultiLevelInv_CountLevelPowerups();
+	MultiLevelInv_CountLevelPowerups(false);
 	MultiLevelInv_CountPlayerInventory();
+}
+
+namespace dsx {
+
+std::span<const ::dcx::automap_powerup_spawn_site> multi_get_powerup_spawn_sites()
+{
+	return {MultiLevelInv.SpawnSites.data(), MultiLevelInv.NumSpawnSites};
+}
+
+uint32_t multi_get_powerup_pending_spawns(const powerup_type_t powerup_type)
+{
+	if (static_cast<unsigned>(powerup_type) >= MAX_POWERUP_TYPES)
+		return 0;
+	return automap_pending_spawn_count(MultiLevelInv.Initial[powerup_type], MultiLevelInv.Current[powerup_type], automap_powerup_respawn_required_amount(powerup_type));
+}
+
+fix multi_get_powerup_respawn_timer(const powerup_type_t powerup_type)
+{
+	if (static_cast<unsigned>(powerup_type) >= MAX_POWERUP_TYPES)
+		return 0;
+	return MultiLevelInv.RespawnTimer[powerup_type];
+}
+
+void multi_automap_update_spawn_sites()
+{
+	/* The Automap markers are a non-cooperative multiplayer aid.  Cooperative
+	 * games never respawn pickups, so there is no pending state to show. */
+	if (!(Game_mode & GM_MULTI) || +(Game_mode & GM_MULTI_COOP))
+		return;
+	if (!MultiLevelInv.NumSpawnSites)
+		return;
+	/* Refresh the respawn inventory on every peer.  The master already does
+	 * this for its repopulation pass; clients need it so their pending markers
+	 * match the real "Initial - Current" respawn queue instead of guessing
+	 * from the object list. */
+	MultiLevelInv_Recount();
+	auto &Objects = LevelUniqueObjectState.Objects;
+	auto &vmobjptridx = Objects.vmptridx;
+	const auto now{timer_query()};
+	for (auto &site : std::span<::dcx::automap_powerup_spawn_site>{MultiLevelInv.SpawnSites.data(), MultiLevelInv.NumSpawnSites})
+	{
+		bool occupied{false};
+		for (const auto &&objp : vmobjptridx)
+		{
+			if (objp->type != object_type::OBJ_POWERUP)
+				continue;
+			if (automap_powerup_spawn_site_matches(objp->pos, objp->segnum, get_powerup_id(objp), site, automap_spawn_site_occupancy_radius))
+			{
+				occupied = true;
+				break;
+			}
+		}
+		if (occupied)
+		{
+			/* A live object (its own, or a respawn that landed here) keeps the
+			 * site filled, and it is no longer "recently vacated". */
+			site.occupied = true;
+			site.vacated_at = 0;
+		}
+		else
+		{
+			/* Remember when the site became empty so that, when several sites
+			 * of one type are empty at once, the marker follows the site that
+			 * was vacated most recently. */
+			if (site.occupied)
+				site.vacated_at = static_cast<uint64_t>(now);
+			site.occupied = false;
+		}
+	}
+}
+
 }
 
 // Takes a powerup type and checks if we are allowed to spawn it.

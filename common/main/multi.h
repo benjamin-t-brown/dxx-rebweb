@@ -59,6 +59,7 @@ enum class multi_macro_message_index : uint8_t
 #include "fwd-vecmat.h"
 #include "objnum.h"
 #include "player-callsign.h"
+#include "automap_spawn_markers.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -748,6 +749,9 @@ enum class netgame_rule_flags : uint8_t
 	really_endlevel = 32,
 	really_forming = 64,
 	/* endif */
+	/* Suppress the locally enabled Automap weapon/powerup spawn markers
+	 * for every player in this game. */
+	no_automap_powerup_markers = 128,
 };
 
 template <>
@@ -793,6 +797,19 @@ void multi_send_kill_goal_counts();
 #ifdef DXX_BUILD_DESCENT
 namespace dsx {
 extern bool MultiLevelInv_AllowSpawn(powerup_type_t powerup_type);
+/* Automap support: level-start weapon/powerup spawn sites and the master's
+ * respawn countdown for one powerup type.
+ */
+std::span<const ::dcx::automap_powerup_spawn_site> multi_get_powerup_spawn_sites();
+/* Powerups of this type that are missing from the mine and queued to respawn,
+ * derived from the game's respawn inventory.  Valid for clients too. */
+uint32_t multi_get_powerup_pending_spawns(powerup_type_t powerup_type);
+/* Master-only elapsed respawn timer for this powerup type.  Clients always
+ * receive zero, so their pending markers pulse without a countdown. */
+fix multi_get_powerup_respawn_timer(powerup_type_t powerup_type);
+/* Refresh spawn-site occupancy and the respawn inventory.  Called from the
+ * multiplayer frame; safe and cheap to call on every peer. */
+void multi_automap_update_spawn_sites();
 netflag_flag multi_powerup_is_allowed(powerup_type_t id, const netflag_flag AllowedItems);
 netflag_flag multi_powerup_is_allowed(powerup_type_t id, const netflag_flag AllowedItems, const netflag_flag SpawnGrantedItems);
 void show_netgame_info(const netgame_info &netgame);
@@ -984,6 +1001,25 @@ struct multi_level_inv
 	per_powerup_type_array<uint32_t> Initial; // initial (level start) count of this powerup type
 	per_powerup_type_array<uint32_t> Current; // current count of this powerup type
 	per_powerup_type_array<fix> RespawnTimer; // incremented by FrameTime if initial-current > 0 and triggers respawn after 2 seconds. Since we deal with a certain delay from clients, their inventory updates may happen a while after they remove the powerup object and we do not want to respawn it on accident during that time window!
+	/*
+	 * Level-start positions of weapon/major-powerup spawns.  The Automap
+	 * uses these to draw a dimmed "pending respawn" marker at a site that
+	 * currently holds no matching object.  A level can contain at most
+	 * MAX_OBJECTS objects, so the fixed array can never overflow.
+	 */
+	std::array<::dcx::automap_powerup_spawn_site, MAX_OBJECTS> SpawnSites{};
+	uint16_t NumSpawnSites{};
+	void record_spawn_site(const vms_vector &pos, const segnum_t segnum, const powerup_type_t type)
+	{
+		if (NumSpawnSites >= SpawnSites.size())
+			return;
+		auto &site{SpawnSites[NumSpawnSites++]};
+		site.pos = pos;
+		site.segnum = segnum;
+		site.type = type;
+		site.vacated_at = 0;
+		site.occupied = true;
+	}
 };
 
 namespace multi

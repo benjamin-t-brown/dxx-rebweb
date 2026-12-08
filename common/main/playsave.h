@@ -223,6 +223,7 @@ struct player_config : prohibit_void_ptr<>
 	ubyte BombGauge;
 #endif
 	ubyte AutomapFreeFlight;
+	ubyte AutomapPowerupMarkers;
 	FiringAutoselectMode NoFireAutoselect;
 	ubyte CycleAutoselectOnly;
 	uint8_t CloakInvulTimer;

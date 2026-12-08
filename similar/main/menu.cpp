@@ -3064,6 +3064,7 @@ void do_sound_menu()
 	DXX_MENUITEM(VERB, CHECK, "Persistent Debris",opt_persist_debris,PlayerCfg.PersistentDebris)	\
 	DXX_MENUITEM(VERB, CHECK, "No Rankings (Multi)",opt_noranking,PlayerCfg.NoRankings)	\
 	DXX_MENUITEM(VERB, CHECK, "Free Flight in Automap",opt_freeflight, PlayerCfg.AutomapFreeFlight)	\
+	DXX_MENUITEM(VERB, CHECK, "Weapon spawns on Automap",opt_automap_powerup_markers, PlayerCfg.AutomapPowerupMarkers)	\
 	DSX_GAME_SPECIFIC_OPTIONS(VERB)	\
 	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank)	\
         DXX_MENUITEM(VERB, TEXT, "Weapon Autoselect options:", opt_label_autoselect)	\

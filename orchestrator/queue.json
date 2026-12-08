@@ -16007,10 +16007,196 @@
         "rationale": "3D Automap rendering + multiplayer powerup respawn tracking across D1X and D2X."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T11:24:36Z",
+          "finished_at": "2026-12-08T11:47:51Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-07\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1350.29,
+            "status": "DONE",
+            "summary": "Implemented multiplayer Automap weapon/powerup spawn markers for D1X and D2X. Added a shared, headless-testable metadata header (common/main/automap_spawn_markers.h) that classifies primary weapons, secondary weapons and major powerups with per-type colours, radii and labels, plus pure helpers for the enabled rule, pending pulse and spawn-site occupancy. multi.cpp now records level-start weapon/powerup spawn sites during MultiLevelInv_InitializeCount and exposes them (and the master respawn timer) through multi.h. automap.cpp renders colour-coded active markers for visited/full-map multiplayer areas and pulsing amber labeled '+Name' pending markers at empty recorded sites, with a countdown label when the local host's RespawnTimer is known. The feature is controlled by PlayerCfg.AutomapPowerupMarkers (default on, persisted in the pilot file, exposed in Gameplay Options, and toggled in-game with Alt+P) and can be suppressed by a new netgame rule flag (0x80) selectable from the host's Misc Options. Added Boost runtime tests for both D1X and D2X covering classification, styles, toggle logic, pulse bounds and site occupancy. Also marked two pre-existing client-unused dedicated UDP variables [[maybe_unused]] so the Emscripten client build remains warning-clean.",
+            "files_changed": [
+              "common/main/automap_spawn_markers.h",
+              "common/main/multi.h",
+              "common/main/playsave.h",
+              "similar/main/automap.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/playsave.cpp",
+              "common/unittest/automap_spawn_markers.cpp",
+              "SConstruct"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WebAssembly/WebGL builds completed with no warnings or errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native SDL2 D1X and D2X builds completed with no warnings or errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Full runtime test suite passed; test-automap-spawn-markers-d1x and test-automap-spawn-markers-d2x each ran 8 cases successfully."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 dedicated=1 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Headless dedicated D1X and D2X server targets built successfully."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 44.12,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "I reviewed the full diff by reading it and the surrounding game code. I did not re-run the three scons verification commands; the build and test results below are the implementor's report only. The implementation is well structured: a shared, headless-testable header, a per-pilot toggle, a netgame rule flag, and D1X/D2X parity guarded by DXX_BUILD_DESCENT. Active markers for spawned weapons and powerups look correct. The pending-respawn indicator is not correct, because it assumes powerups respawn at their original spawn site. In `maybe_drop_net_powerup` (similar/main/fireball.cpp:834-880), `MultiLevelInv_Repopulate` respawns an item through `choose_drop_segment` plus `pick_random_point_in_seg`, so it appears in a random segment near other players. After a pickup and respawn, the original site stays empty forever and the Automap shows a pending marker there indefinitely, even though the item is live elsewhere and nothing is pending. That fails the acceptance criterion that empty spawn points waiting to respawn display a pending indicator.",
+            "acceptance_checks": [
+              {
+                "criterion": "3D Automap displays clear markers for currently spawned weapons/major powerups on both D1X and D2X",
+                "passed": true,
+                "evidence": "automap.cpp draws colour-coded spheres via automap_powerup_marker_style_for() for visited, full-map and map_all areas, gated by PlayerCfg and the netgame flag. The style table covers D1 and D2 powerups, with D2-only entries behind `#if DXX_BUILD_DESCENT == 2`. I found no defects in this path. The build/test claims come from the implementor report; I did not re-run them."
+              },
+              {
+                "criterion": "Empty weapon spawn points waiting to respawn display a distinct pending-spawn indicator on the Automap",
+                "passed": false,
+                "evidence": "Pending markers are drawn at every recorded level-start site with no live same-type powerup within i2f(30). Respawns land at a random segment (fireball.cpp maybe_drop_net_powerup, choose_drop_segment), so the original site is never refilled. The marker therefore pulses permanently after the first pickup, even when Current == Initial and nothing is queued. The countdown label is per powerup type, so it appears on every empty site of that type, not just the one waiting. Sites where the item was never picked up (for example, an item dropped elsewhere by a dead player) are also misreported."
+              },
+              {
+                "criterion": "Feature can be toggled cleanly and builds/passes tests for WASM, native SDL2, and dedicated targets",
+                "passed": true,
+                "evidence": "The player toggle is PlayerCfg.AutomapPowerupMarkers, which defaults to on, persists in the pilot file, appears in Gameplay Options, is applied from the web settings, and toggles in-game with Alt+P. The netgame rule flag 128 (no_automap_powerup_markers) is host-selectable and is sent in the netgame packets. SConstruct registers test-automap-spawn-markers-d1x and test-automap-spawn-markers-d2x. The implementor reports the WASM, native SDL2, runtime-test and dedicated builds all passing; I did not re-run them."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/automap.cpp",
+                "description": "The pending-respawn marker is tied to level-start spawn positions (powerup_spawn_site_is_occupied() with MultiLevelInv.SpawnSites). The game does not respawn items at those positions. MultiLevelInv_Repopulate calls maybe_drop_net_powerup, which respawns at a random segment chosen by choose_drop_segment and pick_random_point_in_seg. After a pickup and respawn, the original site stays 'empty' and keeps pulsing a '+Name' marker forever while the real item is live elsewhere. This gives false 'upcoming spawn' information. The countdown is also drawn on every empty site of that type.",
+                "required_fix": "Base the pending indicator on the real respawn state. Show a pending marker only while MultiLevelInv.Initial[type] - Current[type] > 0 (or after a pickup is observed), and attribute it to at most that many empty sites of that type. Prefer the sites most recently vacated, and clear them once the item respawns anywhere. Alternatively, record the vacated site on pickup and drop the pending state once a replacement of that type appears. Count the pending sites against the missing quantity so the number of pending markers never exceeds the number of missing items. Show the countdown only on those sites."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/automap.cpp",
+                "description": "The occupancy radius of i2f(30) is very large, roughly more than one segment. A nearby same-type powerup, such as a dropped weapon or a respawn close by, can mask a genuinely empty site. The countdown is also only available when the local client is the master, so non-master clients never see it.",
+                "required_fix": "Tighten the occupancy radius, or match on the originating object and segment. Document the master-only countdown, or sync the timer to clients."
+              },
+              {
+                "severity": "minor",
+                "file": "common/unittest/automap_spawn_markers.cpp",
+                "description": "The tests cover only the pure helper functions, so they cannot catch the real-respawn mismatch above. Nothing verifies that the pending state clears or relocates after a respawn at a different position.",
+                "required_fix": "Add a test, or a pure helper function with a test, for pending-state computation against Initial/Current counts and respawn at a different location. Cover both D1X and D2X."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T11:47:51Z",
+          "finished_at": "2026-12-08T12:16:28Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-07\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1454.56,
+            "status": "DONE",
+            "summary": "Reworked the P7-07 Automap spawn markers so pending-respawn markers reflect the game's real respawn queue. The shared header now exposes pure helpers for the queued-respawn count (Initial - Current divided by the game's required shortfall, so partially used proximity/smart-mine pickups are not reported), the required shortfall per type, a tighter same-segment spawn-site occupancy match (i2f(8), was i2f(30) + segment-agnostic), and a most-recently-vacated rank that caps drawn pending markers to the number of queued respawns. multi.cpp records level-start spawn sites once, refreshes site occupancy plus MultiLevelInv Initial/Current on every peer (clients now match the master), and exposes the accessors. automap.cpp draws colour-coded active weapon/powerup markers as before, pulsing amber '+Name' pending markers only for genuinely queued sites, shows the countdown only for the single next-to-respawn site and only on the master (documented), and disables pending markers in cooperative games while leaving active markers on. The pilot-file/Gameplay Options/Alt+P toggle and netgame rule flag from attempt 1 are retained. Unit tests now cover occupancy matching, inventory-shortfall pending counts, required shortfall, capped/ranked site selection, respawn-landed-elsewhere and occupied-site cases for both D1X and D2X. Also marked two pre-existing dedicated-only UDP variables [[maybe_unused]] to keep the Emscripten client build warning-clean. WASM, native SDL2, runtime-test `check`, and dedicated builds all pass; test-automap-spawn-markers-d1x/d2x run 12 cases each with no errors.",
+            "files_changed": [
+              "common/main/automap_spawn_markers.h",
+              "common/unittest/automap_spawn_markers.cpp",
+              "common/main/multi.h",
+              "similar/main/multi.cpp",
+              "similar/main/automap.cpp",
+              "common/main/playsave.h",
+              "similar/main/playsave.cpp",
+              "similar/main/menu.cpp",
+              "similar/main/net_udp.cpp",
+              "SConstruct"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; D1X and D2X WASM clients linked with no compiler warnings or errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Exit 0; both native SDL2 clients rebuilt cleanly with no warnings or errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0; all 33 registered test binaries reported 'No errors detected', including test-automap-spawn-markers-d1x and -d2x (12 cases each)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; d1x-dedicated.exe and d2x-dedicated.exe built with no warnings or errors."
+              },
+              {
+                "command": "build-tests/common/test-automap-spawn-markers-d1x.exe --log_level=test_suite",
+                "passed": true,
+                "notes": "Ran all 12 D1X marker test cases directly; 'No errors detected'."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 262.0,
+            "verdict": "APPROVE",
+            "summary": "I re-ran all three required builds and the dedicated build, and they pass; the 33-suite `check` also passes once ucrt64 is first on PATH. Pending-respawn markers now come from the game's own respawn accounting (MultiLevelInv Initial vs Current, divided by the shortfall the game needs before it queues a respawn). They are capped to the number of queued respawns, so a partially used proximity or smart-mine pickup is not reported. Each peer refreshes the counts every 0.5 s, so clients see the same state as the master. The countdown shows only on the master and only for the next-to-respawn site. Active weapon/powerup markers are colour-coded per type, with D2-only types guarded by `DXX_BUILD_DESCENT == 2`. The toggle exists as a pilot-file setting, a Gameplay Options checkbox, an Alt+P hotkey in the Automap and a host netgame rule flag. Pending markers are disabled in cooperative games. The flag value 128 is free in the enum and is carried on the network via `game_flag`; this was checked by reading, not by a live game. I did not run the dedicated server or exercise the Automap interactively; the rendering and in-game behaviour are verified by code reading and builds only. One non-blocking gap: 4-pack Guided and Mercury sites (D2) are keyed under their `_4` powerup ids, so they never show a pending marker, though their active markers do draw.",
+            "acceptance_checks": [
+              {
+                "criterion": "3D Automap displays clear markers for currently spawned weapons/major powerups on both D1X and D2X.",
+                "passed": true,
+                "evidence": "automap.cpp draws a coloured sphere per powerup type through `automap_powerup_marker_style_for`, for visited segments or with the full-map powerup/cheat. Keys keep their existing colours. The D2-only types (Gauss, Helix, Phoenix, Omega, Earthshaker, Guided, Mercury, Smart Mine and others) sit under `DXX_BUILD_DESCENT == 2`. test-automap-spawn-markers-d1x and -d2x each ran 12 cases with no errors. The native SDL2 build and the WASM build both link d1x and d2x without warnings."
+              },
+              {
+                "criterion": "Empty weapon spawn points waiting to respawn display a distinct pending-spawn indicator on the Automap.",
+                "passed": true,
+                "evidence": "Level-start sites are recorded once in `MultiLevelInv`. `multi_automap_update_spawn_sites`, called from `multi_do_frame` every 0.5 s on every peer, refreshes site occupancy and the Initial/Current counts. `automap_pending_site_rank` limits markers to `automap_pending_spawn_count` and orders them most-recently-vacated first. `draw_pending_spawn_marker` draws a pulsing amber sphere labelled `+Name`, with a countdown on the master for the next-to-respawn site only. Unit tests cover occupancy, shortfall counts, rank capping, a respawn landing elsewhere and an occupied site."
+              },
+              {
+                "criterion": "Feature can be toggled cleanly (player preference and optional server rule flag) and builds/passes tests for WASM, native SDL2, and dedicated targets.",
+                "passed": true,
+                "evidence": "`PlayerCfg.AutomapPowerupMarkers` defaults to 1 and is read, written and saved in the pilot file. It is also set from `apply_web_player_settings` and from a new Gameplay Options checkbox, and Alt+P toggles it in the Automap. The host rule `netgame_rule_flags::no_automap_powerup_markers = 128` is added to the enum, set from the game-creation menu, and `automap_powerup_markers_enabled` combines it with the player preference. Verification: `scons -j8 host_platform=emscripten ... builddir=build-wasm` exit 0, no warnings. `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0` exit 0, no warnings. `... register_runtime_test_link_targets=1 builddir=build-tests check` exit 0 with 33 'No errors detected', including both automap-spawn-marker tests. `... dedicated=1 lto=0 builddir=build-dedicated` exit 0, no warnings. Note: my first `check` runs failed only on test-admin-rpc with 0xC0000139, because /mingw64's libstdc++ was found before ucrt64's on PATH in my shell. The test and its sources are unchanged by this task, and it passes with ucrt64 first on PATH."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 3111.32
     },
     {
       "id": "P7-08",

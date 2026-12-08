@@ -70,6 +70,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "powerup.h"
 #include "switch.h"
 #include "automap.h"
+#include "automap_spawn_markers.h"
 #include "timer.h"
 #include "config.h"
 #include "playsave.h"
@@ -747,6 +748,36 @@ constexpr char system_name[][17] = {
 			"Omega System"};
 #endif
 
+#if DXX_USE_MULTIPLAYER
+/* Markers for missing powerups follow the site vacated most recently; only the
+ * first one of a type shows the respawn countdown. */
+static void draw_pending_spawn_marker(grs_canvas &canvas, const automap_powerup_spawn_site &site, const unsigned pulse_phase, const bool show_countdown)
+{
+	const auto style{automap_powerup_marker_style_for(site.type)};
+	if (style.category == automap_powerup_marker_class::none)
+		return;
+	const auto radius{automap_pending_spawn_pulse_radius(6, 13, pulse_phase)};
+	const auto color{BM_XRGB(automap_pending_spawn_red, automap_pending_spawn_green, automap_pending_spawn_blue)};
+	auto point{g3_rotate_point(site.pos)};
+	g3_draw_sphere(canvas, point, i2f(radius), color);
+	g3_project_point(point);
+	if (!+(point.p3_flags & projection_flag::projected) || +(point.p3_flags & projection_flag::overflow))
+		return;
+	char label[40];
+	const auto respawn_timer{show_countdown ? multi_get_powerup_respawn_timer(site.type) : 0};
+	if (multi_i_am_master() && respawn_timer > 0)
+	{
+		/* The timer is authoritative only on the master; clients see the
+		 * pulsing marker without a countdown. */
+		const auto seconds_left{std::max(0.0f, f2fl(F1_0 * 2 - respawn_timer))};
+		snprintf(label, sizeof(label), "+%s %.1fs", style.label, seconds_left);
+	}
+	else
+		snprintf(label, sizeof(label), "+%s", style.label);
+	gr_string(canvas, *GAME_FONT, f2i(point.p3_sx) + 4, f2i(point.p3_sy) - 4, label);
+}
+#endif
+
 static void name_frame(grs_canvas &canvas, automap &am, int dx = 0, int dy = 0)
 {
 	gr_set_fontcolor(canvas, am.green_31, TRANSPARENCY_COLOR);
@@ -1014,6 +1045,29 @@ static void draw_automap(fvcobjptr &vcobjptr, automap &am, fix eye = 0)
 	}
 #endif
 
+#if DXX_USE_MULTIPLAYER
+	const auto automap_shows_spawn_markers{
+		+(Game_mode & GM_MULTI) &&
+		automap_powerup_markers_enabled(
+			PlayerCfg.AutomapPowerupMarkers,
+			(Netgame.game_flag & netgame_rule_flags::no_automap_powerup_markers) != netgame_rule_flags::None)};
+	/* Only non-cooperative multiplayer respawns pickups, so pending markers are
+	 * meaningless (and the recorded sites may be stale) in a coop game. */
+	const auto automap_shows_pending_spawn_markers{
+		automap_shows_spawn_markers && !+(Game_mode & GM_MULTI_COOP)};
+	const auto map_all{cheats.fullautomap || +(vcobjptr(get_local_player().objnum)->ctype.player_info.powerup_flags & player_flag::map_all)};
+	const auto spawn_site_visible = [&](const segnum_t segnum) {
+		return LevelUniqueAutomapState.Automap_visited[segnum]
+#ifndef NDEBUG
+			|| Automap_debug_show_all_segments
+#endif
+			|| map_all;
+	};
+#else
+	constexpr auto automap_shows_spawn_markers{false};
+	constexpr auto automap_shows_pending_spawn_markers{false};
+#endif
+
 	for (auto &obj : vcobjptr)
 	{
 		switch(obj.type)
@@ -1026,24 +1080,54 @@ static void draw_automap(fvcobjptr &vcobjptr, automap &am, fix eye = 0)
 #ifndef NDEBUG
 				|| Automap_debug_show_all_segments
 #endif
+#if DXX_USE_MULTIPLAYER
+				|| map_all
+#endif
 				)
 			{
-				unsigned r, g, b;
-				if (const auto id{get_powerup_id(obj)}; id == powerup_type_t::POW_KEY_RED)
+				const auto id{get_powerup_id(obj)};
+				unsigned r{}, g{}, b{};
+				bool is_key{true};
+				if (id == powerup_type_t::POW_KEY_RED)
 					r = 63 * 2, g = 5 * 2, b = 5 * 2;
 				else if (id == powerup_type_t::POW_KEY_BLUE)
 					r = 5 * 2, g = 5 * 2, b = 63 * 2;
 				else if (id == powerup_type_t::POW_KEY_GOLD)
 					r = 63 * 2, g = 63 * 2, b = 10 * 2;
 				else
-					break;
-				g3_draw_sphere(canvas, /* sphere_point = */ g3_rotate_point(obj.pos), obj.size * 4, /* color = */ gr_find_closest_color(r, g, b));
+					is_key = false;
+				if (is_key)
+					g3_draw_sphere(canvas, /* sphere_point = */ g3_rotate_point(obj.pos), obj.size * 4, /* color = */ gr_find_closest_color(r, g, b));
+				else if (const auto style{automap_powerup_marker_style_for(id)};
+					automap_shows_spawn_markers && style.category != automap_powerup_marker_class::none)
+					g3_draw_sphere(canvas, /* sphere_point = */ g3_rotate_point(obj.pos), obj.size * style.radius_multiplier, /* color = */ BM_XRGB(style.red, style.green, style.blue));
 			}
 			break;
 			default:
 				break;
 		}
 	}
+
+#if DXX_USE_MULTIPLAYER
+	if (automap_shows_pending_spawn_markers)
+	{
+		const auto pulse_phase{static_cast<unsigned>((timer_query() >> 14) & 3)};
+		const auto sites{multi_get_powerup_spawn_sites()};
+		for (std::size_t i{}; i != sites.size(); ++i)
+		{
+			const auto &site{sites[i]};
+			if (!spawn_site_visible(site.segnum))
+				continue;
+			/* Only draw a marker for a powerup that is genuinely missing.
+			 * The number of markers never exceeds the number of queued
+			 * respawns, and they disappear once the item respawns. */
+			const auto rank{automap_pending_site_rank(sites, i, multi_get_powerup_pending_spawns(site.type))};
+			if (rank < 0)
+				continue;
+			draw_pending_spawn_marker(canvas, site, pulse_phase, rank == 0);
+		}
+	}
+#endif
 
 	g3_end_frame();
 
@@ -1138,6 +1222,10 @@ static window_event_result automap_key_command(const d_event &event, automap &am
 			}
 			return window_event_result::handled;
 #endif
+		case KEY_ALTED+KEY_P:		// Alt+P toggles multiplayer weapon/powerup spawn markers
+			PlayerCfg.AutomapPowerupMarkers = !PlayerCfg.AutomapPowerupMarkers;
+			write_player_file();
+			return window_event_result::handled;
 #ifndef NDEBUG
 		case KEY_DEBUGGED+KEY_F: 	{
 				Automap_debug_show_all_segments = !Automap_debug_show_all_segments;

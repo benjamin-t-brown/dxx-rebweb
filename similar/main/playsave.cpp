@@ -172,6 +172,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #define TOGGLES_MULTIPINGHUD_NAME_TEXT "multipinghud"
 #define TOGGLES_NORANKINGS_NAME_TEXT "norankings"
 #define TOGGLES_AUTOMAPFREEFLIGHT_NAME_TEXT "automapfreeflight"
+#define TOGGLES_AUTOMAPPOWERUPMARKERS_NAME_TEXT "automappowerupmarkers"
 #define TOGGLES_NOFIREAUTOSELECT_NAME_TEXT "nofireautoselect"
 #define TOGGLES_CYCLEAUTOSELECTONLY_NAME_TEXT "cycleautoselectonly"
 #define TOGGLES_FRIENDMISSILEVIEW_NAME_TEXT "friendmissileview"
@@ -332,6 +333,7 @@ void new_player_config()
         PlayerCfg.MultiPingHud = 0;
 	PlayerCfg.NoRankings = 0;
 	PlayerCfg.AutomapFreeFlight = 0;
+	PlayerCfg.AutomapPowerupMarkers = 1;
 	PlayerCfg.NoFireAutoselect = FiringAutoselectMode::Immediate;
 	PlayerCfg.CycleAutoselectOnly = 0;
         PlayerCfg.CloakInvulTimer = 0;
@@ -435,6 +437,7 @@ void apply_web_player_settings()
 	PlayerCfg.SPGameplayOptions.AutosaveInterval = std::chrono::seconds(setting("autosaveInterval",
 		static_cast<int>(PlayerCfg.SPGameplayOptions.AutosaveInterval.count()), 0, 65535));
 	PlayerCfg.AutomapFreeFlight = setting("automapFreeFlight", PlayerCfg.AutomapFreeFlight, 0, 1);
+	PlayerCfg.AutomapPowerupMarkers = setting("automapPowerupMarkers", PlayerCfg.AutomapPowerupMarkers, 0, 1);
 	PlayerCfg.PersistentDebris = setting("persistentDebris", PlayerCfg.PersistentDebris, 0, 1);
 	PlayerCfg.PRShot = setting("prShot", PlayerCfg.PRShot, 0, 1);
 	PlayerCfg.NoRedundancy = setting("noRedundancy", PlayerCfg.NoRedundancy, 0, 1);
@@ -824,6 +827,8 @@ static bool read_player_dxx(const char *filename)
 					PlayerCfg.NoRankings = atoi(value);
 				if(!strcmp(line,TOGGLES_AUTOMAPFREEFLIGHT_NAME_TEXT))
 					PlayerCfg.AutomapFreeFlight = atoi(value);
+				if(!strcmp(line,TOGGLES_AUTOMAPPOWERUPMARKERS_NAME_TEXT))
+					PlayerCfg.AutomapPowerupMarkers = atoi(value);
 				if(!strcmp(line,TOGGLES_NOFIREAUTOSELECT_NAME_TEXT))
 					PlayerCfg.NoFireAutoselect = static_cast<FiringAutoselectMode>(atoi(value));
 				if(!strcmp(line,TOGGLES_CYCLEAUTOSELECTONLY_NAME_TEXT))
@@ -1152,6 +1157,7 @@ static int write_player_dxx(const char *filename)
 		PHYSFSX_printf(fout,TOGGLES_MULTIPINGHUD_NAME_TEXT "=%i\n",PlayerCfg.MultiPingHud);
 		PHYSFSX_printf(fout,TOGGLES_NORANKINGS_NAME_TEXT "=%i\n",PlayerCfg.NoRankings);
 		PHYSFSX_printf(fout,TOGGLES_AUTOMAPFREEFLIGHT_NAME_TEXT "=%i\n",PlayerCfg.AutomapFreeFlight);
+		PHYSFSX_printf(fout,TOGGLES_AUTOMAPPOWERUPMARKERS_NAME_TEXT "=%i\n",PlayerCfg.AutomapPowerupMarkers);
 		PHYSFSX_printf(fout,TOGGLES_NOFIREAUTOSELECT_NAME_TEXT "=%i\n",static_cast<unsigned>(PlayerCfg.NoFireAutoselect));
 		PHYSFSX_printf(fout,TOGGLES_CYCLEAUTOSELECTONLY_NAME_TEXT "=%i\n",PlayerCfg.CycleAutoselectOnly);
                 PHYSFSX_printf(fout,TOGGLES_CLOAKINVULTIMER_NAME_TEXT "=%i\n",PlayerCfg.CloakInvulTimer);
