@@ -10,7 +10,7 @@ const {fileBytes} = require('./game_data_fixture.js');
 const vm = require('vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
-const SHELL_FILES = ['missions.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
+const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const MIB = 1048576;
 
@@ -828,6 +828,15 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-count').textContent, '1/4');
 		assert.ok(el('lb-roster').children[0].textContent.includes('Ace (host) (you)'), 'roster marks the host and you');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'the host has no Kick button for themself');
+		// Both windows carry the interactive map preview; with no retail data
+		// installed they explain why instead of failing.
+		assert.ok(el('cg-map-canvas'), 'Create Game has a map preview canvas');
+		assert.ok(/game data to preview the built-in campaign/.test(el('cg-map-status').textContent),
+			'the Create Game preview explains the missing retail data: ' + el('cg-map-status').textContent);
+		await shell.settle();
+		assert.ok(el('lb-map-canvas'), 'the Game Lobby has a map preview canvas');
+		assert.ok(/game data to preview the built-in campaign/.test(el('lb-map-status').textContent),
+			'the Lobby preview follows the host map: ' + el('lb-map-status').textContent);
 
 		// Host settings go to the gateway with the host token; its answer is the new lobby.
 		const seen = [];

@@ -220,6 +220,57 @@ func TestZipJSServedBeforeShareware(t *testing.T) {
 	}
 }
 
+// The map preview is loaded by index.html from sibling scripts, so the gateway must serve both.  A missing
+// route makes DxxMapParser/DxxMapPreview undefined in the browser, which used to break the whole shell.
+func TestMapPreviewScriptsServed(t *testing.T) {
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	for path, marker := range map[string]string{
+		"/map_parser.js":  "DxxMapParser",
+		"/map_preview.js": "DxxMapPreview",
+	} {
+		r, err := http.Get(s.URL + path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		body, err := io.ReadAll(r.Body)
+		r.Body.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if r.StatusCode != http.StatusOK || !strings.Contains(string(body), marker) {
+			t.Fatalf("%s: status %d, does not define %s", path, r.StatusCode, marker)
+		}
+		if ct := r.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Fatalf("%s: content type %q is not JavaScript", path, ct)
+		}
+	}
+	page, err := io.ReadAll(mustGet(t, s.URL+"/").Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := strings.Index(string(page), `<script src="/map_parser.js">`)
+	vi := strings.Index(string(page), `<script src="/map_preview.js">`)
+	si := strings.Index(string(page), `<script src="/shell.js">`)
+	if pi < 0 || vi < 0 || si < 0 {
+		t.Fatalf("index.html must load /map_parser.js, /map_preview.js and /shell.js (parser %d, preview %d, shell %d)", pi, vi, si)
+	}
+	if pi > vi {
+		t.Fatalf("index.html must load /map_parser.js before /map_preview.js (parser %d, preview %d)", pi, vi)
+	}
+	if vi > si {
+		t.Fatalf("index.html must load /map_preview.js before /shell.js (preview %d, shell %d)", vi, si)
+	}
+}
+
 func mustGet(t *testing.T, url string) *http.Response {
 	t.Helper()
 	r, err := http.Get(url)

@@ -14,6 +14,8 @@ const path = require('path');
 const vm = require('vm');
 const {buildZip} = require('./zip_fixture.js');
 const {fileBytes} = require('./game_data_fixture.js');
+const DxxMapParser = require('./play/map_parser.js');
+const DxxMapPreview = require('./play/map_preview.js');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
 const html = read('index.html');
@@ -1923,7 +1925,7 @@ sandbox.window.fetch = sandbox.fetch;
 const winListeners = {};
 sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
 vm.createContext(sandbox);
-const SHELL_FILES = ['missions.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
+const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js'];
 for (const f of SHELL_FILES)
 	vm.runInContext(read(f), sandbox, {filename: f});
 // What /data holds for the Game Data checks: a Map of lower-case names to byte lengths.  Shareware by default.
@@ -1985,6 +1987,620 @@ const joinOf = (name) => {
 	assert.ok(row, 'server row ' + name);
 	return row.children[5].children[0];
 };
+
+// ---- P7-06 fixtures: compiled level bytes and a DHF HOG around them ----
+class ByteWriter {
+	constructor() { this.out = []; }
+	u8(v) { this.out.push(v & 0xff); return this; }
+	u16(v) { this.out.push(v & 0xff, (v >>> 8) & 0xff); return this; }
+	i16(v) { return this.u16(v & 0xffff); }
+	i32(v) { this.u8(v); this.u8(v >>> 8); this.u8(v >>> 16); this.u8(v >>> 24); return this; }
+	pad(n, v = 0) { for (let i = 0; i < n; i++) this.u8(v); return this; }
+	ascii(text, n) { for (let i = 0; i < n; i++) this.u8(i < text.length ? text.charCodeAt(i) : 0); return this; }
+	buffer() { return Buffer.from(this.out); }
+	get length() { return this.out.length; }
+}
+
+// Builds a real compiled level in the layout similar/main/gamemine.cpp and
+// similar/main/gamesave.cpp read: header, mine geometry, then the game-data
+// section with the object and wall tables.
+function buildLevel(options) {
+	const o = options || {};
+	const game = o.game === 'd1' ? 'd1' : 'd2';
+	const version = o.version || (game === 'd1' ? 1 : 7);
+	const newFormat = o.oldFormat !== true;
+	const segments = o.segments || 2;
+	const players = o.players === undefined ? 8 : o.players;
+	const powerupIds = o.powerupIds || (game === 'd1' ? [3, 23, 25] : [13, 23, 25, 36]);
+	const withReactor = o.reactor !== false;
+	const withWalls = o.walls !== false;
+	const vertices = [];
+	for (let s = 0; s < segments; s++) {
+		const cx = s * 20;
+		vertices.push(
+			[cx, 0, 0], [cx + 20, 0, 0], [cx + 20, 0, 20], [cx, 0, 20],
+			[cx, 20, 0], [cx + 20, 20, 0], [cx + 20, 20, 20], [cx, 20, 20]);
+	}
+	const mine = new ByteWriter();
+	mine.u8(0);
+	if (newFormat) {
+		mine.u16(vertices.length);
+		mine.u16(segments);
+	} else {
+		// Descent 1 shareware .sdl: 32-bit counts and no per-segment masks.
+		mine.i32(vertices.length);
+		mine.i32(segments);
+	}
+	for (const v of vertices) {
+		mine.i32(v[0] * 65536);
+		mine.i32(v[1] * 65536);
+		mine.i32(v[2] * 65536);
+	}
+	for (let s = 0; s < segments; s++) {
+		const children = [0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff];
+		let special = 0;
+		if (s === 0) {
+			special = 1;	// energy center
+			if (segments > 1)
+				children[4] = 1;
+		} else
+			children[5] = 0xfffe;	// exit tunnel
+		const walls = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+		if (withWalls && s === 0)
+			walls[0] = 0;
+		let mask = 0;
+		for (let side = 0; side < 6; side++)
+			if (children[side] !== 0xffff)
+				mask |= 1 << side;
+		if (special)
+			mask |= 0x40;
+		if (newFormat)
+			mine.u8(mask);
+		const specialBytes = () => {
+			mine.u8(special);
+			mine.u8(0xff);
+			mine.i16(-1);
+		};
+		const writeChildren = () => {
+			for (let side = 0; side < 6; side++)
+				if (!newFormat || (mask & (1 << side)))
+					mine.u16(children[side]);
+		};
+		const writeVerts = () => {
+			for (let v = 0; v < 8; v++)
+				mine.u16(s * 8 + v);
+		};
+		if (version === 5) {
+			if (mask & 0x40)
+				specialBytes();
+			writeVerts();
+			writeChildren();
+		} else {
+			writeChildren();
+			writeVerts();
+			if (version <= 1 && (!newFormat || (mask & 0x40)))
+				specialBytes();
+		}
+		if (version <= 5)
+			mine.u16(0);	// static light
+		let wallMask = 0;
+		for (let side = 0; side < 6; side++)
+			if (walls[side] !== 0xff)
+				wallMask |= 1 << side;
+		if (newFormat)
+			mine.u8(wallMask);
+		for (let side = 0; side < 6; side++)
+			if (!newFormat || (wallMask & (1 << side)))
+				mine.u8(walls[side]);
+		for (let side = 0; side < 6; side++) {
+			if (children[side] === 0xffff || walls[side] !== 0xff) {
+				mine.u16(1 | 0x8000);	// a texture plus an overlay
+				mine.u16(2);
+				mine.pad(24);
+			}
+		}
+	}
+	if (version > 5) {
+		for (let s = 0; s < segments; s++) {
+			mine.u8(s === 0 ? 1 : 0);
+			mine.u8(0xff);
+			mine.u8(0xff);
+			mine.u8(0);
+			mine.i32(0);
+		}
+	}
+
+	const objects = [];
+	for (let i = 0; i < players; i++)
+		objects.push({type: 4, id: i % 8, segnum: i % segments, pos: [i * 2, 0, 0]});
+	for (const id of powerupIds)
+		objects.push({type: 7, id: id, segnum: 1 % segments, pos: [5, 0, 5]});
+	if (withReactor)
+		objects.push({type: 9, id: 0, segnum: 0, pos: [10, 0, 10]});
+	const objectRecord = new ByteWriter();
+	for (const obj of objects) {
+		objectRecord.u8(obj.type);
+		objectRecord.u8(obj.id);
+		objectRecord.u8(0);	// control
+		objectRecord.u8(0);	// movement
+		objectRecord.u8(0);	// render
+		objectRecord.u8(0);
+		objectRecord.u16(obj.segnum);
+		objectRecord.i32(obj.pos[0] * 65536);
+		objectRecord.i32(obj.pos[1] * 65536);
+		objectRecord.i32(obj.pos[2] * 65536);
+		objectRecord.pad(36);	// orientation
+		objectRecord.i32(65536);	// size
+		objectRecord.i32(0);	// shields
+		objectRecord.pad(12);	// last position
+		objectRecord.u8(0);
+		objectRecord.u8(0);
+		objectRecord.u8(0);
+	}
+	const walls = new ByteWriter();
+	const wallCount = withWalls ? 1 : 0;
+	if (withWalls) {
+		// The v20+ wall record (similar/main/wall.cpp): the segment is
+		// sign-extended to 32 bits, the side follows it, then hit points,
+		// linked wall and a 2-byte pad, with the type at offset 16.
+		walls.i32(0);	// segment
+		walls.u8(0);	// side
+		walls.pad(3);
+		walls.i32(0);	// hit points
+		walls.u16(0xffff);	// linked wall
+		walls.pad(2);
+		walls.u8(2);	// WALL_DOOR
+		walls.u8(0);	// flags
+		walls.u8(0);	// state
+		walls.u8(0xff);	// trigger
+		walls.u8(0xff);	// clip
+		walls.u8(1);	// keys
+		walls.u16(0xffff);	// controlling trigger
+		walls.u8(0);	// cloak value
+		walls.pad(1);
+	}
+
+	const gameData = new ByteWriter();
+	gameData.u16(0x6705);
+	gameData.u16(game === 'd1' ? 25 : 31);
+	gameData.pad(31);
+	const objectEntry = gameData.length;
+	gameData.i32(0);
+	gameData.i32(objects.length);
+	gameData.i32(79);
+	const wallEntry = gameData.length;
+	gameData.i32(0);
+	gameData.i32(wallCount);
+	gameData.i32(24);
+	gameData.i32(-1); gameData.i32(0); gameData.i32(16);	// active doors
+	gameData.i32(-1); gameData.i32(0); gameData.i32(0);		// triggers
+	gameData.i32(-1); gameData.i32(0); gameData.i32(0);		// links
+	gameData.i32(-1); gameData.i32(0); gameData.i32(42);	// control center triggers
+	gameData.i32(-1); gameData.i32(0); gameData.i32(8);		// robot centers
+	const objectOffset = 20 + mine.length + gameData.length;
+	const wallOffset = objectOffset + objectRecord.length;
+	const gd = gameData.buffer();
+	gd.writeInt32LE(objectOffset, objectEntry);
+	gd.writeInt32LE(wallOffset, wallEntry);
+	const header = new ByteWriter();
+	header.ascii('LVLP', 4);
+	header.i32(version);
+	header.i32(20);
+	header.i32(20 + mine.length);
+	header.i32(0);	// the D1-era hostage text offset keeps the header 20 bytes
+	return Buffer.concat([header.buffer(), mine.buffer(), gd, objectRecord.buffer(), walls.buffer()]);
+}
+
+function buildHog(files) {
+	const parts = [Buffer.from('DHF', 'ascii')];
+	for (const file of files) {
+		const name = Buffer.alloc(13);
+		name.write(file.name.slice(0, 12), 'ascii');
+		const size = Buffer.alloc(4);
+		size.writeUInt32LE(file.data.length);
+		parts.push(name, size, file.data);
+	}
+	return Buffer.concat(parts);
+}
+
+// Minimal IndexedDB for the engine's IDBFS `/data` mount: one database, one
+// FILE_DATA store, records shaped like Emscripten's {timestamp, mode, contents}.
+function makeDataIdb() {
+	const files = new Map();
+	return {
+		files: files,
+		seed(path, bytes) { files.set(path, {timestamp: new Date(0), mode: 0o100644, contents: bytes}); },
+		open(name, version) {
+			if (version !== 21)
+				throw new Error('IDBFS must open version 21, got ' + version);
+			const request = {};
+			setImmediate(() => {
+				request.result = {
+					objectStoreNames: {contains: (s) => s === 'FILE_DATA'},
+					close() {},
+					transaction() {
+						const tx = {};
+						tx.objectStore = () => ({
+							get(key) {
+								const r = {};
+								setImmediate(() => {
+									if (files.has(key))
+										r.result = files.get(key);
+									if (r.onsuccess)
+										r.onsuccess();
+								});
+								return r;
+							},
+						});
+						setImmediate(() => setImmediate(() => { if (tx.oncomplete) tx.oncomplete(); }));
+						return tx;
+					},
+				};
+				request.onsuccess();
+			});
+			return request;
+		},
+	};
+}
+
+async function mapParserChecks() {
+	// D1 .rdl (version 1): geometry, portals, player starts, spawns and the reactor.
+	const d1Bytes = buildLevel({game: 'd1'});
+	const d1 = DxxMapParser.parseLevel(new Uint8Array(d1Bytes), {game: 'd1', name: 'level01.rdl'});
+	assert.strictEqual(d1.version, 1, 'D1 level version');
+	assert.strictEqual(d1.format, 'rdl');
+	assert.strictEqual(d1.vertices.length, 16, 'D1 vertices');
+	assert.strictEqual(d1.segments.length, 2, 'D1 segments');
+	assert.strictEqual(d1.segments[0].children[4], 1, 'the segment portal');
+	assert.strictEqual(d1.segments[0].sides[4].portal, true, 'the portal side is marked');
+	assert.strictEqual(d1.playerStarts.length, 8, '8 D1 player starts');
+	assert.deepStrictEqual(d1.playerStarts.map((p) => p.id), [0, 1, 2, 3, 4, 5, 6, 7], 'player ids 0-7');
+	assert.strictEqual(d1.powerups.length, 3, 'D1 powerup spawns');
+	assert.deepStrictEqual(d1.powerups.map((p) => p.key), ['primary', 'special', 'special'], 'D1 powerup categories');
+	assert.ok(d1.powerups.some((p) => p.label === 'Laser'), 'D1 laser spawn is named');
+	assert.strictEqual(d1.reactor && d1.reactor.segnum, 0, 'D1 reactor');
+	assert.deepStrictEqual(d1.energyCenters, [0], 'the energy center segment');
+	assert.deepStrictEqual(d1.exit, {segnum: 1, sidenum: 5}, 'the exit tunnel');
+	assert.strictEqual(d1.walls.length, 1, 'the wall table');
+	assert.strictEqual(d1.walls[0].type, 2, 'the wall type');
+	assert.strictEqual(d1.doorSides.get('0:0'), true, 'the door side is indexed');
+	assert.strictEqual(d1.stats.hasExit, true);
+	assert.strictEqual(d1.radius > 10, true, 'the mine has a framing radius');
+	assert.deepStrictEqual([d1.bounds.min.x, d1.bounds.max.x], [0, 40], 'the mine bounds');
+
+	// Descent 1 shareware .sdl: 32-bit geometry counts and no segment masks.
+	const d1sdlBytes = buildLevel({game: 'd1', oldFormat: true});
+	const d1sdl = DxxMapParser.parseLevel(new Uint8Array(d1sdlBytes), {game: 'd1', name: 'level01.sdl'});
+	assert.strictEqual(d1sdl.format, 'sdl');
+	assert.strictEqual(d1sdl.vertices.length, 16, 'the .sdl vertex count is a 32-bit count');
+	assert.strictEqual(d1sdl.segments.length, 2, 'the .sdl segment count is a 32-bit count');
+	assert.strictEqual(d1sdl.segments[0].special, 1, 'the .sdl special is always present');
+	assert.strictEqual(d1sdl.playerStarts.length, 8, 'the .sdl objects stay aligned');
+	assert.strictEqual(d1sdl.powerups.length, 3, 'the .sdl powerup spawns');
+	assert.deepStrictEqual(d1sdl.exit, {segnum: 1, sidenum: 5}, 'the .sdl exit tunnel');
+	assert.strictEqual(d1sdl.walls.length, 1, 'the .sdl always writes all six wall numbers');
+	assert.strictEqual(d1sdl.walls[0].type, 2, 'the .sdl wall type reads at offset 14');
+
+	// D2 .rl2 (version 7): the segment2 table carries the specials.
+	const d2Bytes = buildLevel({game: 'd2'});
+	const d2 = DxxMapParser.parseLevel(new Uint8Array(d2Bytes), {game: 'd2', name: 'd2leva-1.rl2'});
+	assert.strictEqual(d2.version, 7, 'D2 level version');
+	assert.strictEqual(d2.format, 'rl2');
+	assert.strictEqual(d2.segments[0].special, 1, 'the D2 segment2 energy center');
+	assert.strictEqual(d2.playerStarts.length, 8);
+	assert.strictEqual(d2.powerups.length, 4);
+	assert.strictEqual(d2.reactor && d2.reactor.segnum, 0);
+	assert.strictEqual(d2.stats.segments, 2);
+
+	// D2 shareware .sl2 (version 5) orders the special before the vertices.
+	const d2v5Bytes = buildLevel({game: 'd2', version: 5});
+	const d2v5 = DxxMapParser.parseLevel(new Uint8Array(d2v5Bytes), {game: 'd2', name: 'd2leva-1.sl2'});
+	assert.strictEqual(d2v5.version, 5);
+	assert.strictEqual(d2v5.format, 'sl2');
+	assert.strictEqual(d2v5.segments[0].special, 1);
+	assert.strictEqual(d2v5.playerStarts.length, 8, 'the version 5 segment order keeps objects aligned');
+	assert.deepStrictEqual(d2v5.exit, {segnum: 1, sidenum: 5});
+
+	// HOG: entries are found case-insensitively; malformed directories are refused.
+	const hog = DxxMapParser.parseHog(new Uint8Array(buildHog([
+		{name: 'd2.mn2', data: Buffer.from('name = Demo\r\nnum_levels = 1\r\nDEMO.RL2\r\n', 'latin1')},
+		{name: 'DEMO.RL2', data: d2Bytes},
+	])));
+	assert.deepStrictEqual(DxxMapParser.hogNames(hog), ['d2.mn2', 'DEMO.RL2']);
+	assert.strictEqual(hog.entries.get('demo.rl2').size, d2Bytes.length, 'HOG entry size');
+	assert.strictEqual(DxxMapParser.hogEntry(hog, 'demo.rl2').length, d2Bytes.length, 'HOG entry bytes');
+	assert.strictEqual(DxxMapParser.hogEntry(hog, 'missing.rl2'), null, 'a missing entry reads null');
+	assert.throws(() => DxxMapParser.parseHog(new Uint8Array(Buffer.from('NOPE'))), /not a DHF HOG/);
+	assert.throws(() => DxxMapParser.parseHog(new Uint8Array(Buffer.from('DHF\x01\x02', 'latin1'))), /too small|truncated/);
+	const cutHog = buildHog([{name: 'x.rl2', data: Buffer.alloc(64, 1)}]);
+	assert.throws(() => DxxMapParser.parseHog(new Uint8Array(cutHog.subarray(0, cutHog.length - 8))), /runs past the end/);
+
+	// Mission descriptors: the engine reads level names after num_levels.
+	const desc = DxxMapParser.parseDescriptor(Buffer.from(
+		'name = Adak\r\ntype = anarchy\r\nnum_levels = 3\r\nadak1.rl2 ; first\r\nadak2.rl2\r\n../evil.rl2\r\n', 'latin1'));
+	assert.strictEqual(DxxMapParser.decodeText(Buffer.from([0xef, 0xbb, 0xbf, 0x41, 0x42])), 'AB', 'a UTF-8 BOM is skipped');
+	assert.strictEqual(desc.title, 'Adak');
+	assert.strictEqual(desc.anarchyOnly, true);
+	assert.deepStrictEqual(desc.levels, ['adak1.rl2', 'adak2.rl2'], 'path traversal is not a level name');
+	assert.strictEqual(DxxMapParser.stockLevelName('d1', 1), 'level01.rdl');
+	assert.strictEqual(DxxMapParser.stockLevelName('d1', 27), 'level27.rdl');
+	assert.strictEqual(DxxMapParser.stockLevelName('d1', 28), 'levels1.rdl');
+	assert.strictEqual(DxxMapParser.stockLevelName('d2', 1), 'd2leva-1.rl2');
+	assert.strictEqual(DxxMapParser.stockLevelName('d2', 24), 'd2levf-4.rl2');
+	assert.strictEqual(DxxMapParser.stockGameHog('d1'), 'descent.hog');
+	assert.strictEqual(DxxMapParser.stockGameHog('d2'), 'descent2.hog');
+	assert.strictEqual(DxxMapParser.powerupInfo('d1', 25).key, 'special', 'invulnerability is a special');
+	assert.strictEqual(DxxMapParser.powerupInfo('d2', 45).label, 'Earthshaker');
+
+	// Bounds safety: every truncation either parses or raises a friendly parse
+	// error; no RangeError, TypeError or infinite loop escapes.
+	const whole = buildLevel({game: 'd2'});
+	for (let cut = 0; cut <= whole.length; cut += 7) {
+		try {
+			DxxMapParser.parseLevel(new Uint8Array(whole.subarray(0, cut)), {game: 'd2', name: 'd2leva-1.rl2'});
+		} catch (e) {
+			assert.ok(e instanceof Error, 'a truncation raises an Error');
+			assert.strictEqual(e.name, 'MapParseError', 'a truncation raises a MapParseError at ' + cut + ': ' + e.message);
+		}
+	}
+	const huge = Buffer.from(whole);
+	huge.writeUInt16LE(0xffff, 21);	// vertex count
+	assert.throws(() => DxxMapParser.parseLevel(new Uint8Array(huge), {game: 'd2', name: 'x.rl2'}), /truncated|too many/);
+	const badSig = Buffer.from(whole);
+	badSig.write('NOPE', 0, 'ascii');
+	assert.throws(() => DxxMapParser.parseLevel(new Uint8Array(badSig), {game: 'd2', name: 'x.rl2'}), /not a Descent level/);
+	const badOffset = Buffer.from(whole);
+	badOffset.writeInt32LE(0x7fffffff, 8);
+	assert.throws(() => DxxMapParser.parseLevel(new Uint8Array(badOffset), {game: 'd2', name: 'x.rl2'}), /offset is outside/);
+	assert.throws(() => DxxMapParser.parseLevel(new Uint8Array(0), {game: 'd2'}), /empty/);
+
+	// The staged community maps, when this checkout has them (they are git-ignored).
+	const staged = [
+		['shareware-data/missions/d1/holesky1.hog', 'holesky.rdl', 'd1'],
+		['shareware-data/missions/d2/stadium.hog', 'stadium.rl2', 'd2'],
+	];
+	for (const [file, name, game] of staged) {
+		const full = path.join(__dirname, '..', '..', file);
+		if (!fs.existsSync(full))
+			continue;
+		const parsedHog = DxxMapParser.parseHog(new Uint8Array(fs.readFileSync(full)));
+		const level = DxxMapParser.parseLevel(parsedHog.entries.get(name).data, {game: game, name: name});
+		assert.strictEqual(level.playerStarts.length, 8, name + ' has 8 player starts');
+		assert.ok(level.powerups.length > 0, name + ' has powerup spawns');
+		assert.ok(level.reactor, name + ' has a reactor');
+		assert.ok(level.segments.length > 50, name + ' has mine geometry');
+		assert.strictEqual(level.warnings.length, 0, name + ' parses cleanly: ' + level.warnings.join('; '));
+	}
+
+	// Local IDBFS: the installed stock HOG is read and its built-in level parsed.
+	const idb = makeDataIdb();
+	idb.seed('/data/descent2.hog', buildHog([
+		{name: 'd2.mn2', data: Buffer.from('name = Descent 2\r\nnum_levels = 1\r\nd2leva-1.rl2\r\n', 'latin1')},
+		{name: 'd2leva-1.rl2', data: d2Bytes},
+	]));
+	assert.strictEqual(await DxxMapParser.readDataFile(undefined, '/data/descent2.hog'), null, 'no IndexedDB reads null');
+	assert.strictEqual(await DxxMapParser.readDataFile(idb, '/data/missing.hog'), null, 'a missing file reads null');
+	const installed = await DxxMapParser.readDataFile(idb, '/data/descent2.hog');
+	assert.ok(installed && installed.length === idb.files.get('/data/descent2.hog').contents.length, 'the HOG is read back');
+
+	const loader = DxxMapParser.createLevelLoader({indexedDB: () => idb, fetch: async () => ({ok: false, status: 404})});
+	const stock = await loader.load({game: 'd2', mission: '', level: 1});
+	assert.strictEqual(stock.name, 'd2leva-1.rl2', 'the built-in D2 level name');
+	assert.strictEqual(stock.playerStarts.length, 8);
+	assert.strictEqual(stock.source, 'installed game data');
+	assert.strictEqual(await loader.load({game: 'd2', mission: '', level: 1}), stock, 'the parsed level is cached');
+	await assert.rejects(() => loader.load({game: 'd1', mission: '', level: 1}), /Load your retail Descent 1 game data/,
+		'missing D1 retail data is reported, not thrown raw');
+	const emptyLoader = DxxMapParser.createLevelLoader({indexedDB: () => undefined, fetch: async () => ({ok: false, status: 404})});
+	await assert.rejects(() => emptyLoader.load({game: 'd2', mission: '', level: 1}), /Load your retail Descent 2 game data/);
+
+	// A catalog mission: manifest, descriptor and level inside the mission HOG.
+	const missionHog = buildHog([{name: 'adak.rl2', data: d2Bytes}]);
+	const missionText = Buffer.from('name = Adak\r\nnum_levels = 2\r\nadak.rl2\r\nadak2.rl2\r\n', 'latin1');
+	const served = {
+		'/api/missions/adak/manifest.json': {
+			slug: 'adak', game: 'd2', files: [
+				{name: 'adak.mn2', size: missionText.length, url: '/api/missions/adak/files/adak.mn2'},
+				{name: 'adak.hog', size: missionHog.length, url: '/api/missions/adak/files/adak.hog'},
+			],
+		},
+		'/api/missions/adak/files/adak.mn2': missionText,
+		'/api/missions/adak/files/adak.hog': missionHog,
+	};
+	const responding = async (url) => {
+		const body = served[url];
+		if (!body)
+			return {ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0)};
+		const bytes = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+		return {ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+			json: async () => body};
+	};
+	const missionLoader = DxxMapParser.createLevelLoader({indexedDB: () => undefined, fetch: responding});
+	const adak = await missionLoader.load({game: 'd2', mission: 'adak', level: 1});
+	assert.strictEqual(adak.name, 'adak.rl2', 'the mission level comes from the mission HOG');
+	assert.strictEqual(adak.playerStarts.length, 8);
+	await assert.rejects(() => missionLoader.load({game: 'd2', mission: 'adak', level: 2}), /no level data/,
+		'a missing mission level is reported gracefully');
+	await assert.rejects(() => missionLoader.load({game: 'd2', mission: 'nope', level: 1}), /catalog entry is unavailable/);
+}
+
+// A recording 2D context: enough surface for the preview, nothing visual.
+function recordingContext() {
+	const calls = [];
+	const gradient = {addColorStop() { calls.push('stop'); }};
+	const handler = {
+		get(target, key) {
+			if (key === 'measureText') return () => ({width: 42});
+			if (key === 'createLinearGradient') return () => gradient;
+			if (key === 'calls') return calls;
+			if (typeof key === 'string')
+				return (...args) => { calls.push(key + '(' + args.map((a) => typeof a === 'number' ? Math.round(a) : a).join(',') + ')'); };
+			return undefined;
+		},
+		set() { return true; },
+	};
+	return new Proxy({}, handler);
+}
+
+async function mapPreviewChecks() {
+	const level = DxxMapParser.parseLevel(new Uint8Array(buildLevel({game: 'd2'})), {game: 'd2', name: 'd2leva-1.rl2'});
+	const ctx = recordingContext();
+	const canvas = Object.assign(new El('preview-canvas'), {
+		width: 560, height: 300, getContext: () => ctx,
+	});
+	canvas.setAttribute = function (k, v) { this.attrs[k] = v; };
+	const status = new El('preview-status');
+	const legend = new El('preview-legend');
+	const reset = new El('preview-reset');
+	const toggle = new El('preview-toggle');
+	const title = new El('preview-title');
+	toggle.checked = true;
+	const preview = DxxMapPreview.create({canvas, status, legend, reset, legendToggle: toggle, title, document: doc});
+	assert.ok(preview.scene() === null, 'no level is shown before one is set');
+	assert.ok(/No map selected/.test(status.text), 'the empty preview says so');
+
+	preview.setLevel(level);
+	assert.strictEqual(preview.level(), level);
+	assert.ok(/d2leva-1\.rl2/.test(status.text), 'the status names the level: ' + status.text);
+	assert.ok(/8 player starts/.test(status.text) && /reactor/.test(status.text), 'the status summarises the landmarks');
+	preview.setBusy('Loading next map...');
+	assert.ok(/Loading next map/.test(status.text), 'the busy message is not hidden by the old level');
+	preview.setLevel(level);
+	assert.strictEqual(preview.scene().edges.length, 24, 'two cubes give 24 unique edges');
+	assert.strictEqual(preview.scene().wallQuads.length, 1, 'the door quad is collected');
+	assert.ok(ctx.calls.some((c) => c.startsWith('lineTo')), 'the wireframe is stroked');
+	assert.ok(ctx.calls.length > 100, 'the level is actually drawn');
+	const markers = preview.markers();
+	assert.strictEqual(markers.length, 8 + 4 + 1 + 1 + 1, 'players, spawns, reactor, energy and exit are marked');
+	const keys = legend.children.map((item) => item.dataset.key);
+	assert.deepStrictEqual(keys, ['primary', 'special', 'players', 'reactor', 'energy', 'exit'], 'the legend groups the landmarks');
+	assert.ok(legend.children.every((item) => !item.hidden), 'the legend starts shown');
+	assert.strictEqual(legend.children[2].textContent, 'Player start points 8', 'the player count is accurate');
+	assert.strictEqual(legend.children[3].textContent, 'Reactor / Control Center 1');
+	assert.strictEqual(legend.children[4].textContent, 'Energy centers 1');
+
+	// Clicking a legend entry hides that group's markers and dims the entry.
+	legend.children[3].listeners.click();
+	assert.strictEqual(preview.markers().length, markers.length - 1, 'the reactor marker is hidden');
+	assert.strictEqual(legend.children[3].dataset.off, '1', 'the legend entry shows it is off');
+	legend.children[3].listeners.click();
+	assert.strictEqual(preview.markers().length, markers.length, 'clicking again shows it');
+
+	// The legend toggle hides the whole list.
+	toggle.checked = false;
+	toggle.listeners.click();
+	assert.strictEqual(legend.hidden, true, 'the Legend checkbox hides the list');
+	toggle.checked = true;
+	toggle.listeners.click();
+	assert.strictEqual(legend.hidden, false, 'and shows it again');
+
+	// Orbit, zoom, pan and reset.
+	const before = preview.getView();
+	canvas.listeners.mousedown({button: 0, clientX: 100, clientY: 100, preventDefault() {}});
+	canvas.listeners.mousemove({clientX: 160, clientY: 120});
+	canvas.listeners.mouseup({});
+	assert.notStrictEqual(preview.getView().yaw, before.yaw, 'dragging orbits the mine');
+	canvas.listeners.wheel({deltaY: -240, preventDefault() {}});
+	assert.ok(preview.getView().zoom > 1, 'the wheel zooms in');
+	canvas.listeners.dblclick({});
+	assert.deepStrictEqual(preview.getView(), DxxMapPreview.DEFAULT_VIEW, 'double-click resets the view');
+	reset.listeners.click();
+	assert.deepStrictEqual(preview.getView(), DxxMapPreview.DEFAULT_VIEW, 'Reset View resets it too');
+	preview.setView({zoom: 3});
+	assert.strictEqual(preview.getView().zoom, 3, 'setView applies');
+	preview.setView({zoom: 99});
+	assert.strictEqual(preview.getView().zoom, 8, 'zoom is clamped');
+
+	// Hover tooltips come from the projected markers, and hit-testing finds them.
+	const player = preview.markers().find((m) => m.kind === 'player');
+	canvas.listeners.mousemove({clientX: player.x, clientY: player.y});
+	assert.ok(preview.hover() && preview.hover().kind === 'player', 'hovering a marker selects it');
+	assert.ok(/Player \d+ start/.test(canvas.title), 'the canvas title is the marker tooltip: ' + canvas.title);
+	canvas.listeners.mouseleave({});
+	assert.strictEqual(preview.hover(), null);
+
+	// Missing or malformed level data degrades to a message.
+	preview.setMessage('This level is truncated.', 'error');
+	assert.strictEqual(preview.level(), null);
+	assert.strictEqual(status.text, 'This level is truncated.');
+	assert.ok(status.classes.has('err'), 'the error message is styled');
+	assert.strictEqual(legend.hidden, true, 'the legend is emptied');
+	preview.setLevel({vertices: [], segments: []});
+	assert.strictEqual(preview.level().segments.length, 0, 'an empty level is still valid');
+	preview.setLevel(null);
+	assert.ok(/could not be read/.test(status.text), 'a null level is refused');
+
+	// A DOM without a canvas context keeps its state and still reports.
+	const bare = DxxMapPreview.create({canvas: new El('bare-canvas'), status: new El('bare-status'),
+		legend: new El('bare-legend'), document: doc});
+	bare.setLevel(level);
+	assert.strictEqual(bare.level(), level, 'the canvas-less preview keeps the level');
+	assert.ok(/d2leva-1\.rl2/.test(bare.level().name));
+	bare.setMessage('No canvas here.');
+	assert.strictEqual(bare.level(), null);
+}
+
+async function mapShellChecks() {
+	// Static layout: every view carries the preview, and the page loads both scripts.
+	const createHtml = html.slice(html.indexOf('id="create-modal"'), html.indexOf('<script src="/missions.js">'));
+	for (const id of ['cg-map-preview', 'cg-map-canvas', 'cg-map-status', 'cg-map-legend', 'cg-map-reset', 'cg-map-legend-toggle', 'cg-map-title'])
+		assert.ok(createHtml.includes('id="' + id + '"'), 'the Create Game window has #' + id);
+	const lobbyHtml = html.slice(html.indexOf('id="lobby-modal"'), html.indexOf('<script src="/missions.js">'));
+	for (const id of ['lb-map-preview', 'lb-map-canvas', 'lb-map-status', 'lb-map-legend', 'lb-map-reset', 'lb-map-legend-toggle', 'lb-map-preview-title'])
+		assert.ok(lobbyHtml.includes('id="' + id + '"'), 'the Game Lobby has #' + id);
+	assert.ok(/<canvas id="cg-map-canvas"[^>]*width="560"[^>]*height="300"[^>]*tabindex="0"[^>]*aria-label="Interactive 3D automap preview/.test(createHtml),
+		'the Create Game preview is a focusable canvas with a label');
+	assert.ok(/id="cg-map-legend"[^>]*\bhidden\b/.test(createHtml) && /id="lb-map-legend"[^>]*\bhidden\b/.test(lobbyHtml),
+		'the legends start hidden until a level is read');
+	assert.ok(/<canvas id="lb-map-canvas"/.test(lobbyHtml), 'the Lobby preview canvas is present');
+	assert.ok(html.indexOf('/map_parser.js') > html.indexOf('/missions.js') && html.indexOf('/map_parser.js') < html.indexOf('/shell.js'),
+		'map_parser.js loads before shell.js');
+	assert.ok(html.indexOf('/map_preview.js') > html.indexOf('/map_parser.js') && html.indexOf('/map_preview.js') < html.indexOf('/shell.js'),
+		'map_preview.js loads after the parser and before shell.js');
+	assert.ok(/DxxMapPreview\.create\(/.test(js) && /DxxMapParser\.createLevelLoader\(/.test(js), 'the shell wires both modules');
+	assert.ok(/function refreshLobbyPreview\(/.test(js) && /refreshLobbyPreview\(st\)/.test(js), 'the Lobby refreshes its preview');
+	assert.ok(/serverPreview\(s, td\)/.test(js), 'the Server Browser details drawer shows a preview');
+	assert.ok(/refreshCreatePreview\(\)/.test(js), 'the Create Game form drives the preview');
+	assert.ok(/\.map-preview-canvas\s*\{[^}]*aspect-ratio/.test(css) && /\.map-preview-legend-item\[data-key="players"\]\s*\{[^}]*--map-dot/.test(css),
+		'the preview canvas and colour-coded legend are styled');
+	assert.ok(/\.map-preview-legend-item\.off\s*\{[^}]*opacity/.test(css), 'a toggled-off legend entry is dimmed');
+	assert.ok(/\.server-map-preview\s*\{/.test(css), 'the Server Browser drawer preview is styled');
+
+	// End to end: the installed stock HOG feeds the Server Browser drawer.
+	const drawerIdb = makeDataIdb();
+	drawerIdb.seed('/data/descent2.hog', buildHog([
+		{name: 'd2.mn2', data: Buffer.from('name = Descent 2\r\nnum_levels = 1\r\nd2leva-1.rl2\r\n', 'latin1')},
+		{name: 'd2leva-1.rl2', data: buildLevel({game: 'd2'})},
+	]));
+	const previousIdb = sandbox.indexedDB;
+	sandbox.indexedDB = drawerIdb;
+	try {
+		sandbox.DxxShell.setGame('d2');
+		await settle();
+		const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === 'X');
+		assert.ok(row, 'the D2 server row exists');
+		row.listeners.click();
+		for (let i = 0; i < 200; i++) {
+			const drawerStatus = el('server-body').children[1] && el('server-body').children[1].children[0] && el('server-body').children[1].children[0].children[0] && el('server-body').children[1].children[0].children[0].children.find(function (c) { return /map-preview-status/.test(c.className || ''); });
+			if (drawerStatus && /d2leva-1.rl2/.test(drawerStatus.text)) break;
+			await settle();
+		}
+		const details = el('server-body').children[1];
+		assert.ok(details && details.className === 'roster', 'expanding a server adds its details row');
+		const box = details.children[0].children[0];
+		assert.ok(box && /map-preview/.test(box.className), 'the details row carries the preview');
+		const previewCanvas = box.children.find((c) => c.tag === 'canvas');
+		assert.ok(previewCanvas, 'the drawer has a canvas');
+		assert.strictEqual(previewCanvas.width, 520);
+		const previewStatus = box.children.find((c) => /map-preview-status/.test(c.className || ''));
+		assert.ok(previewStatus && /d2leva-1\.rl2/.test(previewStatus.text), 'the drawer preview reads the stock level: ' + (previewStatus && previewStatus.text));
+		const previewLegend = box.children.find((c) => /map-preview-legend/.test(c.className || ''));
+		assert.ok(previewLegend && previewLegend.children.length >= 4, 'the drawer legend lists the landmarks');
+		assert.ok(previewLegend.children.some((c) => c.dataset.key === 'players'), 'player starts are in the drawer legend');
+	} finally {
+		sandbox.indexedDB = previousIdb;
+	}
+}
 
 // Loads the shell in the order index.html does; the boot script runs last.
 vm.runInContext(read('shell.js'), sandbox, {filename: 'shell.js'});
@@ -3316,6 +3932,9 @@ setImmediate(async () => {
 	assert.strictEqual(el('data-modal').hidden, true, 'a storage event never opens Game Data by itself');
 	cacheState.files = SHAREWARE_D1.concat(SHAREWARE_D2);
 
+	await mapParserChecks();
+	await mapPreviewChecks();
+	await mapShellChecks();
 	await lobbyHelperChecks();
 	await settingsModelChecks();
 	await require('./play_join_test.js').run();

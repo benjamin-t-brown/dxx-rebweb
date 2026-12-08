@@ -15782,10 +15782,200 @@
         "rationale": "Exact D1 (.rdl) and D2 (.rl2) binary level parsing (bit-packed geometry/objects) plus interactive 3D wireframe projection."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 3,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T10:35:19Z",
+          "finished_at": "2026-12-08T11:05:19Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-06\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 124,
+            "duration_sec": 1800.02,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "implementor timed out after 1800s"
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T11:05:19Z",
+          "finished_at": "2026-12-08T11:21:16Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-06\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 902.86,
+            "status": "DONE",
+            "summary": "Implemented the P7-06 interactive Automap-style 3D map preview. Added gateway/web/play/map_parser.js: a pure-JS, bounds-checked parser for D1 .rdl/.sdl (v1, incl. shareware 32-bit-count/no-mask geometry) and D2 .rl2/.sl2 (v5-v8, inline v5 specials + trailing segment2 table), DHF HOG extraction, .msn/.mn2 descriptors, object tables (player starts, powerup spawns with per-game names/categories, reactor), the sequential wall table (correct v20+/v19/v16 record layouts and 0xff wall-sentinel normalisation, door detection), energy centers and exit tunnels, plus a cached level loader that reads stock levels from the retail IDBFS /data HOG or catalog missions via /api/missions/{slug}/manifest.json. Added gateway/web/play/map_preview.js: a canvas 2D depth-cued wireframe viewer with orbit (drag/arrows), pan (right/shift/middle drag), wheel/+- zoom, reset (double-click, button, 0/Home), hover hit-testing/tooltips, colour-coded landmarks and a clickable toggleable legend. Integrated previews into Create Game, Lobby (follows host map changes) and Server Browser details in shell.js/index.html/shell.css, sharing one loader and cancelling stale loads; malformed/missing data degrades to a status message. Extended the Node suite with D1 .rdl, D1 .sdl, D2 .rl2, D2 v5 .sl2, HOG, descriptor, loader, real staged community maps, preview interaction/legend/reset/busy state and exhaustive truncation-bounds tests. Verified live, headless and muted, against real retail D2 data: stock d2leva-1.rl2 and the Stadium mission both render >100k lit pixels with correct player/reactor/energy/exit legend entries, and legend toggles/orbit/reset work. Full Go suite passes with the UCRT64 toolchain.",
+            "files_changed": [
+              "gateway/web/play/map_parser.js",
+              "gateway/web/play/map_preview.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Shell + join tests pass, including the new parser, loader, preview UI and Server Browser drawer scenarios."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages pass (cmd, admin, auth, bans, bridge, joinauth, missions, registry, rooms, rpcclient, webshell, web)."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok."
+              },
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "zip_test: ok."
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "render_test ok."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 53.71,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The parser, viewer, UI wiring and Node tests look substantial, and `node gateway/web/play_shell_test.js` passes. However, the two new scripts are not served by the gateway, so the feature does not work in a real deployment. `gateway/internal/webshell/webshell.go` serves shell assets from a fixed path whitelist, and `/map_parser.js` and `/map_preview.js` are not on it. I confirmed this with a throwaway Go test, since deleted, that registered the real webshell on an httptest server and fetched these paths. It returned `/missions.js` 200, `/map_parser.js` 404 and `/map_preview.js` 404. In the browser, `DxxMapParser` and `DxxMapPreview` would be undefined, so `refreshCreatePreview`, `refreshLobbyPreview` and `serverPreview` would throw ReferenceErrors. That breaks Create Game, Lobby and Server Browser rendering instead of degrading gracefully. The Node tests read the files from disk, and no Go test checks that the new assets are routed, so both verification commands pass while the shipped feature is broken. I did not independently re-run `go test`, and I did not go through the parser and viewer line by line, or run a live browser render.",
+            "acceptance_checks": [
+              {
+                "criterion": "Browser Map Preview renders interactive 3D Automap-style geometry for both D1 (.rdl) and D2 (.rl2) stock and custom maps.",
+                "passed": false,
+                "evidence": "map_parser.js and map_preview.js exist, and Node tests cover D1/D2 parsing and preview interaction. In the served gateway, though, both scripts return 404 (confirmed with a temporary httptest), so the preview cannot load in production."
+              },
+              {
+                "criterion": "Preview clearly marks all weapon/powerup spawns, player start locations, and the reactor with a toggleable legend.",
+                "passed": false,
+                "evidence": "The legend and landmark code is present, and the Node tests cover it. It is unreachable in a real deployment because the scripts are not served."
+              },
+              {
+                "criterion": "Preview appears in Create Game, Lobby, and Server Browser views and handles malformed/missing level data gracefully.",
+                "passed": false,
+                "evidence": "index.html and shell.js add preview containers in all three views. Loading failures are handled by the loader. A 404 on the script itself is not handled: `DxxMapPreview.create` and `DxxMapParser.createLevelLoader` throw ReferenceError inside `updateLevels`, `renderServers` and the lobby state handler."
+              },
+              {
+                "criterion": "Node unit tests verify D1/D2 level parsing, object extraction, and bounds safety.",
+                "passed": true,
+                "evidence": "`node gateway/web/play_shell_test.js` prints 'play_shell_test.js ok' and 'play_join_test.js ok'. The tests cover D1 .rdl/.sdl, D2 .rl2/.sl2, HOG, descriptors, the loader and truncation bounds, per the implementor report."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "critical",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "The static-asset allow-list at about line 192 (`/shell.js`, `/shell.css`, `/missions.js`, `/zip.js`, ...) does not include `/map_parser.js` or `/map_preview.js`. index.html loads both via `<script src=\"/map_parser.js\">` and `<script src=\"/map_preview.js\">`, and both return 404 when served by the gateway. DxxMapParser and DxxMapPreview are then undefined, and opening Create Game, the Lobby, or rendering the Server Browser details drawers throws ReferenceErrors.",
+                "required_fix": "Add \"/map_parser.js\" and \"/map_preview.js\" to the allow-list in webshell.go. Add a Go test in webshell_test.go, modeled on TestZipJSServedBeforeShareware, that fetches both paths from the registered mux and expects 200 with JS content. It should also check that index.html loads map_parser.js before map_preview.js and both before shell.js."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/shell.js",
+                "description": "shell.js calls `DxxMapParser` and `DxxMapPreview` unguarded. If either script fails to load, the whole Create Game, Lobby and Server Browser render path throws.",
+                "required_fix": "Guard the preview setup, for example by treating a missing global as 'preview unavailable' and showing the status message, so a preview failure cannot break the surrounding UI."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-08T11:21:16Z",
+          "finished_at": "2026-12-08T11:24:36Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-06\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 129.09,
+            "status": "DONE",
+            "summary": "Fixed the reviewer's critical deployment gap: /map_parser.js and /map_preview.js are now in the webshell static-asset allow-list, so the browser shell can load DxxMapParser and DxxMapPreview in a real gateway deployment. Added TestMapPreviewScriptsServed, which fetches both scripts from a registered httptest mux, verifies 200 responses with JavaScript markers/content type, and asserts index.html loads map_parser.js before map_preview.js and both before shell.js. Hardened shell.js so a missing preview global (or loader) degrades to a 'Map preview unavailable' status line instead of a ReferenceError breaking Create Game, Lobby and Server Browser rendering. Both required verification commands pass: the Node suite and the full Go race suite.",
+            "files_changed": [
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "gateway/web/play/shell.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok; play_join_test.js ok."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages pass, including internal/webshell with the new TestMapPreviewScriptsServed; built with UCRT64 gcc 16.1.0."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 70.84,
+            "verdict": "APPROVE",
+            "summary": "The previous critical deployment gap is closed. /map_parser.js and /map_preview.js are now in the webshell static allow-list, and the new Go test TestMapPreviewScriptsServed proves they are served (200, JavaScript content type, correct globals) and loaded in order before shell.js. shell.js now degrades to a 'Map preview unavailable' status line if the preview globals are missing, instead of throwing a ReferenceError. Both verification commands pass here: `node gateway/web/play_shell_test.js` (play_shell_test.js ok, play_join_test.js ok) and `cd gateway && go test -race -count=1 ./...` (all packages ok, including internal/webshell and web). I also ran the shared parser against real data. All six staged D2 community missions and D1 holesky1 parsed, with 7–8 player starts, powerups, and the reactor where the map has one (shootout has none). Retail DESCENT2.HOG parsed on every .rl2 level I ran it on (several of the 97 entries; vertices, segments, objects and reactor all looked right). A fuzz of 3000 mutated and truncated copies of adak.rl2 produced only friendly MapParseError throws, with no RangeError or TypeError, and empty, tiny, null and undefined inputs were also refused cleanly. No local D1 retail data exists, so D1 stock levels are covered only by the synthetic .rdl/.sdl fixtures in the Node tests plus holesky.rdl, which matches the documented environment. I did not render the preview in a real browser; the drawing and interaction code was checked only through the recording-canvas Node tests. I did not launch any browser or game, and nothing touched the desktop or audio.",
+            "acceptance_checks": [
+              {
+                "criterion": "Browser Map Preview renders interactive 3D Automap-style geometry for both D1 (.rdl) and D2 (.rl2) stock and custom maps.",
+                "passed": true,
+                "evidence": "map_parser.js (922 lines) and map_preview.js (821 lines) are new. The preview Node tests, run against a recording 2D context, cover orbit, zoom, pan, reset and tooltip hit-testing. The parser handles real D2 retail and custom D2 .rl2 files and the custom D1 holesky.rdl. D1 stock .rdl/.sdl is covered by synthetic fixtures only (no retail D1 data is available locally), and IDBFS stock-HOG loading is exercised by a fake-IndexedDB test."
+              },
+              {
+                "criterion": "Preview clearly marks all weapon/powerup spawns, player start locations, and the reactor with a toggleable legend.",
+                "passed": true,
+                "evidence": "The parser exposes playerStarts, powerups (D1 and D2 tables with primary, secondary, defensive, special and key categories), reactor, exit and energyCenters. map_preview.js builds a legend (per-group click toggles and a Legend checkbox) that the tests exercise; the CSS defines a per-group colour variable."
+              },
+              {
+                "criterion": "Preview appears in Create Game, Lobby, and Server Browser views and handles malformed/missing level data gracefully.",
+                "passed": true,
+                "evidence": "index.html has cg-map-* and lb-map-* canvases. shell.js attaches a per-server preview in the details drawer, refreshes the Lobby preview from lobby state, and cancels stale requests with tokens. A null or malformed level yields 'could not be read' status text. A missing preview script or loader degrades to an 'unavailable' message. TestMapPreviewScriptsServed confirms the gateway serves both scripts and that index.html loads them in the right order."
+              },
+              {
+                "criterion": "Node unit tests verify D1/D2 level parsing, object extraction, and bounds safety.",
+                "passed": true,
+                "evidence": "play_shell_test.js adds fixtures for D1 .rdl v1, D1 shareware .sdl, D2 .rl2 v7 and D2 .sl2 v5. It also covers HOG case-insensitive lookup and malformed directories, mission descriptors, a truncation sweep, and a huge-count guard. It passes. My independent fuzz of 3000 mutated copies of a real level raised no RangeError or TypeError."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2957.02
     },
     {
       "id": "P7-07",

@@ -290,6 +290,18 @@
 				</div>
 				<label>Map / Mission <select id="cg-mission"></select></label>
 				<label id="cg-level-row">Starting Level <select id="cg-level"></select></label>
+				<div id="cg-map-preview" class="map-preview" aria-label="Interactive map preview">
+					<div class="map-preview-head">
+						<span class="map-preview-title" id="cg-map-title">Map Preview</span>
+						<div class="map-preview-tools">
+							<label class="map-preview-legend-toggle"><input id="cg-map-legend-toggle" type="checkbox" checked> Legend</label>
+							<button type="button" id="cg-map-reset" class="map-preview-reset">Reset View</button>
+						</div>
+					</div>
+					<canvas id="cg-map-canvas" class="map-preview-canvas" width="560" height="300" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+					<p id="cg-map-status" class="map-preview-status" role="status">Choose a map to preview it.</p>
+					<ul id="cg-map-legend" class="map-preview-legend" hidden></ul>
+				</div>
 				<label>Mode <select id="cg-mode"></select></label>
 				<label>Max Players <select id="cg-players"></select></label>
 				<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
@@ -331,6 +343,18 @@
 						</div>
 						<label>Map / Mission <select id="lb-mission"></select></label>
 						<label id="lb-level-row">Starting Level <select id="lb-level"></select></label>
+						<div id="lb-map-preview" class="map-preview" aria-label="Interactive map preview">
+							<div class="map-preview-head">
+								<span class="map-preview-title" id="lb-map-preview-title">Map Preview</span>
+								<div class="map-preview-tools">
+									<label class="map-preview-legend-toggle"><input id="lb-map-legend-toggle" type="checkbox" checked> Legend</label>
+									<button type="button" id="lb-map-reset" class="map-preview-reset">Reset View</button>
+								</div>
+							</div>
+							<canvas id="lb-map-canvas" class="map-preview-canvas" width="520" height="280" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+							<p id="lb-map-status" class="map-preview-status" role="status">Loading map preview...</p>
+							<ul id="lb-map-legend" class="map-preview-legend" hidden></ul>
+						</div>
 						<label>Mode <select id="lb-mode-select"></select></label>
 						<label>Kill Goal (0 = none) <input id="lb-kills" type="number" min="0" max="100" step="1"></label>
 						<label>Time Limit in minutes (0 = none) <input id="lb-time" type="number" min="0" max="60" step="1"></label>
@@ -420,6 +444,8 @@
 </div>
 
 <script src="/missions.js"></script>
+<script src="/map_parser.js"></script>
+<script src="/map_preview.js"></script>
 <script src="/zip.js"></script>
 <script src="/shareware.js"></script>
 <script src="/vote.js"></script>

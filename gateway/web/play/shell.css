@@ -170,7 +170,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .set-box > h2, #settings-tabs { flex: 0 0 auto; }
 /* Password and Create Game forms: a fixed width, one labelled field per row. */
 .pw-box { width: min(420px, 100%); }
-.cg-box { width: min(480px, 100%); }
+.cg-box { width: min(560px, 100%); }
 .cs-box { width: min(420px, 100%); }
 .cs-box p { margin: 0 0 6px; color: #ddd; }
 .pw-box label, .cg-box label { display: block; margin: 8px 0; }
@@ -331,6 +331,40 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
 .lb-chat-badge { color: #ffb020; font-weight: bold; }
 .lb-actions { gap: 10px; }
+
+/* Interactive Automap-style map preview (Create Game, Lobby, Server Browser details) */
+.map-preview { margin: 8px 0; padding: 6px; border: 1px solid #444; background: #050505; }
+.map-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.map-preview-title { color: #ffb020; font: normal 18px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.map-preview-tools { display: flex; align-items: center; gap: 10px; }
+.map-preview-legend-toggle { display: flex; align-items: center; gap: 4px; margin: 0; color: #ccc; font-size: 14px; }
+.map-preview-legend-toggle input { display: inline-block !important; width: auto !important; margin: 0 !important; }
+.map-preview-reset { padding: 1px 8px; color: #ddd; background: #111; border: 1px solid #555; font-size: 14px; cursor: pointer; }
+.map-preview-reset:hover, .map-preview-reset:focus-visible { color: #fff570; border-color: #ffb020; }
+.map-preview-canvas { display: block; box-sizing: border-box; width: 100%; height: auto; aspect-ratio: 28 / 15; max-height: 300px; background: #04070c; border: 1px solid #333; cursor: grab; touch-action: none; }
+.map-preview-canvas:focus-visible { outline: 1px solid #ffb020; outline-offset: 1px; }
+.map-preview-canvas[data-dragging="orbit"] { cursor: grabbing; }
+.map-preview-canvas[data-dragging="pan"] { cursor: move; }
+.map-preview-status { margin: 4px 0 0; color: #aaa; font-size: 14px; }
+.map-preview-status[hidden] { display: none; }
+.map-preview-status.err { color: #f66; }
+.map-preview-status.busy { color: #ffb020; }
+.map-preview-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 5px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.map-preview-legend[hidden] { display: none; }
+.map-preview-legend-item { position: relative; padding-left: 12px; color: #ccc; cursor: pointer; user-select: none; }
+.map-preview-legend-item::before { content: ''; position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin-top: -4px; transform: rotate(45deg); background: var(--map-dot, #ddd); }
+.map-preview-legend-item[data-key="primary"] { --map-dot: #ffb020; }
+.map-preview-legend-item[data-key="secondary"] { --map-dot: #ff5a5a; }
+.map-preview-legend-item[data-key="defensive"] { --map-dot: #4aa3ff; }
+.map-preview-legend-item[data-key="special"] { --map-dot: #c07bff; }
+.map-preview-legend-item[data-key="key"] { --map-dot: #7fffd4; }
+.map-preview-legend-item[data-key="players"] { --map-dot: #39e6a0; }
+.map-preview-legend-item[data-key="reactor"] { --map-dot: #ff3030; }
+.map-preview-legend-item[data-key="energy"] { --map-dot: #62ff8a; }
+.map-preview-legend-item[data-key="exit"] { --map-dot: #ffe066; }
+.map-preview-legend-item.off { opacity: 0.35; text-decoration: line-through; }
+.map-preview-legend-empty { color: #888; }
+.server-map-preview { max-width: 560px; margin-top: 6px; }
 
 /* In-game overlays (never floating action buttons) */
 #vote { position: absolute; right: 12px; top: 12px; z-index: 12; width: 280px; background: rgba(0, 0, 0, 0.78); border: 1px solid #ffb020; padding: 8px; }

@@ -368,6 +368,8 @@
 		refreshData().then(promptRetailIfStale);
 		renderServers();
 		updateCreateButton();
+		if (previewControllers.size)
+			refreshVisiblePreviews();
 	}
 
 	/* ---- game data (IDBFS /data): retail .zip only ---- */
@@ -402,6 +404,7 @@
 			cachedEdition = DxxShareware.edition(game, cached);
 			dataReady = cachedEdition === 'retail';
 			dataSettled = true;
+			refreshVisiblePreviews();
 			renderServers();
 			renderBadge();
 			renderDataModal();
@@ -767,6 +770,16 @@
 	function renderServers() {
 		const body = $('server-body');
 		body.textContent = '';
+		// A drawer is rebuilt with the table; keep the orbit each server's
+		// preview was last left at so a poll does not reset the view.
+		for (const [kind, controller] of Array.from(previewControllers)) {
+			if (kind.indexOf('server:') !== 0)
+				continue;
+			serverPreviewViews.set(kind.slice('server:'.length), controller.getView());
+			controller.dispose();
+			previewControllers.delete(kind);
+			previewRequests.delete(kind);
+		}
 		const modeSelect = $('f-mode');
 		const gameServers = serversForGame();
 		const wanted = DxxBrowser.modes(gameServers);
@@ -854,6 +867,8 @@
 				td.textContent = roster.length ? roster.join('   ') : 'No players connected.';
 				rr.appendChild(td);
 				body.appendChild(rr);
+				// The details drawer: who is connected, then the live 3D map preview.
+				serverPreview(s, td);
 			}
 		}
 		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown'
@@ -1326,6 +1341,212 @@
 		capture_flag: 'Capture the Flag', hoard: 'Hoard'};
 	const ROOM_PLAYERS = [2, 3, 4, 5, 6, 7, 8];
 
+	/* ---- interactive map preview: Create Game, Lobby and Server Browser ---- */
+
+	// The three views share one cached level loader, so switching between the
+	// Create Game form and a lobby socket state never re-downloads a map.
+	const STATIC_PREVIEW_IDS = {
+		cg: {canvas: 'cg-map-canvas', status: 'cg-map-status', legend: 'cg-map-legend',
+			reset: 'cg-map-reset', legendToggle: 'cg-map-legend-toggle', title: 'cg-map-title'},
+		lb: {canvas: 'lb-map-canvas', status: 'lb-map-status', legend: 'lb-map-legend',
+			reset: 'lb-map-reset', legendToggle: 'lb-map-legend-toggle', title: 'lb-map-preview-title'},
+	};
+	const previewControllers = new Map();
+	const previewRequests = new Map();
+	const previewTokens = new Map();
+	const serverPreviewViews = new Map();
+	let levelLoader = null;
+
+	// The preview scripts are loaded before shell.js, but a deployment that
+	// fails to serve them must still render Create Game, the Lobby and the
+	// Server Browser: a missing preview degrades to a status line instead of a
+	// ReferenceError taking down the surrounding UI.
+	function previewAvailable() {
+		return typeof DxxMapParser !== 'undefined' && DxxMapParser &&
+			typeof DxxMapPreview !== 'undefined' && DxxMapPreview;
+	}
+
+	function unavailablePreview(elements, message) {
+		function say() {
+			if (elements.status) {
+				elements.status.textContent = message;
+				elements.status.hidden = false;
+			}
+		}
+		if (elements.canvas)
+			elements.canvas.hidden = true;
+		if (elements.legend)
+			elements.legend.hidden = true;
+		say();
+		return {
+			dispose: function () {},
+			setBusy: function () { say(); },
+			setLevel: function () {},
+			setMessage: function () { say(); },
+			getView: function () { return null; },
+		};
+	}
+
+	function mapLoader() {
+		if (!levelLoader && typeof DxxMapParser !== 'undefined' && DxxMapParser) {
+			levelLoader = DxxMapParser.createLevelLoader({
+				base: base,
+				fetch: function (url, init) { return window.fetch(url, init); },
+				indexedDB: function () { return window.indexedDB; },
+			});
+		}
+		return levelLoader;
+	}
+
+	function attachPreview(kind, elements, view, keepView) {
+		const existing = previewControllers.get(kind);
+		if (existing)
+			existing.dispose();
+		const controller = previewAvailable()
+			? DxxMapPreview.create(Object.assign({view: view, keepView: !!keepView}, elements))
+			: unavailablePreview(elements, 'Map preview unavailable; the preview scripts did not load.');
+		previewControllers.set(kind, controller);
+		return controller;
+	}
+
+	// The Create Game and Lobby previews live in the page; create theirs lazily.
+	function staticPreview(kind) {
+		const existing = previewControllers.get(kind);
+		if (existing)
+			return existing;
+		const ids = STATIC_PREVIEW_IDS[kind];
+		const elements = {};
+		for (const key of Object.keys(ids))
+			elements[key] = $(ids[key]);
+		return attachPreview(kind, elements);
+	}
+
+	/*
+	 * Loads (or reuses) the level for `request` and shows it in the preview
+	 * `kind` owns.  A newer request for the same preview cancels the older one,
+	 * so a host switching maps quickly never shows a stale level.
+	 */
+	function refreshPreview(kind, request) {
+		const controller = previewControllers.get(kind);
+		if (!controller)
+			return;
+		const level = Math.max(1, Number(request.level) || 1);
+		const key = [request.game, request.mission || '', level].join('|');
+		const current = previewRequests.get(kind);
+		const token = (previewTokens.get(kind) || 0) + 1;
+		previewTokens.set(kind, token);
+		if (current && current.key === key)
+			return;
+		previewRequests.set(kind, {key: key, token: token});
+		const title = request.title || request.mission || 'the built-in campaign';
+		const loader = mapLoader();
+		if (!loader) {
+			controller.setMessage('Map preview unavailable; the preview scripts did not load.', 'error');
+			return;
+		}
+		controller.setBusy('Loading ' + title + (level > 1 ? ' level ' + level : '') + '...');
+		loader.load({game: request.game, mission: request.mission || '', level: level}).then(function (parsed) {
+			if (previewTokens.get(kind) !== token)
+				return;
+			controller.setLevel(parsed);
+		}, function (error) {
+			if (previewTokens.get(kind) !== token)
+				return;
+			controller.setMessage(error && error.message || 'This map could not be previewed.', 'error');
+		});
+	}
+
+	// Re-reads the Create Game and Lobby previews after the game data changes.
+	// The Server Browser's drawers are rebuilt by its own render pass.
+	function refreshVisiblePreviews() {
+		if (levelLoader)
+			levelLoader.invalidate();
+		previewRequests.clear();
+		if (previewControllers.has('cg'))
+			refreshCreatePreview();
+		if (previewControllers.has('lb') && lobbyView && lobbyView.state)
+			refreshLobbyPreview(lobbyView.state);
+	}
+
+	function missionTitleFor(select) {
+		const value = $(select).value || '';
+		const option = Array.from($(select).options).find(function (o) { return o.value === value; });
+		return option ? option.text : 'Built-in Campaign';
+	}
+
+	function createPreviewRequest() {
+		return {game: game, mission: $('cg-mission').value || '',
+			level: Number($('cg-level').value) || 1, title: missionTitleFor('cg-mission')};
+	}
+
+	function refreshCreatePreview() {
+		staticPreview('cg');
+		refreshPreview('cg', createPreviewRequest());
+	}
+
+	function refreshLobbyPreview(st) {
+		if (!st)
+			return;
+		staticPreview('lb');
+		refreshPreview('lb', {game: DxxBrowser.gameKey(st.game) || game, mission: st.mission || '',
+			level: Number(st.level) || 1,
+			title: st.mission_title || st.mission || 'Built-in Campaign'});
+	}
+
+	// The Server Browser details row carries its own preview, with the view the
+	// player last chose for that server so polling the list does not reset it.
+	function serverPreview(s, td) {
+		const box = document.createElement('div');
+		box.className = 'map-preview server-map-preview';
+		const head = document.createElement('div');
+		head.className = 'map-preview-head';
+		const heading = document.createElement('span');
+		heading.className = 'map-preview-title';
+		heading.textContent = 'Map Preview';
+		const tools = document.createElement('div');
+		tools.className = 'map-preview-tools';
+		const legendLabel = document.createElement('label');
+		legendLabel.className = 'map-preview-legend-toggle';
+		const legendToggle = document.createElement('input');
+		legendToggle.type = 'checkbox';
+		legendToggle.checked = true;
+		const legendText = document.createElement('span');
+		legendText.textContent = 'Legend';
+		legendLabel.appendChild(legendToggle);
+		legendLabel.appendChild(legendText);
+		const reset = document.createElement('button');
+		reset.type = 'button';
+		reset.className = 'map-preview-reset';
+		reset.textContent = 'Reset View';
+		tools.appendChild(legendLabel);
+		tools.appendChild(reset);
+		head.appendChild(heading);
+		head.appendChild(tools);
+		const previewCanvas = document.createElement('canvas');
+		previewCanvas.className = 'map-preview-canvas';
+		previewCanvas.width = 520;
+		previewCanvas.height = 280;
+		previewCanvas.tabIndex = 0;
+		previewCanvas.setAttribute('aria-label', 'Interactive 3D automap preview for ' + s.name);
+		const status = document.createElement('p');
+		status.className = 'map-preview-status';
+		status.textContent = 'Loading map preview...';
+		const legend = document.createElement('ul');
+		legend.className = 'map-preview-legend';
+		legend.hidden = true;
+		box.appendChild(head);
+		box.appendChild(previewCanvas);
+		box.appendChild(status);
+		box.appendChild(legend);
+		td.appendChild(box);
+		const kind = 'server:' + s.id;
+		const controller = attachPreview(kind, {canvas: previewCanvas, status: status, legend: legend,
+			reset: reset, legendToggle: legendToggle, title: heading}, serverPreviewViews.get(s.id), true);
+		refreshPreview(kind, {game: DxxBrowser.gameKey(s.game) || game, mission: s.mission || '',
+			level: Number(s.level) || 1, title: s.mission_title || s.mission || 'Built-in Campaign'});
+		return controller;
+	}
+
 	function roomOptions() {
 		const opts = (webConfig.rooms && webConfig.rooms[game]) || {};
 		return Object.assign({modes: [], missions: [], default_levels: 1}, opts, {missions: Array.isArray(opts.missions) ? opts.missions : []});
@@ -1409,6 +1630,7 @@
 		fillSelect($('cg-level'), Array.from({length: levels}, function (_, i) { return ['Level ' + (i + 1), String(i + 1)]; }));
 		$('cg-level').value = '1';
 		$('cg-level-row').hidden = levels <= 1;
+		refreshCreatePreview();
 	}
 
 	// An anarchy-only mission cannot run Cooperative: that option is disabled, and a
@@ -1720,6 +1942,7 @@
 		if (host)
 			syncHostControls(st);
 		renderLobbyData();
+		refreshLobbyPreview(st);
 	}
 
 	// The post-game banner: the map just played and its final scoreboard.
@@ -2787,6 +3010,7 @@
 	$('data-clear-open').addEventListener('click', confirmClearGame);
 	$('btn-create').addEventListener('click', openCreate);
 	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
+	$('cg-level').addEventListener('change', function () { refreshPreview('cg', createPreviewRequest()); });
 	$('cg-pack').addEventListener('change', function () {
 		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', '');
 		updateLevels();
