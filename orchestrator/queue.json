@@ -12825,10 +12825,392 @@
         "rationale": "Clean conditional compilation audit across D1X/D2X menus without breaking native SDL2 behavior."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T01:18:27Z",
+          "finished_at": "2026-12-08T01:31:19Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-01\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 614.91,
+            "status": "DONE",
+            "summary": "P7-01: In Emscripten builds the main menu no longer offers the legacy in-game MULTIPLAYER submenu (host/find-LAN/join-manual) - the menu index, item table, netgame menu struct, its dispatch code and do_multi_player_menu are now gated by `#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)`, while the web Server-Browser join path (net_udp_poll_web_connect in main_menu::idle) is untouched. Added a DXX_USE_EXTERNAL_MUSIC macro (DXX_USE_SDLMIXER && !__EMSCRIPTEN__) and used it to remove from the web Sound & Music menu the Jukebox music type, jukebox level-music directory picker, the browse/input rows for main-menu/briefing/credits/escape/game-ending music, and the whole native PhysFS file-browser implementation (physfsx_mounted_path/browser/select_file_recursive/SELECT_SONG/DXX_MENU_ITEM_BROWSE). The Redbook 'force ... cd track order' toggle and the combined 'CD music / Jukebox options:' label are now gated on DXX_USE_SDL_REDBOOK_AUDIO || DXX_USE_EXTERNAL_MUSIC, so the web build keeps only FX volume, music volume, reverse stereo, and No music / Built-in-Addon music (OPL3/ADLMIDI playback unchanged). config.cpp now falls back from a stale MusicType=Custom to Builtin in web builds so a persisted native config cannot leave the browser client silent with no menu item to fix it (songs.cpp needed no edit; jukebox music is unreachable once Custom is normalized). Native SDL2/SDL-mixer/Redbook behavior and item ordering are unchanged (verified by preprocessor diff). While verifying, the required native command exposed a pre-existing -Werror=useless-cast failure in similar/main/net_anticheat.cpp (unmodified by this task, added by P6-01): `static_cast<uint16_t>(Segments.get_count())` where get_count() already returns segnum_t/uint16_t; removed the redundant cast so the mandated native build passes. Preprocessed-output checks confirm the web translation unit contains no 'HOST GAME'/'FIND LAN'/'JOIN GAME MANUALLY'/'Jukebox options'/'Path for level music'/'CD track order' strings while native still contains all of them; D1 and D2 behave identically. WASM (D1+D2) and native MinGW SDL2 (D1+D2) builds completed with zero warnings, Boost.Test `check` ran 29 suites with 'No errors detected', and the headless dedicated build also compiles cleanly.",
+            "files_changed": [
+              "similar/main/menu.cpp",
+              "similar/main/config.cpp",
+              "similar/main/net_anticheat.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; D1X and D2X wasm/js relinked, zero compiler warnings. (An earlier identical run also exited 0 with zero warnings.)"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Exit 0; both x86_64-w64-mingw32 client executables rebuilt with zero warnings after removing the pre-existing useless uint16_t cast in net_anticheat.cpp (the only 'error:' text in the log is the benign scons config message 'error: no result' printed by the ADL MIDI configure probe)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 check",
+                "passed": true,
+                "notes": "Exit 0; all Boost.Test binaries reported '*** No errors detected' (29 occurrences). Only two pre-existing -Wmissing-field-initializers warnings in common/unittest/net_transport.cpp (untouched by this task)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; d1x-dedicated.exe and d2x-dedicated.exe relinked, zero warnings (confirms the DXX_USE_EXTERNAL_MUSIC/DXX_USE_UDP guards also compile when SDLMIXER=0 and __EMSCRIPTEN__ is undefined)."
+              },
+              {
+                "command": "em++ -E ... -DDXX_BUILD_DESCENT=2 similar/main/menu.cpp | grep -F <menu strings>",
+                "passed": true,
+                "notes": "Web preprocessed output: 0 hits for 'HOST GAME', 'JOIN GAME MANUALLY', 'Jukebox options', 'Path for level music', 'force descent ][ cd track order'; 1 hit each for 'Music volume', 'Built-in/Addon music', 'Reset Web Data'."
+              },
+              {
+                "command": "em++ -E ... -DDXX_BUILD_DESCENT=1 similar/main/menu.cpp | grep -F <menu strings>",
+                "passed": true,
+                "notes": "Web D1 preprocessed output: 0 hits for 'HOST GAME', 'Jukebox options', 'Path for level music', 'force mac cd track order'; music volume row present."
+              },
+              {
+                "command": "x86_64-w64-mingw32-g++ -E ... -DDXX_BUILD_DESCENT=2 similar/main/menu.cpp | grep -F <menu strings>",
+                "passed": true,
+                "notes": "Native preprocessed output retains all original desktop entries: 'HOST GAME', 'Jukebox options', 'Path for level music', 'force descent ][ cd track order' each present once."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 156.87,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both games pass WASM, native SDL2, and Boost.Test verification. The patch removes a native Jukebox control on SDL2 platforms without Redbook and leaves a duplicate mouse-grab setting in the browser.",
+            "acceptance_checks": [
+              {
+                "criterion": "In Emscripten builds, the in-game main menu and Options submenus no longer show dead/native-only items.",
+                "passed": false,
+                "evidence": "Preprocessed D1X and D2X menus exclude legacy multiplayer host and join entries, Jukebox paths, and Redbook options. Both retain the SFX and music volume controls, built-in music, and the web join poll. Both still expose Keep Keyboard/Mouse focus, which duplicates the browser shell's Mouse Grab setting. The shell overwrites the in-game value at each launch."
+              },
+              {
+                "criterion": "Native SDL2 builds retain all original desktop options unchanged.",
+                "passed": false,
+                "evidence": "MinGW preprocessing retained the desktop menu entries. Preprocessing both games with SDL2_mixer enabled and Redbook disabled showed that the track-order checkbox was present at HEAD and is absent in the patch. D2X Jukebox still reads that setting to decide whether to play the credits track after the title track."
+              },
+              {
+                "criterion": "Emscripten WASM and native SDL2 builds pass cleanly for both D1X and D2X.",
+                "passed": true,
+                "evidence": "Both specified SCons commands exited 0 and confirmed the targets were current. Verified that both WASM files and both native executables exist and that the D1X and D2X build logs completed without compiler warnings."
+              },
+              {
+                "criterion": "Boost.Test passes for D1X and D2X.",
+                "passed": true,
+                "evidence": "Reran SCons check with SDL dummy video and audio drivers. It exited 0, and all 29 test invocations reported no errors."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/menu.cpp",
+                "description": "The guards at lines 2782 and 2917 remove the original track-order checkbox and its handler from native SDL2 builds without Redbook. On those platforms, D2X players can no longer change the Jukebox title-to-credits sequence controlled by OrigTrackOrder in similar/main/songs.cpp:741.",
+                "required_fix": "Preserve the original track-order row and change handler in native builds, including SDL2 builds without Redbook. Guard their removal for Emscripten and verify menu parity against HEAD with Redbook disabled."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/menu.cpp",
+                "description": "The web Controls menu still includes Keep Keyboard/Mouse focus at line 1842. It controls the same Grabinput value as the shell's Mouse Grab setting, and similar/main/inferno.cpp:669 applies the shell value after reading the saved game configuration. An in-game change is therefore overwritten on the next browser launch.",
+                "required_fix": "Guard the in-game grab row and its event handler for native builds. Keep browser pointer lock controlled by the shell's Mouse Grab setting."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T01:31:19Z",
+          "finished_at": "2026-12-08T01:40:11Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-01\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 371.7,
+            "status": "DONE",
+            "summary": "Addressed both review findings from P7-01 attempt 1 and re-verified. (1) Native menu parity restored: the 'force ... cd track order' row (opt_sm_redbook_playorder) and its handler are no longer tied to DXX_USE_SDL_REDBOOK_AUDIO; they are now hidden only under __EMSCRIPTEN__, so native SDL2 builds (including SDL2_mixer builds without Redbook, where D2X Jukebox still reads CGameCfg.OrigTrackOrder) retain the original track-order control. The 'CD music / Jukebox options:' label row is likewise native-only rather than feature-conditional, matching HEAD exactly. (2) The browser Controls menu no longer exposes the duplicate 'Keep Keyboard/Mouse focus' row or its opt_ic_grabinput handler (new DXX_INPUT_CONFIG_GRABINPUT_ITEM macro, empty under __EMSCRIPTEN__), since the shell's Mouse Grab setting is applied by apply_web_game_settings() after descent.cfg is read and would silently overwrite any in-game change; native builds keep the row and handler. Retained from attempt 1: legacy in-game MULTIPLAYER submenu (netgame_menu, dispatch_multi_player_menu, do_multi_player_menu) gated by DXX_USE_UDP && !__EMSCRIPTEN__ while the web Server-Browser join poll (net_udp_poll_web_connect) stays; DXX_USE_EXTERNAL_MUSIC (DXX_USE_SDLMIXER && !__EMSCRIPTEN__) removes the Jukebox music type, jukebox path pickers, the whole PhysFS file-browser implementation and CD/Redbook entries from the web sound menu (FX/music volume, reverse stereo, No music and Built-in/Addon/OPL3 music remain); config.cpp normalizes a persisted MusicType=Custom to Builtin in web builds (Redbook is already unreadable there) so a stale config cannot mute the browser client. Audit of menu.cpp/config.cpp found no other desktop-only items (no native screenshot path or monitor picker exists in the menus). Also kept the one-line removal of a redundant static_cast<uint16_t> in net_anticheat.cpp that otherwise fails the mandated native build under -Werror=useless-cast. Verification: WASM (D1+D2) and native MinGW SDL2 (D1+D2) builds complete with zero warnings/errors; Boost.Test 'check' runs all 29 suites with 'No errors detected'; preprocessed item extraction from the menu translation units is byte-identical to HEAD for native D1/D2 with Redbook both enabled and disabled, and the web translation units contain no 'Keep Keyboard/Mouse focus', 'cd track order', 'Jukebox', 'Path for level music', 'HOST GAME', 'FIND LAN' or 'JOIN GAME MANUALLY' strings while keeping the web join poll.",
+            "files_changed": [
+              "similar/main/menu.cpp",
+              "similar/main/config.cpp",
+              "similar/main/net_anticheat.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WASM targets built cleanly; no errors or warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native MinGW SDL2 D1X/D2X built cleanly with -Werror (menu.o, config.o, net_anticheat.o recompiled, executables relinked)."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 check",
+                "passed": true,
+                "notes": "Boost.Test suites (29) all reported 'No errors detected'."
+              },
+              {
+                "command": "x86_64-w64-mingw32-g++ -E -P ... similar/main/menu.cpp (native, Redbook=1 and Redbook=0 overrides) + nm_set_item extraction diff vs HEAD for D1 and D2",
+                "passed": true,
+                "notes": "Native menu item expansion is identical to HEAD in all four combinations; track-order row and grab row present, multiplayer/jukebox web-only removals do not affect native."
+              },
+              {
+                "command": "emcc -E -P ... similar/main/menu.cpp (web, DXX_BUILD_DESCENT=1 and =2)",
+                "passed": true,
+                "notes": "Web translation units contain no 'Keep Keyboard/Mouse focus', 'cd track order', 'Jukebox', 'Path for level music', 'HOST GAME', 'FIND LAN', 'JOIN GAME MANUALLY'; retain FX/music volume, No music, Built-in/Addon music, Reset Web Data and net_udp_poll_web_connect."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 160.34,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both games pass WASM, native SDL2, and Boost.Test verification. The requested multiplayer, music, and mouse-grab entries are hidden in both web clients, but Graphics still offers a 4x multisampling toggle that the WebGL renderer ignores.",
+            "acceptance_checks": [
+              {
+                "criterion": "Emscripten main and Options menus omit dead and native-only items while retaining web joins, OPL3 ADLMIDI, and SFX and music volume controls.",
+                "passed": false,
+                "evidence": "Independent preprocessing of both games confirmed removal of legacy multiplayer host and join menus, Jukebox paths, Redbook options, and the duplicate mouse-grab control. Both retain the web join poll, built-in music, both volume sliders, and ADLMIDI. Both still expose 4x multisampling even though their compiled gr_set_attributes function ignores that setting."
+              },
+              {
+                "criterion": "Native SDL2 builds retain all original desktop options unchanged.",
+                "passed": true,
+                "evidence": "Native SDL2 menu initializers matched HEAD for D1X and D2X with Redbook enabled and disabled. The track-order and input-grab handlers remained present in all four configurations, and preprocessed config.cpp matched HEAD."
+              },
+              {
+                "criterion": "Emscripten WASM and native SDL2 builds pass for D1X and D2X.",
+                "passed": true,
+                "evidence": "Both specified SCons commands exited 0 and confirmed their targets were current. Both WASM binaries and both native executables were present, and the build logs showed no compiler or linker errors."
+              },
+              {
+                "criterion": "Boost.Test passes for D1X and D2X.",
+                "passed": true,
+                "evidence": "The SCons check command exited 0 with SDL dummy video and audio drivers. All 29 Boost.Test invocations reported no errors."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/menu.cpp",
+                "description": "The 4x multisampling checkbox at line 2295 appears in both web builds. Its handler saves CGameCfg.Multisample and can show a restart prompt, but similar/arch/ogl/gr.cpp:878 compiles out the only renderer code that applies the setting. Restarting therefore has no effect on it.",
+                "required_fix": "Hide the checkbox and its change handling in Emscripten builds, and remove the multisampling reference from the web restart prompt. Preserve the native SDL2 checkbox and the existing VSync behavior."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-08T01:40:11Z",
+          "finished_at": "2026-12-08T01:46:37Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-01\\attempt_3",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 147.81,
+            "status": "DONE",
+            "summary": "P7-01 attempt 3: addressed the remaining review finding by hiding the dead '4x multisampling' Graphics option in the web client. similar/main/menu.cpp now routes the multisample row through a new DXX_GRAPHICS_MULTISAMPLE_MENU_ITEM macro that expands to nothing under __EMSCRIPTEN__ (the WebGL/OpenGL ES branch of gr_set_attributes() never requests multisample buffers), guards the CGameCfg.Multisample comparison and save in graphics_config_menu::event_handler for native builds only, and emits a VSync-only restart prompt ('On some systems, changing VSync requires a restart.') in the browser while native keeps the original 'VSync or 4x Multisample' text. Native SDL2 behavior is untouched. Retained from earlier attempts: legacy in-game MULTIPLAYER submenu gated out of the web build while the Web Server Browser join poll remains, Jukebox/Redbook/external-music paths and the duplicate 'Keep Keyboard/Mouse focus' row hidden only in Emscripten, native track-order row preserved for all native builds, config.cpp normalizes a stale Custom music type to Builtin in web builds, and the redundant static_cast<uint16_t> removal in net_anticheat.cpp keeps -Werror=useless-cast clean. Verification: WASM (D1+D2) and native MinGW SDL2 (D1+D2) builds completed with zero warnings/errors, Boost.Test 'check' ran all suites with 'No errors detected', the built .wasm binaries contain no '4x multisampling'/'Keep Keyboard'/'HOST GAME'/'FIND LAN'/menu 'Jukebox options' strings but do contain 'On some systems, changing VSync' and 'Join a game from the Web Server Browser.', and preprocessed string-literal sequences for both native games are identical to HEAD (Redbook-disabled native SDL2_mixer build).",
+            "files_changed": [
+              "similar/main/menu.cpp",
+              "similar/main/config.cpp",
+              "similar/main/net_anticheat.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WebGL builds compiled and linked with zero warnings/errors; resulting .wasm binaries contain no multisampling, legacy multiplayer, Jukebox-path or mouse-grab menu strings while retaining the VSync-only restart prompt and Web Server Browser join text."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native MinGW SDL2 builds of d1x-rebirth.exe and d2x-rebirth.exe completed with zero warnings/errors; native binaries still contain '4x multisampling', 'CD musicJukebox options:', 'HOST GAME', 'FIND LAN/ONLINE GAMES', 'Keep Keyboard/Mouse focus' and the original 'VSync or 4x Multisample' restart text."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 check",
+                "passed": true,
+                "notes": "All Boost.Test executables ran to completion and reported '*** No errors detected'."
+              },
+              {
+                "command": "diff <(grep -o '\"[^\"]*\"' head_menu.i) <(grep -o '\"[^\"]*\"' new_menu.i)",
+                "passed": true,
+                "notes": "Preprocessed native D1X and D2X menu translation units matched HEAD exactly for all string literals (menu items, prompts) with Redbook disabled."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors reported."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 237.95,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both games pass WASM, native SDL2, and Boost.Test verification. The requested multiplayer and audio entries are gone from the web menus, but Graphics still offers a VSync control whose restart prompt directs players to an action that discards their change.",
+            "acceptance_checks": [
+              {
+                "criterion": "Emscripten main and Options menus omit dead and native-only items while retaining web joins, OPL3 ADLMIDI, and both volume controls.",
+                "passed": false,
+                "evidence": "Preprocessing and binary inspection confirmed that both games omit legacy multiplayer, Jukebox paths, Redbook, mouse grab, and 4x multisampling. Both retain web joins, ADLMIDI, and both volume controls. Both also compile the VSync checkbox and restart prompt. WebGL skips the desktop swap-interval call, and a headless Node check confirmed that the shell supplies its own VSync value on every launch."
+              },
+              {
+                "criterion": "Native SDL2 builds retain all original desktop options.",
+                "passed": true,
+                "evidence": "Native menu initializers, labels, and desktop control handlers matched HEAD for D1X and D2X with Redbook enabled and disabled. Preprocessed config.cpp matched HEAD in all four configurations."
+              },
+              {
+                "criterion": "Emscripten WASM and native SDL2 builds pass cleanly for both games.",
+                "passed": true,
+                "evidence": "Both requested SCons commands exited 0. The captured build output confirmed relinking for both games on both targets, and all four binaries were inspected."
+              },
+              {
+                "criterion": "Boost.Test passes for both games.",
+                "passed": true,
+                "evidence": "SCons check exited 0 with SDL dummy video and audio drivers. All 29 Boost.Test invocations reported no errors."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/menu.cpp:2305",
+                "description": "Both web Graphics menus expose VSync and can display the new restart prompt at line 2400. The WebGL build presents through requestAnimationFrame and compiles out the desktop swap-interval call. The setting can affect in-session frame pacing, but restarting applies the shell's VSync value over the saved in-game value.",
+                "required_fix": "Guard the in-game VSync row, its save handler, and the restart prompt for native builds. Keep the shell-provided value available to web frame pacing and verify that both native menus retain their original VSync and multisampling controls."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-08T01:46:53Z",
+          "note": "All prior P7-01 changes are already in the working tree and verified. Fix the single remaining review finding from Sol: in similar/main/menu.cpp (around lines 2305 and 2400), guard the in-game VSync row, its save handler, and the VSync restart prompt under #ifndef __EMSCRIPTEN__ (keeping shell-provided VSync available to web frame pacing and retaining native VSync + 4x multisampling untouched). Also do a quick final pass on Graphics/Controls/Sound/Misc menus under __EMSCRIPTEN__ to confirm no other dead/native-only controls remain, then re-verify WASM, native SDL2, and Boost.Test.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T01:47:02Z",
+          "finished_at": "2026-12-08T01:55:18Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-01\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 341.46,
+            "status": "DONE",
+            "summary": "P7-01 attempt 4: guarded the last dead browser presentation controls. In similar/main/menu.cpp the Graphics menu now builds its VSync and '4x multisampling' rows through a single DXX_GRAPHICS_PRESENTATION_MENU_ITEMS macro that expands to nothing under __EMSCRIPTEN__, the CGameCfg.VSync/Multisample comparison and restart prompt in graphics_config_menu::event_handler are compiled only for native builds, and the CGameCfg.VSync/Multisample save-back is likewise native-only, so the Web Shell's saved VSync value still flows into CGameCfg for web frame pacing (apply_web_game_settings) and is no longer offered as an in-game toggle that would be discarded on the next launch. The web restart prompt strings are gone entirely. A final audit of the Graphics, Controls, Sound and Gameplay (Misc) menus under __EMSCRIPTEN__ found no other dead or native-only entries: the browser build keeps Fullscreen, HUD Options, brightness, FPS counter, texture filtering (applied in-session), FX/music volume, reverse stereo, No music / Built-in-Addon music (OPL3 ADLMIDI playback unchanged), all live Controls rows, and the web Server Browser join path. Retained from earlier attempts: legacy in-game MULTIPLAYER submenu gated out of the web build (DXX_USE_UDP && !__EMSCRIPTEN__) while net_udp_poll_web_connect stays, Jukebox/Redbook/external-music paths and the duplicate 'Keep Keyboard/Mouse focus' row hidden only in Emscripten, native track-order row preserved, config.cpp normalizes a stale Custom music type to Builtin in web builds, and the redundant static_cast<uint16_t> removal in net_anticheat.cpp keeps the mandated native -Werror=useless-cast build clean. Verification: WASM (D1+D2) and native MinGW SDL2 (D1+D2) builds completed with zero warnings/errors; Boost.Test 'check' ran 29 suites with 'No errors detected'; web .wasm binaries contain no '4x multisampling', 'Keep Keyboard', 'HOST GAME', 'FIND LAN', 'JOIN GAME MANUALLY', 'Jukebox options' or restart-prompt strings while still containing 'Music volume', 'Built-in/Addon music' and 'Join a game from the Web Server Browser'; native binaries still contain '4x multisampling', 'VSync or 4x', 'Keep Keyboard', 'HOST GAME' and 'Jukebox options'; and preprocessed string-literal sequences from menu.cpp for native D1 and D2 are byte-identical to HEAD (aside from __FILE__), confirming unchanged native menus.",
+            "files_changed": [
+              "similar/main/menu.cpp",
+              "similar/main/config.cpp",
+              "similar/main/net_anticheat.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "D1X and D2X WebGL/WASM builds compiled and linked with zero warnings/errors."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0",
+                "passed": true,
+                "notes": "Native MinGW SDL2 d1x-rebirth.exe and d2x-rebirth.exe built with zero warnings/errors under -Werror=useless-cast."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All 29 Boost.Test suites reported 'No errors detected'."
+              },
+              {
+                "command": "strings -a build-wasm/d1x-rebirth/d1x-rebirth.wasm build-wasm/d2x-rebirth/d2x-rebirth.wasm",
+                "passed": true,
+                "notes": "Web binaries omit 4x multisampling, Keep Keyboard/Mouse focus, HOST GAME, FIND LAN, JOIN GAME MANUALLY, Jukebox options and restart prompt; retain Music volume, Built-in/Addon music and the Web Server Browser join text."
+              },
+              {
+                "command": "strings -a build/d1x-rebirth/d1x-rebirth.exe build/d2x-rebirth/d2x-rebirth.exe",
+                "passed": true,
+                "notes": "Native binaries retain 4x multisampling, VSync restart text, Keep Keyboard/Mouse focus, HOST GAME and Jukebox options."
+              },
+              {
+                "command": "x86_64-w64-mingw32-g++ -E ... similar/main/menu.cpp (D1 and D2) and diff extracted string literals against HEAD version",
+                "passed": true,
+                "notes": "Native preprocessed string-literal sequences identical to HEAD for both games except __FILE__ paths."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 155.05,
+            "verdict": "APPROVE",
+            "summary": "P7-01 meets the acceptance criteria for D1X and D2X. I verified the changes through preprocessing, binary inspection, both requested builds, and headless tests. No live retail game session was launched.",
+            "acceptance_checks": [
+              {
+                "criterion": "Emscripten menus omit legacy multiplayer and desktop-only controls while retaining web joins, OPL3 ADLMIDI, and both volume controls.",
+                "passed": true,
+                "evidence": "Both WASM builds omit legacy host and join menus, Jukebox path pickers and inputs, Redbook options, the focus toggle, and the VSync and multisampling controls. Preprocessed sources retain the web join poll and both volume handlers. Both binaries retain ADLMIDI and built-in music, and the mocked browser shell and join tests passed. The web config maps saved Custom music selections to Builtin."
+              },
+              {
+                "criterion": "Native SDL2 builds retain the original desktop options.",
+                "passed": true,
+                "evidence": "For both games, preprocessed native menu code matched HEAD apart from whitespace and diagnostic line numbers. Preprocessed native config code matched HEAD. Both executables retain the original multiplayer, Jukebox, Redbook, focus, VSync, and multisampling entries."
+              },
+              {
+                "criterion": "Emscripten WASM and native SDL2 builds pass for both games.",
+                "passed": true,
+                "evidence": "Both specified SCons commands exited 0, and I inspected the D1X and D2X artifacts for each target. Native SCons printed a pre-existing configure diagnostic from the disabled optional ADLMIDI probe. No compiler or linker errors were reported."
+              },
+              {
+                "criterion": "Boost.Test passes for both games.",
+                "passed": true,
+                "evidence": "SCons check exited 0 with SDL dummy video and audio drivers. All 29 test executables passed, covering 380 test cases."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2187.01
     },
     {
       "id": "P7-02",

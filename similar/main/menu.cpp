@@ -65,7 +65,17 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "state.h"
 #include "mission.h"
 #include "songs.h"
-#if DXX_USE_SDLMIXER
+/* External music (the Jukebox music type) needs an OS filesystem directory
+ * browser plus free-form external file paths.  The Emscripten build has no
+ * native filesystem and ships its music with the game data, so the web client
+ * hides the jukebox music type and its path pickers.
+ */
+#if DXX_USE_SDLMIXER && !defined(__EMSCRIPTEN__)
+#define DXX_USE_EXTERNAL_MUSIC 1
+#else
+#define DXX_USE_EXTERNAL_MUSIC 0
+#endif
+#if DXX_USE_EXTERNAL_MUSIC
 #include "jukebox.h" // for jukebox_exts
 #endif
 #include "config.h"
@@ -114,7 +124,10 @@ enum class main_menu_item_index : uint8_t
 {
 	start_new_singleplayer_game = 0,
 	load_existing_singleplayer_game,
-#if DXX_USE_UDP
+	/* The web client joins games from the browser's Server Browser, so the
+	 * legacy in-game host/find/join submenu would only offer dead entries.
+	 */
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 	open_multiplayer_submenu,
 #endif
 	open_options_submenu,
@@ -138,7 +151,7 @@ struct main_menu_items
 	main_menu_items();
 };
 
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 enum class netgame_menu_item_index : uint8_t
 {
 	start_new_multiplayer_game,
@@ -172,7 +185,7 @@ main_menu_items::main_menu_items()
 {
 	nm_set_item_menu(m[main_menu_item_index::start_new_singleplayer_game], TXT_NEW_GAME);
 	nm_set_item_menu(m[main_menu_item_index::load_existing_singleplayer_game], TXT_LOAD_GAME);
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 	nm_set_item_menu(m[main_menu_item_index::open_multiplayer_submenu], TXT_MULTIPLAYER_);
 #endif
 
@@ -245,7 +258,7 @@ std::optional<std::chrono::seconds> parse_human_readable_time(const char *const 
 	return std::nullopt;
 }
 
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 enum class select_dir_flag : bool
 {
 	files_only,
@@ -375,11 +388,11 @@ static window_event_result do_new_game_menu(const d_select_event &);
 void do_sandbox_menu();
 #endif
 int select_demo();
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 static void do_multi_player_menu();
 #endif
 
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 struct netgame_menu : netgame_menu_items, newmenu
 {
 	netgame_menu(grs_canvas &src) :
@@ -763,7 +776,7 @@ window_event_result dispatch_main_menu_option(const d_select_event &select_event
 			RegisterPlayer();
 			break;
 
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 		case main_menu_item_index::open_multiplayer_submenu:
 			do_multi_player_menu();
 			break;
@@ -785,7 +798,7 @@ window_event_result dispatch_main_menu_option(const d_select_event &select_event
 	return window_event_result::handled;		// stay in main menu unless quitting
 }
 
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 window_event_result dispatch_multiplayer_menu_option(const d_select_event &select_event)
 {
 	switch (static_cast<netgame_menu_item_index>(select_event.citem))
@@ -1809,6 +1822,17 @@ class input_config_menu_items
 #define DXX_INPUT_CONFIG_JOYSTICK_AXIS_ITEM(I)
 #endif
 
+#if defined(__EMSCRIPTEN__)
+/* The browser shell owns pointer lock through its Mouse Grab setting and
+ * applies it after reading descent.cfg (apply_web_game_settings), so an
+ * in-game toggle would be silently overwritten on the next launch.
+ */
+#define DXX_INPUT_CONFIG_GRABINPUT_ITEM(VERB)
+#else
+#define DXX_INPUT_CONFIG_GRABINPUT_ITEM(VERB)	\
+	DXX_MENUITEM(VERB, CHECK, "Keep Keyboard/Mouse focus", opt_ic_grabinput, CGameCfg.Grabinput)
+#endif
+
 #define DXX_INPUT_CONFIG_MENU(VERB)	\
 	DXX_INPUT_CONFIG_JOYSTICK_ITEM(DXX_MENUITEM(VERB, CHECK, "Use joystick", opt_ic_usejoy, PlayerCfg.ControlType & CONTROL_USING_JOYSTICK))	\
 	DXX_MENUITEM(VERB, CHECK, "Use mouse", opt_ic_usemouse, PlayerCfg.ControlType & CONTROL_USING_MOUSE)	\
@@ -1826,7 +1850,7 @@ class input_config_menu_items
 	DXX_MENUITEM(VERB, MENU, "Mouse Calibration", opt_ic_mouse)	              \
 	DXX_INPUT_CONFIG_JOYSTICK_AXIS_ITEM(DXX_MENUITEM(VERB, MENU, "Joystick Calibration", opt_ic_joystick))	         \
 	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank_sensitivity_deadzone)	\
-	DXX_MENUITEM(VERB, CHECK, "Keep Keyboard/Mouse focus", opt_ic_grabinput, CGameCfg.Grabinput)	\
+	DXX_INPUT_CONFIG_GRABINPUT_ITEM(VERB)	\
 	DXX_MENUITEM(VERB, CHECK, "Mouse FlightSim Indicator", opt_ic_mousefsgauge, PlayerCfg.MouseFSIndicator)	\
 	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank_focus)	\
 	DXX_MENUITEM(VERB, TEXT, "When dead, respawn by pressing:", opt_label_respawn_mode)	\
@@ -1913,8 +1937,10 @@ window_event_result input_config_menu::event_handler(const d_event &event)
 				PlayerCfg.MouseFlightSim = 0;
 			if (citem == opt_mouse_control_flightsim)
 				PlayerCfg.MouseFlightSim = 1;
+#if !defined(__EMSCRIPTEN__)
 			if (citem == opt_ic_grabinput)
 				CGameCfg.Grabinput = items[citem].value;
+#endif
 			if (citem == opt_ic_mousefsgauge)
 				PlayerCfg.MouseFSIndicator = items[citem].value;
 			else if (citem == opt_respawn_any_key)
@@ -2262,11 +2288,25 @@ struct graphics_config_menu_items
 	D2X_OGL_GRAPHICS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, TEXT, "", blank2)	\
 
+/* VSync and multisampling are desktop presentation settings.  The browser
+ * presents through requestAnimationFrame and does not read the swap
+ * interval, and gr_set_attributes() requests multisample buffers only for
+ * desktop GL.  The Web Shell supplies its own VSync value, reapplying it over
+ * descent.cfg on every launch, so an in-game toggle would offer a change that
+ * the next launch silently discards.
+ */
+#ifdef __EMSCRIPTEN__
+#define DXX_GRAPHICS_PRESENTATION_MENU_ITEMS(VERB)
+#else
+#define DXX_GRAPHICS_PRESENTATION_MENU_ITEMS(VERB)	\
+	DXX_MENUITEM(VERB, CHECK, "VSync", opt_gr_vsync, CGameCfg.VSync)	\
+	DXX_MENUITEM(VERB, CHECK, "4x multisampling", opt_gr_multisample, CGameCfg.Multisample)
+#endif
+
 #define DXX_OGL1_GRAPHICS_MENU(VERB)	\
 	DXX_MENUITEM(VERB, CHECK, "Transparency Effects", opt_gr_alphafx, PlayerCfg.AlphaEffects)	\
 	DXX_MENUITEM(VERB, CHECK, "Colored Dynamic Light", opt_gr_dynlightcolor, PlayerCfg.DynLightColor)	\
-	DXX_MENUITEM(VERB, CHECK, "VSync", opt_gr_vsync, CGameCfg.VSync)	\
-	DXX_MENUITEM(VERB, CHECK, "4x multisampling", opt_gr_multisample, CGameCfg.Multisample)	\
+	DXX_GRAPHICS_PRESENTATION_MENU_ITEMS(VERB)	\
 
 #if DXX_BUILD_DESCENT == 1
 #define D2X_OGL_GRAPHICS_MENU(VERB)
@@ -2347,7 +2387,13 @@ window_event_result graphics_config_menu::event_handler(const d_event &event)
 		}
 		case event_type::window_close:
 #if DXX_USE_OGL
-			if (CGameCfg.VSync != m[opt_gr_vsync].value || CGameCfg.Multisample != m[opt_gr_multisample].value)
+			/* The web client has no VSync or multisampling control, so it
+			 * neither compares nor warns about those settings.
+			 */
+#if !defined(__EMSCRIPTEN__)
+			if (CGameCfg.VSync != m[opt_gr_vsync].value
+				|| CGameCfg.Multisample != m[opt_gr_multisample].value
+			)
 			{
 				struct warn_might_need_restart : passive_messagebox
 				{
@@ -2358,6 +2404,7 @@ window_event_result graphics_config_menu::event_handler(const d_event &event)
 				};
 				run_blocking_newmenu<warn_might_need_restart>();
 			}
+#endif
 
 			for (const uint8_t i : xrange(3u))
 				if (m[i + opt_filter_none].value)
@@ -2371,8 +2418,10 @@ window_event_result graphics_config_menu::event_handler(const d_event &event)
 #endif
 			PlayerCfg.AlphaEffects = m[opt_gr_alphafx].value;
 			PlayerCfg.DynLightColor = m[opt_gr_dynlightcolor].value;
+#if !defined(__EMSCRIPTEN__)
 			CGameCfg.VSync = m[opt_gr_vsync].value;
 			CGameCfg.Multisample = m[opt_gr_multisample].value;
+#endif
 #endif
 			CGameCfg.GammaLevel = m[opt_gr_brightness].value;
 			CGameCfg.FPSIndicator = m[opt_gr_fpsindi].value;
@@ -2401,7 +2450,7 @@ void graphics_config()
 namespace dcx {
 namespace {
 
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 struct physfsx_mounted_path
 {
 	/* PhysFS does not count how many times a path is mounted, and all
@@ -2690,10 +2739,11 @@ string_array_t browser_storage::construct_string_list(const char *orig_path, phy
 	list.tidy(tidy_offset);
 	return list;
 }
-#endif
 
 #define DXX_MENU_ITEM_BROWSE(VERB, TXT, OPT)	\
 	DXX_MENUITEM(VERB, MENU, TXT " (browse...)", OPT)
+
+#endif
 
 }
 }
@@ -2725,12 +2775,12 @@ namespace {
 #define DXX_MUSIC_OPTIONS_CD_LABEL ""
 #endif
 
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 #define DXX_SOUND_JUKEBOX_MENU_ITEM(VERB)	\
 	DXX_MENUITEM(VERB, RADIO, "Jukebox", opt_sm_mtype3, CGameCfg.MusicType == music_type::Custom, optgrp_music_type)	\
 
 #define DXX_MUSIC_OPTIONS_JUKEBOX_LABEL "Jukebox"
-#define DXX_SOUND_SDLMIXER_MENU_ITEMS(VERB)	\
+#define DXX_SOUND_JUKEBOX_OPTIONS_MENU_ITEMS(VERB)	\
 	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank2)	\
 	DXX_MENUITEM(VERB, TEXT, "Jukebox options:", opt_label_jukebox_options)	\
 	DXX_MENU_ITEM_BROWSE(VERB, "Path for level music", opt_sm_mtype3_lmpath)	\
@@ -2756,13 +2806,40 @@ namespace {
 #else
 #define DXX_SOUND_JUKEBOX_MENU_ITEM(VERB)
 #define DXX_MUSIC_OPTIONS_JUKEBOX_LABEL ""
-#define DXX_SOUND_SDLMIXER_MENU_ITEMS(VERB)
+#define DXX_SOUND_JUKEBOX_OPTIONS_MENU_ITEMS(VERB)
 #endif
 
 #if SDL_MAJOR_VERSION == 1 && DXX_USE_SDLMIXER
 #define DXX_MUSIC_OPTIONS_SEPARATOR_TEXT " / "
 #else
 #define DXX_MUSIC_OPTIONS_SEPARATOR_TEXT ""
+#endif
+
+/* The track order toggle is not restricted to Redbook builds: it also
+ * controls whether a Jukebox title track is followed by the credits track
+ * (see songs.cpp), which native players can use on any SDL2_mixer build.
+ * Only the web client, which has neither CD nor Jukebox music, hides it.
+ */
+#if !defined(__EMSCRIPTEN__)
+#define DXX_SOUND_REDBOOK_PLAYORDER_MENU_ITEM(VERB)	\
+	DXX_MENUITEM(VERB, CHECK, DSX_REDBOOK_PLAYORDER_TEXT, opt_sm_redbook_playorder, CGameCfg.OrigTrackOrder)
+
+#else
+#define DXX_SOUND_REDBOOK_PLAYORDER_MENU_ITEM(VERB)
+#endif
+
+/* The options label and the track order toggle only make sense when the
+ * build offers CD (Redbook) or external (Jukebox) music.  The web client has
+ * neither, so it shows no dead music option entries.
+ */
+#if !defined(__EMSCRIPTEN__)
+#define DXX_SOUND_MUSIC_OPTIONS_MENU_ITEMS(VERB)	\
+	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank1)	\
+	DXX_MENUITEM(VERB, TEXT, DXX_MUSIC_OPTIONS_CD_LABEL DXX_MUSIC_OPTIONS_SEPARATOR_TEXT DXX_MUSIC_OPTIONS_JUKEBOX_LABEL " options:", opt_label_music_options)	\
+	DXX_SOUND_REDBOOK_PLAYORDER_MENU_ITEM(VERB)
+
+#else
+#define DXX_SOUND_MUSIC_OPTIONS_MENU_ITEMS(VERB)
 #endif
 
 #define DSX_SOUND_MENU(VERB)	\
@@ -2775,10 +2852,8 @@ namespace {
 	DXX_SOUND_ADDON_MUSIC_MENU_ITEM(VERB)	\
 	DXX_SOUND_CD_MUSIC_MENU_ITEM(VERB)	\
 	DXX_SOUND_JUKEBOX_MENU_ITEM(VERB)	\
-	DXX_MENUITEM(VERB, TEXT, "", opt_label_blank1)	\
-	DXX_MENUITEM(VERB, TEXT, DXX_MUSIC_OPTIONS_CD_LABEL DXX_MUSIC_OPTIONS_SEPARATOR_TEXT DXX_MUSIC_OPTIONS_JUKEBOX_LABEL " options:", opt_label_music_options)	\
-	DXX_MENUITEM(VERB, CHECK, DSX_REDBOOK_PLAYORDER_TEXT, opt_sm_redbook_playorder, CGameCfg.OrigTrackOrder)	\
-	DXX_SOUND_SDLMIXER_MENU_ITEMS(VERB)	\
+	DXX_SOUND_MUSIC_OPTIONS_MENU_ITEMS(VERB)	\
+	DXX_SOUND_JUKEBOX_OPTIONS_MENU_ITEMS(VERB)	\
 
 class sound_menu_items
 {
@@ -2786,7 +2861,7 @@ public:
 	enum
 	{
 		optgrp_music_type,
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 		optgrp_music_order,
 #endif
 	};
@@ -2808,7 +2883,7 @@ public:
 
 struct sound_menu : sound_menu_items, newmenu
 {
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 	ntstring<PATH_MAX - 1> &current_music = Game_wind
 		? CGameCfg.CMLevelMusicPath
 		: CGameCfg.CMMiscMusic[song_number::title];
@@ -2873,19 +2948,21 @@ window_event_result sound_menu::event_handler(const d_event &event)
 				replay = 1;
 			}
 #endif
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 			else if (citem == opt_sm_mtype3)
 			{
 				CGameCfg.MusicType = music_type::Custom;
 				replay = 1;
 			}
 #endif
+#if !defined(__EMSCRIPTEN__)
 			else if (citem == opt_sm_redbook_playorder)
 			{
 				CGameCfg.OrigTrackOrder = items[citem].value;
 				replay = static_cast<bool>(Game_wind);
 			}
-#if DXX_USE_SDLMIXER
+#endif
+#if DXX_USE_EXTERNAL_MUSIC
 			else if (citem == opt_sm_mtype3_lmplayorder1)
 			{
 				CGameCfg.CMLevelMusicPlayOrder = LevelMusicPlayOrder::Continuous;
@@ -2906,7 +2983,7 @@ window_event_result sound_menu::event_handler(const d_event &event)
 		}
 		case event_type::newmenu_selected:
 		{
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 			auto &citem = static_cast<const d_select_event &>(event).citem;
 #ifdef _WIN32
 #define WINDOWS_DRIVE_CHANGE_TEXT	".\nCTRL-D to change drive"
@@ -2935,7 +3012,7 @@ window_event_result sound_menu::event_handler(const d_event &event)
 			return window_event_result::handled;	// stay in menu
 		}
 		case event_type::window_close:
-#if DXX_USE_SDLMIXER
+#if DXX_USE_EXTERNAL_MUSIC
 			if (strcmp(old_music.data(), current_music.data()))
 			{
 				songs_uninit();
@@ -3073,7 +3150,7 @@ void gameplay_config()
 	(void)menu;
 }
 
-#if DXX_USE_UDP
+#if DXX_USE_UDP && !defined(__EMSCRIPTEN__)
 window_event_result netgame_menu::event_handler(const d_event &event)
 {
 	switch (event.type)

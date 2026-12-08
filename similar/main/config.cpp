@@ -535,6 +535,16 @@ void ReadConfigFile(CCfg &CGameCfg, Cfg &GameCfg)
 			convert_integer(CGameCfg.Grabinput, value);
 	}
 
+#ifdef __EMSCRIPTEN__
+	/* The web client has no Jukebox UI, since the browser cannot reference
+	 * external music files.  A configuration saved by a native client (or a
+	 * stale web configuration) could still select it, which would leave the
+	 * player without music and without a menu entry to change it back.
+	 */
+	if (CGameCfg.MusicType == music_type::Custom)
+		CGameCfg.MusicType = music_type::Builtin;
+#endif
+
 	if (CGameCfg.ResolutionX >= 320 && CGameCfg.ResolutionY >= 200)
 	{
 		Game_screen_mode.width = CGameCfg.ResolutionX;

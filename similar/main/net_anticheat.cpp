@@ -142,7 +142,7 @@ public:
 
 	[[nodiscard]] bool segments_connected(const uint16_t a, const uint16_t b, const unsigned max_portals) const override
 	{
-		const auto count = static_cast<uint16_t>(Segments.get_count());
+		const auto count = Segments.get_count();
 		if (a == b)
 			return true;
 		if (a >= count || b >= count)
