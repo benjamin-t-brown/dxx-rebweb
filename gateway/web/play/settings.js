@@ -213,7 +213,8 @@
 	 * The ten direct weapon keys live in PlayerCfg.KeySettingsRebirth, whose
 	 * keyboard entries sit every third slot (0, 3, 6 ... 27) in the engine's
 	 * generated kconfig table (dxx_kconfig_ui_kc_rebirth).  They are bound like
-	 * any other action in the modal and travel as `wsb<slot>`.
+	 * any other action in the modal.  They are not part of the boot payload:
+	 * the native pilot file (.plx) owns them and pilot export/import carries them.
 	 */
 	const WEAPON_ACTIONS = [
 		'1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
@@ -380,10 +381,12 @@
 		return keys;
 	}
 
+	// Native `new_player_config()` starts every keyboard sensitivity axis at
+	// 16, so the shell must not hand the engine a slower default.
 	function defaultKeyboardSens() {
 		const sens = {};
 		for (const a of KEYBOARD_SENS_AXES)
-			sens[a.key] = 8;
+			sens[a.key] = 16;
 		return sens;
 	}
 
@@ -458,6 +461,16 @@
 		return modes;
 	}
 
+	// Pack the per-mode mouselook/pitch-lock switches into the engine's bitmask
+	// (MouselookMode::Singleplayer | MPCoop | MPAnarchy).  Used by the .plx
+	// writer, which still owns those toggles even though the boot payload does
+	// not carry them.
+	function cycleMask(modes) {
+		return CYCLE_MODES.reduce(function (mask, m) {
+			return mask | (modes[m.id] ? m.flag : 0);
+		}, 0);
+	}
+
 	function defaultOrder(kind) {
 		const table = kind === 'primary' ? DEFAULT_PRIMARY_ORDER : DEFAULT_SECONDARY_ORDER;
 		return {d1: table.d1.slice(), d2: table.d2.slice()};
@@ -515,7 +528,7 @@
 				mouseLook: defaultCycleModes(), pitchLock: defaultCycleModes(),
 				primaryOrder: defaultOrder('primary'), secondaryOrder: defaultOrder('secondary')},
 			controls: {mouseEnabled: true, mouseX: 8, mouseY: 8, invertY: false, grab: true, mouseDead: 0,
-				mouseFlightSim: false, mouseFSIndicator: true, joystickEnabled: true,
+				mouseFlightSim: false, mouseFSIndicator: true, joystickEnabled: false,
 				mouseSens: defaultMouseSens(), mouseAxes: defaultMouseAxes(),
 				mouseInvert: defaultMouseInvert(), mouseButtons: defaultMouseButtons('d2'),
 				mouseOverrun: defaultMouseOverrun(), mouseWeapons: defaultMouseWeapons(),
@@ -1091,10 +1104,17 @@
 
 	/*
 	 * Flat numeric payload read by dxx_web_setting_int().  `kb<index>` holds the
-	 * Descent scancode for a Keyboard slot (0xff = unbound); `wsb<slot>` holds one
-	 * for a KeySettingsRebirth weapon slot.  `mb<index>`, `ma<index>` and
-	 * `mi<index>` carry Mouse button/axis/invert values.  D2-only options are
-	 * emitted for D2.
+	 * Descent scancode for a Keyboard slot (0xff = unbound).  Direct weapon
+	 * bindings are not emitted; they are preserved in the pilot file.  D2-only
+	 * options are emitted for D2.
+	 *
+	 * Only the pilot-facing parts of the native control tables travel here:
+	 * `mouseEnabled`, `mouseX`/`mouseY` (turn/pitch sensitivity), `invertY`,
+	 * `grab` and the `kb<index>` bindings.  Mouse flight-sim, the overrun/dead
+	 * zone, the slide/bank/throttle axes, keyboard sensitivity, mouselook and
+	 * pitch-lock flags, auto-leveling, the joystick enable bit and the
+	 * Mouse/Joystick button+axis tables are owned by the engine and the pilot's
+	 * own .plr/.plx, so the shell never clobbers them on boot.
 	 */
 	function toEngine(settings, game) {
 		const s = sanitize(settings, game);
@@ -1135,32 +1155,11 @@
 			movieSmoothing: s.graphics.movieSmoothing ? 1 : 0,
 			grab: s.controls.grab ? 1 : 0,
 			mouseEnabled: s.controls.mouseEnabled ? 1 : 0,
-			mouseFlightSim: s.controls.mouseFlightSim ? 1 : 0,
-			mouseFSIndicator: s.controls.mouseFSIndicator ? 1 : 0,
 			mouseX: s.controls.mouseSens.turn,
 			mouseY: s.controls.mouseSens.pitch,
 			invertY: s.controls.mouseInvert.pitch ? 1 : 0,
-			mouseDead: s.controls.mouseDead,
-			mouseSensTurn: s.controls.mouseSens.turn,
-			mouseSensPitch: s.controls.mouseSens.pitch,
-			mouseSensSlideLr: s.controls.mouseSens.slideLr,
-			mouseSensSlideUd: s.controls.mouseSens.slideUd,
-			mouseSensBank: s.controls.mouseSens.bank,
-			mouseSensThrottle: s.controls.mouseSens.throttle,
-			invertPitch: s.controls.mouseInvert.pitch ? 1 : 0,
-			invertTurn: s.controls.mouseInvert.turn ? 1 : 0,
-			invertSlideLr: s.controls.mouseInvert.slideLr ? 1 : 0,
-			invertSlideUd: s.controls.mouseInvert.slideUd ? 1 : 0,
-			invertBank: s.controls.mouseInvert.bank ? 1 : 0,
-			invertThrottle: s.controls.mouseInvert.throttle ? 1 : 0,
-			kbSensTurn: s.controls.keyboardSens.turn,
-			kbSensPitch: s.controls.keyboardSens.pitch,
-			kbSensSlideLr: s.controls.keyboardSens.slideLr,
-			kbSensSlideUd: s.controls.keyboardSens.slideUd,
-			kbSensBank: s.controls.keyboardSens.bank,
 			autoSelect: s.gameplay.autoSelect,
 			cycleAutoSelect: s.gameplay.cycleAutoSelect ? 1 : 0,
-			autoLeveling: s.gameplay.autoLeveling ? 1 : 0,
 			alphaEffects: s.graphics.alphaEffects ? 1 : 0,
 			dynLightColor: s.graphics.dynLightColor ? 1 : 0,
 			automapFreeFlight: s.gameplay.automapFreeFlight ? 1 : 0,
@@ -1178,9 +1177,6 @@
 			bombGauge: s.gameplay.bombGauge ? 1 : 0,
 			guidedInBigWindow: s.gameplay.guidedInBigWindow ? 1 : 0,
 			autosaveInterval: s.gameplay.autosaveInterval,
-			mouseLook: CYCLE_MODES.reduce(function (mask, m) { return mask | (s.gameplay.mouseLook[m.id] ? m.flag : 0); }, 0),
-			pitchLock: CYCLE_MODES.reduce(function (mask, m) { return mask | (s.gameplay.pitchLock[m.id] ? m.flag : 0); }, 0),
-			joystickEnabled: s.controls.joystickEnabled ? 1 : 0,
 		};
 		const order = game === 'd1' ? 'd1' : 'd2';
 		s.gameplay.primaryOrder[order].forEach(function (value, i) { out['po' + i] = value; });
@@ -1201,46 +1197,6 @@
 			out['kb' + index] = scancode(code);
 			if (!a.singleSlot)
 				out['kb' + (index + 1)] = scancode(alt);
-		}
-		for (const a of weaponActions()) {
-			const code = s.controls.keys[a.id];
-			out['wsb' + a.slot] = scancode(code);
-			out['wsj' + (a.slot + 1)] = joyValue(s.controls.joystickWeapons[a.id]);
-			out['wsm' + (a.slot + 2)] = buttonOrUnbound(s.controls.mouseWeapons[a.id]);
-		}
-		for (const axis of MOUSE_SENS_AXES) {
-			out['ma' + axis.slot] = s.controls.mouseAxes[axis.id];
-			out['mi' + (axis.slot + 1)] = s.controls.mouseInvert[axis.id] ? 1 : 0;
-			out['mo' + MOUSE_SENS_AXES.indexOf(axis)] = s.controls.mouseOverrun[axis.id];
-		}
-		for (const a of KEY_ACTIONS) {
-			const index = mouseFor(a, game);
-			if (index === undefined)
-				continue;
-			const value = s.controls.mouseButtons[a.id];
-			out['mb' + index] = value === null || value === undefined ? UNBOUND : value;
-		}
-		for (const a of joystickActions()) {
-			const index = joystickFor(a, game);
-			if (index === undefined)
-				continue;
-			out['jb' + index] = joyValue(s.controls.joystickButtons[a.id]);
-		}
-		for (const a of joystickActions()) {
-			const slot = joystickAltFor(a, game);
-			if (slot === undefined)
-				continue;
-			out['jb' + slot] = joyValue(s.controls.joystickAltButtons[a.id]);
-		}
-		for (const axis of JOYSTICK_AXES) {
-			out['ja' + axis.slot] = s.controls.joystickAxes[axis.id];
-			out['ji' + (axis.slot + 1)] = s.controls.joystickInvert[axis.id] ? 1 : 0;
-		}
-		for (const axis of JOYSTICK_TUNING) {
-			out['jsSens' + axis.index] = s.controls.joystickSens[axis.id];
-			out['jsDead' + axis.index] = s.controls.joystickDead[axis.id];
-			out['jsLinear' + axis.index] = s.controls.joystickLinear[axis.id];
-			out['jsSpeed' + axis.index] = s.controls.joystickSpeed[axis.id];
 		}
 		return out;
 	}
@@ -2342,8 +2298,8 @@
 			const marker = s.controls.keys.marker ? SCANCODES[s.controls.keys.marker] : 0xff;
 			put('toggles', 'marker', marker);
 		}
-		put('toggles', 'mouselook', toEngine(s, game).mouseLook);
-		put('toggles', 'pitchlock', toEngine(s, game).pitchLock);
+		put('toggles', 'mouselook', cycleMask(s.gameplay.mouseLook));
+		put('toggles', 'pitchlock', cycleMask(s.gameplay.pitchLock));
 		put('graphics', 'alphaeffects', s.graphics.alphaEffects ? 1 : 0);
 		put('graphics', 'dynlightcolor', s.graphics.dynLightColor ? 1 : 0);
 		const matches = text.split(/\r?\n/);

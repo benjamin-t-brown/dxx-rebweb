@@ -164,6 +164,71 @@
 		function width() { return Math.max(1, Number(canvas && canvas.width) || state.width); }
 		function height() { return Math.max(1, Number(canvas && canvas.height) || state.height); }
 
+		// The authored 560x300 buffer is a fallback: the Create Game preview is
+		// stretched to fill its column, so the buffer follows the displayed CSS
+		// size times the device pixel ratio and stays sharp.
+		function pixelRatio() {
+			const explicit = Number(opts.devicePixelRatio);
+			if (explicit > 0)
+				return explicit;
+			const win = (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : null);
+			const dpr = win ? Number(win.devicePixelRatio) : 1;
+			return dpr > 0 ? dpr : 1;
+		}
+
+		function displayedSize() {
+			if (!canvas)
+				return null;
+			let w = 0, h = 0;
+			if (typeof canvas.getBoundingClientRect === 'function') {
+				const rect = canvas.getBoundingClientRect();
+				if (rect) {
+					w = Number(rect.width) || 0;
+					h = Number(rect.height) || 0;
+				}
+			}
+			if (!w)
+				w = Number(canvas.clientWidth) || 0;
+			if (!h)
+				h = Number(canvas.clientHeight) || 0;
+			return w > 1 && h > 1 ? {width: w, height: h} : null;
+		}
+
+		// Returns true when the backing store changed, so a resize can redraw.
+		function syncCanvasSize() {
+			if (!canvas)
+				return false;
+			const size = displayedSize();
+			if (!size)
+				return false;
+			const ratio = pixelRatio();
+			const w = Math.max(1, Math.round(size.width * ratio));
+			const h = Math.max(1, Math.round(size.height * ratio));
+			if (w === Number(canvas.width) && h === Number(canvas.height))
+				return false;
+			canvas.width = w;
+			canvas.height = h;
+			return true;
+		}
+
+		// Pointer events arrive in CSS pixels; markers live in buffer pixels, so
+		// hit-testing and panning convert through the canvas's displayed rect.
+		function pointerMetrics() {
+			const rect = canvas && typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+			const w = width(), h = height();
+			if (!rect || !(Number(rect.width) > 0) || !(Number(rect.height) > 0))
+				return {left: 0, top: 0, scaleX: 1, scaleY: 1};
+			return {left: Number(rect.left) || 0, top: Number(rect.top) || 0,
+				scaleX: w / Number(rect.width), scaleY: h / Number(rect.height)};
+		}
+
+		function pointerPosition(e) {
+			const m = pointerMetrics();
+			return {x: ((e.clientX || 0) - m.left) * m.scaleX,
+				y: ((e.clientY || 0) - m.top) * m.scaleY,
+				scaleX: m.scaleX, scaleY: m.scaleY};
+		}
+
 		function context() {
 			if (state.context !== undefined)
 				return state.context;
@@ -509,6 +574,7 @@
 		function render() {
 			if (disposed)
 				return;
+			syncCanvasSize();
 			const ctx = context();
 			const w = width();
 			const h = height();
@@ -590,7 +656,7 @@
 				state.view.panY = 0;
 			}
 			if (title)
-				setTitle((level.name || 'Level') + (level.source ? ' - ' + level.source : ''));
+				setTitle(level.name || 'Level');
 			buildLegend();
 			render();
 			return level;
@@ -645,9 +711,9 @@
 			return state.view;
 		}
 
-		function hitTest(x, y) {
+		function hitTest(x, y, tolerance) {
 			let best = null;
-			let bestDistance = 14;
+			let bestDistance = Number(tolerance) > 0 ? Number(tolerance) : 14;
 			for (const marker of state.markers) {
 				if (marker.x === undefined)
 					continue;
@@ -665,10 +731,12 @@
 		}
 
 		function onMouseDown(e) {
+			const metrics = pointerMetrics();
+			const drag = {mode: 'orbit', x: e.clientX || 0, y: e.clientY || 0,
+				scaleX: metrics.scaleX, scaleY: metrics.scaleY};
 			if (e.button === 2 || e.button === 1 || e.shiftKey)
-				state.dragging = {mode: 'pan', x: e.clientX || 0, y: e.clientY || 0};
-			else
-				state.dragging = {mode: 'orbit', x: e.clientX || 0, y: e.clientY || 0};
+				drag.mode = 'pan';
+			state.dragging = drag;
 			if (canvas && canvas.setAttribute)
 				canvas.setAttribute('data-dragging', state.dragging.mode);
 			if (typeof e.preventDefault === 'function')
@@ -679,13 +747,15 @@
 			const x = e.clientX || 0;
 			const y = e.clientY || 0;
 			if (state.dragging) {
+				// Rotation follows CSS pixels (a drag feels the same at any DPR); panning moves the projected
+				// mine, which lives in buffer pixels, so it scales.
 				const dx = x - state.dragging.x;
 				const dy = y - state.dragging.y;
 				state.dragging.x = x;
 				state.dragging.y = y;
 				if (state.dragging.mode === 'pan') {
-					state.view.panX += dx;
-					state.view.panY += dy;
+					state.view.panX += dx * (state.dragging.scaleX || 1);
+					state.view.panY += dy * (state.dragging.scaleY || 1);
 				} else {
 					state.view.yaw += dx * 0.01;
 					state.view.pitch = clamp(state.view.pitch + dy * 0.01, -1.45, 1.45);
@@ -693,7 +763,8 @@
 				render();
 				return;
 			}
-			const found = hitTest(x, y);
+			const pointer = pointerPosition(e);
+			const found = hitTest(pointer.x, pointer.y, 14 * Math.max(pointer.scaleX, pointer.scaleY));
 			const key = markerKey(found);
 			if (key !== state.hoverKey) {
 				state.hoverKey = key;
@@ -740,6 +811,57 @@
 				e.preventDefault();
 			render();
 		}
+
+		// The buffer tracks the displayed size: a ResizeObserver redraws when the
+		// Create Game column grows or the window changes, with a plain window
+		// resize listener as the fallback.  Observation is idempotent and removed
+		// on dispose, so repeated modal opens never stack observers.
+		let resizeObserver = null;
+		let resizeWindow = null;
+
+		function onResize() {
+			if (disposed)
+				return;
+			render();
+		}
+
+		function observeSize() {
+			if (!canvas || resizeObserver || resizeWindow || disposed)
+				return;
+			const Ctor = opts.ResizeObserver ||
+				(doc && doc.defaultView && doc.defaultView.ResizeObserver) ||
+				(typeof ResizeObserver !== 'undefined' ? ResizeObserver : null);
+			if (typeof Ctor === 'function') {
+				try {
+					resizeObserver = new Ctor(onResize);
+					if (typeof resizeObserver.observe === 'function')
+						resizeObserver.observe(canvas);
+					return;
+				} catch (e) {
+					resizeObserver = null;
+				}
+			}
+			const win = (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : null);
+			if (win && typeof win.addEventListener === 'function') {
+				resizeWindow = win;
+				win.addEventListener('resize', onResize);
+			}
+		}
+
+		function stopObserving() {
+			if (resizeObserver) {
+				if (typeof resizeObserver.disconnect === 'function')
+					resizeObserver.disconnect();
+				resizeObserver = null;
+			}
+			if (resizeWindow) {
+				if (typeof resizeWindow.removeEventListener === 'function')
+					resizeWindow.removeEventListener('resize', onResize);
+				resizeWindow = null;
+			}
+		}
+
+		observeSize();
 
 		if (canvas && typeof canvas.addEventListener === 'function') {
 			canvas.addEventListener('mousedown', onMouseDown);
@@ -792,6 +914,7 @@
 			message: function () { return state.message; },
 			dispose: function () {
 				disposed = true;
+				stopObserving();
 				state.level = null;
 				state.scene = null;
 				state.markers = [];

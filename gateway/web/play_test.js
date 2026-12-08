@@ -257,7 +257,7 @@ function el(tag) {
 		assert.strictEqual(Browser.canSpectate({online: true, players: 2, max_players: 8, spectators: 8, max_spectators: 8}), false);
 		assert.strictEqual(Browser.canSpectate({online: true, players: 2, max_players: 8, spectators: 0, max_spectators: 0}), false);
 		assert.strictEqual(Browser.canSpectate({online: false, players: 0, max_players: 8, spectators: 0, max_spectators: 8}), false);
-		assert.strictEqual(Browser.spectateLabel({}), 'Spectate');
+		assert.strictEqual(Browser.spectateLabel({}), 'Spec');
 	}
 	// Vote overlay: tallies, casting, closed votes; toasts.
 	{
@@ -376,12 +376,20 @@ function el(tag) {
 		assert.strictEqual(p2.kb50, 0x34, 'D2 cycle secondary = KEY_PERIOD');
 		assert.strictEqual(p2.kb52, 0x23, 'D2 headlight = KEY_H');
 		assert.strictEqual(p2.kb54, 0x14, 'D2 energy-to-shield = KEY_T');
-		assert.strictEqual(p1.wsb0, 0x02, 'weapon 1 = KEY_1');
-		assert.strictEqual(p2.wsb27, 0x0B, 'weapon 0 = KEY_0');
+		assert.strictEqual(p1.wsb0, undefined, 'weapon bindings stay with the pilot file');
+		assert.strictEqual(p2.wsb27, undefined, 'weapon bindings stay with the pilot file');
 		assert.strictEqual(p2.hudMode, 0);
 		assert.strictEqual(p2.reverseStereo, 0);
-		assert.strictEqual(p2.mouseDead, 0);
-		assert.strictEqual(p2.kbSensTurn, 8);
+		// P7-10: the boot payload carries only the pre-P7-02 control set, so the
+		// native mouse/joystick tuning and keyboard sensitivity are untouched.
+		assert.strictEqual(p2.mouseX, 8, 'turn sensitivity travels as mouseX');
+		assert.strictEqual(p2.mouseY, 8, 'pitch sensitivity travels as mouseY');
+		assert.strictEqual(p2.mouseEnabled, 1);
+		assert.strictEqual(p2.invertY, 0);
+		for (const gone of ['mouseDead', 'mouseFlightSim', 'mouseFSIndicator', 'joystickEnabled',
+			'kbSensTurn', 'mouseSensTurn', 'invertPitch', 'mouseLook', 'pitchLock', 'autoLeveling',
+			'mb0', 'ma13', 'mi14', 'mo0', 'jb0', 'ja13', 'ji14', 'jsSens0'])
+			assert.strictEqual(p2[gone], undefined, 'the payload does not clobber ' + gone);
 		assert.strictEqual(Settings.toEngine(Settings.defaults(), 'd1').resMode, 0);
 		const fourThree = Settings.defaults();
 		fourThree.graphics.resMode = '43';

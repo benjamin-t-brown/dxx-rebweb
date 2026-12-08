@@ -36,6 +36,7 @@ class El {
 	add(o) { this.options.push(o); }
 	remove(i) { this.options.splice(i, 1); }
 	focus() {}
+	select() { this.selected = true; }
 	querySelector(sel) { return all(this, sel)[0] || null; }
 	querySelectorAll(sel) { return all(this, sel); }
 }
@@ -270,6 +271,18 @@ async function createScenarios() {
 	assert.deepStrictEqual(modes, ['anarchy', 'capture_flag', 'coop', 'hoard', 'team_anarchy'], 'modes come from the gateway');
 	assert.strictEqual(el('cg-players').options.length, 7, 'players 2 to 8');
 	assert.strictEqual(el('cg-players').value, '8');
+	assert.strictEqual(el('cg-name').value, "Ace's Game", 'the server name defaults to the callsign plus Game');
+	el('cg-cancel').listeners.click();
+	assert.strictEqual(el('create-modal').hidden, true, 'Cancel closes Create Game');
+	el('btn-create').listeners.click();
+	assert.strictEqual(el('cg-name').selected, true, 'the default name is selected so typing replaces it');
+	// A long callsign still respects the name field's 32-character limit.
+	store.set('dxx.callsign', 'Ace Pilot Number One');
+	el('btn-create').listeners.click();
+	assert.strictEqual(el('cg-name').value, "Ace Pilot Number One's Game", 'the default follows the current callsign');
+	assert.ok(el('cg-name').value.length <= 32, 'the default name fits the field limit');
+	store.set('dxx.callsign', 'Ace');
+	el('btn-create').listeners.click();
 
 	// The callsign rule applies first: no request and no fullscreen for a bad callsign.
 	store.set('dxx.callsign', 'A');
@@ -342,6 +355,33 @@ async function sharewareRoomCreateIsBlocked() {
 	assert.strictEqual(el('data-modal').hidden, false, 'shareware deployment explains the retail requirement');
 	assert.ok(/requires retail game data/.test(el('data-detail').text));
 	assert.strictEqual(net.filter((c) => c.url === '/api/rooms').length, 0, 'shareware-backed Create Game does not submit');
+}
+
+// The Map / Mission list is alphabetical by name (case ignored, numbers in order), with the built-in campaign first.
+async function missionOrderScenario() {
+	const rooms = {d2: Object.assign({}, ROOMS.d2, {missions: [{slug: 'z', title: 'Zeta', levels: 1}, {slug: 'b10', title: 'Base 10', levels: 1},
+		{slug: 'a', title: 'alpha', levels: 1}, {slug: 'b2', title: 'Base 2', levels: 1}, {slug: 'c', title: 'Charlie', levels: 1}]})};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms}));
+	const {el, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	el('btn-create').listeners.click();
+	assert.deepStrictEqual(el('cg-mission').options.map((o) => o.text), ['Built-in Campaign', 'alpha', 'Base 2', 'Base 10', 'Charlie', 'Zeta'],
+		'missions are alphabetical after the built-in campaign');
+}
+
+// Create Game opens on Athena when the catalog has it (Descent 2's athena2), in whichever pack holds it.
+async function defaultMissionScenario() {
+	const rooms = {d2: Object.assign({}, ROOMS.d2, {missions: [{slug: 'adak', title: 'Adak', levels: 4, pack: 'default'},
+		{slug: 'athena2', title: 'Athena 2', levels: 3, pack: 'allmissions'}]})};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms}));
+	const {el, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	el('btn-create').listeners.click();
+	assert.strictEqual(el('cg-mission').value, 'athena2', 'Create Game defaults to Athena');
+	assert.strictEqual(el('cg-pack').value, 'allmissions', 'the pack that holds Athena is selected');
+	assert.strictEqual(el('cg-level').options.length, 3, 'its levels are offered');
 }
 
 // Create Game's Map / Mission picker: the built-in campaign first, then each catalog mission.  Starting Level follows the
@@ -823,33 +863,62 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-start').hidden, false, 'the host sees Start Game');
 		assert.strictEqual(el('lb-cancel').hidden, false, 'the host sees Cancel Lobby');
 		assert.strictEqual(el('lb-leave').hidden, true, 'the host has no Leave button');
-		assert.strictEqual(el('lb-host-controls').hidden, false, 'the host sees the editable settings');
 		assert.strictEqual(el('lb-wait').hidden, true, 'the host is not told to wait');
 		assert.strictEqual(el('lb-count').textContent, '1/4');
 		assert.ok(el('lb-roster').children[0].textContent.includes('Ace (host) (you)'), 'roster marks the host and you');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'the host has no Kick button for themself');
-		// Both windows carry the interactive map preview; with no retail data
-		// installed they explain why instead of failing.
+		// Create Game carries the interactive map preview; with no retail data installed it explains why instead of failing.
 		assert.ok(el('cg-map-canvas'), 'Create Game has a map preview canvas');
 		assert.ok(/game data to preview the built-in campaign/.test(el('cg-map-status').textContent),
 			'the Create Game preview explains the missing retail data: ' + el('cg-map-status').textContent);
 		await shell.settle();
-		assert.ok(el('lb-map-canvas'), 'the Game Lobby has a map preview canvas');
-		assert.ok(/game data to preview the built-in campaign/.test(el('lb-map-status').textContent),
-			'the Lobby preview follows the host map: ' + el('lb-map-status').textContent);
 
-		// Host settings go to the gateway with the host token; its answer is the new lobby.
+		// The lobby shows the game as configured and has no inputs: a state update from the gateway re-renders it.
+		assert.ok(!el('lb-kills').listeners.change, 'the lobby has no game option inputs');
+		ws.receive(lobbyState({kill_goal: 30}));
+		assert.ok(el('lb-rules').textContent.includes('Kill goal 30'), 'the rules follow the gateway');
+		assert.ok(el('lb-map').textContent.includes('Built-in Campaign'), 'the mission is shown');
 		const seen = [];
+
+		// View Level opens the level viewer over the lobby; Okay and Esc close only it.
+		el('lb-view-level').listeners.click();
+		assert.strictEqual(el('level-modal').hidden, false, 'View Level opens the level viewer');
+		assert.ok(el('lv-map-canvas'), 'the level viewer has a map canvas');
+		await shell.settle();
+		assert.ok(/game data to preview the built-in campaign/.test(el('lv-map-status').textContent), 'the viewer explains missing retail data: ' + el('lv-map-status').textContent);
+		el('lv-ok').listeners.click();
+		assert.strictEqual(el('level-modal').hidden, true, 'Okay closes the level viewer');
+		el('lb-view-level').listeners.click();
+		shell.docListeners.keydown({key: 'Escape', target: {}, preventDefault() {}, stopPropagation() {}});
+		assert.strictEqual(el('level-modal').hidden, true, 'Esc closes only the level viewer');
+		assert.strictEqual(shell.sockets[0].readyState < 2, true, 'the lobby stays connected');
+
+		// The host's Edit Game button reopens the Create Game window on this lobby: the same form, filled in and saved with a PATCH.
+		assert.strictEqual(el('lb-edit').hidden, false, 'the host sees Edit Game');
+		el('lb-edit').listeners.click();
+		assert.strictEqual(el('create-modal').hidden, false, 'Edit Game opens the Create Game window');
+		assert.strictEqual(el('cg-title').textContent, 'Edit Game', 'the window is titled Edit Game');
+		assert.strictEqual(el('cg-submit').textContent, 'Save', 'its button saves');
+		assert.strictEqual(el('cg-name').value, el('lb-name').textContent, 'the form shows the lobby name');
+		assert.strictEqual(el('cg-name').disabled, true, 'the name is locked while editing');
+		assert.strictEqual(el('cg-lobby-row').hidden, true, 'wait-in-lobby is not offered while editing');
+		assert.strictEqual(el('cg-kills').value, '30', 'the form is filled from the current lobby');
+		shell.docListeners.keydown({key: 'Escape', target: {}, preventDefault() {}, stopPropagation() {}});
+		assert.strictEqual(el('create-modal').hidden, true, 'Esc closes only the editor');
+		assert.strictEqual(shell.sockets[0].readyState < 2, true, 'the lobby stays connected');
+		el('lb-edit').listeners.click();
 		shell.replies.lobby = (url, opts, body) => {
 			seen.push({url, method: opts.method, token: opts.headers['X-Host-Token'], body});
-			return {status: 200, body: lobbyState({kill_goal: 30})};
+			return {status: 200, body: lobbyState({kill_goal: 12})};
 		};
-		el('lb-kills').value = '30';
-		el('lb-kills').listeners.change();
+		el('cg-kills').value = '12';
+		await el('create-form').listeners.submit({preventDefault() {}});
 		await shell.settle();
-		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1', method: 'PATCH', token: 'host-tok', body: {kill_goal: 30}}],
-			'a host change is a PATCH with the host token');
-		assert.ok(el('lb-rules').textContent.includes('Kill goal 30'), 'the rules follow the gateway');
+		assert.strictEqual(seen.length, 1, 'saving sends one request');
+		assert.deepStrictEqual([seen[0].url, seen[0].method, seen[0].token, seen[0].body.kill_goal], ['/api/rooms/room-l1', 'PATCH', 'host-tok', 12], 'a save is a PATCH with the host token');
+		assert.strictEqual(el('create-modal').hidden, true, 'a save closes the editor');
+		assert.ok(el('lb-rules').textContent.includes('Kill goal 12'), 'the lobby shows the saved rules');
+		seen.length = 0;
 
 		// Start Game: fullscreen is requested by the click, and the engine boots once the starting event arrives.
 		seen.length = 0;
@@ -911,7 +980,7 @@ async function lobbyScenarios() {
 	{
 		const shell = await guestLobbyShell('Lobby Open');
 		const {el, sockets, scripts, stub, ws} = shell;
-		assert.strictEqual(joinButton(shell, 'Lobby Open').textContent, 'Join Lobby', 'a lobby row says Join Lobby');
+		assert.strictEqual(joinButton(shell, 'Lobby Open').textContent, 'Join', 'a lobby row just says Join');
 		assert.strictEqual(joinButton(shell, 'Open Arena').textContent, 'Join', 'a game row says Join');
 		assert.ok(rowFor(shell, 'Lobby Open').children[0].children.some((c) => c.textContent === 'LOBBY'), 'a lobby row shows LOBBY');
 		assert.strictEqual(sockets.length, 1);
@@ -921,8 +990,8 @@ async function lobbyScenarios() {
 		assert.deepStrictEqual(ws.sent, [], 'a guest claims nothing');
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', max_players: 4,
 			players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
-		assert.strictEqual(el('lb-host-controls').hidden, true, 'a guest has no settings controls');
 		assert.strictEqual(el('lb-start').hidden, true, 'a guest has no Start Game');
+		assert.strictEqual(el('lb-edit').hidden, true, 'a guest has no Edit Game');
 		assert.strictEqual(el('lb-cancel').hidden, true, 'a guest has no Cancel Lobby');
 		assert.strictEqual(el('lb-leave').hidden, false, 'a guest has Leave Lobby');
 		assert.strictEqual(el('lb-wait').hidden, false, 'a guest waits for the host');
@@ -965,7 +1034,7 @@ async function lobbyScenarios() {
 		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
 		await shell.settle();
 		await new Promise((r) => setTimeout(r, 20));
-		assert.strictEqual(joinButton(shell, 'Lobby Vault').textContent, 'Join Lobby');
+		assert.strictEqual(joinButton(shell, 'Lobby Vault').textContent, 'Join');
 		joinButton(shell, 'Lobby Vault').listeners.click({stopPropagation() {}});
 		assert.strictEqual(shell.el('password-modal').hidden, false, 'a passworded lobby asks for the password');
 		assert.strictEqual(shell.sockets.length, 0, 'no socket before the password is accepted');
@@ -1050,43 +1119,6 @@ async function missionPackScenario() {
 	assert.strictEqual(post.body.allow_join_in_progress, false, 'the join-in-progress switch is sent');
 }
 
-// The host switches map and level through POST /switch-map, and toggles whether
-// latecomers may join.  The replies are the gateway's lobby state.
-async function lobbyMapSwitchScenarios() {
-	const shell = await hostedLobbyShell();
-	const {el} = shell;
-	const seen = [];
-	shell.replies.lobby = (url, opts, body) => {
-		seen.push({url, method: opts.method, body});
-		return {status: 200, body: lobbyState({allow_join_in_progress: false})};
-	};
-	el('lb-joinprogress').checked = false;
-	el('lb-joinprogress').listeners.change();
-	await shell.settle();
-	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1', method: 'PATCH', body: {allow_join_in_progress: false}}],
-		'the join-in-progress switch is a host PATCH');
-	assert.ok(el('lb-rules').textContent.includes('join in progress off'), 'the lobby shows the switch');
-
-	seen.length = 0;
-	shell.replies.lobby = (url, opts, body) => {
-		seen.push({url, method: opts.method, body});
-		return {status: 200, body: {ok: true, lobby: lobbyState({mission: 'adak', mission_title: 'Adak', level: 1, allow_join_in_progress: false})}};
-	};
-	el('lb-mission').value = 'adak';
-	el('lb-mission').listeners.change();
-	await shell.settle();
-	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/switch-map', method: 'POST', body: {mission: 'adak', level: 1}}],
-		'the host map change uses the host action API');
-	assert.strictEqual(el('lb-map').textContent, 'Adak - Level 1', 'the lobby follows the switch');
-
-	seen.length = 0;
-	el('lb-level').value = '3';
-	el('lb-level').listeners.change();
-	await shell.settle();
-	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/switch-map', method: 'POST', body: {mission: 'adak', level: 3}}],
-		'the level change stays on the current mission');
-}
-
 // A live match with join-in-progress off is advisory in the browser (a
 // rostered player must still be able to reclaim a slot); the gateway's
 // join-check answers with the definitive admit/refuse decision.
@@ -1108,7 +1140,7 @@ async function joinInProgressBrowserChecks() {
 }
 
 // Direct lobby invite links, the persistent post-game summary, chat origin
-// badges and the in-lobby retail data loader, all driven through the shell.
+// badges all driven through the shell.
 async function postGameInviteScenarios() {
 	// /?lobby=<id> opens a listed lobby before any browser click, and before
 	// game data is loaded.
@@ -1122,12 +1154,11 @@ async function postGameInviteScenarios() {
 		assert.strictEqual(sockets.length, 1, 'the lobby socket opens');
 		const ws = sockets[0];
 		assert.strictEqual(ws.url, 'wss://play.test/ws/lobby/room-open?callsign=Ace', 'the invite socket carries the callsign');
-		assert.ok(/retail data ready/i.test(el('lb-data-status').textContent), 'the in-lobby loader reports installed retail data');
 		ws.open();
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}],
 			invite_url: 'https://play.test/?lobby=room-open'}));
 		assert.strictEqual(el('lb-invite').href, 'https://play.test/?lobby=room-open', 'the lobby shows its invite link');
-		assert.ok(el('lb-copy-invite'), 'every lobby has a Copy Invite Link button');
+		assert.ok(!el('lb-copy-invite').listeners.click, 'the lobby has no Copy Invite Link button');
 
 		// In-game chat is badged; a lobby line is not.
 		ws.receive({type: 'chat', from: 'Host', text: 'gg', badge: 'In-Game'});
@@ -1151,15 +1182,50 @@ async function postGameInviteScenarios() {
 		assert.strictEqual(el('lb-start').textContent, 'Start Next Match', 'the host launches the next round from the same lobby');
 		assert.strictEqual(el('lb-cancel').textContent, 'End Room');
 		assert.ok(/next match/.test(el('lb-wait').textContent));
+	}
 
-		// The in-lobby loader validates its inputs through the existing zip path.
-		el('lb-data-url').value = 'not-a-url';
-		el('lb-data-url-form').listeners.submit({preventDefault() {}});
+	// An invite arrival without retail data lands in the Join Lobby window: nothing joins until the data is loaded, and
+	// Cancel returns to the server browser.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', false, '?game=d2&lobby=room-open');
+		const {el, sockets} = shell;
 		await shell.settle();
-		assert.ok(/http:\/\/ or https:\/\//.test(el('lb-data-detail').textContent), 'the URL loader asks for http(s)');
-		el('lb-data-dropzone').listeners.drop({preventDefault() {}, dataTransfer: {files: [{name: 'notes.txt', type: 'text/plain'}]}});
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(el('invite-modal').hidden, false, 'an invite without game data opens Join Lobby');
+		assert.strictEqual(el('iv-data-section').hidden, false, 'the game data section is shown');
+		assert.strictEqual(el('iv-callsign-section').hidden, true, 'a pilot who already has a callsign is not asked for one');
+		assert.ok(/No Descent 2 game data yet/.test(el('iv-data-status').textContent), el('iv-data-status').textContent);
+		assert.strictEqual(el('iv-join').disabled, true, 'Join waits for the game data');
+		assert.strictEqual(sockets.length, 0, 'no lobby socket opens without game data');
+		el('iv-cancel').listeners.click();
+		assert.strictEqual(el('invite-modal').hidden, true, 'Cancel closes Join Lobby');
+		assert.strictEqual(sockets.length, 0, 'Cancel never joins');
+		assert.ok(el('body').classes.has('sp-page') === false, 'Cancel lands on the server browser');
+	}
+
+	// An invite arrival without a callsign asks for one in the same window; Join enables once it is valid.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', true, '?game=d2&lobby=room-open');
+		const {el, sockets, store} = shell;
+		store.delete('dxx.callsign');
 		await shell.settle();
-		assert.ok(/\.zip/.test(el('lb-data-detail').textContent), 'the dropzone refuses a non-zip file');
+		await new Promise((r) => setTimeout(r, 20));
+		assert.strictEqual(el('invite-modal').hidden, false, 'an invite without a callsign opens Join Lobby');
+		assert.strictEqual(el('iv-callsign-section').hidden, false, 'the callsign field is shown');
+		assert.strictEqual(el('iv-data-section').hidden, true, 'a pilot with game data is not asked for it');
+		assert.strictEqual(el('iv-join').disabled, true, 'Join waits for a callsign');
+		el('iv-callsign').value = 'A';
+		el('iv-callsign').listeners.input();
+		assert.ok(/2 to 20/.test(el('iv-callsign-msg').textContent), 'a bad callsign shows its message: ' + el('iv-callsign-msg').textContent);
+		assert.strictEqual(el('iv-join').disabled, true);
+		el('iv-callsign').value = 'Ace';
+		el('iv-callsign').listeners.input();
+		assert.strictEqual(el('iv-join').disabled, false, 'a valid callsign enables Join');
+		assert.strictEqual(sockets.length, 0, 'nothing joins until Join is clicked');
+		el('iv-join').listeners.click();
+		await shell.settle();
+		assert.strictEqual(el('invite-modal').hidden, true, 'Join closes the window');
+		assert.strictEqual(sockets.length, 1, 'Join enters the lobby');
 	}
 
 	// /?lobby=<passworded id> prompts for the password, then opens the lobby.
@@ -1187,8 +1253,9 @@ async function run() {
 	await createScenarios();
 	await sharewareRoomCreateIsBlocked();
 	await missionPickerScenarios();
+	await defaultMissionScenario();
+	await missionOrderScenario();
 	await missionPackScenario();
-	await lobbyMapSwitchScenarios();
 	await postGameInviteScenarios();
 	await joinInProgressBrowserChecks();
 	await anarchyOnlyModeScenario();

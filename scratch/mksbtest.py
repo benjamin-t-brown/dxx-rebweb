@@ -1,0 +1,12 @@
+import re
+html=open('scratch/sb.html',encoding='utf-8').read()
+css=open('gateway/web/play/shell.css',encoding='utf-8').read()
+html=re.sub(r'<script[^>]*>.*?</script>','',html,flags=re.S)
+html=re.sub(r'<link[^>]*shell\.css[^>]*>',lambda m:'<style>'+css+'</style>',html)
+html=html.replace('<head>','<head><base href="http://localhost:8080/">',1)
+m=re.search(r'<tr class="server".*?</tr>',html,flags=re.S)
+row=m.group(0)
+lobby=re.sub(r'<button type="button" class="join spectate".*?</button>','',row,flags=re.S).replace('D1X Local Anarchy',"Ben's Game")
+html=html.replace(row,row+lobby+row.replace('D1X Local Anarchy','D2X Local Anarchy'),1)
+open('scratch/sbtest.html','w',encoding='utf-8').write(html.replace('>Spectate<','>Spec<'))
+print('ok')

@@ -347,7 +347,7 @@
 		// profile instead of carrying the last import into the new pilot.  A
 		// profile with no saved values is seeded from the engine's native files.
 		startProfile(game, callsign());
-		document.title = 'DXX-Rebirth-Web';
+		document.title = 'DXX-Rebweb';
 		// The Singleplayer page is headed by the game's splash logo, then its launch GIF (shown at 2x, crisp).
 		const splash = $('sp-title');
 		splash.alt = 'Singleplayer ' + (g === 'd2' ? 'Descent 2' : 'Descent 1');
@@ -408,7 +408,7 @@
 			renderServers();
 			renderBadge();
 			renderDataModal();
-			renderLobbyData();
+			renderInvite();
 			const waiting = dataWaiters;
 			dataWaiters = [];
 			for (const fn of waiting)
@@ -606,142 +606,6 @@
 	function openFileChooser() {
 		if (!installing)
 			$('data-file').click();
-	}
-
-	/* ---- in-lobby retail game data loader ---- */
-
-	// A friend who arrives through an invite link may have no game data yet.
-	// The lobby installs a retail .zip in place, using the same IDBFS path as
-	// the Game Data modal, so the player never leaves the lobby.
-	let lobbyInstalling = false;
-
-	function lobbyDataTarget() {
-		return (lobbyView && lobbyView.reqGame) || game;
-	}
-
-	function renderLobbyData() {
-		if (!$('lb-data-status'))
-			return;
-		const target = lobbyDataTarget();
-		const name = GAME_NAME[target] || 'Descent';
-		const status = $('lb-data-status');
-		let text;
-		if (dataReady && target === game) {
-			text = name + ' retail data ready';
-			status.className = 'lb-data-status ok';
-		} else if (cachedEdition === 'shareware' && target === game) {
-			text = RETAIL_NEEDED + ': load your ' + name + ' retail .zip to play';
-			status.className = 'lb-data-status need';
-		} else {
-			text = 'No ' + name + ' game data yet: load your retail .zip to play';
-			status.className = 'lb-data-status need';
-		}
-		status.textContent = text;
-		$('lb-data-ready').hidden = !(dataReady && target === game);
-		$('lb-data-dropzone').classList.toggle('busy', lobbyInstalling);
-		$('lb-data-url').disabled = lobbyInstalling;
-		$('lb-data-url-load').disabled = lobbyInstalling;
-	}
-
-	function lobbySetDetail(text, cls) {
-		const detail = $('lb-data-detail');
-		detail.textContent = text;
-		detail.className = 'field-msg' + (cls ? ' ' + cls : '');
-	}
-
-	function lobbyProgress(text, fraction) {
-		$('lb-data-fill').style.width = Math.round(100 * Math.max(0, Math.min(1, fraction))) + '%';
-		lobbySetDetail(text, '');
-	}
-
-	function lobbyZipReport(p) {
-		if (p.phase === 'download')
-			return lobbyProgress('Downloading ' + fmtBytes(p.received) + (p.total ? ' of ' + fmtBytes(p.total) : '') + '...',
-				p.total ? p.received / p.total : 0);
-		if (p.phase === 'extract')
-			return lobbyProgress('Unpacking ' + p.name + ' (' + p.index + '/' + p.count + ')...', p.index / p.count);
-		return lobbyProgress('Saving to browser storage...', 1);
-	}
-
-	async function runLobbyInstall(task) {
-		if (lobbyInstalling)
-			return;
-		lobbyInstalling = true;
-		$('lb-data-bar').hidden = false;
-		$('lb-data-fill').style.width = '0';
-		renderLobbyData();
-		try {
-			lobbySetDetail(await task(), 'ok');
-		} catch (e) {
-			lobbySetDetail(String(e && e.message || e), 'err');
-		}
-		lobbyInstalling = false;
-		$('lb-data-bar').hidden = true;
-		bumpDataEpoch();
-		await refreshData();
-		renderLobbyData();
-	}
-
-	function loadLobbyZipFile(file) {
-		if (!file)
-			return;
-		const target = lobbyDataTarget();
-		if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') {
-			lobbySetDetail('Choose a .zip file of your ' + (GAME_NAME[target] || '') + ' game data.', 'err');
-			return;
-		}
-		return runLobbyInstall(async function () {
-			const names = await DxxShareware.installFromZipFile(window.indexedDB, target, file, lobbyZipReport);
-			return (GAME_NAME[target] || '') + ' retail data installed (' + names.length + ' files from ' + file.name + ').';
-		});
-	}
-
-	function loadLobbyZipUrl() {
-		const target = lobbyDataTarget();
-		const url = $('lb-data-url').value.trim();
-		if (!/^https?:\/\/\S+$/i.test(url)) {
-			lobbySetDetail('Paste a link that starts with http:// or https://.', 'err');
-			return;
-		}
-		return runLobbyInstall(async function () {
-			const names = await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, target, url, lobbyZipReport);
-			$('lb-data-url').value = '';
-			return (GAME_NAME[target] || '') + ' retail data installed (' + names.length + ' files).';
-		});
-	}
-
-	function openLobbyFileChooser() {
-		if (!lobbyInstalling)
-			$('lb-data-file').click();
-	}
-
-	// Copy the room's invite link.  navigator.clipboard is unavailable on
-	// insecure origins, so a selected hidden input is the fallback.
-	function copyLobbyInvite() {
-		const lobby = lobbyView;
-		const st = lobby && lobby.state;
-		if (!st)
-			return;
-		const url = st.invite_url || DxxBrowser.inviteUrl({id: lobby.id}, location);
-		const done = function () { lobbyToast(1, 'Invite link copied: ' + url); };
-		const fallback = function () {
-			try {
-				const input = document.createElement('input');
-				input.value = url;
-				document.body.appendChild(input);
-				if (input.select)
-					input.select();
-				if (document.execCommand)
-					document.execCommand('copy');
-				input.remove();
-			} catch (e) { /* clipboard unavailable */ }
-			done();
-		};
-		if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-			navigator.clipboard.writeText(url).then(done, fallback);
-			return;
-		}
-		fallback();
 	}
 
 	/* ---- server browser ---- */
@@ -1359,15 +1223,15 @@
 		capture_flag: 'Capture the Flag', hoard: 'Hoard'};
 	const ROOM_PLAYERS = [2, 3, 4, 5, 6, 7, 8];
 
-	/* ---- interactive map preview: Create Game, Lobby and Server Browser ---- */
+	/* ---- interactive map preview: Create Game, the lobby's Level Viewer and Server Browser ---- */
 
 	// The three views share one cached level loader, so switching between the
 	// Create Game form and a lobby socket state never re-downloads a map.
 	const STATIC_PREVIEW_IDS = {
 		cg: {canvas: 'cg-map-canvas', status: 'cg-map-status', legend: 'cg-map-legend',
 			reset: 'cg-map-reset', legendToggle: 'cg-map-legend-toggle', title: 'cg-map-title'},
-		lb: {canvas: 'lb-map-canvas', status: 'lb-map-status', legend: 'lb-map-legend',
-			reset: 'lb-map-reset', legendToggle: 'lb-map-legend-toggle', title: 'lb-map-preview-title'},
+		lv: {canvas: 'lv-map-canvas', status: 'lv-map-status', legend: 'lv-map-legend',
+			reset: 'lv-map-reset', legendToggle: 'lv-map-legend-toggle', title: 'lv-map-title'},
 	};
 	const previewControllers = new Map();
 	const previewRequests = new Map();
@@ -1482,8 +1346,8 @@
 		previewRequests.clear();
 		if (previewControllers.has('cg'))
 			refreshCreatePreview();
-		if (previewControllers.has('lb') && lobbyView && lobbyView.state)
-			refreshLobbyPreview(lobbyView.state);
+		if (levelViewOpen && lobbyView && lobbyView.state)
+			refreshLevelView(lobbyView.state);
 	}
 
 	function missionTitleFor(select) {
@@ -1502,13 +1366,32 @@
 		refreshPreview('cg', createPreviewRequest());
 	}
 
-	function refreshLobbyPreview(st) {
+	// The lobby's View Level window: the interactive map preview of the lobby's current mission and level.  It opens over
+	// the lobby, so its X, Esc and Okay close only it.
+	let levelViewOpen = false;
+
+	function refreshLevelView(st) {
+		staticPreview('lv');
+		refreshPreview('lv', {game: DxxBrowser.gameKey(st.game) || game, mission: st.mission || '',
+			level: Number(st.level) || 1, title: st.mission_title || st.mission || 'Built-in Campaign'});
+	}
+
+	function openLevelView() {
+		const st = lobbyView && lobbyView.state;
 		if (!st)
 			return;
-		staticPreview('lb');
-		refreshPreview('lb', {game: DxxBrowser.gameKey(st.game) || game, mission: st.mission || '',
-			level: Number(st.level) || 1,
-			title: st.mission_title || st.mission || 'Built-in Campaign'});
+		levelViewOpen = true;
+		$('level-modal').hidden = false;
+		refreshLevelView(st);
+		// The preview now has its displayed size: sync the canvas buffer before the ResizeObserver's first tick.
+		const preview = previewControllers.get('lv');
+		if (preview && typeof preview.render === 'function')
+			preview.render();
+	}
+
+	function closeLevelView() {
+		levelViewOpen = false;
+		$('level-modal').hidden = true;
 	}
 
 	// The Server Browser details row carries its own preview, with the view the
@@ -1610,15 +1493,18 @@
 		const pairs = [];
 		if (!q || builtin.toLowerCase().indexOf(q) >= 0)
 			pairs.push([builtin, '']);
+		const found = [];
 		for (const m of opts.missions) {
 			const p = m.pack || 'default';
 			if (pack !== 'all' && p !== pack)
 				continue;
 			if (q && (String(m.title || '').toLowerCase().indexOf(q) < 0 && String(m.slug || '').toLowerCase().indexOf(q) < 0))
 				continue;
-			pairs.push([m.title || m.slug, m.slug]);
+			found.push([m.title || m.slug, m.slug]);
 		}
-		return pairs;
+		// Alphabetical by name (digits in order, case ignored), after the built-in campaign.
+		found.sort(function (a, b) { return a[0].localeCompare(b[0], undefined, {numeric: true, sensitivity: 'base'}); });
+		return pairs.concat(found);
 	}
 
 	// Repopulates a Map / Mission select from its pack and search controls,
@@ -1693,18 +1579,115 @@
 		});
 	}
 
+	// The pilot's callsign names the game unless the host types something else; the field's 32-character limit applies.
+	function defaultServerName() {
+		const cs = callsign();
+		return (cs ? cs + "'s Game" : '').slice(0, 32);
+	}
+
+	// The Create Game window doubles as the host's lobby editor: the same form, filled from the lobby, saved with a
+	// PATCH.  The name and "wait in lobby" belong to creation, so they are locked or hidden while editing.
+	let editingLobby = null;
+
+	function setEditMode(on) {
+		$('create-modal').classList.toggle('editing', on);
+		$('cg-title').textContent = on ? 'Edit Game' : 'Create Game';
+		$('cg-submit').textContent = on ? 'Save' : 'Create';
+		$('cg-name').disabled = on;
+		$('cg-lobby-row').hidden = on;
+		$('cg-password').placeholder = on ? 'Leave blank to keep the current password' : '';
+	}
+
+	function closeEditGame() {
+		editingLobby = null;
+		setEditMode(false);
+		$('create-modal').hidden = true;
+		setFormError('cg-error', '');
+	}
+
+	function openEditGame() {
+		const lobby = lobbyView;
+		const st = lobby && lobby.state;
+		if (!lobby || !lobby.isHost || !st)
+			return;
+		const opts = roomOptions();
+		editingLobby = lobby;
+		setEditMode(true);
+		fillPackSelect($('cg-pack'));
+		const current = opts.missions.find(function (m) { return m.slug === st.mission; });
+		$('cg-pack').value = current ? (current.pack || 'default') : 'default';
+		$('cg-mission-search').value = '';
+		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', st.mission || '');
+		updateLevels();
+		$('cg-level').value = String(st.level);
+		refreshCreatePreview();
+		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
+		$('cg-mode').value = st.mode;
+		updateModes();
+		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
+		$('cg-players').value = String(st.max_players);
+		$('cg-name').value = st.name;
+		$('cg-kills').value = String(st.kill_goal);
+		$('cg-time').value = String(st.time_limit);
+		$('cg-password').value = '';
+		$('cg-joinprogress').checked = st.allow_join_in_progress !== false;
+		$('cg-unlisted').checked = !!st.unlisted;
+		$('cg-login-row').hidden = true;
+		setFormError('cg-error', '');
+		$('create-modal').hidden = false;
+	}
+
+	// Saves the edited game: one PATCH carries the map, level and every setting the gateway lets a host change.
+	async function submitEdit() {
+		const lobby = editingLobby;
+		if (!lobby || lobbyView !== lobby || !lobby.isHost) {
+			closeEditGame();
+			return;
+		}
+		const body = {mission: $('cg-mission').value, level: Number($('cg-level').value) || 1, mode: $('cg-mode').value,
+			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), max_players: Number($('cg-players').value),
+			allow_join_in_progress: $('cg-joinprogress').checked, unlisted: $('cg-unlisted').checked};
+		if ($('cg-password').value)
+			body.password = $('cg-password').value;
+		$('cg-submit').disabled = true;
+		setFormError('cg-error', '');
+		try {
+			const res = await DxxBrowser.lobbyHostCall(netDeps(), base, lobby.id, lobby.hostToken, 'PATCH', '', body);
+			if (!res.ok) {
+				setFormError('cg-error', res.body.error || 'The gateway refused that (HTTP ' + res.status + ').');
+				return;
+			}
+			$('cg-password').value = '';
+			if (lobbyView === lobby) {
+				lobby.state = res.body;
+				closeEditGame();
+				renderLobby();
+			}
+		} catch (err) {
+			setFormError('cg-error', err && err.message || String(err));
+		} finally {
+			$('cg-submit').disabled = false;
+		}
+	}
+
+	// A new game starts on Athena (Descent 1's "athena", Descent 2's "athena2") when the catalog has it, else the built-in campaign.
+	const DEFAULT_MISSION = {d1: 'athena', d2: 'athena2'};
+
 	function showCreateForm() {
 		const opts = roomOptions();
+		editingLobby = null;
+		setEditMode(false);
 		fillPackSelect($('cg-pack'));
-		$('cg-pack').value = 'default';
+		const athena = opts.missions.find(function (m) { return m.slug === DEFAULT_MISSION[game]; });
+		$('cg-pack').value = athena ? (athena.pack || 'default') : 'default';
 		$('cg-mission-search').value = '';
-		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', '');
+		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', athena ? athena.slug : '');
 		updateLevels();
 		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
 		updateModes();
 		fillSelect($('cg-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
 		$('cg-players').value = '8';
-		$('cg-name').value = '';
+		$('cg-name').value = defaultServerName();
 		$('cg-kills').value = '20';
 		$('cg-time').value = '0';
 		$('cg-password').value = '';
@@ -1714,13 +1697,23 @@
 		$('cg-login-row').hidden = !webConfig.login_enabled;
 		setFormError('cg-error', '');
 		openModal('create-modal');
-		$('cg-name').focus();
+		// The preview now has its displayed size: sync the canvas buffer before the ResizeObserver's first tick.
+		const preview = previewControllers.get('cg');
+		if (preview && typeof preview.render === 'function')
+			preview.render();
+		// Select the default name so the first keystroke replaces it; it stays editable.
+		const nameInput = $('cg-name');
+		nameInput.focus();
+		if (typeof nameInput.select === 'function')
+			nameInput.select();
 	}
 
 	async function submitCreate(e) {
 		e.preventDefault();
 		if (booted)
 			return;
+		if (editingLobby)
+			return submitEdit();
 		// The same callsign rule as joining: a room is made for a named pilot.
 		const cs = checkCallsign(store.getItem('dxx.callsign') || '');
 		if (!cs.ok) {
@@ -1788,7 +1781,17 @@
 
 	// Opens the lobby window on a room: a listing (or create reply) with id, name and ws_url.  token is the join
 	// token for a passworded lobby; hostToken is only known to the creator, and makes this window the host's.
+	// The lobby has no game data loader of its own, so a player without retail data is sent to Game Data first.
 	function openLobbyWindow(room, token, hostToken) {
+		whenDataCurrent(function (ready) {
+			if (!ready)
+				openNeedData();
+			else
+				showLobbyWindow(room, token, hostToken);
+		});
+	}
+
+	function showLobbyWindow(room, token, hostToken) {
 		endLobby('');
 		const lobby = {id: room.id, name: room.name, ws_url: room.ws_url, token: token || '', hostToken: hostToken || '',
 			callsign: callsign(), reqGame: game, state: null, ws: null, seen: false, isHost: false};
@@ -1848,6 +1851,10 @@
 		if (!lobby)
 			return;
 		lobbyView = null;
+		if (editingLobby)
+			closeEditGame();
+		if (levelViewOpen)
+			closeLevelView();
 		$('lobby-modal').hidden = true;
 		try {
 			if (lobby.ws && lobby.ws.readyState <= 1)
@@ -1949,18 +1956,16 @@
 		renderLobbySummary(st);
 		$('lb-count').textContent = st.players.length + '/' + st.max_players;
 		renderRoster(st, lobby, host);
-		$('lb-host-controls').hidden = !host;
 		$('lb-wait').hidden = host;
+		if (levelViewOpen)
+			refreshLevelView(st);
+		$('lb-edit').hidden = !host;
 		$('lb-start').hidden = !host;
 		$('lb-cancel').hidden = !host;
 		$('lb-leave').hidden = host;
 		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
 		$('lb-cancel').textContent = st.post_game ? 'End Room' : 'Cancel Lobby';
 		$('lb-wait').textContent = st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
-		if (host)
-			syncHostControls(st);
-		renderLobbyData();
-		refreshLobbyPreview(st);
 	}
 
 	// The post-game banner: the map just played and its final scoreboard.
@@ -2006,36 +2011,6 @@
 		}
 	}
 
-	// The host's controls show the lobby's settings; their choices come from the gateway's Create Game options.
-	function syncHostControls(st) {
-		const opts = roomOptions();
-		if (!$('lb-pack').options.length)
-			fillPackSelect($('lb-pack'));
-		if (!$('lb-mode-select').options.length)
-			fillSelect($('lb-mode-select'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
-		if (!$('lb-players').options.length)
-			fillSelect($('lb-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
-		const current = st.mission || '';
-		const visible = Array.from($('lb-mission').options).map(function (o) { return o.value; });
-		if (!visible.length || visible.indexOf(current) < 0)
-			fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', current);
-		$('lb-mission').value = current;
-		const mission = missionFor('lb-mission');
-		const levels = Math.max(1, mission.levels | 0);
-		if ($('lb-level').options.length !== levels)
-			fillSelect($('lb-level'), Array.from({length: levels}, function (_, i) { return ['Level ' + (i + 1), String(i + 1)]; }));
-		$('lb-level').value = String(st.level);
-		$('lb-level-row').hidden = levels <= 1;
-		$('lb-mode-select').value = st.mode;
-		const coop = Array.from($('lb-mode-select').options).find(function (o) { return o.value === 'coop'; });
-		if (coop)
-			coop.disabled = !!mission.anarchy_only;
-		$('lb-kills').value = String(st.kill_goal);
-		$('lb-time').value = String(st.time_limit);
-		$('lb-players').value = String(st.max_players);
-		$('lb-joinprogress').checked = st.allow_join_in_progress !== false;
-	}
-
 	// Runs a host action on the open lobby.  Resolves to the reply when the gateway accepted it; a refusal shows inline.
 	async function hostAction(method, sub, body) {
 		const lobby = lobbyView;
@@ -2053,36 +2028,6 @@
 		if (lobbyView === lobby)
 			renderLobby();
 		return null;
-	}
-
-	// A change to the host's settings: the gateway answers with the lobby as it now stands.
-	async function lobbyPatch(body) {
-		const lobby = lobbyView;
-		const res = await hostAction('PATCH', '', body);
-		if (res && lobbyView === lobby) {
-			lobby.state = res.body;
-			renderLobby();
-		}
-	}
-
-	// The host switches map or level.  The same endpoint serves a live match,
-	// where the gateway forwards it to the dedicated server's switch_map RPC.
-	async function hostSwitchMap(mission, level) {
-		const lobby = lobbyView;
-		if (!lobby || !lobby.isHost)
-			return;
-		const body = {mission: mission};
-		if (level)
-			body.level = Number(level);
-		const res = await hostAction('POST', '/switch-map', body);
-		if (res && lobbyView === lobby) {
-			if (res.body.lobby) {
-				lobby.state = res.body.lobby;
-				renderLobby();
-			} else {
-				lobbyToast(1, 'Switched to ' + mission + (level ? ' level ' + level : '') + '.');
-			}
-		}
 	}
 
 	async function startLobby() {
@@ -2141,11 +2086,29 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal', 'replays-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal', 'replays-modal', 'invite-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
 	}
+	// The X and Esc: while the invite window is open they cancel it; while the lobby editor or the Level Viewer is open they close only it, never the lobby underneath.
+	function dismissModal() {
+		if (inviteJoin) {
+			cancelInvite();
+			return;
+		}
+		if (levelViewOpen) {
+			closeLevelView();
+			return;
+		}
+		if (editingLobby) {
+			closeEditGame();
+			return;
+		}
+		stopListening();
+		closeModals();
+	}
+
 	function closeModals() {
 		if (lobbyView)
 			endLobby('');
@@ -3332,57 +3295,45 @@
 	});
 	$('create-form').addEventListener('submit', submitCreate);
 	$('lb-leave').addEventListener('click', function () { endLobby(''); });
+	$('lb-edit').addEventListener('click', openEditGame);
+	$('cg-cancel').addEventListener('click', dismissModal);
 	$('lb-cancel').addEventListener('click', cancelLobby);
 	$('lb-start').addEventListener('click', startLobby);
 	$('lb-chat-form').addEventListener('submit', function (e) { e.preventDefault(); sendLobbyChat(); });
-	$('lb-mission').addEventListener('change', function () {
-		hostSwitchMap($('lb-mission').value, 1);
+	$('lb-view-level').addEventListener('click', openLevelView);
+	$('lv-ok').addEventListener('click', closeLevelView);
+	$('iv-join').addEventListener('click', submitInviteJoin);
+	$('iv-cancel').addEventListener('click', cancelInvite);
+	$('iv-callsign').addEventListener('input', function () {
+		setCallsign($('iv-callsign').value);
+		$('iv-callsign-msg').textContent = checkCallsign($('iv-callsign').value).message;
+		renderInvite();
 	});
-	$('lb-pack').addEventListener('change', function () {
-		fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', lobbyView && lobbyView.state ? lobbyView.state.mission : '');
-	});
-	$('lb-mission-search').addEventListener('input', function () {
-		fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', lobbyView && lobbyView.state ? lobbyView.state.mission : '');
-	});
-	$('lb-joinprogress').addEventListener('change', function () {
-		lobbyPatch({allow_join_in_progress: $('lb-joinprogress').checked});
-	});
-	$('lb-mode-select').addEventListener('change', function () { lobbyPatch({mode: $('lb-mode-select').value}); });
-	$('lb-level').addEventListener('change', function () {
-		const mission = lobbyView && lobbyView.state ? lobbyView.state.mission || '' : $('lb-mission').value;
-		hostSwitchMap(mission, Number($('lb-level').value));
-	});
-	$('lb-kills').addEventListener('change', function () { lobbyPatch({kill_goal: Number($('lb-kills').value)}); });
-	$('lb-time').addEventListener('change', function () { lobbyPatch({time_limit: Number($('lb-time').value)}); });
-	$('lb-players').addEventListener('change', function () { lobbyPatch({max_players: Number($('lb-players').value)}); });
-	$('lb-copy-invite').addEventListener('click', copyLobbyInvite);
-	$('lb-data-dropzone').addEventListener('click', openLobbyFileChooser);
-	$('lb-data-dropzone').addEventListener('keydown', function (e) {
+	$('iv-data-dropzone').addEventListener('click', function () { if (!inviteInstalling) $('iv-data-file').click(); });
+	$('iv-data-dropzone').addEventListener('keydown', function (e) {
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			openLobbyFileChooser();
+			if (!inviteInstalling)
+				$('iv-data-file').click();
 		}
 	});
-	$('lb-data-dropzone').addEventListener('dragover', function (e) {
+	$('iv-data-dropzone').addEventListener('dragover', function (e) {
 		e.preventDefault();
-		$('lb-data-dropzone').classList.add('over');
+		$('iv-data-dropzone').classList.add('over');
 	});
-	$('lb-data-dropzone').addEventListener('dragleave', function () {
-		$('lb-data-dropzone').classList.remove('over');
-	});
-	$('lb-data-dropzone').addEventListener('drop', function (e) {
+	$('iv-data-dropzone').addEventListener('dragleave', function () { $('iv-data-dropzone').classList.remove('over'); });
+	$('iv-data-dropzone').addEventListener('drop', function (e) {
 		e.preventDefault();
-		$('lb-data-dropzone').classList.remove('over');
+		$('iv-data-dropzone').classList.remove('over');
 		if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)
-			loadLobbyZipFile(e.dataTransfer.files[0]);
+			loadInviteZipFile(e.dataTransfer.files[0]);
 	});
-	$('lb-data-file').addEventListener('change', function () {
-		const file = $('lb-data-file').files && $('lb-data-file').files[0];
-		loadLobbyZipFile(file);
+	$('iv-data-file').addEventListener('change', function () {
+		loadInviteZipFile($('iv-data-file').files && $('iv-data-file').files[0]);
 	});
-	$('lb-data-url-form').addEventListener('submit', function (e) {
+	$('iv-data-url-form').addEventListener('submit', function (e) {
 		e.preventDefault();
-		loadLobbyZipUrl();
+		loadInviteZipUrl();
 	});
 	$('cs-ok').addEventListener('click', function () {
 		closeModals();
@@ -3411,11 +3362,11 @@
 	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const btn of document.querySelectorAll('.modal-close'))
-		btn.addEventListener('click', function () { stopListening(); closeModals(); });
+		btn.addEventListener('click', function () { dismissModal(); });
 	// Clicking the backdrop closes a modal, except the Settings, Create Game, password and Game Data windows: only their X
 	// (or OK) closes them, so a half-filled form, an edit in progress or a running install is not lost.
 	for (const id of MODALS) {
-		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal')
+		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal' || id === 'invite-modal')
 			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
 	}
@@ -3444,7 +3395,7 @@
 		if (onRebindKey(e))
 			return;
 		if (e.key === 'Escape')
-			closeModals();
+			dismissModal();
 	}, true);
 	for (const id of ['f-text', 'f-mode', 'f-players'])
 		$(id).addEventListener('input', renderServers);
@@ -3463,21 +3414,20 @@
 	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData,
-		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, clearGame: clearGame, openDataModal: openDataModal,
+		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, loadInviteZipFile: loadInviteZipFile, clearGame: clearGame, openDataModal: openDataModal,
 		exportPilot: exportPilot, importPilotFile: importPilotFile, pilotFileBase: DxxSettings.pilotFileBase,
 		settings: function () { return settings; }, openModal: openModal, closeModals: closeModals, onRebindKey: onRebindKey, checkCallsign: checkCallsign,
 		lobby: function () { return lobbyView; }, openInvite: openInvite,
-		loadLobbyZipFile: loadLobbyZipFile, loadLobbyZipUrl: loadLobbyZipUrl, copyLobbyInvite: copyLobbyInvite,
 		openReplays: openReplays, loadReplays: loadReplays, watchReplayEntry: watchReplayEntry,
 		watchReplayFile: watchReplayFile, closeReplayPlayer: closeReplayPlayer,
 		replayPlayer: function () { return replayPlayer; }, replayViewer: function () { return replayViewer; },
 		reloadToBrowser: reloadToBrowser};
 	window.dxxReload = reloadToBrowser;
 
-	// Opens an invite link (/?lobby=<id>, or the older /?room=<id>): resolve the
-	// room by id, including an unlisted one.  A lobby opens at once, even with
-	// no game data yet, so the invited friend installs retail files without
-	// leaving the lobby; a live match uses the normal join flow.
+	// Opens an invite link (/?lobby=<id>, or the older /?room=<id>): resolve the room by id, including an unlisted one.  A
+	// lobby opens at once when this browser has a callsign and the game's retail data; otherwise the Join Lobby window
+	// collects what is missing first, and Cancel there returns to the server browser.  A live match uses the normal
+	// join flow.
 	async function openInvite(id) {
 		try {
 			const r = await fetch('/api/servers/' + encodeURIComponent(id), {cache: 'no-store'});
@@ -3493,15 +3443,143 @@
 			const inviteGame = DxxBrowser.gameKey(s.game);
 			if (inviteGame && inviteGame !== game)
 				setGame(inviteGame);
-			pendingInvite = s;
-			if (!hasCallsign()) {
-				promptCallsign();
-				return;
-			}
-			resumeInviteLobby();
+			whenDataCurrent(function (ready) {
+				if (hasCallsign() && ready) {
+					pendingInvite = s;
+					resumeInviteLobby();
+				} else {
+					openInviteJoin(s, ready);
+				}
+			});
 		} catch (e) {
 			lobbyToast(2, 'Could not open that invite link.');
 		}
+	}
+
+	/* ---- Join Lobby: the pre-lobby window for an invite link ---- */
+
+	// The lobby being joined, and which of the callsign and game data it still needed when the window opened.  Each
+	// section shows only if it was missing, and stays visible while it is filled in.
+	let inviteJoin = null;
+	let inviteNeeds = {callsign: false, data: false};
+	let inviteInstalling = false;
+
+	function openInviteJoin(s, dataOk) {
+		inviteJoin = s;
+		inviteNeeds = {callsign: !hasCallsign(), data: !dataOk};
+		$('iv-callsign-section').hidden = !inviteNeeds.callsign;
+		$('iv-data-section').hidden = !inviteNeeds.data;
+		$('iv-callsign').value = callsign();
+		$('iv-callsign-msg').textContent = '';
+		$('iv-data-detail').textContent = '';
+		$('iv-data-bar').hidden = true;
+		openModal('invite-modal');
+		renderInvite();
+		(inviteNeeds.callsign ? $('iv-callsign') : $('iv-data-dropzone')).focus();
+	}
+
+	function renderInvite() {
+		if (!inviteJoin)
+			return;
+		const name = GAME_NAME[game] || 'Descent';
+		$('iv-lobby').textContent = 'You are joining ' + (inviteJoin.name || 'a lobby') + '.';
+		const status = $('iv-data-status');
+		if (dataReady) {
+			status.textContent = name + ' retail data ready.';
+			status.className = 'ok';
+		} else {
+			status.textContent = (cachedEdition === 'shareware' ? RETAIL_NEEDED + ': load your ' + name + ' retail .zip to join.'
+				: 'No ' + name + ' game data yet: load your retail .zip to join.');
+			status.className = 'need';
+		}
+		$('iv-data-load').hidden = dataReady;
+		$('iv-data-dropzone').classList.toggle('busy', inviteInstalling);
+		$('iv-data-url').disabled = inviteInstalling;
+		$('iv-data-url-load').disabled = inviteInstalling;
+		$('iv-join').disabled = !(hasCallsign() && dataReady && !inviteInstalling);
+	}
+
+	// Cancel (and X and Esc): forget the invite and go to the server browser.
+	function cancelInvite() {
+		inviteJoin = null;
+		pendingInvite = null;
+		closeModals();
+		try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
+		setMode('multiplayer', true);
+	}
+
+	function submitInviteJoin() {
+		const s = inviteJoin;
+		if (!s || !hasCallsign() || !dataReady || inviteInstalling)
+			return;
+		inviteJoin = null;
+		closeModals();
+		pendingInvite = s;
+		resumeInviteLobby();
+	}
+
+	function inviteSetDetail(text, cls) {
+		const detail = $('iv-data-detail');
+		detail.textContent = text;
+		detail.className = 'field-msg' + (cls ? ' ' + cls : '');
+	}
+
+	function inviteProgress(text, fraction) {
+		$('iv-data-fill').style.width = Math.round(100 * Math.max(0, Math.min(1, fraction))) + '%';
+		inviteSetDetail(text, '');
+	}
+
+	function inviteZipReport(p) {
+		if (p.phase === 'download')
+			return inviteProgress('Downloading ' + fmtBytes(p.received) + (p.total ? ' of ' + fmtBytes(p.total) : '') + '...', p.total ? p.received / p.total : 0);
+		if (p.phase === 'extract')
+			return inviteProgress('Unpacking ' + p.name + ' (' + p.index + '/' + p.count + ')...', p.index / p.count);
+		return inviteProgress('Saving to browser storage...', 1);
+	}
+
+	async function runInviteInstall(task) {
+		if (inviteInstalling)
+			return;
+		inviteInstalling = true;
+		$('iv-data-bar').hidden = false;
+		$('iv-data-fill').style.width = '0';
+		renderInvite();
+		try {
+			inviteSetDetail(await task(), 'ok');
+		} catch (e) {
+			inviteSetDetail(String(e && e.message || e), 'err');
+		}
+		inviteInstalling = false;
+		$('iv-data-bar').hidden = true;
+		bumpDataEpoch();
+		await refreshData();
+		renderInvite();
+	}
+
+	function loadInviteZipFile(file) {
+		if (!file)
+			return;
+		if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') {
+			inviteSetDetail('Choose a .zip file of your ' + GAME_NAME[game] + ' game data.', 'err');
+			return;
+		}
+		return runInviteInstall(async function () {
+			const names = await DxxShareware.installFromZipFile(window.indexedDB, game, file, inviteZipReport);
+			return GAME_NAME[game] + ' retail data installed (' + names.length + ' files from ' + file.name + ').';
+		});
+	}
+
+	function loadInviteZipUrl() {
+		const url = $('iv-data-url').value.trim();
+		if (!/^https?:\/\/\S+$/i.test(url)) {
+			inviteSetDetail('Paste a link that starts with http:// or https://.', 'err');
+			return;
+		}
+		return runInviteInstall(async function () {
+			const names = await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, game, url, inviteZipReport);
+			$('iv-data-url').value = '';
+			return GAME_NAME[game] + ' retail data installed (' + names.length + ' files).';
+		});
 	}
 
 	// Continues a lobby invite once a callsign is known: a passworded lobby

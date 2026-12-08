@@ -145,8 +145,8 @@
 	}
 
 	// A staging or post-game lobby is listed with state "lobby" or "postgame":
-	// its dedicated server is not offering a new round yet, and its button says
-	// Join Lobby.
+	// its dedicated server is not offering a new round yet, and it opens the lobby
+	// window; its button still just says Join.
 	function isLobby(server) {
 		return !!server && (server.state === 'lobby' || server.state === 'postgame');
 	}
@@ -156,7 +156,7 @@
 	}
 
 	function joinLabel(server) {
-		return isLobby(server) ? 'Join Lobby' : 'Join';
+		return 'Join';
 	}
 
 	/* A full playable roster does not close spectating.  Spectate is offered
@@ -173,7 +173,7 @@
 	}
 
 	function spectateLabel(server) {
-		return 'Spectate';
+		return 'Spec';
 	}
 
 	/*

@@ -82,7 +82,7 @@ body.capture-wanted #capture-hint { display: block; }
 .bar > div { height: 100%; width: 0; background: linear-gradient(to right, #d44a00, #ffaa18); }
 #callsign-field { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; color: #aaa; flex: 0 0 auto; }
 #launch input, #launch select { background: #111; color: #ddd; border: 1px solid #444; padding: 3px 4px; font: inherit; }
-#s-callsign, #set-callsign { width: 20ch; }
+#s-callsign, #set-callsign, #iv-callsign { width: 20ch; }
 .field-msg { color: #f88; }
 .field-msg:empty { display: none; }
 /* Singleplayer page (/singleplayer): the launcher replaces the server browser. */
@@ -170,9 +170,57 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .set-box > h2, #settings-tabs { flex: 0 0 auto; }
 /* Password and Create Game forms: a fixed width, one labelled field per row. */
 .pw-box { width: min(420px, 100%); }
+/* Create Game: nearly full screen; a name header over two columns, settings (1/3) and mission select (2/3). */
 .cg-box { width: min(560px, 100%); }
+/* Create Game: nearly full screen.  A full-width Server Name header sits over two columns (game settings at 1/3,
+   Mission Select at 2/3) and the error line and Create button stay in a footer that never scrolls away.  The box
+   itself never scrolls; a column whose content is taller than the space scrolls on its own. */
+#create-modal .cg-box { width: 100%; height: 92vh; display: flex; flex-direction: column; overflow: hidden; }
+#create-modal .cg-box > h2 { flex: 0 0 auto; }
+.cg-form { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
+.cg-header { flex: 0 0 auto; }
+/* Mission Pack and Search Maps share one filter row, here and in the live Change Map window. */
+.mission-filter { display: flex; gap: 12px; }
+.mission-filter > label { flex: 1 1 0; min-width: 0; }
+/* The name sits on the header's own line, so the columns below get the height. */
+#create-modal .cg-header label { display: flex; align-items: center; gap: 12px; margin: 0; }
+#create-modal .cg-header input { flex: 1 1 auto; width: auto; margin-top: 0; }
+.cg-columns { display: grid; grid-template-columns: 1fr 2fr; gap: 24px; flex: 1 1 auto; min-height: 0; }
+.cg-col { min-width: 0; min-height: 0; overflow-y: auto; padding-right: 4px; }
+/* Compact rows keep the whole form on one screen at 720p; a column still scrolls on its own if it does not fit. */
+#create-modal .cg-col label { margin: 5px 0; }
+#create-modal .cg-col input, #create-modal .cg-col select { padding: 3px 6px; }
+/* Mission Select fills the right column: its fields keep their height and the preview takes the rest. */
+.cg-right { display: flex; flex-direction: column; overflow-y: auto; }
+.cg-right > label, .cg-right .mission-filter { flex: 0 0 auto; }
+#cg-map-preview { flex: 1 1 auto; min-height: 140px; display: flex; flex-direction: column; }
+#cg-map-preview .map-preview-head, #cg-map-preview .map-preview-status, #cg-map-preview .map-preview-legend { flex: 0 0 auto; }
+#cg-map-preview .map-preview-canvas { flex: 1 1 0; min-height: 80px; max-height: none; height: auto; aspect-ratio: auto; }
+.cg-footer { flex: 0 0 auto; display: flex; align-items: center; gap: 16px; padding-top: 8px; border-top: 1px solid #555; }
+.cg-footer #cg-error { flex: 1 1 auto; margin: 0; }
+.cg-footer .modal-actions { flex: 0 0 auto; margin: 0 0 0 auto; gap: 10px; }
+/* Create and Cancel: always at the bottom right (even with no message beside them) and the same size. */
+/* No side padding, so a long label (Cancel) cannot overflow its box and slip off-centre; the small left padding offsets
+   the letter-spacing trailing the last letter. */
+#launch .cg-footer .modal-actions button { flex: 0 0 10rem; box-sizing: border-box; width: 10rem; padding: 4px 0 4px 0.04em; text-align: center; white-space: nowrap; }
+#create-form .cg-footer button[type="submit"] { margin-top: 0; }
+/* Narrow viewports stack the columns (settings first) and let the whole modal scroll. */
+@media (max-width: 800px) {
+	#create-modal .cg-box { height: auto; max-height: 92vh; overflow: auto; }
+	.cg-form, .cg-columns { display: block; }
+	.cg-col, .cg-right { display: block; min-height: 0; overflow: visible; }
+	.cg-footer { margin-top: 10px; }
+	#cg-map-preview { display: block; min-height: 0; }
+	#cg-map-preview .map-preview-canvas { display: block; flex: none; height: auto; aspect-ratio: 28 / 15; max-height: 46vh; }
+}
 .cs-box { width: min(420px, 100%); }
 .cs-box p { margin: 0 0 6px; color: #ddd; }
+/* About: 100px wider than the callsign window, headed by the app icon. */
+.about-box { width: min(520px, 100%); }
+.about-box p { margin: 0 0 8px; color: #ddd; }
+.about-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.about-head h2 { margin: 0; }
+.about-icon { width: 64px; height: 64px; }
 .pw-box label, .cg-box label { display: block; margin: 8px 0; }
 .cg-box label[hidden] { display: none; }
 .pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
@@ -239,6 +287,13 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .dropzone:hover, .dropzone:focus-visible, .dropzone.drag { border-color: #ffaa18; background: #241a08; outline: none; }
 .dropzone.busy { cursor: default; opacity: 0.6; }
 /* The URL, progress and result live in their own bordered section, apart from the drop zone. */
+/* Join Lobby (an invite link without a callsign or game data): the missing pieces, then Join and Cancel at the right. */
+.iv-box label { display: flex; align-items: center; gap: 8px; }
+#iv-data-status { margin: 0 0 8px; }
+#iv-data-status.ok { color: #8d8; }
+#iv-data-status.need { color: #f66; }
+.iv-actions { gap: 10px; }
+#launch .iv-actions button { flex: 0 0 10rem; box-sizing: border-box; width: 10rem; padding: 4px 0 4px 0.04em; text-align: center; white-space: nowrap; }
 .data-section { margin-top: 14px; padding: 12px; border: 1px solid #000; background: rgba(0, 0, 0, 0.35); box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.6), 1px 1px 0 rgba(255, 255, 255, 0.12); }
 /* The URL field spans the modal with its label centered above it; Load sits centered below. */
 .data-url { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -271,19 +326,21 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
    tabular figures, so its own text does not shift either.  The name column also reserves a readable width; on
    narrow screens the table becomes a deliberate horizontal scroll region instead of collapsing the name to 0. */
 #servers { overflow-x: auto; }
-#server-table { width: 100%; min-width: 54rem; border-collapse: collapse; table-layout: fixed; }
-#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 14rem; }
-#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 8rem; }
-#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 12rem; }
-#server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 5.5rem; }
-#server-table col.col-spec, #server-table th.col-spec, #server-table td.col-spec { width: 6.5rem; }
-#server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 6.5rem; }
-#server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 12rem; }
-#server-table td.col-join { white-space: nowrap; }
-#server-table td.col-join button { margin: 0 2px; }
-#server-table td.col-join button.spectate { font-size: 12px; }
+#server-table { width: 100%; min-width: 54.5rem; border-collapse: collapse; table-layout: fixed; }
+#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 13rem; }
+#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 7rem; }
+#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 10rem; }
+#server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 5rem; }
+#server-table col.col-spec, #server-table th.col-spec, #server-table td.col-spec { width: 4rem; }
+#server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 5.5rem; }
+#server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 10rem; }
+/* Join sits at the left of its cell and Spec at the right, both the same fixed width, so every row lines up whether or
+   not it offers Spectate.  The cell must not clip or ellipsise its buttons (an ellipsis hides a whole button that does not fit). */
+#server-table td.col-join { white-space: nowrap; text-align: left; overflow: visible; text-overflow: clip; }
+#server-table td.col-join button { margin: 0 2px; box-sizing: border-box; text-align: center; }
+#server-table td.col-join button.join { width: 4.5rem; padding-left: 4px; padding-right: 4px; }
 @media (max-width: 640px) {
-	#server-table { min-width: 46rem; }
+	#server-table { min-width: 51.5rem; }
 	#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 11rem; }
 	#server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 7rem; }
 	#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 9rem; }
@@ -301,26 +358,32 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* Staging lobby: the LOBBY badge in the server table, the Create Game "wait in lobby" checkbox, and the Game Lobby window. */
 .server-lobby { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid #6af; color: #8cf; font-size: 11px; white-space: nowrap; vertical-align: 1px; }
 .cg-check input { display: inline-block !important; width: auto !important; margin: 0 6px 0 0 !important; vertical-align: middle; }
-.lb-box { width: min(760px, 100%); }
-.lb-grid { display: flex; flex-wrap: wrap; gap: 18px; }
-.lb-settings, .lb-people { flex: 1 1 260px; min-width: 0; }
+/* Lobby: as wide as Create Game.  The configured game's details sit on top, then the player list (1/5) beside the chat (4/5). */
+.lb-box { width: min(1600px, 100%); height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+#lb-view-level { margin-left: 10px; font-size: 14px; }
+/* View Level: a roomy window over the lobby for the interactive map preview. */
+.lv-box { width: min(1100px, 100%); }
+#level-modal { z-index: 46; }
+#level-modal .map-preview-canvas { max-height: 65vh; }
+.lb-info { position: relative; flex: 0 0 auto; padding: 0 0 8px; border-bottom: 1px solid #555; }
+/* The host's Edit Game button sits below all the game info; its window stacks above the lobby. */
+#lb-edit { margin-top: 4px; }
+#create-modal.editing { z-index: 45; }
+.lb-title { font-size: 20px; }
+.lb-columns { display: grid; grid-template-columns: 1fr 4fr; gap: 24px; flex: 1 1 auto; min-height: 0; padding-top: 8px; }
+.lb-people, .lb-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+.lb-chat h3 { margin: 0 0 6px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.lb-actions { flex: 0 0 auto; }
 .lb-summary { margin: 0 0 12px; padding: 8px 10px; border: 1px solid #664c1a; background: #141005; }
 .lb-summary h3 { margin: 0 0 4px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 .lb-summary-winner { margin: 0 0 6px; color: #9c9; }
 .lb-score { width: 100%; border-collapse: collapse; color: #ddd; font-size: 14px; }
 .lb-score th, .lb-score td { padding: 2px 6px; text-align: left; border-bottom: 1px solid #333; }
-.lb-data { flex: 1 1 100%; min-width: 0; }
-.lb-data h3 { margin: 4px 0 4px; color: #ffb020; font: normal 18px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
-.lb-data-status { margin: 0 0 6px; }
-.lb-data-status.ok { color: #9c9; }
-.lb-data-status.need { color: #f66; }
-.lb-data-ready { margin: 0 0 6px; color: #9c9; }
-.lb-data-dropzone { padding: 14px; margin: 0 0 6px; text-align: center; color: #ddd; border: 2px dashed #66501a; background: #0a0a0a; cursor: pointer; }
-.lb-data-dropzone.over, .lb-data-dropzone.busy { border-color: #ffb020; color: #ffb020; }
-.lb-data-url { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin: 0 0 6px; }
-.lb-data-url input { box-sizing: border-box; width: 100%; padding: 3px 6px; font: inherit; color: #fff; background: #000; border: 1px solid #555; }
 .lb-people h3 { margin: 0 0 6px; color: #ffb020; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 .lb-people h3 span { color: #aaa; }
+@media (max-width: 800px) {
+	.lb-columns { grid-template-columns: 1fr; }
+}
 .lb-line { margin: 0 0 6px; color: #ddd; }
 .lb-wait { color: #9c9; font-style: italic; }
 #lb-host-controls label { display: block; margin: 6px 0; color: #ddd; }
@@ -331,7 +394,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-invite a { color: #ffb020; }
 .lb-invite .link-btn { margin-left: 6px; font-size: 14px; }
 .lb-kick { margin-left: 8px; font-size: 12px; color: #f88; background: none; border: 1px solid #844; cursor: pointer; }
-.lb-chat-log { height: 150px; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 14px; }
+.lb-chat-log { flex: 1 1 auto; min-height: 150px; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 14px; }
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
 .lb-chat-badge { color: #ffb020; font-weight: bold; }
 .lb-actions { gap: 10px; }
@@ -345,7 +408,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .map-preview-legend-toggle input { display: inline-block !important; width: auto !important; margin: 0 !important; }
 .map-preview-reset { padding: 1px 8px; color: #ddd; background: #111; border: 1px solid #555; font-size: 14px; cursor: pointer; }
 .map-preview-reset:hover, .map-preview-reset:focus-visible { color: #fff570; border-color: #ffb020; }
-.map-preview-canvas { display: block; box-sizing: border-box; width: 100%; height: auto; aspect-ratio: 28 / 15; max-height: 300px; background: #04070c; border: 1px solid #333; cursor: grab; touch-action: none; }
+.map-preview-canvas { display: block; box-sizing: border-box; width: 100%; height: auto; aspect-ratio: 28 / 15; max-height: 420px; background: #04070c; border: 1px solid #333; cursor: grab; touch-action: none; }
 .map-preview-canvas:focus-visible { outline: 1px solid #ffb020; outline-offset: 1px; }
 .map-preview-canvas[data-dragging="orbit"] { cursor: grabbing; }
 .map-preview-canvas[data-dragging="pan"] { cursor: move; }

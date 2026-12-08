@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DXX-Rebirth-Web</title>
+<title>DXX-Rebweb</title>
 <link rel="icon" type="image/png" href="/assets/dxx-web.png">
 <link rel="alternate icon" type="image/x-icon" href="/assets/dxx-web.ico">
 <link rel="stylesheet" href="/shell.css">
@@ -88,7 +88,7 @@
 			<colgroup>
 				<col class="col-name"><col class="col-mode"><col class="col-map"><col class="col-players"><col class="col-spec"><col class="col-rtt"><col class="col-join">
 			</colgroup>
-			<thead><tr><th class="col-name">Server</th><th class="col-mode">Mode</th><th class="col-map">Map</th><th class="col-players">Players</th><th class="col-spec">Spectators</th><th class="col-rtt rtt">RTT</th><th class="col-join"></th></tr></thead>
+			<thead><tr><th class="col-name">Server</th><th class="col-mode">Mode</th><th class="col-map">Map</th><th class="col-players">Players</th><th class="col-spec">Spec</th><th class="col-rtt rtt">RTT</th><th class="col-join"></th></tr></thead>
 			<tbody id="server-body"></tbody>
 		</table>
 		<div id="server-status"></div>
@@ -282,38 +282,48 @@
 	<div id="create-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Create Game">
 		<div class="modal-box cg-box">
 			<button type="button" class="modal-close" data-close="create-modal" aria-label="Close">&times;</button>
-			<h2 data-bitmap="3">Create Game</h2>
-			<form id="create-form" autocomplete="off">
-				<label>Server Name <input id="cg-name" maxlength="32" autocomplete="off" spellcheck="false"></label>
-				<div class="mission-filter">
-					<label>Mission Pack <select id="cg-pack" aria-label="Mission pack"></select></label>
-					<label>Search Maps <input id="cg-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
+			<h2 id="cg-title" data-bitmap="3">Create Game</h2>
+			<form id="create-form" class="cg-form" autocomplete="off">
+				<div class="cg-header">
+					<label>Server Name <input id="cg-name" maxlength="32" autocomplete="off" spellcheck="false"></label>
 				</div>
-				<label>Map / Mission <select id="cg-mission"></select></label>
-				<label id="cg-level-row">Starting Level <select id="cg-level"></select></label>
-				<div id="cg-map-preview" class="map-preview" aria-label="Interactive map preview">
-					<div class="map-preview-head">
-						<span class="map-preview-title" id="cg-map-title">Map Preview</span>
-						<div class="map-preview-tools">
-							<label class="map-preview-legend-toggle"><input id="cg-map-legend-toggle" type="checkbox" checked> Legend</label>
-							<button type="button" id="cg-map-reset" class="map-preview-reset">Reset View</button>
+				<div class="cg-columns">
+					<div class="cg-col cg-left" id="cg-col-left" role="group" aria-label="Game settings">
+						<label>Mode <select id="cg-mode"></select></label>
+						<label>Max Players <select id="cg-players"></select></label>
+						<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
+						<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
+						<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
+						<label class="cg-check" id="cg-lobby-row"><input id="cg-lobby" type="checkbox" checked> Wait in lobby until I click Start</label>
+						<label class="cg-check"><input id="cg-joinprogress" type="checkbox" checked> Allow players to join after the match starts</label>
+						<label class="cg-check"><input id="cg-unlisted" type="checkbox"> Unlisted: join only by invite link</label>
+						<label class="cg-check" id="cg-login-row" hidden><input id="cg-login" type="checkbox"> Require a verified Discord login</label>
+					</div>
+					<div class="cg-col cg-right" id="cg-col-right" role="group" aria-label="Mission select">
+						<div class="mission-filter">
+							<label>Mission Pack <select id="cg-pack" aria-label="Mission pack"></select></label>
+							<label>Search Maps <input id="cg-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
+						</div>
+						<label>Map / Mission <select id="cg-mission"></select></label>
+						<label id="cg-level-row">Starting Level <select id="cg-level"></select></label>
+						<div id="cg-map-preview" class="map-preview" aria-label="Interactive map preview">
+							<div class="map-preview-head">
+								<span class="map-preview-title" id="cg-map-title">Map Preview</span>
+								<div class="map-preview-tools">
+									<label class="map-preview-legend-toggle"><input id="cg-map-legend-toggle" type="checkbox" checked> Legend</label>
+									<button type="button" id="cg-map-reset" class="map-preview-reset">Reset View</button>
+								</div>
+							</div>
+							<canvas id="cg-map-canvas" class="map-preview-canvas" width="560" height="300" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+							<p id="cg-map-status" class="map-preview-status" role="status">Choose a map to preview it.</p>
+							<ul id="cg-map-legend" class="map-preview-legend" hidden></ul>
 						</div>
 					</div>
-					<canvas id="cg-map-canvas" class="map-preview-canvas" width="560" height="300" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
-					<p id="cg-map-status" class="map-preview-status" role="status">Choose a map to preview it.</p>
-					<ul id="cg-map-legend" class="map-preview-legend" hidden></ul>
 				</div>
-				<label>Mode <select id="cg-mode"></select></label>
-				<label>Max Players <select id="cg-players"></select></label>
-				<label>Kill Goal (0 = none) <input id="cg-kills" type="number" min="0" max="100" step="1" value="20"></label>
-				<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
-				<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
-				<label class="cg-check"><input id="cg-lobby" type="checkbox" checked> Wait in lobby until I click Start</label>
-				<label class="cg-check"><input id="cg-joinprogress" type="checkbox" checked> Allow players to join after the match starts</label>
-				<label class="cg-check"><input id="cg-unlisted" type="checkbox"> Unlisted: join only by invite link</label>
-				<label class="cg-check" id="cg-login-row" hidden><input id="cg-login" type="checkbox"> Require a verified Discord login</label>
-				<div id="cg-error" class="field-msg" role="alert"></div>
-				<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create</button></div>
+				<div class="cg-footer">
+					<div id="cg-error" class="field-msg" role="alert"></div>
+					<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create</button><button type="button" id="cg-cancel" data-bitmap="3">Cancel</button></div>
+				</div>
 			</form>
 		</div>
 	</div>
@@ -330,61 +340,27 @@
 					<tbody id="lb-score-body"></tbody>
 				</table>
 			</div>
-			<div class="lb-grid">
-				<section class="lb-settings" aria-label="Match settings">
-					<p class="lb-line"><strong id="lb-name"></strong></p>
-					<p class="lb-line">Game: <span id="lb-game"></span></p>
-					<p class="lb-line">Mode: <span id="lb-mode"></span></p>
-					<p class="lb-line">Map: <span id="lb-map"></span></p>
-					<p class="lb-line">Rules: <span id="lb-rules"></span></p>
-					<div id="lb-host-controls" hidden>
-						<div class="mission-filter">
-							<label>Mission Pack <select id="lb-pack" aria-label="Mission pack"></select></label>
-							<label>Search Maps <input id="lb-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
-						</div>
-						<label>Map / Mission <select id="lb-mission"></select></label>
-						<label id="lb-level-row">Starting Level <select id="lb-level"></select></label>
-						<div id="lb-map-preview" class="map-preview" aria-label="Interactive map preview">
-							<div class="map-preview-head">
-								<span class="map-preview-title" id="lb-map-preview-title">Map Preview</span>
-								<div class="map-preview-tools">
-									<label class="map-preview-legend-toggle"><input id="lb-map-legend-toggle" type="checkbox" checked> Legend</label>
-									<button type="button" id="lb-map-reset" class="map-preview-reset">Reset View</button>
-								</div>
-							</div>
-							<canvas id="lb-map-canvas" class="map-preview-canvas" width="520" height="280" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
-							<p id="lb-map-status" class="map-preview-status" role="status">Loading map preview...</p>
-							<ul id="lb-map-legend" class="map-preview-legend" hidden></ul>
-						</div>
-						<label>Mode <select id="lb-mode-select"></select></label>
-						<label>Kill Goal (0 = none) <input id="lb-kills" type="number" min="0" max="100" step="1"></label>
-						<label>Time Limit in minutes (0 = none) <input id="lb-time" type="number" min="0" max="60" step="1"></label>
-						<label>Max Players <select id="lb-players"></select></label>
-						<label class="cg-check"><input id="lb-joinprogress" type="checkbox"> Allow players to join after the match starts</label>
-					</div>
-					<p id="lb-wait" class="lb-wait">Waiting for host to start...</p>
-				</section>
-				<section class="lb-people" aria-label="Players and chat">
+			<section class="lb-info" aria-label="Game information">
+				<p class="lb-line lb-title"><strong id="lb-name"></strong></p>
+				<div id="lb-invite-row" class="lb-invite" hidden>Invite link: <a id="lb-invite" href="#" target="_blank" rel="noopener"></a></div>
+				<p class="lb-line">Game: <span id="lb-game"></span></p>
+				<p class="lb-line">Mode: <span id="lb-mode"></span></p>
+				<p class="lb-line">Mission: <span id="lb-map"></span> <button type="button" id="lb-view-level" data-bitmap="2">View Level</button></p>
+				<p class="lb-line">Rules: <span id="lb-rules"></span></p>
+				<p id="lb-wait" class="lb-wait">Waiting for host to start...</p>
+				<button type="button" id="lb-edit" data-bitmap="2" hidden>Edit Game</button>
+			</section>
+			<div class="lb-columns">
+				<section class="lb-people" aria-label="Players">
 					<h3>Players <span id="lb-count"></span></h3>
 					<ul id="lb-roster"></ul>
-					<div id="lb-invite-row" class="lb-invite" hidden>Invite link: <a id="lb-invite" href="#" target="_blank" rel="noopener"></a> <button type="button" id="lb-copy-invite" class="link-btn" data-bitmap="2">Copy Invite Link</button></div>
+				</section>
+				<section class="lb-chat" aria-label="Chat">
+					<h3>Chat</h3>
 					<div id="lb-chat-log" class="lb-chat-log" aria-live="polite"></div>
 					<form id="lb-chat-form" autocomplete="off">
 						<input id="lb-chat-input" maxlength="200" placeholder="Say something to the lobby" autocomplete="off" spellcheck="false" aria-label="Lobby chat">
 					</form>
-				</section>
-				<section id="lb-data" class="lb-data" aria-label="Load game data">
-					<h3>Game Data</h3>
-					<p id="lb-data-status" class="lb-data-status need" role="status">Checking game data...</p>
-					<p id="lb-data-ready" class="lb-data-ready" hidden>Retail data ready: Start Next Match launches the game.</p>
-					<div id="lb-data-dropzone" class="lb-data-dropzone" role="button" tabindex="0" aria-label="Drop a retail .zip here, or press Enter to browse for one">Drop a retail .zip here, or click to browse</div>
-					<input id="lb-data-file" type="file" accept=".zip,application/zip" hidden>
-					<form id="lb-data-url-form" class="lb-data-url" autocomplete="off">
-						<label>Or paste a .zip URL <input id="lb-data-url" type="url" maxlength="2048" placeholder="https://example.com/retail.zip" spellcheck="false"></label>
-						<button type="submit" id="lb-data-url-load" data-bitmap="2">Load</button>
-					</form>
-					<div id="lb-data-bar" class="bar" hidden><div id="lb-data-fill"></div></div>
-					<div id="lb-data-detail" class="field-msg" role="status"></div>
 				</section>
 			</div>
 			<div id="lb-error" class="field-msg" role="alert"></div>
@@ -393,6 +369,26 @@
 				<button type="button" id="lb-start" data-bitmap="3">Start Game</button>
 				<button type="button" id="lb-cancel" data-bitmap="3">Cancel Lobby</button>
 			</div>
+		</div>
+	</div>
+
+	<div id="level-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Level Viewer">
+		<div class="modal-box lv-box">
+			<button type="button" class="modal-close" data-close="level-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Level Viewer</h2>
+			<div id="lv-map-preview" class="map-preview" aria-label="Interactive map preview">
+				<div class="map-preview-head">
+					<span class="map-preview-title" id="lv-map-title">Map Preview</span>
+					<div class="map-preview-tools">
+						<label class="map-preview-legend-toggle"><input id="lv-map-legend-toggle" type="checkbox" checked> Legend</label>
+						<button type="button" id="lv-map-reset" class="map-preview-reset">Reset View</button>
+					</div>
+				</div>
+				<canvas id="lv-map-canvas" class="map-preview-canvas" width="960" height="515" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+				<p id="lv-map-status" class="map-preview-status" role="status">Loading map preview...</p>
+				<ul id="lv-map-legend" class="map-preview-legend" hidden></ul>
+			</div>
+			<div class="modal-actions"><button type="button" id="lv-ok" data-bitmap="3">Okay</button></div>
 		</div>
 	</div>
 
@@ -464,12 +460,41 @@
 	</div>
 
 	<div id="about-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="About">
-		<div class="modal-box cs-box">
+		<div class="modal-box about-box">
 			<button type="button" class="modal-close" data-close="about-modal" aria-label="Close">&times;</button>
-			<h2 data-bitmap="3">About</h2>
-			<p>DXX-Rebirth-Web runs Descent 1 and Descent 2 in your browser, with dedicated servers you can join or host from this page. It is built on the DXX-Rebirth engine and needs your own copy of the game data.</p>
-			<p><a id="about-link" href="https://github.com/benjamin-t-brown/dxx-rebirth-dedicated" target="_blank" rel="noopener noreferrer">github.com/benjamin-t-brown/dxx-rebirth-dedicated</a></p>
+			<div class="about-head"><img class="about-icon" src="/assets/dxx-web.png" alt=""><h2 data-bitmap="3">About</h2></div>
+			<p>DXX-Rebweb runs Descent 1 and Descent 2 in your browser, with dedicated servers you can join or host from this page. It is built on the DXX-Rebirth engine and needs your own copy of the game data.</p>
+			<p><a id="about-link" href="https://github.com/benjamin-t-brown/dxx-rebweb" target="_blank" rel="noopener noreferrer">github.com/benjamin-t-brown/dxx-rebweb</a></p>
 			<div class="modal-actions"><button type="button" id="about-ok" data-bitmap="3">Okay</button></div>
+		</div>
+	</div>
+
+	<div id="invite-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Join Lobby">
+		<div class="modal-box data-box iv-box">
+			<button type="button" class="modal-close" data-close="invite-modal" aria-label="Close">&times;</button>
+			<h2 data-bitmap="3">Join Lobby</h2>
+			<p id="iv-lobby"></p>
+			<section id="iv-callsign-section" class="data-section" aria-label="Callsign">
+				<label>Callsign <input id="iv-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="iv-callsign-msg"></label>
+				<span id="iv-callsign-msg" class="field-msg" role="status"></span>
+			</section>
+			<section id="iv-data-section" class="data-section" aria-label="Game data">
+				<p id="iv-data-status" role="status"></p>
+				<div id="iv-data-load">
+					<div id="iv-data-dropzone" class="dropzone" role="button" tabindex="0" aria-label="Drop a .zip file here, or press Enter to browse for one">Drop a .zip of your game files here, or click to browse</div>
+					<input id="iv-data-file" type="file" accept=".zip,application/zip" hidden>
+					<form id="iv-data-url-form" class="data-url" autocomplete="off">
+						<label>Or paste a .zip URL <input id="iv-data-url" type="url" maxlength="2048" placeholder="https://example.com/retail.zip" spellcheck="false" aria-describedby="iv-data-detail"></label>
+						<button type="submit" id="iv-data-url-load" data-bitmap="3">Load</button>
+					</form>
+					<div id="iv-data-bar" class="bar" hidden><div id="iv-data-fill"></div></div>
+					<div id="iv-data-detail" class="field-msg" role="status"></div>
+				</div>
+			</section>
+			<div class="modal-actions iv-actions">
+				<button type="button" id="iv-join" data-bitmap="3" disabled>Join</button>
+				<button type="button" id="iv-cancel" data-bitmap="3">Cancel</button>
+			</div>
 		</div>
 	</div>
 

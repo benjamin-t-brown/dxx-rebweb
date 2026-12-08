@@ -46,12 +46,13 @@ assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class=
 assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
 const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
 assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
-assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*6\.5rem/.test(css), 'the RTT column reserves its width');
+assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*5\.5rem/.test(css), 'the RTT column reserves its width');
 assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
-assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*14rem/.test(css), 'the name column reserves a readable width');
-assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*12rem/.test(css), 'the Join/Spectate column has a fixed width');
-assert.ok(/#server-table\s*\{[^}]*min-width:\s*54rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
-assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*46rem/.test(css), 'the narrow table has its own scroll width');
+assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*13rem/.test(css), 'the name column reserves a readable width');
+assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*10rem/.test(css), 'the Join/Spectate column has a fixed width');
+assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*width:\s*4\.5rem/.test(css) && !/button\.spectate\s*\{/.test(css), 'Join and Spec are the same fixed size, Join at the left and Spec at the right, so rows line up');
+assert.ok(/#server-table\s*\{[^}]*min-width:\s*54.5rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
+assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*51.5rem/.test(css), 'the narrow table has its own scroll width');
 assert.ok(/@media \(max-width: 640px\)\s*\{[\s\S]*?#server-table col\.col-name[^{]*\{[^}]*width:\s*11rem/.test(css), 'the narrow table keeps a fixed name width');
 const footer = html.slice(at('id="footer-note"'), at('id="settings-modal"'));
 assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
@@ -65,7 +66,36 @@ assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="mode-tabs"') &&
 assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*<button type="button" id="btn-replays"[^>]*>Replays<\/button>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'Replays and About follow the mode tabs, split by a vertical rule');
 assert.ok(html.indexOf('id="create-section"') < html.indexOf('id="callsign-row"') && html.indexOf('id="callsign-row"') < html.indexOf('<h2>Server Browser</h2>') && html.indexOf('id="callsign-field"') > html.indexOf('id="callsign-row"'), 'Callsign has its own row below the settings row and above the Server Browser');
 assert.ok(/#callsign-row\s*\{[^}]*border-bottom:\s*1px solid #555/.test(css), 'the callsign row has the same divider as the settings row');
-assert.ok(/id="about-modal"/.test(html) && html.includes('href="https://github.com/benjamin-t-brown/dxx-rebirth-dedicated"'), 'About opens a modal that links to the GitHub repository');
+// Create Game: a full-width Server Name header, settings down the left column, Mission Select down the right and the
+// error line plus Create button in a footer that never scrolls away.
+const cgHtml = html.slice(at('id="create-form"'), at('id="lobby-modal"'));
+const cgLeft = cgHtml.slice(cgHtml.indexOf('id="cg-col-left"'), cgHtml.indexOf('id="cg-col-right"'));
+const cgRight = cgHtml.slice(cgHtml.indexOf('id="cg-col-right"'), cgHtml.indexOf('class="cg-footer"'));
+const idsInOrder = (chunk, ids) => ids.map((id) => chunk.indexOf('id="' + id + '"'));
+const ascending = (list) => list.every((v, i) => v >= 0 && (i === 0 || v > list[i - 1]));
+assert.ok(cgHtml.indexOf('class="cg-header"') < cgHtml.indexOf('id="cg-name"') && cgHtml.indexOf('id="cg-name"') < cgHtml.indexOf('class="cg-columns"'),
+	'Create Game: the server name sits in a full-width header above the columns');
+assert.ok(ascending(idsInOrder(cgLeft, ['cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-lobby', 'cg-joinprogress', 'cg-unlisted', 'cg-login-row'])),
+	'the left column holds Mode, Max Players, Kill Goal, Time Limit, password, the three checkboxes and the conditional login row in order');
+assert.ok(ascending(idsInOrder(cgRight, ['cg-pack', 'cg-mission-search', 'cg-mission', 'cg-level-row', 'cg-map-preview'])),
+	'the right column holds the pack/search filter, Map / Mission, Starting Level and the preview in order');
+assert.ok(cgHtml.indexOf('class="cg-footer"') < cgHtml.indexOf('id="cg-error"') && cgHtml.indexOf('id="cg-error"') < cgHtml.indexOf('id="cg-submit"'),
+	'the footer carries the error line and the Create button');
+assert.ok(/#create-modal \.cg-box\s*\{[^}]*height:\s*92vh[^}]*overflow:\s*hidden/.test(css) && /\.cg-columns\s*\{[^}]*grid-template-columns:\s*1fr 2fr/.test(css)
+	&& /\.cg-col\s*\{[^}]*overflow-y:\s*auto/.test(css), 'Create Game is nearly full screen with independently scrolling 1/3 and 2/3 columns');
+assert.ok(/@media \(max-width: 800px\)\s*\{[\s\S]*?\.cg-form, \.cg-columns\s*\{[^}]*display:\s*block/.test(css)
+	&& /@media \(max-width: 800px\)\s*\{[\s\S]*?#create-modal \.cg-box\s*\{[^}]*overflow:\s*auto/.test(css),
+	'the columns stack and the modal may scroll below 800px');
+assert.ok(/#cg-map-preview\s*\{[^}]*flex:\s*1 1 auto/.test(css) && /#cg-map-preview \.map-preview-canvas\s*\{[^}]*flex:\s*1 1 0/
+	.test(css), 'the map preview grows to fill the right column');
+assert.ok(/\.cg-box\s*\{\s*width:\s*min\(560px, 100%\)/.test(css), 'the Change Map window keeps the compact box width');
+assert.ok(/\.mission-filter\s*\{[^}]*display:\s*flex/.test(css), 'Mission Pack and Search Maps share one filter row');
+assert.ok(/\.about-box\s*\{[^}]*width:\s*min\(520px/.test(css) && /class="about-icon" src="\/assets\/dxx-web\.png"/.test(html), 'About is 520px wide and headed by the app icon');
+const ivHtml = html.slice(at('id="invite-modal"'), at('id="callsign-modal"'));
+for (const id of ['iv-callsign', 'iv-callsign-msg', 'iv-data-status', 'iv-data-dropzone', 'iv-data-file', 'iv-data-url', 'iv-data-url-load', 'iv-data-bar', 'iv-data-detail', 'iv-join', 'iv-cancel'])
+	assert.ok(ivHtml.includes('id="' + id + '"'), 'Join Lobby has #' + id);
+assert.ok(/<h2 data-bitmap="3">Join Lobby<\/h2>/.test(ivHtml) && ivHtml.indexOf('id="iv-join"') < ivHtml.indexOf('id="iv-cancel"') && /id="iv-join"[^>]*disabled/.test(ivHtml), 'Join Lobby: a Join button (disabled until ready) then Cancel');
+assert.ok(/id="about-modal"/.test(html) && html.includes('href="https://github.com/benjamin-t-brown/dxx-rebweb"'), 'About opens a modal that links to the GitHub repository');
 assert.ok(/id="replays-modal"/.test(html) && /id="replays-table"/.test(html) && /id="replays-drop"/.test(html), 'the Replays modal lists matches and accepts dropped .dxr files');
 assert.ok(/id="replay-player"/.test(html) && /id="replay-canvas"/.test(html) && /id="replay-follow"/.test(html) && /data-speed="0.25"/.test(html) && /data-speed="4"/.test(html) && /id="replay-seek"/.test(html) && /id="replay-bookmarks"/.test(html), 'the replay player exposes Follow-Cam, speed, timeline and kill bookmark controls');
 assert.ok(/id="replay-freefly"/.test(html) && /id="replay-automap"/.test(html), 'the replay player exposes Free-Fly and Automap');
@@ -248,9 +278,11 @@ for (const tab of ['graphics', 'audio', 'controls', 'network'])
 const launchHtml = divInner(html, html.lastIndexOf('<', html.indexOf('id="launch"')));
 assert.ok(launchHtml.includes('id="password-modal"') && launchHtml.includes('id="create-modal"'), 'join and create modals sit inside #launch');
 const createHtml = html.slice(html.indexOf('id="create-modal"'), html.indexOf('<script src="/missions.js">'));
-assert.ok(/<h2 data-bitmap="3">Create Game<\/h2>/.test(createHtml), 'Create Game title uses the Descent font');
-assert.ok(/<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create<\/button><\/div>/.test(createHtml), 'Create Game button is a Descent-font button in a bottom row');
+assert.ok(/<h2 id="cg-title" data-bitmap="3">Create Game<\/h2>/.test(createHtml), 'Create Game title uses the Descent font');
+assert.ok(/<div class="modal-actions"><button type="submit" id="cg-submit" data-bitmap="3">Create<\/button><button type="button" id="cg-cancel" data-bitmap="3">Cancel<\/button><\/div>/.test(createHtml), 'Create Game: Create and, to its right, Cancel are Descent-font buttons in the bottom row');
 assert.ok(/\.modal-actions\s*\{[^}]*justify-content:\s*flex-end/.test(css), 'Create Game button is right aligned');
+assert.ok(/\.cg-footer \.modal-actions\s*\{[^}]*margin:\s*0 0 0 auto/.test(css) && /\.cg-footer \.modal-actions button\s*\{[^}]*width:\s*10rem[^}]*text-align:\s*center/.test(css), 'Create and Cancel sit at the bottom right and are the same size');
+assert.ok(/#create-form \.cg-footer button\[type="submit"\]\s*\{[^}]*margin-top:\s*0/.test(css), 'the footer Create button drops the form submit margin, so it lines up with Cancel');
 const csHtml = html.slice(html.indexOf('id="callsign-modal"'), html.indexOf('<script src="/missions.js">'));
 assert.ok(launchHtml.includes('id="callsign-modal"') && /<h2 data-bitmap="3">Enter a Callsign!<\/h2>/.test(csHtml) && /<div class="modal-actions"><button type="button" id="cs-ok" data-bitmap="3">Okay<\/button><\/div>/.test(csHtml), 'Enter a Callsign! modal with a Descent title and Okay button');
 const pwHtml = html.slice(html.indexOf('id="password-modal"'), html.indexOf('id="create-modal"'));
@@ -274,31 +306,36 @@ assert.ok(/<input id="cg-unlisted" type="checkbox">\s*Unlisted: join only by inv
 assert.ok(/id="cg-login-row"[^>]*\bhidden\b/.test(cgModal), 'the Discord login choice starts hidden when login is off');
 assert.ok(/id="lobby-modal" class="modal" hidden/.test(html), 'the Game Lobby window starts hidden');
 const lobbyHtml = html.slice(at('id="lobby-modal"'), at('<script src="/missions.js">'));
-for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-host-controls', 'lb-mission', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time',
-	'lb-players', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
+for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'Game Lobby has #' + id);
 assert.ok(/<h2 data-bitmap="3">Game Lobby<\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
-for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Kill Goal', 'Time Limit', 'Max Players'])
+for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Mission:', 'Rules:'])
 	assert.ok(lobbyHtml.includes(label), 'Game Lobby shows ' + label);
 assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #launch so the Descent label styles apply');
 assert.ok(/<button type="button" id="lb-start" data-bitmap="3">Start Game<\/button>/.test(lobbyHtml), 'Start Game is a Descent-font button');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
 assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
 
-// ---- persistent post-game lobby, invite links and the in-lobby data loader ----
-for (const id of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body', 'lb-copy-invite',
-	'lb-data', 'lb-data-status', 'lb-data-ready', 'lb-data-dropzone', 'lb-data-file', 'lb-data-url', 'lb-data-url-load', 'lb-data-bar', 'lb-data-detail'])
+// ---- the lobby layout: game info on top, players (1/5) beside the chat (4/5), then the buttons ----
+assert.ok(lobbyHtml.indexOf('class="lb-info"') < lobbyHtml.indexOf('class="lb-columns"') && lobbyHtml.indexOf('class="lb-columns"') < lobbyHtml.indexOf('class="modal-actions lb-actions"'), 'Lobby: game info, then the two columns, then the buttons');
+assert.ok(lobbyHtml.indexOf('id="lb-roster"') < lobbyHtml.indexOf('id="lb-chat-log"'), 'Lobby: players on the left, chat on the right');
+assert.ok(/id="lb-edit"[^>]*hidden/.test(lobbyHtml) && lobbyHtml.indexOf('id="lb-wait"') < lobbyHtml.indexOf('id="lb-edit"') && lobbyHtml.indexOf('id="lb-edit"') < lobbyHtml.indexOf('class="lb-columns"') && /#create-modal\.editing\s*\{[^}]*z-index/.test(css), 'Lobby: a host-only Edit Game button sits below all the game info and its window stacks above the lobby');
+assert.ok(lobbyHtml.indexOf('id="lb-name"') < lobbyHtml.indexOf('id="lb-invite-row"') && lobbyHtml.indexOf('id="lb-invite-row"') < lobbyHtml.indexOf('id="lb-game"'), 'Lobby: the invite link sits at the top, right below the lobby name');
+assert.ok(/\.lb-columns\s*\{[^}]*grid-template-columns:\s*1fr 4fr/.test(css) && /\.lb-box\s*\{[^}]*width:\s*min\(1600px, 100%\)/.test(css), 'Lobby is as wide as Create Game with 1/5 and 4/5 columns');
+for (const gone of ['lb-host-controls', 'lb-mission', 'lb-pack', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time', 'lb-players', 'lb-joinprogress', 'lb-map-canvas', 'lb-data'])
+	assert.ok(!lobbyHtml.includes('id="' + gone), 'the Lobby has no #' + gone + ': no game option edits and no Game Data section');
+
+// ---- persistent post-game lobby and invite links ----
+for (const id of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body', 'lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'post-game lobby has #' + id);
 assert.ok(/id="lb-score-body"/.test(lobbyHtml) && /<th>Kills<\/th><th>Deaths<\/th>/.test(lobbyHtml), 'the post-game summary carries a kills/deaths scoreboard');
-assert.ok(/<button type="button" id="lb-copy-invite"[^>]*>Copy Invite Link<\/button>/.test(lobbyHtml), 'every lobby offers a Copy Invite Link button');
-assert.ok(/id="lb-data-dropzone"[^>]*role="button"/.test(lobbyHtml) && /id="lb-data-file"[^>]*accept="\.zip,application\/zip"/.test(lobbyHtml), 'the in-lobby loader takes a dropped or picked retail .zip');
-assert.ok(/id="lb-data-url-form"/.test(lobbyHtml) && /id="lb-data-url"[^>]*type="url"/.test(lobbyHtml), 'the in-lobby loader also takes a .zip URL');
-assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-data-dropzone\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary, data dropzone and chat badges have styles');
+assert.ok(!lobbyHtml.includes('lb-copy-invite') && !lobbyHtml.includes('Copy Invite Link'), 'the lobby has no Copy Invite Link button');
+assert.ok(/Mission: <span id="lb-map"><\/span>\s*<button type="button" id="lb-view-level"[^>]*>View Level<\/button>/.test(lobbyHtml), 'View Level sits next to the Mission');
+assert.ok(/function openLevelView\(/.test(js) && !/copyLobbyInvite/.test(js), 'View Level opens the level viewer modal');
+assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary and chat badges have styles');
 assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
 assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lobby=/.test(js), 'invite links use /?lobby=<roomId>');
 assert.ok(/DxxBrowser\.isPostGame\(s\)/.test(js) && /location\.assign\('\/\?lobby='/.test(js), 'a finished match returns the player to the persistent lobby');
-assert.ok(/function loadLobbyZipFile\(/.test(js) && /function loadLobbyZipUrl\(/.test(js) && /runLobbyInstall/.test(js),
-	'the lobby installs retail data in place through the existing zip.js path');
 assert.ok(/ev\.badge/.test(js) && /\[In-Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'In-Game'})),
 	'bridge chat lines carry their origin badge');
 // A room creator can switch the live match's mission and level as well as the staging lobby.
@@ -316,14 +353,14 @@ assert.ok(/hostedRoom = \{id: lobby\.id, hostToken: lobby\.hostToken/.test(js),
 
 // browser.js: the lobby helpers the page builds on.  Loaded by Node as a CommonJS module.
 async function lobbyHelperChecks() {	const DxxBrowser = require('./play/browser.js');
-	assert.strictEqual(DxxBrowser.joinLabel({state: 'lobby'}), 'Join Lobby', 'a lobby row says Join Lobby');
+	assert.strictEqual(DxxBrowser.joinLabel({state: 'lobby'}), 'Join', 'a lobby row just says Join');
 	assert.strictEqual(DxxBrowser.joinLabel({state: ''}), 'Join', 'a started game says Join');
 	assert.strictEqual(DxxBrowser.joinLabel({}), 'Join');
 	assert.strictEqual(DxxBrowser.isLobby({state: 'lobby'}), true);
 	assert.strictEqual(DxxBrowser.isLobby({state: 'postgame'}), true, 'a post-game room is still a lobby');
 	assert.strictEqual(DxxBrowser.isPostGame({state: 'postgame'}), true);
 	assert.strictEqual(DxxBrowser.isPostGame({state: 'lobby'}), false);
-	assert.strictEqual(DxxBrowser.joinLabel({state: 'postgame'}), 'Join Lobby', 'a post-game row says Join Lobby');
+	assert.strictEqual(DxxBrowser.joinLabel({state: 'postgame'}), 'Join', 'a post-game row just says Join');
 	assert.strictEqual(DxxBrowser.isLobby({state: 'waiting_for_players'}), false);
 	const where = {protocol: 'https:', host: 'play.test'};
 	assert.strictEqual(DxxBrowser.inviteUrl({id: 'room-1'}, where), 'https://play.test/?lobby=room-1', 'invite link form');
@@ -434,34 +471,28 @@ async function settingsModelChecks() {
 		'slide_up', 'slide_down', 'bank_on', 'bank_left', 'bank_right', 'rear_view', 'drop_bomb'])
 		assert.strictEqual(d.controls.mouseButtons[id], null, 'mouse ' + id + ' starts unbound');
 	assert.strictEqual(engineD2.markerKey, S.SCANCODES.F4, 'D2 marker placement defaults to F4');
-	assert.strictEqual(engineD2.mb0, 0, 'fire primary mouse button 0');
-	assert.strictEqual(engineD2.mb25, 0xff, 'rear view mouse button starts unbound');
-	assert.strictEqual(engineD2.ma13, 1, 'pitch mouse axis defaults to F/B');
-	assert.strictEqual(engineD2.mi14, 0, 'pitch inversion defaults off');
-	assert.strictEqual(engineD2.ma15, 0, 'turn mouse axis defaults to L/R');
-	assert.strictEqual(engineD2.mi16, 0, 'turn inversion defaults off');
-	assert.strictEqual(engineD2.jb0, 0, 'fire primary joystick button 0');
-	assert.strictEqual(engineD2.jb1, 1, 'fire secondary joystick button 1');
-	assert.strictEqual(engineD2.jb27, 0xff, 'afterburner joystick button starts unbound');
-	assert.strictEqual(engineD1.jb27, 0xff, 'D1 automap joystick button starts unbound');
-	assert.strictEqual(engineD2.ja13, 1, 'pitch joystick axis defaults to 1');
-	assert.strictEqual(engineD2.ja15, 0, 'turn joystick axis defaults to 0');
-	assert.strictEqual(engineD2.ji14, 0, 'pitch joystick inversion defaults off');
-	for (const i of [0, 1, 2, 3, 4, 5]) {
-		assert.strictEqual(engineD2['mo' + i], 0, 'mouse overrun ' + i + ' defaults to 0');
-		assert.strictEqual(engineD2['jsSens' + i], 8, 'joystick sensitivity ' + i + ' defaults to 8');
-		assert.strictEqual(engineD2['jsDead' + i], 4, 'joystick deadzone ' + i + ' defaults to 4');
-		assert.strictEqual(engineD2['jsLinear' + i], 0, 'joystick linearity ' + i + ' defaults to 0');
-		assert.strictEqual(engineD2['jsSpeed' + i], 16, 'joystick speed ' + i + ' defaults to 16');
-	}
-	assert.strictEqual(engineD2.mouseFSIndicator, 1, 'the FlightSim indicator is on by default');
-	assert.strictEqual(engineD1.autoLeveling, 1, 'ship auto-leveling is on by default');
-	assert.strictEqual(engineD2.joystickEnabled, 1, 'joystick input is enabled by default for browser gamepads');
-	assert.strictEqual(engineD2.jb31, 0xff, 'the alternate fire-primary joystick slot starts unbound');
-	assert.strictEqual(engineD2.jb32, 0xff, 'the alternate fire-secondary joystick slot starts unbound');
-	assert.strictEqual(engineD2.jb56, 0xff, 'the D2 Menu joystick binding starts unbound');
-	assert.strictEqual(engineD2.jb57, 0xff, 'the D2 alternate Menu joystick binding starts unbound');
-	assert.strictEqual(engineD1.jb48, 0xff, 'the D1 Menu joystick binding starts unbound');
+	// P7-10: the shell no longer ships the native control envelope.  Mouse
+	// flight sim, the dead zone/overrun, the slide/bank/throttle axes, keyboard
+	// sensitivity, mouselook/pitch-lock, auto-leveling, the joystick enable bit
+	// and the Mouse/Joystick tables stay with the pilot's own .plr/.plx, so none
+	// of them may appear in the boot payload.
+	for (const key of ['mouseFlightSim', 'mouseFSIndicator', 'mouseDead', 'joystickEnabled', 'autoLeveling',
+		'mouseLook', 'pitchLock'])
+		assert.strictEqual(engineD2[key], undefined, 'the payload leaves ' + key + ' to the pilot file');
+	for (const key of ['mouseSensTurn', 'mouseSensPitch', 'mouseSensSlideLr', 'mouseSensSlideUd', 'mouseSensBank',
+		'mouseSensThrottle', 'kbSensTurn', 'kbSensPitch', 'kbSensSlideLr', 'kbSensSlideUd', 'kbSensBank',
+		'invertPitch', 'invertTurn', 'invertSlideLr', 'invertSlideUd', 'invertBank', 'invertThrottle'])
+		assert.strictEqual(engineD2[key], undefined, 'the payload drops the ' + key + ' override');
+	for (const key of Object.keys(engineD2))
+		assert.ok(!/^(mb|ma|mi|mo|jb|ja|ji)\d|^js(Sens|Dead|Linear|Speed)\d/.test(key),
+			'the payload carries no native control-table key ' + key);
+	// What does travel is the pre-P7-02 set: the two fire buttons' enable bit,
+	// the turn/pitch sensitivities, inverted pitch and the grab toggle.
+	assert.strictEqual(engineD2.mouseEnabled, 1, 'mouse input is enabled by default');
+	assert.strictEqual(engineD2.mouseX, 8, 'mouseX carries the turn sensitivity');
+	assert.strictEqual(engineD2.mouseY, 8, 'mouseY carries the pitch sensitivity');
+	assert.strictEqual(engineD2.invertY, 0, 'invertY is the only Mouse slot the shell owns');
+	assert.strictEqual(engineD2.grab, 1, 'the pointer grab default reaches the engine');
 	assert.strictEqual(engineD2.po0, 9, 'D2 primary order starts with Omega');
 	assert.strictEqual(engineD2.so10, 2, 'D2 secondary order ends with proximity');
 	assert.strictEqual(engineD1.po0, 4, 'D1 primary order starts with Fusion');
@@ -469,23 +500,15 @@ async function settingsModelChecks() {
 	assert.strictEqual(engineD2.persistentDebris, 0, 'persistent debris starts off');
 	assert.strictEqual(engineD2.alphaEffects, 0, 'transparency effects start off');
 	assert.strictEqual(engineD2.dynLightColor, 0, 'colored dynamic light starts off');
-	assert.strictEqual(engineD2.mouseLook, 0, 'mouse look starts disabled');
-	assert.strictEqual(engineD2.pitchLock, 0, 'pitch lock starts disabled');
 	assert.strictEqual(engineD2.respawnMode, 0, 'respawn any key is the native default');
 	assert.strictEqual(engineD1.bombGauge, 1, 'the D1 bomb counter is on by default');
 	assert.strictEqual(engineD2.guidedInBigWindow, 0, 'the guided-missile display starts off');
 	assert.strictEqual(engineD2.escortHotKeys, 1, 'escort hot keys are on by default');
-	for (const i of [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]) {
-		assert.ok(engineD1['wsb' + i] >= 0x02 && engineD1['wsb' + i] <= 0x0b, 'weapon slot ' + i + ' is bound to a digit');
-		assert.strictEqual(engineD1['wsj' + (i + 1)], 0xff, 'weapon joystick slot ' + (i + 1) + ' starts unbound');
-		assert.strictEqual(engineD1['wsm' + (i + 2)], 0xff, 'weapon mouse slot ' + (i + 2) + ' starts unbound');
-	}
+	for (const key of Object.keys(engineD1).concat(Object.keys(engineD2)))
+		assert.ok(!/^ws[bjm]\d+$/.test(key), 'weapon bindings stay with the pilot file: ' + key);
 	assert.deepStrictEqual([engineD2.reticleR, engineD2.reticleG, engineD2.reticleB], [8, 25, 32], 'the default reticle is 42CAFD on the native 0-32 scale');
-	for (const key of ['hudMode', 'cockpit', 'hudPing', 'reverseStereo', 'mouseDead', 'mouseFlightSim', 'mouseFSIndicator',
-		'reticleType', 'reticleSize', 'reticleR', 'reticleG', 'reticleB', 'reticleA', 'autoSelect', 'cycleAutoSelect', 'autoLeveling',
-		'kbSensTurn', 'kbSensPitch', 'kbSensSlideLr', 'kbSensSlideUd', 'kbSensBank',
-		'mouseSensTurn', 'mouseSensPitch', 'mouseSensSlideLr', 'mouseSensSlideUd', 'mouseSensBank', 'mouseSensThrottle',
-		'invertPitch', 'invertTurn', 'invertSlideLr', 'invertSlideUd', 'invertBank', 'invertThrottle'])
+	for (const key of ['hudMode', 'cockpit', 'hudPing', 'reverseStereo',
+		'reticleType', 'reticleSize', 'reticleR', 'reticleG', 'reticleB', 'reticleA', 'autoSelect', 'cycleAutoSelect'])
 		assert.ok(typeof engineD1[key] === 'number', 'payload carries ' + key);
 	assert.ok(S.MARKER_RESERVED_CODES.includes('F2') && S.MARKER_RESERVED_CODES.includes('F12'), 'marker rejects system keys');
 	assert.strictEqual(engineD1.missileView, undefined, 'D1 payload has no D2 missile view');
@@ -590,11 +613,19 @@ async function settingsModelChecks() {
 	assert.strictEqual(engineFull.cockpit, 3);
 	assert.strictEqual(engineFull.hudPing, 1);
 	assert.strictEqual(engineFull.reverseStereo, 1);
-	assert.strictEqual(engineFull.mouseDead, 5);
 	assert.strictEqual(engineFull.adlmidiChips, 5, 'the chip count reaches the engine');
 	assert.strictEqual(engineFull.adlmidiBank, 9, 'the bank reaches the engine');
-	assert.strictEqual(engineFull.kbSensSlideUd, 11);
 	assert.strictEqual(engineFull.missileView, 2);
+	// Only the two sensitivities, inverted pitch and the bindings cross into the
+	// engine; every other edited control-feel value stays in the shell.
+	assert.strictEqual(engineFull.mouseEnabled, 0);
+	assert.strictEqual(engineFull.mouseX, 4, 'the edited turn sensitivity is emitted');
+	assert.strictEqual(engineFull.mouseY, 12, 'the edited pitch sensitivity is emitted');
+	assert.strictEqual(engineFull.invertY, 1, 'inverted pitch reaches the engine');
+	for (const key of ['mouseDead', 'mouseFlightSim', 'mouseFSIndicator', 'joystickEnabled', 'autoLeveling',
+		'mouseLook', 'pitchLock', 'kbSensSlideUd', 'mouseSensSlideLr', 'mouseSensThrottle',
+		'mo0', 'jb0', 'ja13', 'jsSens0'])
+		assert.strictEqual(engineFull[key], undefined, 'the edited ' + key + ' stays in the shell');
 	assert.strictEqual(engineFull.headlightDefault, 0);
 	assert.strictEqual(engineFull.reticleType, 5);
 	assert.strictEqual(engineFull.reticleSize, 3);
@@ -602,30 +633,9 @@ async function settingsModelChecks() {
 	assert.deepStrictEqual([engineFull.reticleR, engineFull.reticleG, engineFull.reticleB, engineFull.reticleA], [2, 4, 7, 10]);
 	assert.strictEqual(engineFull.autoSelect, 2);
 	assert.strictEqual(engineFull.cycleAutoSelect, 1);
-	assert.strictEqual(engineFull.autoLeveling, 0);
-	assert.strictEqual(engineFull.mouseFSIndicator, 0);
-	assert.strictEqual(engineFull.mo0, 1);
-	assert.strictEqual(engineFull.mo5, 6);
-	assert.strictEqual(engineFull.jb0, 3);
-	assert.strictEqual(engineFull.jb27, 20, 'D2 afterburner joystick button');
-	assert.strictEqual(engineFull.ja13, 1);
-	assert.strictEqual(engineFull.ji14, 0);
-	assert.strictEqual(engineFull.ja19, 3);
-	assert.strictEqual(engineFull.ji20, 0);
-	assert.strictEqual(engineFull.jsSens0, 1);
-	assert.strictEqual(engineFull.jsDead5, 1);
-	assert.strictEqual(engineFull.jsLinear3, 10);
-	assert.strictEqual(engineFull.jsSpeed5, 7);
-	assert.strictEqual(engineFull.wsj1, 1, 'weapon 1 joystick button');
-	assert.strictEqual(engineFull.wsm2, 2, 'weapon 1 mouse button');
-	assert.strictEqual(engineFull.wsj4, 0xff);
-	assert.strictEqual(engineFull.wsm29, 15, 'weapon 0 mouse button');
-	assert.strictEqual(engineFull.mouseFlightSim, 1);
 	assert.strictEqual(engineFull.musicType, 0);
 	assert.strictEqual(engineFull.movieSmoothing, 1);
 	assert.strictEqual(engineFull.autosaveInterval, 1234);
-	assert.strictEqual(engineFull.mouseSensSlideLr, 6);
-	assert.strictEqual(engineFull.mouseSensThrottle, 10);
 	assert.strictEqual(engineFull.alphaEffects, 1);
 	assert.strictEqual(engineFull.dynLightColor, 1);
 	assert.strictEqual(engineFull.automapFreeFlight, 1);
@@ -642,19 +652,9 @@ async function settingsModelChecks() {
 	assert.strictEqual(engineFull.movieSubtitles, 1);
 	assert.strictEqual(engineFull.bombGauge, 0);
 	assert.strictEqual(engineFull.guidedInBigWindow, 1);
-	assert.strictEqual(engineFull.mouseLook, 5, 'singleplayer + anarchy mouselook flags');
-	assert.strictEqual(engineFull.pitchLock, 2, 'coop pitch-lock flag');
-	assert.strictEqual(engineFull.joystickEnabled, 1);
 	assert.strictEqual(engineFull.po0, 0, 'the edited D2 primary order is emitted');
 	assert.strictEqual(engineFull.so0, 9, 'the D2 secondary order keeps its default head');
 	assert.strictEqual(S.toEngine(full, 'd1').so0, 0, 'the edited D1 secondary order is emitted for D1');
-	assert.strictEqual(engineFull.jb31, 22, 'the alternate fire-primary joystick slot is emitted');
-	assert.strictEqual(engineFull.jb56, 21, 'the D2 Menu joystick binding is emitted');
-	assert.strictEqual(engineFull.ma13, 1);
-	assert.strictEqual(engineFull.ma15, 2);
-	assert.strictEqual(engineFull.mi14, 1);
-	assert.strictEqual(engineFull.mb0, 2);
-	assert.strictEqual(engineFull.mb25, 14);
 	assert.strictEqual(engineFull.kb28, S.SCANCODES.KeyG, 'flare primary is rebound');
 	assert.strictEqual(engineFull.kb29, S.SCANCODES.Numpad5, 'flare alternate is bound');
 	// Invalid values are clamped or dropped, never passed through.
@@ -694,7 +694,7 @@ async function settingsModelChecks() {
 	assert.deepStrictEqual(dirtyMore.gameplay.secondaryOrder.d2, S.DEFAULT_SECONDARY_ORDER.d2, 'a short order falls back to the default');
 	assert.strictEqual(dirtyMore.gameplay.mouseLook.sp, false);
 	assert.strictEqual(dirtyMore.graphics.alphaEffects, false);
-	assert.strictEqual(dirtyMore.controls.joystickEnabled, true, 'a non-boolean enable flag keeps the default');
+	assert.strictEqual(dirtyMore.controls.joystickEnabled, false, 'a non-boolean enable flag keeps the native-off default');
 	assert.strictEqual(dirtyMore.controls.joystickAltButtons.fire_primary, null, 'an invalid alternate joystick button stays unbound');
 	// Rebinding a weapon key moves the digit off the weapon, not onto two controls;
 	// the alternate slot works the same way and clearing empties both slots.
@@ -1223,10 +1223,12 @@ async function settingsModelChecks() {
 		assert.strictEqual(clean.controls.joystickAxes.pitch, 17);
 		assert.strictEqual(clean.controls.joystickButtons.fire_primary, 34);
 		assert.strictEqual(clean.controls.joystickAltButtons.fire_primary, 35);
+		// P7-10: those bindings live in the shell profile (and its .plx export);
+		// the boot payload never rewrites the native joystick tables.
 		const engineHigh = S.toEngine(clean, 'd2');
-		assert.strictEqual(engineHigh.ja13, 17, 'a virtual axis index reaches the engine');
-		assert.strictEqual(engineHigh.jb0, 34, 'a high button index reaches the engine');
-		assert.strictEqual(engineHigh.jb31, 35, 'a high alternate button index reaches the engine');
+		assert.strictEqual(engineHigh.ja13, undefined, 'a virtual axis index stays out of the boot payload');
+		assert.strictEqual(engineHigh.jb0, undefined, 'a joystick button stays out of the boot payload');
+		assert.strictEqual(engineHigh.jb31, undefined, 'an alternate joystick button stays out of the boot payload');
 		assert.ok(S.JOYSTICK_BUTTONS.some((o) => o.value === 34) && S.JOYSTICK_AXIS_VALUES.some((o) => o.value === 254),
 			'the pickers offer the full representable joystick range');
 	}
@@ -2563,6 +2565,43 @@ async function mapPreviewChecks() {
 	canvas.listeners.mouseleave({});
 	assert.strictEqual(preview.hover(), null);
 
+	// A preview stretched to fill a column: the drawing buffer tracks the
+	// displayed CSS size times the device pixel ratio, the canvas is observed
+	// for later size changes, and pointer hit-testing follows the scaled buffer.
+	let observer = null;
+	let disconnected = 0;
+	const observedCanvas = Object.assign(new El('observed-canvas'), {
+		width: 560, height: 300, clientWidth: 840, clientHeight: 420,
+		getBoundingClientRect: () => ({left: 10, top: 20, width: 840, height: 420}),
+		getContext: () => recordingContext(),
+	});
+	observedCanvas.setAttribute = function (k, v) { this.attrs[k] = v; };
+	const sized = DxxMapPreview.create({canvas: observedCanvas, status: new El('observed-status'),
+		document: doc, devicePixelRatio: 2,
+		ResizeObserver: function (cb) { observer = this; this.cb = cb; this.observe = () => {}; this.disconnect = () => { disconnected++; }; }});
+	assert.strictEqual(observedCanvas.width, 1680, 'the buffer matches the displayed width x devicePixelRatio');
+	assert.strictEqual(observedCanvas.height, 840, 'and the displayed height x devicePixelRatio');
+	assert.ok(observer && typeof observer.cb === 'function', 'the canvas is watched for size changes');
+	sized.setLevel(level);
+	observer.cb();
+	assert.strictEqual(observedCanvas.width, 1680, 'a redraw at the same size keeps the buffer');
+	const scaledPlayer = sized.markers().find((m) => m.kind === 'player');
+	const displayX = 10 + scaledPlayer.x / 2;
+	const displayY = 20 + scaledPlayer.y / 2;
+	observedCanvas.listeners.mousemove({clientX: displayX, clientY: displayY});
+	assert.ok(sized.hover() && sized.hover().kind === 'player', 'hit-testing maps CSS pixels onto the scaled buffer');
+	const yawBefore = sized.getView().yaw;
+	observedCanvas.listeners.mousedown({button: 0, clientX: displayX, clientY: displayY, preventDefault() {}});
+	observedCanvas.listeners.mousemove({clientX: displayX + 40, clientY: displayY});
+	observedCanvas.listeners.mouseup({});
+	assert.ok(Math.abs(sized.getView().yaw - yawBefore - 0.4) < 1e-9, 'an orbit drag follows CSS pixels, not buffer pixels');
+	observedCanvas.listeners.mousedown({button: 2, clientX: displayX, clientY: displayY, preventDefault() {}});
+	observedCanvas.listeners.mousemove({clientX: displayX + 10, clientY: displayY});
+	observedCanvas.listeners.mouseup({});
+	assert.ok(Math.abs(sized.getView().panX - 20) < 1e-9, 'panning moves the buffer by the DPR-scaled distance');
+	sized.dispose();
+	assert.strictEqual(disconnected, 1, 'dispose stops watching the canvas');
+
 	// Missing or malformed level data degrades to a message.
 	preview.setMessage('This level is truncated.', 'error');
 	assert.strictEqual(preview.level(), null);
@@ -2589,20 +2628,16 @@ async function mapShellChecks() {
 	const createHtml = html.slice(html.indexOf('id="create-modal"'), html.indexOf('<script src="/missions.js">'));
 	for (const id of ['cg-map-preview', 'cg-map-canvas', 'cg-map-status', 'cg-map-legend', 'cg-map-reset', 'cg-map-legend-toggle', 'cg-map-title'])
 		assert.ok(createHtml.includes('id="' + id + '"'), 'the Create Game window has #' + id);
-	const lobbyHtml = html.slice(html.indexOf('id="lobby-modal"'), html.indexOf('<script src="/missions.js">'));
-	for (const id of ['lb-map-preview', 'lb-map-canvas', 'lb-map-status', 'lb-map-legend', 'lb-map-reset', 'lb-map-legend-toggle', 'lb-map-preview-title'])
-		assert.ok(lobbyHtml.includes('id="' + id + '"'), 'the Game Lobby has #' + id);
 	assert.ok(/<canvas id="cg-map-canvas"[^>]*width="560"[^>]*height="300"[^>]*tabindex="0"[^>]*aria-label="Interactive 3D automap preview/.test(createHtml),
 		'the Create Game preview is a focusable canvas with a label');
-	assert.ok(/id="cg-map-legend"[^>]*\bhidden\b/.test(createHtml) && /id="lb-map-legend"[^>]*\bhidden\b/.test(lobbyHtml),
+	assert.ok(/id="cg-map-legend"[^>]*\bhidden\b/.test(createHtml),
 		'the legends start hidden until a level is read');
-	assert.ok(/<canvas id="lb-map-canvas"/.test(lobbyHtml), 'the Lobby preview canvas is present');
 	assert.ok(html.indexOf('/map_parser.js') > html.indexOf('/missions.js') && html.indexOf('/map_parser.js') < html.indexOf('/shell.js'),
 		'map_parser.js loads before shell.js');
 	assert.ok(html.indexOf('/map_preview.js') > html.indexOf('/map_parser.js') && html.indexOf('/map_preview.js') < html.indexOf('/shell.js'),
 		'map_preview.js loads after the parser and before shell.js');
 	assert.ok(/DxxMapPreview\.create\(/.test(js) && /DxxMapParser\.createLevelLoader\(/.test(js), 'the shell wires both modules');
-	assert.ok(/function refreshLobbyPreview\(/.test(js) && /refreshLobbyPreview\(st\)/.test(js), 'the Lobby refreshes its preview');
+	assert.ok(!/refreshLobbyPreview/.test(js), 'the Lobby no longer carries a map preview');
 	assert.ok(/serverPreview\(s, td\)/.test(js), 'the Server Browser details drawer shows a preview');
 	assert.ok(/refreshCreatePreview\(\)/.test(js), 'the Create Game form drives the preview');
 	assert.ok(/\.map-preview-canvas\s*\{[^}]*aspect-ratio/.test(css) && /\.map-preview-legend-item\[data-key="players"\]\s*\{[^}]*--map-dot/.test(css),
@@ -2651,7 +2686,7 @@ vm.runInContext(read('shell.js'), sandbox, {filename: 'shell.js'});
 
 setImmediate(async () => {
 	await new Promise((r) => setTimeout(r, 50));
-	assert.strictEqual(doc.title, 'DXX-Rebirth-Web');
+	assert.strictEqual(doc.title, 'DXX-Rebweb');
 	assert.strictEqual(el('sp-icon').src, '/assets/d2-earthshaker.gif', 'Singleplayer heading is the D2 GIF');
 	assert.strictEqual(el('sp-title').src, '/assets/d2-splash.png', 'heading is the D2 splash');
 	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 2', 'splash alt text names the game');
@@ -2665,7 +2700,7 @@ setImmediate(async () => {
 
 	sandbox.DxxShell.setGame('d1');
 	await settle();
-	assert.strictEqual(doc.title, 'DXX-Rebirth-Web');
+	assert.strictEqual(doc.title, 'DXX-Rebweb');
 	assert.strictEqual(el('sp-icon').src, '/assets/d1-mega-missile.gif', 'Singleplayer heading follows the game');
 	assert.strictEqual(el('sp-title').src, '/assets/d1-splash.png', 'heading splash follows the game');
 	assert.strictEqual(el('sp-title').alt, 'Singleplayer Descent 1', 'splash alt text follows the game');
@@ -3244,7 +3279,7 @@ setImmediate(async () => {
 		el('set-callsign').value = 'Fresh Pilot';
 		el('set-callsign').listeners.input();
 		await settle();
-		assert.strictEqual(String(el('set-kbturn').value), '8', 'a never-saved pilot keeps its own defaults');
+		assert.strictEqual(String(el('set-kbturn').value), '16', 'a never-saved pilot keeps the native keyboard sensitivity default');
 		assert.ok(!storeMap.has('dxx.settings'), 'switching pilots still leaves the legacy key alone');
 		el('set-callsign').value = 'Saved Pilot';
 		el('set-callsign').listeners.input();
@@ -3664,34 +3699,22 @@ setImmediate(async () => {
 	assert.strictEqual(sandbox.Module.dxxWebSettings.cockpit, 3);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.hudPing, 1);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.reverseStereo, 1);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseDead, 4);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.kbSensTurn, 12);
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseX, 8, 'the mouse turn sensitivity reaches the engine');
+	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseY, 7, 'the mouse pitch sensitivity reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.missileView, 2);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.headlightDefault, 0);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.wsb0, 0x02, 'weapon 1 -> KEY_1');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.wsb27, 0x0b, 'weapon 0 -> KEY_0');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleType, 5, 'reticle type reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleSize, 3);
 	assert.strictEqual(sandbox.Module.dxxWebSettings.autoSelect, 2, 'weapon autoselect reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.cycleAutoSelect, 1);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseFlightSim, 1);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseSensPitch, 7);
-	assert.strictEqual(sandbox.Module.dxxWebSettings.ma13, 2, 'mouse pitch axis reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mi14, 1, 'mouse pitch inversion reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mb0, 2, 'mouse primary button reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mo1, 6, 'mouse overrun reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.wsm2, 3, 'mouse weapon button reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.jb0, 4, 'joystick button reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.wsj4, 9, 'joystick weapon button reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.ja15, 2, 'joystick turn axis reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.ji16, 1, 'joystick turn inversion reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.jsSens0, 5, 'joystick sensitivity reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.jsLinear0, 11, 'joystick linearity reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.mouseFSIndicator, 0, 'FlightSim indicator reaches the engine');
+	// P7-10: the native control envelope stays with the pilot's .plr/.plx, so a
+	// saved shell profile cannot widen or narrow how the ship feels to fly.
+	for (const gone of ['mouseDead', 'kbSensTurn', 'mouseFlightSim', 'mouseFSIndicator', 'autoLeveling',
+		'mouseSensPitch', 'ma13', 'mi14', 'mb0', 'mo1', 'jb0', 'ja15', 'ji16', 'jsSens0', 'jsLinear0', 'wsb0', 'wsj1', 'wsm2'])
+		assert.strictEqual(sandbox.Module.dxxWebSettings[gone], undefined, 'boot payload leaves ' + gone + ' to the pilot file');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.musicType, 0, 'the music type reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.movieSmoothing, 1, 'cutscene smoothing reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.autosaveInterval, 900, 'the autosave interval reaches the engine');
-	assert.strictEqual(sandbox.Module.dxxWebSettings.autoLeveling, 0, 'ship auto-leveling reaches the engine');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.reticleA, 12, 'reticle alpha converts 96/255 to native 12');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.markerKey, 0x3e, 'D2 marker placement is bindable');
 	assert.strictEqual(sandbox.Module.dxxWebSettings.kb52, 0x23, 'D2 headlight is still H');
