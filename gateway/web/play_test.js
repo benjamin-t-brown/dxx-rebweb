@@ -175,6 +175,31 @@ function el(tag) {
 		assert.strictEqual(result, 1);
 		assert.ok(fs.files.has('/home/web/.d2x-rebirth/missions/minerva.hog'));
 	}
+	// A long mission slug (the .hog and descriptor keep the slug) is accepted.
+	{
+		const m = mkMission('metalgarden', 'd2');
+		const fs = mockFS();
+		const mgr = Missions.createMissionManager({game: 'd2', FS: fs, fetch: mockFetch(m.routes), subtle});
+		assert.strictEqual(await mgr.ensure('metalgarden', ''), true);
+		assert.ok(fs.files.has('/home/web/.d2x-rebirth/missions/metalgarden.hog'));
+	}
+	// A loose D1 mission (descriptor plus a .RDL level, no .hog) with the mixed
+	// case used by the Descent install folders downloads and verifies.
+	{
+		const desc = Buffer.from('name = MINERVA\ntype = normal\nnum_levels = 1\nMINERVA.RDL\n');
+		const level = Buffer.from('PLVL' + '\0'.repeat(60));
+		const base = '/api/missions/minerva';
+		const manifest = {slug: 'minerva', game: 'd1', sha256: sha(desc), size: desc.length + level.length, files: [
+			{name: 'MINERVA.MSN', size: desc.length, sha256: sha(desc), url: base + '/files/MINERVA.MSN'},
+			{name: 'MINERVA.RDL', size: level.length, sha256: sha(level), url: base + '/files/MINERVA.RDL'},
+		]};
+		const routes = {[base + '/manifest.json']: manifest, [base + '/files/MINERVA.MSN']: desc, [base + '/files/MINERVA.RDL']: level};
+		const fs = mockFS();
+		const mgr = Missions.createMissionManager({game: 'd1', FS: fs, fetch: mockFetch(routes), subtle});
+		assert.strictEqual(await mgr.ensure('minerva', ''), true);
+		assert.ok(fs.files.has('/home/web/.d1x-rebirth/missions/MINERVA.MSN'), 'the descriptor is written under its real name');
+		assert.ok(fs.files.has('/home/web/.d1x-rebirth/missions/MINERVA.RDL'), 'the loose level is written beside it');
+	}
 	// Retail only: the shareware demo cannot be downloaded or installed (no install API).  Clear Game Data removes one
 	// game's cached files and, for Descent 2, its movies at any depth; Clear All removes every record under /data.
 	// Pilots and settings live in another database and are kept by both.

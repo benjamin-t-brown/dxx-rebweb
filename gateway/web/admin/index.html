@@ -69,8 +69,12 @@
     <section class="card">
       <h2>Maps</h2>
       <div class="row">
+        <select id="map-pack" aria-label="Mission pack"></select>
+        <input id="map-search" type="search" placeholder="Search maps" aria-label="Search maps">
+      </div>
+      <div class="row">
         <select id="map-select" aria-label="Map"></select>
-        <input id="map-level" type="number" min="1" max="255" value="1" aria-label="Level">
+        <select id="map-level" aria-label="Level"></select>
         <select id="map-mode" aria-label="Mode">
           <option value="">(keep mode)</option>
           <option>anarchy</option><option>team_anarchy</option><option>robot_anarchy</option>

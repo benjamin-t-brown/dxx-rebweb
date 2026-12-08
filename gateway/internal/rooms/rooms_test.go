@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,11 +51,12 @@ func fakeServer(mode string, args []string) {
 		select {}
 	}
 	var sc struct {
-		RPCPort    int      `json:"admin_rpc_port"`
-		GameName   string   `json:"game_name"`
-		Mode       string   `json:"mode"`
-		MaxPlayers int      `json:"max_players"`
-		Missions   []string `json:"mission_pool"`
+		RPCPort             int      `json:"admin_rpc_port"`
+		GameName            string   `json:"game_name"`
+		Mode                string   `json:"mode"`
+		MaxPlayers          int      `json:"max_players"`
+		Missions            []string `json:"mission_pool"`
+		AllowJoinInProgress *bool    `json:"allow_join_in_progress"`
 	}
 	b, err := os.ReadFile(cfgPath)
 	if err != nil || json.Unmarshal(b, &sc) != nil {
@@ -69,7 +71,7 @@ func fakeServer(mode string, args []string) {
 		if err != nil {
 			os.Exit(0)
 		}
-		go fakeConn(c, dir, sc.GameName, sc.Mode, sc.MaxPlayers, sc.Missions)
+		go fakeConn(c, dir, sc.GameName, sc.Mode, sc.MaxPlayers, sc.Missions, sc.AllowJoinInProgress)
 	}
 }
 
@@ -82,7 +84,7 @@ func flagValue(args []string, flag string) string {
 	return ""
 }
 
-func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []string) {
+func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []string, configuredAllow *bool) {
 	defer c.Close()
 	line, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil {
@@ -119,10 +121,25 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		if len(missions) > 0 {
 			mission = missions[0]
 		}
-		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": "waiting_for_players",
+		state := "waiting_for_players"
+		if b, err := os.ReadFile(filepath.Join(dir, "fake_state")); err == nil {
+			state = strings.TrimSpace(string(b))
+		}
+		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": state,
 			"mission": mission, "title": mission, "level": 1, "players": players, "occupancy_players": occupancyPlayers, "ever_occupied": everOccupied, "max_players": maxPlayers}
+		if configuredAllow != nil {
+			st["allow_join_in_progress"] = *configuredAllow
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "allow_join_in_progress")); err == nil {
+			// Simulate a live Web Admin set_rules change.
+			st["allow_join_in_progress"] = strings.TrimSpace(string(b)) == "true"
+		}
 		b, _ := json.Marshal(st)
 		res = string(b)
+	case "switch_map":
+		// Record the request so the test can assert what the gateway forwarded.
+		_ = os.WriteFile(filepath.Join(dir, "switch_map.json"), line, 0o600)
+		res = `{"slug":"switched","level":1}`
 	case "players":
 		list := make([]map[string]any, 0, players)
 		for i := 0; i < players; i++ {
@@ -883,5 +900,284 @@ func TestRoomIDsCarryEnoughInviteEntropy(t *testing.T) {
 			t.Fatalf("duplicate id %q", id)
 		}
 		seen[id] = true
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// postRoom posts JSON to one of the room API's host endpoints.
+func postRoom(t *testing.T, srv *httptest.Server, path, hostToken, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hostToken != "" {
+		req.Header.Set("X-Host-Token", hostToken)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// The creator needs a host token for a room that starts at once: the token is
+// what authorises a live map switch.
+func TestLiveRoomIssuesHostToken(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.9", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.HostToken == "" {
+		t.Fatal("a live room must issue its creator a host token")
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	raw, err := os.ReadFile(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc map[string]any
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if sc["allow_join_in_progress"] != true {
+		t.Fatalf("server.json allow_join_in_progress = %v, want true by default", sc["allow_join_in_progress"])
+	}
+}
+
+// Join-in-progress off: newcomers are refused once the match is playing, while
+// the creator and an already-admitted browser identity still pass (so a
+// disconnected participant can reclaim the slot).
+func TestJoinInProgressGate(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, nil)
+	req := sampleRequest()
+	req.AllowJoinInProgress = boolPtr(false)
+	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.9", Session: "sess-a"}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.AllowJoinInProgress {
+		t.Fatal("response lost the join-in-progress setting")
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	raw, _ := os.ReadFile(filepath.Join(dir, "server.json"))
+	if !strings.Contains(string(raw), `"allow_join_in_progress": false`) {
+		t.Fatalf("server.json does not carry the setting: %s", raw)
+	}
+
+	// Before the match is live, a newcomer is welcome and is remembered.
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.5", Session: "sess-b"}); err != nil {
+		t.Fatalf("pre-match newcomer refused: %v", err)
+	}
+	// Simulate a live match as the registry polls it.
+	if err := os.WriteFile(filepath.Join(dir, "fake_state"), []byte("playing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "players"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.PollOnce(t.Context())
+	if s, ok := h.reg.Get(resp.ID); !ok || s.State != "playing" || s.Players != 2 || s.AllowJoinInProgress {
+		t.Fatalf("live room not visible as playing with join-in-progress off: %+v ok=%v", s, ok)
+	}
+
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.6", Session: "sess-c"}); err == nil {
+		t.Fatal("a newcomer spawned into a live match")
+	} else {
+		var e *Error
+		if !errors.As(err, &e) || e.Status != http.StatusConflict {
+			t.Fatalf("want 409 conflict, got %v", err)
+		}
+	}
+	// The creator's session and the earlier session are participants.
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.250", Session: "sess-a"}); err != nil {
+		t.Fatalf("creator refused from a new address: %v", err)
+	}
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.77", Session: "sess-b"}); err != nil {
+		t.Fatalf("rostered session refused its reconnect: %v", err)
+	}
+	// Sharing the creator's IP is not an identity: a different browser on the
+	// same NAT/localhost is a newcomer and must wait for the next round.
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "198.51.100.9", Session: "sess-imposter"}); err == nil {
+		t.Fatal("a different session on the creator's IP bypassed join-in-progress")
+	}
+
+	// A live Web Admin set_rules change is reflected by the registry and is
+	// consulted by the gateway join gate, not just the server.json value.
+	if err := os.WriteFile(filepath.Join(dir, "allow_join_in_progress"), []byte("true"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.PollOnce(t.Context())
+	if s, ok := h.reg.Get(resp.ID); !ok || !s.AllowJoinInProgress {
+		t.Fatalf("live allow_join_in_progress rule not reflected: %+v ok=%v", s, ok)
+	}
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.6", Session: "sess-late"}); err != nil {
+		t.Fatalf("newcomer still refused after the host enabled join-in-progress: %v", err)
+	}
+
+	// server.json names the creator's gateway identity for dxx-dedicated.
+	raw, _ = os.ReadFile(filepath.Join(dir, "server.json"))
+	var sc struct {
+		JoinRoster []string `json:"join_roster"`
+	}
+	if err := json.Unmarshal(raw, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.JoinRoster) == 0 {
+		t.Fatal("server.json does not carry the pre-match join roster")
+	}
+}
+
+// The creator switches mission and level on a live room through the host
+// action API; the request is forwarded to the dedicated server's switch_map.
+func TestHostSwitchMapLiveRoom(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, err := h.m.Create(t.Context(), "198.51.100.9", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/rooms/" + resp.ID + "/switch-map"
+	if r := postRoom(t, srv, path, "", `{"mission":"adak","level":2}`); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("unauthenticated switch: %d", r.StatusCode)
+	}
+	if r := postRoom(t, srv, path, "wrong-token", `{"mission":"adak","level":2}`); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong host token switch: %d", r.StatusCode)
+	}
+	if r := postRoom(t, srv, path, resp.HostToken, `{"mission":"nope","level":2}`); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown mission switch: %d", r.StatusCode)
+	}
+	if r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":9}`); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("out-of-range level switch: %d", r.StatusCode)
+	}
+	r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":2}`)
+	if r.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(r.Body)
+		t.Fatalf("host switch: %d %s", r.StatusCode, body)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	raw, err := os.ReadFile(filepath.Join(dir, "switch_map.json"))
+	if err != nil {
+		t.Fatalf("switch_map RPC not forwarded: %v", err)
+	}
+	var call struct {
+		Method string `json:"method"`
+		Params struct {
+			Slug  string `json:"slug"`
+			Level int    `json:"level"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &call); err != nil {
+		t.Fatal(err)
+	}
+	if call.Method != "switch_map" || call.Params.Slug != "adak" || call.Params.Level != 2 {
+		t.Fatalf("unexpected switch_map RPC: %s", raw)
+	}
+
+	// Switching back to the Built-in Campaign sends the engine's built-in
+	// slug, and an API mode name is translated to the engine's name.
+	r = postRoom(t, srv, path, resp.HostToken, `{"mission":"","level":3,"mode":"coop"}`)
+	if r.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(r.Body)
+		t.Fatalf("built-in switch: %d %s", r.StatusCode, body)
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "switch_map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var builtin struct {
+		Params struct {
+			Slug  string `json:"slug"`
+			Level int    `json:"level"`
+			Mode  string `json:"mode"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &builtin); err != nil {
+		t.Fatal(err)
+	}
+	if builtin.Params.Slug != "d2" || builtin.Params.Level != 3 || builtin.Params.Mode != "cooperative" {
+		t.Fatalf("built-in/mode switch forwarded wrongly: %s", raw)
+	}
+}
+
+// In a staging lobby the creator switches the map before the game starts and
+// controls whether latecomers may join.
+func TestLobbySwitchMapAndJoinInProgress(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	req := lobbyRequest()
+	req.AllowJoinInProgress = boolPtr(false)
+	resp, err := h.m.Create(t.Context(), lobbyIP, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Lobby || resp.HostToken == "" || resp.AllowJoinInProgress {
+		t.Fatalf("bad lobby response: %+v", resp)
+	}
+	path := "/api/rooms/" + resp.ID + "/switch-map"
+	r := postRoom(t, srv, path, resp.HostToken, `{"mission":"adak","level":3}`)
+	if r.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(r.Body)
+		t.Fatalf("lobby switch: %d %s", r.StatusCode, body)
+	}
+	var reply struct {
+		OK      bool       `json:"ok"`
+		Mission string     `json:"mission"`
+		Level   int        `json:"level"`
+		Lobby   lobbyState `json:"lobby"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if !reply.OK || reply.Lobby.Mission != "adak" || reply.Lobby.Level != 3 || reply.Lobby.AllowJoinInProgress {
+		t.Fatalf("lobby did not accept the switch: %+v", reply)
+	}
+
+	// The host re-enables join-in-progress from the lobby settings form.
+	patch, err := http.NewRequest("PATCH", srv.URL+"/api/rooms/"+resp.ID, strings.NewReader(`{"allow_join_in_progress":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch.Header.Set("X-Host-Token", resp.HostToken)
+	patch.Header.Set("Content-Type", "application/json")
+	pr, err := http.DefaultClient.Do(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Body.Close()
+	if pr.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(pr.Body)
+		t.Fatalf("lobby patch: %d %s", pr.StatusCode, body)
+	}
+	var st lobbyState
+	if err := json.NewDecoder(pr.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mission != "adak" || st.Level != 3 || !st.AllowJoinInProgress {
+		t.Fatalf("lobby patch did not stick: %+v", st)
+	}
+}
+
+// Create Game and the lobby receive the catalog's pack tags so the shell can
+// segment a large mission list.
+func TestOptionsCarryMissionPacks(t *testing.T) {
+	h := newHarness(t, Config{D1Retail: true, D2Retail: true}, func(d *Deps) {
+		d.Missions = func() []*missions.Mission {
+			return []*missions.Mission{
+				{Slug: "adak", Title: "Adak", Game: "d2", Pack: "default", LevelCount: 4},
+				{Slug: "extra", Title: "Extra", Game: "d2", Pack: "allmissions", LevelCount: 1},
+				{Slug: "holesky1", Title: "Holesky", Game: "d1", Pack: "default", LevelCount: 1},
+			}
+		}
+	})
+	opts := h.m.Options()
+	d2 := opts["d2"]
+	if len(d2.Missions) != 2 || d2.Missions[0].Pack != "default" || d2.Missions[1].Pack != "allmissions" {
+		t.Fatalf("D2 options lost their packs: %+v", d2.Missions)
+	}
+	if len(opts["d1"].Missions) != 1 || opts["d1"].Missions[0].Pack != "default" {
+		t.Fatalf("D1 options lost their packs: %+v", opts["d1"].Missions)
 	}
 }

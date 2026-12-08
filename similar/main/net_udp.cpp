@@ -15,6 +15,7 @@
 #include <chrono>
 #include <random>
 #include <ranges>
+#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -473,6 +474,20 @@ static per_player_array<udp_packet::token_bucket> UDP_plp_ingress;
  */
 static bool UDP_prune_disconnected_players{true};
 static fix64 UDP_reconnect_grace_ticks{F1_0 * 45};
+/* New players may enter a live match.  When false, a newcomer is refused while
+ * the match is playing; a retained slot may still be reclaimed by its owner.
+ */
+static bool UDP_allow_join_in_progress{true};
+/* The dedicated server's real round state.  Network_status is already
+ * network_state::playing while a freshly loaded level waits for anyone to
+ * spawn, so the join gate must use this instead on a dedicated build.
+ */
+static bool UDP_match_live{false};
+/* Identities admitted by the host before the round started (staging-lobby
+ * members and the room creator).  They may complete their first join after the
+ * first player spawned, even when join-in-progress is off.
+ */
+static std::vector<uint64_t> UDP_join_roster;
 static per_player_array<fix64> UDP_disconnected_at;
 static UDP_sequence_syncplayer_packet UDP_sync_player; // For rejoin object syncing
 static fix64 UDP_sync_deadline;
@@ -2113,6 +2128,17 @@ static multi_rejoin::slot build_slot_view(const unsigned slot)
 	return view;
 }
 
+/* True for a player the host admitted to the room before the round started. */
+[[nodiscard]]
+static bool join_roster_contains(const multi_rejoin::identity &who)
+{
+	if (UDP_join_roster.empty())
+		return false;
+	return std::ranges::any_of(UDP_join_roster, [&who](const uint64_t id) {
+		return id && (id == who.session || id == who.account);
+	});
+}
+
 static void net_udp_welcome_player(const UDP_sequence_request_packet &their, const struct _sockaddr &udp_addr)
 {
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
@@ -2211,6 +2237,23 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 		if ((Netgame.game_flag & netgame_rule_flags::closed) != netgame_rule_flags::None)
 		{
 			// Slots are open but game is closed
+			multi::udp::dispatch->kick_player(udp_addr, kick_player_reason::closed);
+			return;
+		}
+		/* The host refuses newcomers once the round is actually live.  A
+		 * player whose retained slot was reclaimed by its identity above is
+		 * already past this point, so a disconnect/reconnect still works.  A
+		 * player the host admitted to a staging lobby before the round began
+		 * may complete that first join after the first player spawned.
+		 * Network_status is already `playing` during a dedicated server's
+		 * waiting-for-players handoff, so a dedicated build tracks the real
+		 * round state separately. */
+		const bool match_live = DXX_DEDICATED
+			? UDP_match_live
+			: Network_status == network_state::playing;
+		if (!multi_rejoin::join_in_progress_allows(UDP_allow_join_in_progress,
+			match_live, false, join_roster_contains(requester)))
+		{
 			multi::udp::dispatch->kick_player(udp_addr, kick_player_reason::closed);
 			return;
 		}
@@ -7740,6 +7783,21 @@ void dedicated_udp_configure_disconnected_players(const bool prune, const unsign
 {
 	UDP_prune_disconnected_players = prune;
 	UDP_reconnect_grace_ticks = static_cast<fix64>(grace_seconds) * F1_0;
+}
+
+void dedicated_udp_configure_join_in_progress(const bool allow)
+{
+	UDP_allow_join_in_progress = allow;
+}
+
+void dedicated_udp_configure_join_roster(const std::span<const uint64_t> identities)
+{
+	UDP_join_roster.assign(identities.begin(), identities.end());
+}
+
+void dedicated_udp_set_match_live(const bool live)
+{
+	UDP_match_live = live;
 }
 
 namespace {

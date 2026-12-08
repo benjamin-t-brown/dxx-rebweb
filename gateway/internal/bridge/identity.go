@@ -55,3 +55,11 @@ func clientIdentity(sid, account string) (identity, accountID uint64) {
 func identityHex(v uint64) string {
 	return "0x" + strconv.FormatUint(v, 16)
 }
+
+// Identity derives the stable identity pair the dedicated server receives for a
+// browser session or verified account.  Rooms use it to name the players a host
+// admitted before the match, so dxx-dedicated can let those players finish
+// their first join after the round went live.
+func Identity(sid, account string) (identity, accountID uint64) {
+	return clientIdentity(sid, account)
+}

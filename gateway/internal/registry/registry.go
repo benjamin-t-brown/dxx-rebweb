@@ -48,6 +48,9 @@ type ServerConfig struct {
 	// RequireLogin makes a verified Discord login mandatory for joining and
 	// for the password exchange (see auth.Gate).
 	RequireLogin bool `json:"require_login,omitempty"`
+	// AllowJoinInProgress admits newcomers into a live match.  Nil keeps the
+	// default (true); a player room may set it false.
+	AllowJoinInProgress *bool `json:"allow_join_in_progress,omitempty"`
 }
 
 // Player is the public view of a connected player (never includes the IP).
@@ -89,6 +92,9 @@ type Server struct {
 	Unlisted bool `json:"unlisted,omitempty"`
 	// RequireLogin is true when a verified account is needed to join.
 	RequireLogin bool `json:"require_login,omitempty"`
+	// AllowJoinInProgress is false when the host refuses newcomers into a
+	// live match.  A browser disables Join and shows "wait for the next round".
+	AllowJoinInProgress bool `json:"allow_join_in_progress"`
 }
 
 // Caller is the part of rpcclient.Client the registry needs.
@@ -344,6 +350,9 @@ type statusReply struct {
 	Players    int    `json:"players"`
 	MaxPlayers int    `json:"max_players"`
 	Uptime     int64  `json:"uptime_sec"`
+	// AllowJoinInProgress is the live rule, including a Web Admin set_rules
+	// change.  Nil keeps the configured value.
+	AllowJoinInProgress *bool `json:"allow_join_in_progress"`
 }
 
 type playerReply struct {
@@ -368,7 +377,7 @@ func (r *Registry) wsURL(cfg ServerConfig) string {
 func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 	cfg, c := e.cfg, e.caller
 	now := r.opts.Now()
-	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}, Unlisted: cfg.Unlisted, RequireLogin: r.loginRequired(cfg.ID)}
+	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}, Unlisted: cfg.Unlisted, RequireLogin: r.loginRequired(cfg.ID), AllowJoinInProgress: cfg.AllowJoinInProgress == nil || *cfg.AllowJoinInProgress}
 	var st statusReply
 	start := time.Now()
 	if err := c.Call(ctx, "status", nil, &st); err != nil {
@@ -380,6 +389,9 @@ func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 		pl = nil
 	}
 	out.Online = true
+	if st.AllowJoinInProgress != nil {
+		out.AllowJoinInProgress = *st.AllowJoinInProgress
+	}
 	if st.Name != "" && cfg.Name == "" {
 		out.Name = clean(st.Name, 64)
 	}
@@ -601,7 +613,7 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 		ID: hb.ID, Name: clean(hb.Name, 64), Game: hb.Game, Mode: clean(hb.Mode, 32), Mission: clean(hb.Mission, 32),
 		MissionTitle: clean(hb.MissionTitle, 64), MissionSHA256: hb.MissionSHA256, Level: hb.Level, Players: hb.Players,
 		MaxPlayers: hb.MaxPlayers, Shareware: hb.Shareware, WSURL: hb.WSURL, Online: true, Source: "heartbeat",
-		UpdatedAt: r.opts.Now(), PlayerList: []Player{},
+		UpdatedAt: r.opts.Now(), PlayerList: []Player{}, AllowJoinInProgress: true,
 	}
 	if s.Name == "" {
 		s.Name = s.ID

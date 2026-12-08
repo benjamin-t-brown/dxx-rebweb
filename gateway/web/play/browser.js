@@ -148,6 +148,37 @@
 		return isLobby(server) ? 'Join Lobby' : 'Join';
 	}
 
+	// A live match whose host disallows join-in-progress refuses a newcomer at
+	// the gateway.  This is advisory only: a player already rostered for the
+	// match (a reconnect, or a staging-lobby member finishing their first
+	// join) must still be allowed to try, so the shell never blocks the click.
+	function joinWaitSuggested(server) {
+		if (!server || isLobby(server))
+			return false;
+		const state = String(server.state || '');
+		return server.allow_join_in_progress === false && (state === 'playing' || state === 'intermission');
+	}
+
+	/*
+	 * GET /api/servers/{id}/join-check asks the gateway whether this browser may
+	 * enter, using the same roster and settings as the WebSocket gate.  Resolves
+	 * to {ok: true} when admitted, {ok: false, error} with the gateway's
+	 * "wait for the next round" message when refused, and {ok: true, unchecked:
+	 * true} when the gateway does not expose the check.
+	 */
+	async function checkJoin(deps, base, id) {
+		const r = await deps.fetch((base || '') + '/api/servers/' + encodeURIComponent(id) + '/join-check', {cache: 'no-store'});
+		if (r.status === 404)
+			return {ok: true, unchecked: true};
+		let body = {};
+		try {
+			body = await r.json();
+		} catch (e) { /* non-JSON refusal */ }
+		if (!r.ok)
+			return {ok: false, status: r.status, error: body.error || 'The host does not admit new players to this live match. Wait for the next round.'};
+		return {ok: true, body: body};
+	}
+
 	/*
 	 * Absolute ws:// or wss:// URL of a staging lobby's socket, carrying the
 	 * player's callsign and, for a passworded lobby, the single-use join token.
@@ -182,7 +213,8 @@
 
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
 		fetchServers: fetchServers, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
-		isLobby: isLobby, joinLabel: joinLabel, lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
+		isLobby: isLobby, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
+		lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

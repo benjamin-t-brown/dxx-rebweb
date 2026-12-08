@@ -66,6 +66,8 @@ services:
     ports:
       - "8443:8443/udp"
     networks: [edge]
+    # Populate ./data/missions with scratch/sync_custom_missions.py; both the
+    # dedicated servers and the gateway catalog recurse into its pack folders.
     volumes:
       - ./data/missions:/data/missions:ro
       - ./config/gateway.json:/etc/dxx/gateway.json:ro

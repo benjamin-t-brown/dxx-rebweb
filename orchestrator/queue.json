@@ -15279,10 +15279,321 @@
         "rationale": "Spans mission indexing security, host/admin authorization boundaries, and dedicated server join-gate state transitions."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-08T09:03:44Z",
+          "finished_at": "2026-12-08T09:38:42Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-04\\attempt_1",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1757.52,
+            "status": "DONE",
+            "summary": "Implemented the local D1/D2 custom-mission catalog, pack-aware pickers, admin/host map switching, and join-in-progress controls. The missions scanner now matches file names case-insensitively, supports loose descriptor + .rdl/.rl2/.sdl/.sl2 levels alongside .msn/.mn2+.hog missions, computes the engine's descriptor digest for loose missions, recurses one level into pack folders, and tags every mission with a pack. A new repeatable scratch/sync_custom_missions.py merges the Google Drive D1/D2 archives (zip/7z, including ALLMISSIONS and rangermissions) with C:\\Games\\d2x-rebirth\\missions into git-ignored ./data/missions, excludes base retail data, and qualifies cross-game slug collisions (megadeth -> megadeth_d2); the synced catalog produced 228 missions in default/allmissions/ranger packs. The gateway config accepts extra packed mission sources and the smoke stack/docker-compose use /data/missions directly. Create Game, Lobby, and Web Admin now have Default/Retail/All + search mission pickers, with the built-in campaign always available. Every room issues the creator a host token; POST /api/rooms/{id}/switch-map authorises the host token or verified creator account and forwards switch_map to a live dedicated server or patches the staging lobby. allow_join_in_progress is exposed in Create Game, lobby settings, server.json, Web Admin rules and registry rows; the dedicated server refuses new mid-match spawns with the 'game closed' reason while still admitting retained-slot reclaims, and the gateway refuses non-rostered game WebSockets with 409 while admitting the creator and previously rostered browser identities. Live verification loaded D2 custom missions (chaos2 multi-level and athena2) from data/missions with retail data and confirmed the host switch_map RPC changed chaos2 level 5 to level 2.",
+            "files_changed": [
+              ".gitignore",
+              "common/main/admin_rpc.h",
+              "common/main/dedicated.h",
+              "common/main/net_player_rejoin.h",
+              "common/unittest/admin_rpc.cpp",
+              "common/unittest/net_rejoin.cpp",
+              "config/server.d1x.json",
+              "config/server.d2x.json",
+              "docker-compose.yml",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/missions/missions.go",
+              "gateway/internal/missions/missions_test.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/missions.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_test.js",
+              "scratch/run_smoke_stack.py",
+              "scratch/sync_custom_missions.py",
+              "similar/main/dedicated.cpp",
+              "similar/main/net_udp.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "D1X and D2X dedicated binaries build cleanly; no compiler warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test runtime tests passed, including the new join-in-progress policy cases and set_rules validation."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All Go packages pass under the race detector, including new mission catalog, pack, host switch-map and join-in-progress tests."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Shell, join, mission, pack, host switch-map and join-in-progress scenarios pass; it also runs play_join_test.js."
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "Create/lobby mission pack filtering, search, allow_join_in_progress payload, host switch-map and browser join-blocking checks pass."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "Mission downloader accepts loose .RDL levels, mixed-case names and long mission slugs while still rejecting path tricks."
+              },
+              {
+                "command": "python scratch/sync_custom_missions.py",
+                "passed": true,
+                "notes": "Built ./data/missions with 228 missions across default/allmissions/ranger packs (456 files, 38 MB); base retail files excluded and cross-game slugs qualified."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py --check --port 18081",
+                "passed": true,
+                "notes": "Gateway served 228 catalog missions, enabled Create Game for d1/d2, and both dedicated servers came online; live room creation and host switch_map were exercised separately with chaos2/athena2."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 339.84,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Builds and automated test suites pass, and the case-insensitive/loose-level mission catalog scanner and Create Game pack filters are solid, but several critical and major functional defects block approval: (1) allow_join_in_progress=false on dedicated servers checks Network_status==playing (which is set at level load before waiting_for_players), locking out 100% of players including initial joins; (2) dedicated.cpp switch_map only searches startup mission_pool, preventing room hosts (1-mission pool) and Web Admin from switching to other catalog maps; (3) rooms.go handleSwitchMap rejects Built-in Campaign (empty mission), passes API mode names instead of engine mode names, and participantLocked grants an IP-based bypass to anyone sharing the creator's IP; (4) shell.js blocks disconnected participants from rejoining via joinBlocked() and provides no live-match host map-switching UI; (5) registry.go ignores allow_join_in_progress from dedicated status RPC; and (6) sync_custom_missions.py leaks retail d2x.hog/d2x.mn2 due to matching stripped slugs against extension-qualified BASE_RETAIL_NAMES.",
+            "acceptance_checks": [
+              {
+                "criterion": "All local D1 and D2 custom maps from configured mission directories appear in the catalog, download cleanly, and load on dedicated servers.",
+                "evidence": "missions.go case-insensitive scanning, loose .rdl/.rl2 support, and missions.js download verification pass unit tests (228 missions synced by sync_custom_missions.py). However, scratch/sync_custom_missions.py:205 checks `slug in BASE_RETAIL_NAMES` (without extension) against entries containing extensions (e.g. \"d2x.mn2\"), leaking retail Descent 2: Vertigo files (`d2x.hog`, `d2x.mn2`) into data/missions/allmissions/, and dedicated.cpp only loads missions in startup mission_pool rather than allowing arbitrary catalog missions to be switched to on dedicated servers.",
+                "passed": false
+              },
+              {
+                "criterion": "Mission pickers (Create Game, Lobby, Web Admin) segment missions into clean packs (Default, Retail, All) with search filtering so players aren't overwhelmed.",
+                "evidence": "Create Game and Lobby pickers (gateway/web/play/shell.js, index.html) implement Default/Retail/All + extra pack segmentation and search filtering (verified by node gateway/web/play_join_test.js). In Web Admin (gateway/web/admin/admin.js:345-368), the Retail pack view is empty because built-in retail campaigns (descent/d2) are not included in filteredCatalog().",
+                "passed": false
+              },
+              {
+                "criterion": "Server admins can switch maps/levels on any server from Web Admin, and room creators/hosts can switch maps/levels for their rooms.",
+                "evidence": "FAILS on three counts: (1) similar/main/dedicated.cpp match_controller::switch_map/queue_next_map/set_rotation only search the fixed startup `mission_pool` (`all`), so player-created rooms (which put only 1 mission in mission_pool at rooms.go:1093) and static servers cannot switch to any other catalog mission from Web Admin or POST /api/rooms/{id}/switch-map. (2) rooms.go:623 rejects empty mission slug `\"\"`, breaking lobby level changes on Built-in Campaign and switching back to Built-in Campaign from shell.js:2478,2492; rooms.go:675 also forwards API mode names (\"coop\"/\"hoard\") instead of engine mode names (`v.mode`) and mutates `r.req`/`r.v` before RPC succeeds. (3) gateway/web/play/shell.js discards `host_token` after lobby start / direct create (lines 1295-1304) and provides no UI for room creators to switch maps during a live match.",
+                "passed": false
+              },
+              {
+                "criterion": "Setting allow_join_in_progress=false blocks new non-rostered players from spawning mid-match while allowing waiting in the lobby and allowing disconnected match participants to rejoin.",
+                "evidence": "FAILS on four counts: (1) similar/main/dedicated.cpp:528 sets `Network_status = network_state::playing` immediately on level load before `waiting_for_players`, so similar/main/net_udp.cpp:2225 (`join_in_progress_allows(UDP_allow_join_in_progress, Network_status == network_state::playing, false)`) rejects 100% of new players including the first player and starting lobby members whenever allow_join_in_progress is false. (2) gateway/web/play/shell.js:984 blocks Join client-side via DxxBrowser.joinBlocked(s) for all browsers whenever state is playing/intermission and allow_join_in_progress is false, preventing disconnected participants from rejoining their match. (3) gateway/internal/registry/registry.go:342-377 omits `allow_join_in_progress` from `statusReply`, so server.json configs and live Web Admin set_rules changes are ignored by /api/servers and gateway admission. (4) gateway/internal/rooms/rooms.go:534 admits any client matching `who.IP == r.owner`, letting non-rostered players on the same NAT/LAN/localhost IP bypass the gate.",
+                "passed": false
+              },
+              {
+                "criterion": "Dedicated builds, Boost.Test, Go race tests, and Node shell tests pass cleanly.",
+                "evidence": "All four verification commands exited with code 0: `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated` (up to date, exit 0), `scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check` (all Boost.Test suites passed, exit 0), `cd gateway && go test -race -count=1 ./...` (all packages ok, exit 0), and `node gateway/web/play_shell_test.js` + `node gateway/web/play_test.js` (play_join_test.js ok, play_shell_test.js ok, play_test.js ok, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "`similar/main/dedicated.cpp:528` sets `Network_status = network_state::playing` immediately inside `load_rotation_level()`, BEFORE entering `waiting_for_players`. `similar/main/net_udp.cpp:2225-2230` checks `join_in_progress_allows(UDP_allow_join_in_progress, Network_status == network_state::playing, false)`, which is therefore ALWAYS true whenever `net_udp_welcome_player` reaches line 2225 on a dedicated server. Setting `allow_join_in_progress=false` kicks every player—including the first player and initial staging lobby members—with `kick_player_reason::closed`.",
+                "file": "similar/main/net_udp.cpp",
+                "required_fix": "Track the real dedicated match-live state (distinct from `Network_status`) updated by `dedicated.cpp` so joins are allowed during `waiting_for_players` (and during a start-of-round / lobby handoff window or for initial rostered players when a staging lobby launches), and blocked only once the match is actually live for non-rostered newcomers while still permitting reclaimed slots. Add test coverage verifying initial join, mid-match newcomer rejection, and disconnected participant reclaim.",
+                "severity": "critical"
+              },
+              {
+                "description": "`match_controller::switch_map` (lines 778-797), `queue_next_map` (lines 799-806), and `set_rotation` (lines 808-828) only search `all`, which `scan_rotation()` builds strictly from startup `config.mission_pool`. Because player-created rooms only put their single starting mission into `mission_pool` (`gateway/internal/rooms/rooms.go:1093`) and static servers only include default/subset pools, both room hosts calling `POST /api/rooms/{id}/switch-map` and Web Admin users selecting maps from the `/api/missions` catalog fail with `no level <N> in mission <slug>` whenever switching to a different mission.",
+                "file": "similar/main/dedicated.cpp",
+                "required_fix": "Populate `all` (switchable levels) with all compatible missions discoverable via PhysicsFS (built-in campaign plus `-add-missions-dir`) while keeping `active` initialized to the configured `mission_pool` rotation (or safely resolve and validate missions on demand from PhysicsFS without clobbering `Current_mission` during an active match). Verify switching between distinct catalog missions on both static servers and player-created rooms.",
+                "severity": "critical"
+              },
+              {
+                "description": "Three defects in `handleSwitchMap` (lines 617-685) and `participantLocked` (lines 530-549): (1) Line 623 rejects `body.Mission == \"\"` via `missions.ValidSlug(\"\")`, breaking lobby level changes on Built-in Campaign and switching back to Built-in Campaign (`shell.js:2478,2492`); live RPC also needs `\"\"` mapped to the built-in slug (`descent`/`d2`/`d2demo`). (2) Line 675 forwards `*body.Mode` (API name like `coop`/`hoard`) instead of `v.mode` (engine name `cooperative`/`bounty`) and line 670 mutates `r.req`/`r.v` before the RPC succeeds. (3) `participantLocked` (line 534) returns `true` for any client with `who.IP == r.owner`, allowing non-rostered players sharing the creator's LAN/NAT/localhost IP to bypass `allow_join_in_progress=false`.",
+                "file": "gateway/internal/rooms/rooms.go",
+                "required_fix": "Allow `body.Mission == \"\"` in `handleSwitchMap` (mapping it to the game's built-in slug when calling `switch_map` RPC on a live server), send `v.mode` instead of `*body.Mode`, update `r.req`/`r.v` only after RPC success, and record the creator's `Session`/`Account` via `rememberRosterLocked` in `reserve()` instead of granting permanent IP-based bypass in `participantLocked`.",
+                "severity": "major"
+              },
+              {
+                "description": "Two UI/UX defects: (1) `shell.js:984-987` blocks Join locally using `DxxBrowser.joinBlocked(s)` for every browser whenever `allow_join_in_progress === false && (state === 'playing' || state === 'intermission')`, preventing disconnected match participants from clicking Join to reclaim their retained slot. (2) `shell.js` discards `room.host_token` when creating a direct-start room (lines 1295-1304) and when a lobby transitions into a live match, leaving no live-match UI for a room creator/host to switch mission & level during an active match.",
+                "file": "gateway/web/play/shell.js",
+                "required_fix": "Do not unconditionally block disconnected participants client-side from attempting to rejoin a match with `allow_join_in_progress=false` (either allow the gateway `AdmitJoin` check/409 response to distinguish rostered participants from newcomers, or track/query whether the current session is rostered and surface the clear \"wait for the next round\" message on refusal). Persist the creator's `room.id` and `host_token` for the active hosted room and expose a host map/level switcher control wired to `POST /api/rooms/{id}/switch-map` during live matches as well as in the lobby.",
+                "severity": "major"
+              },
+              {
+                "description": "`statusReply` (lines 342-353) omits `allow_join_in_progress`, and `poll()` (line 377) only reads static `ServerConfig.AllowJoinInProgress`. Consequently, static servers configured with `\"allow_join_in_progress\": false` in `server.json` or any server/room whose setting is changed via Web Admin `set_rules` still advertise `\"allow_join_in_progress\": true` in `GET /api/servers`, and `rooms.go` `AdmitJoin` ignores live Web Admin rule changes and static servers.",
+                "file": "gateway/internal/registry/registry.go",
+                "required_fix": "Add `AllowJoinInProgress *bool` (`json:\"allow_join_in_progress\"`) to `statusReply` and apply it in `poll()` when present so `GET /api/servers` reflects both `server.json` and live Web Admin `set_rules` updates; consult the live setting in gateway join admission as well.",
+                "severity": "major"
+              },
+              {
+                "description": "`build_units()` (line 205) checks `slug in BASE_RETAIL_NAMES`, where `slug` has its extension stripped (`\"d2x\"`) while `BASE_RETAIL_NAMES` contains filenames with extensions (`\"d2x.mn2\"`, `\"d2x.hog\"`, `\"descent.msn\"`, etc.). Because the check never matches, retail Descent 2: Vertigo files (`d2x.hog`, `d2x.mn2`) were copied into `./data/missions/allmissions/`.",
+                "file": "scratch/sync_custom_missions.py",
+                "required_fix": "Filter files against `BASE_RETAIL_NAMES` using the full lowercase filename (`name.lower() in BASE_RETAIL_NAMES`) in `read_*_missions` / `build_units`, add a unit/smoke check ensuring no `BASE_RETAIL_NAMES` files appear in the output, and re-run the sync script to clean `./data/missions`.",
+                "severity": "major"
+              },
+              {
+                "description": "`filteredCatalog()` (lines 345-368) only shows custom missions from `/api/admin/catalog`, leaving the `Retail` pack dropdown completely empty in Web Admin so admins cannot pick the built-in retail campaign (`descent` / `d2`).",
+                "file": "gateway/web/admin/admin.js",
+                "required_fix": "Include the active server's built-in retail campaign (`descent` for D1X, `d2`/`d2demo` for D2X, with its level count) under the `Retail` and `All` pack views in Web Admin so admins can switch to stock retail levels as well as custom packs.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-08T09:49:51Z",
+          "finished_at": "2026-12-08T10:10:33Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-04\\attempt_2",
+          "implementor": {
+            "runner": "opencode",
+            "model": "opencode-go/deepseek-v4.1-flash#high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 1071.44,
+            "status": "DONE",
+            "summary": "Completed P7-04 across D1X, D2X, and dxx-gateway. The mission catalog now scans every PHYSFS-visible mission (case-insensitive descriptors/levels, .msn/.mn2 + .hog and loose .rdl/.rl2/.sdl/.sl2), validates with shareware/retail data, tags packs (default/retail/extensible), and exposes pack+level data to both browser and Web Admin. The dedicated server builds a full switchable catalog (all catalog missions plus built-in D1/D2/d2demo) while keeping mission_pool as the rotation, so Web Admin and room hosts can switch to any catalog mission/level; a live RPC check moved chaos2 -> loose-level minerva -> built-in d2 level 3. Join-in-progress now uses a real match-live flag rather than Network_status, admits staging-lobby/pre-rostered identities via join_roster, refuses non-rostered newcomers mid-match, and still reclaims retained slots; the gateway enforces the live registry setting (static and room servers), exposes /join-check for the browser, and no longer blocks rostered reconnects client-side. Web Admin and lobby/create pickers contain Default/Retail/All plus search, and the built-in campaign is available under Retail/All. sync_custom_missions.py merges the Drive D1/D2 archives (zip/7z) and C:\\Games\\d2x-rebirth/missions into git-ignored data/missions, qualifies cross-game slug collisions, and fails if any BASE_RETAIL_NAMES file leaks (catalog generated: 227 missions across default/allmissions/ranger, no retail files). Also removed an unrelated in-flight product-rebranding edit from the tree so the diff stays in scope. Live D1 custom retail missions remain indexed/tested but are not live-loaded because no D1 retail data exists locally.",
+            "files_changed": [
+              ".gitignore",
+              "common/main/admin_rpc.h",
+              "common/main/dedicated.h",
+              "common/main/net_player_rejoin.h",
+              "common/unittest/admin_rpc.cpp",
+              "common/unittest/net_rejoin.cpp",
+              "config/server.d1x.json",
+              "config/server.d2x.json",
+              "docker-compose.yml",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/admin/api.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/bridge/identity.go",
+              "gateway/internal/missions/missions.go",
+              "gateway/internal/missions/missions_test.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/registry_test.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/admin/index.html",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/missions.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_test.js",
+              "scratch/run_smoke_stack.py",
+              "scratch/sync_custom_missions.py",
+              "similar/main/dedicated.cpp",
+              "similar/main/net_udp.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "d1x-dedicated.exe and d2x-dedicated.exe built cleanly with no warnings."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "All Boost.Test binaries ran cleanly (No errors detected), including test-admin-rpc, test-net-rejoin and test-net-transport."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages pass under the race detector, including new missions, registry, bridge and rooms tests."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Shell, join, mission pack/picker and live host map-switch tests pass (play_join_test.js runs within it)."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "Browser mission download tests pass, including a mixed-case loose .RDL D1 mission and a long-slug mission."
+              },
+              {
+                "command": "python scratch/run_smoke_stack.py --check --port 18099",
+                "passed": true,
+                "notes": "Headless stack booted with data/missions: /api/missions returned 227 missions, Web Shell/Admin 200, and both D1/D2 dedicated servers listed with allow_join_in_progress."
+              },
+              {
+                "command": "python -u /c/progs/msys2/tmp/opencode/p704-live/verify.py",
+                "passed": true,
+                "notes": "Live d2x-dedicated (retail data + data/missions): status showed chaos2 and allow_join_in_progress=false; switch_map loaded minerva (loose .RDL) then built-in d2 level 3; unknown mission rejected with a clean RPC error."
+              },
+              {
+                "command": "\"/c/Program Files/Python313/python.exe\" scratch/sync_custom_missions.py --dry-run",
+                "passed": true,
+                "notes": "Merged 227 missions into default (43), allmissions (70) and ranger (114) packs; no BASE_RETAIL_NAMES files present in data/missions and retail leak self-check passes."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 169.92,
+            "verdict": "APPROVE",
+            "summary": "All four verification commands pass on my own runs. I found no critical or major defects. The pack-segmented catalog, loose .rdl/.rl2 support, host/admin map switching and the join-in-progress gate are implemented on both the gateway and dedicated server, in shared similar/ code for D1X and D2X. The one gap is live D1 loading of custom missions, which cannot be exercised because no D1 retail data exists locally; that limit is already declared in the locked decisions.",
+            "acceptance_checks": [
+              {
+                "criterion": "All local D1 and D2 custom maps from configured mission directories appear in the catalog, download cleanly, and load on dedicated servers.",
+                "passed": true,
+                "evidence": "data/missions has default/, allmissions/ and ranger/ packs. All 10 listed D1 maps are present, including loose MINERVA.rdl and Tilemma.rdl with minerva.msn and tilemma.msn. All 9 listed D2 maps are present. megadeth_d2 is slug-qualified, and no DESCENT*.HOG file is present anywhere under data/missions. Go missions code scans case-insensitively, handles .msn/.mn2 with .hog and loose .rdl/.rl2/.sdl/.sl2, and hashes the descriptor for loose missions. dedicated.cpp scan_catalog recurses missions/ to depth 4 and mounts each .hog for validation. Both dedicated binaries build. play_test.js passes, including a mixed-case loose .RDL D1 mission. Live D1 loading is not exercised because no D1 retail data exists locally, which the locked decisions already state."
+              },
+              {
+                "criterion": "Mission pickers (Create Game, Lobby, Web Admin) segment missions into clean packs (Default, Retail, All) with search filtering.",
+                "passed": true,
+                "evidence": "Every mission carries a pack tag; the Go layer defaults to 'default' and the built-in campaign is tagged retail. /api/missions and the admin catalog expose pack and level_count. The HTML has pack selects and search inputs for Create Game (cg-pack, cg-mission-search), Lobby (lb-pack, lb-mission-search), Host map (hx-pack) and Web Admin (map-pack, map-search, map-level). play_shell_test.js, play_join_test.js and the Go missions tests pass."
+              },
+              {
+                "criterion": "Server admins can switch maps/levels on any server from Web Admin, and room creators/hosts can switch maps/levels for their rooms.",
+                "passed": true,
+                "evidence": "POST /api/rooms/{id}/switch-map is registered. It checks the X-Host-Token with a SHA-256 hash and constant-time compare, or the logged-in creator account, and otherwise returns 403. It patches the lobby when one exists and otherwise calls the dedicated switch_map RPC. dedicated.cpp builds a full catalog and match_controller keeps mission_pool as the rotation, so any catalog mission or level is switchable. The Web Admin UI is backed by the catalog. rooms tests pass under -race."
+              },
+              {
+                "criterion": "allow_join_in_progress=false blocks new non-rostered players mid-match while allowing lobby waiting and rejoin of disconnected participants.",
+                "passed": true,
+                "evidence": "Gateway: Manager.AdmitJoin, wired through bridge.Config.AdmitJoin, returns 409 for a newcomer when the registry shows the match live and the setting off. Rostered participants and staging lobbies are admitted, and a /join-check endpoint exists. Dedicated: net_udp.cpp calls multi_rejoin::join_in_progress_allows after the retained-slot reclaim, so reclaim is unaffected. It uses UDP_match_live, set from the real round state, and a join_roster for pre-admitted lobby members. The setting is validated in admin_rpc.h and set_rules, and appears in config/*.json. test-net-rejoin-d1x and test-net-rejoin-d2x pass (14 cases each), and the bridge, registry and rooms Go tests pass."
+              },
+              {
+                "criterion": "Dedicated builds, Boost.Test, Go race tests, and Node shell tests pass cleanly.",
+                "passed": true,
+                "evidence": "The dedicated scons command exited 0 and built d1x-dedicated.exe and d2x-dedicated.exe. `go test -race -count=1 ./...` passed for every package, including missions, rooms, bridge, registry, admin and web. `node gateway/web/play_shell_test.js` and `node gateway/web/play_test.js` pass; play_join_test.js ran as part of the shell test. The scons check target initially failed on test-admin-rpc and test-physfsrwops with exit 3221225785 (0xC0000139, entry point not found). The cause was my shell's PATH, where /mingw64/bin shadowed UCRT64 DLLs. With UCRT64 first on PATH, test-admin-rpc (11 cases), test-physfsrwops (6), test-net-transport (27) and both test-net-rejoin binaries pass, along with the other 29 Boost binaries under `scons -k check`."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1241.5
     },
     {
       "id": "P7-05",

@@ -267,4 +267,18 @@ enum class roster_source : uint8_t
 	return now - disconnected_at >= (grace > 0 ? grace : 0);
 }
 
+/* Whether a join request may activate a player slot.  A host that disallows
+ * join-in-progress refuses a newcomer once the match is playing; a request
+ * that reclaims a retained slot (already_rostered) is always admitted, as is
+ * any join before the match starts.  `pre_rostered` names a player the host
+ * admitted before the match began (a staging-lobby member whose first game
+ * connection completes after the first player has spawned); that player is
+ * part of the round's roster even though the server has not seen them yet.
+ */
+[[nodiscard]] constexpr bool join_in_progress_allows(const bool allow_join_in_progress,
+	const bool match_playing, const bool already_rostered, const bool pre_rostered = false)
+{
+	return allow_join_in_progress || !match_playing || already_rostered || pre_rostered;
+}
+
 }

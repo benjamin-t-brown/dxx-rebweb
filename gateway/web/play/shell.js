@@ -674,7 +674,8 @@
 			join.dataset.bitmap = '2';
 			join.textContent = DxxBrowser.joinLabel(s);
 			join.disabled = !s.online;
-			join.title = dataReady ? '' : 'Load your game data first (opens Game Data)';
+			join.title = DxxBrowser.joinWaitSuggested(s) ? 'Match in progress: newcomers wait for the next round; rejoining players are admitted'
+				: (dataReady ? '' : 'Load your game data first (opens Game Data)');
 			join.addEventListener('click', function (e) {
 				e.stopPropagation();
 				joinServer(s);
@@ -722,6 +723,8 @@
 	// Called when the engine exits cleanly (match over, quit, or singleplayer
 	// Quit).  Fatal boot errors go through onAbort and never reach this.
 	function reloadToBrowser() {
+		hostedRoom = null;
+		renderHostBar();
 		const M = window.Module;
 		if (M) {
 			M.dxxGameplayActive = false;
@@ -848,6 +851,7 @@
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		closeModals();
+		renderHostBar();
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
 			.concat(DxxShareware.engineArgs(game, cachedSizes));
 		// Joining a server goes straight into the match: no intro screens or
@@ -975,13 +979,31 @@
 		});
 	}
 
-	function joinServer(s) {
+	async function joinServer(s) {
 		if (importing) {
 			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
 			return;
 		}
 		if (DxxBrowser.gameKey(s.game) !== game)
 			setGame(DxxBrowser.gameKey(s.game) || game);
+		// A live match with join-in-progress off is only refused at the gateway for a newcomer; a rostered
+		// player must still be able to reclaim a slot.  Ask the gateway, which knows the roster and the live
+		// rules, and show its "wait for the next round" message instead of booting into a socket failure.
+		// The fullscreen gesture is taken first so awaiting the check does not lose it.
+		if (DxxBrowser.joinWaitSuggested(s)) {
+			gestureSetup(launchFullscreen());
+			let check;
+			try {
+				check = await DxxBrowser.checkJoin(netDeps(), base, s.id);
+			} catch (e) {
+				check = {ok: true, unchecked: true};
+			}
+			if (!check.ok) {
+				leaveFullscreen();
+				lobbyToast(1, check.error);
+				return;
+			}
+		}
 		// A login-gated server sends the player through Discord first.
 		requireVerifiedLogin(s, function () {
 			// Game data is checked first, so a join without it opens Game Data.  Then validate before anything else
@@ -1104,6 +1126,66 @@
 		return Object.assign({modes: [], missions: [], default_levels: 1}, opts, {missions: Array.isArray(opts.missions) ? opts.missions : []});
 	}
 
+	const PACK_LABELS = {default: 'Default', retail: 'Retail', allmissions: 'All Missions', ranger: 'Ranger Missions'};
+
+	function packLabel(pack) {
+		if (PACK_LABELS[pack])
+			return PACK_LABELS[pack];
+		const s = String(pack || '');
+		return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Other';
+	}
+
+	// Packs present in this game's catalog, with the fixed Default/Retail/All
+	// selector first and deployment-defined tags after it.  "All" is a view,
+	// not a mission tag.
+	function missionPackOptions() {
+		const extra = [];
+		for (const m of roomOptions().missions) {
+			const p = m.pack || 'default';
+			if (p !== 'default' && p !== 'retail' && !extra.includes(p))
+				extra.push(p);
+		}
+		extra.sort();
+		return [['Default', 'default'], ['Retail', 'retail'], ['All', 'all']]
+			.concat(extra.map(function (p) { return [packLabel(p), p]; }));
+	}
+
+	function fillPackSelect(select) {
+		fillSelect(select, missionPackOptions());
+		if (!select.value)
+			select.value = 'default';
+	}
+
+	// The missions a pack/search filter shows.  The built-in campaign is
+	// always offered: it is the stock retail mission, and it must stay one
+	// click away whichever pack is selected.
+	function missionPairs(pack, search) {
+		const opts = roomOptions();
+		const q = String(search || '').trim().toLowerCase();
+		const builtin = opts.default_mission || 'Built-in Campaign';
+		const pairs = [];
+		if (!q || builtin.toLowerCase().indexOf(q) >= 0)
+			pairs.push([builtin, '']);
+		for (const m of opts.missions) {
+			const p = m.pack || 'default';
+			if (pack !== 'all' && p !== pack)
+				continue;
+			if (q && (String(m.title || '').toLowerCase().indexOf(q) < 0 && String(m.slug || '').toLowerCase().indexOf(q) < 0))
+				continue;
+			pairs.push([m.title || m.slug, m.slug]);
+		}
+		return pairs;
+	}
+
+	// Repopulates a Map / Mission select from its pack and search controls,
+	// keeping `selected` when it is still visible.
+	function fillMissionSelect(selectId, packId, searchId, selected) {
+		const pairs = missionPairs($(packId).value || 'default', $(searchId).value);
+		fillSelect($(selectId), pairs);
+		const values = pairs.map(function (p) { return p[1]; });
+		$(selectId).value = values.indexOf(selected) >= 0 ? selected : (values.length ? values[0] : '');
+	}
+
 	// The Map / Mission choice: the built-in campaign is the empty value, and the others are catalog slugs.
 	function missionFor(id) {
 		const opts = roomOptions();
@@ -1168,8 +1250,10 @@
 
 	function showCreateForm() {
 		const opts = roomOptions();
-		fillSelect($('cg-mission'), [[opts.default_mission || 'Built-in Campaign', '']].concat(opts.missions.map(function (m) { return [m.title, m.slug]; })));
-		$('cg-mission').value = '';
+		fillPackSelect($('cg-pack'));
+		$('cg-pack').value = 'default';
+		$('cg-mission-search').value = '';
+		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', '');
 		updateLevels();
 		fillSelect($('cg-mode'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
 		updateModes();
@@ -1179,6 +1263,7 @@
 		$('cg-kills').value = '20';
 		$('cg-time').value = '0';
 		$('cg-password').value = '';
+		$('cg-joinprogress').checked = true;
 		$('cg-unlisted').checked = false;
 		$('cg-login').checked = false;
 		$('cg-login-row').hidden = !webConfig.login_enabled;
@@ -1212,7 +1297,7 @@
 		const req = {game: reqGame, name: name, mode: $('cg-mode').value, mission: $('cg-mission').value, level: Number($('cg-level').value),
 			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value,
-			wait_in_lobby: $('cg-lobby').checked};
+			wait_in_lobby: $('cg-lobby').checked, allow_join_in_progress: $('cg-joinprogress').checked};
 		if ($('cg-unlisted').checked)
 			req.unlisted = true;
 		if (!$('cg-login-row').hidden && $('cg-login').checked)
@@ -1228,6 +1313,8 @@
 				closeModals();
 				openLobbyWindow(room, room.token, room.host_token);
 			} else {
+				hostedRoom = {id: room.id, hostToken: room.host_token || '', game: reqGame,
+					mission: req.mission || '', level: req.level || 1, name: room.name};
 				if (room.invite_url)
 					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
@@ -1247,6 +1334,10 @@
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
 	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
 	let lobbyView = null;
+	// The room this browser created and still hosts.  Its host token stays in
+	// memory after the lobby closes, so the creator can change the map during
+	// the live match as well as before it starts.
+	let hostedRoom = null;
 	const lobbyToast = DxxVote.createToaster(document, $('toasts'));
 
 	// Opens the lobby window on a room: a listing (or create reply) with id, name and ws_url.  token is the join
@@ -1322,12 +1413,71 @@
 
 	// The game started: leave the lobby and boot into the new server with this player's own join token.
 	function startedLobby(lobby, ev) {
+		if (lobby.hostToken) {
+			const st = lobby.state || {};
+			hostedRoom = {id: lobby.id, hostToken: lobby.hostToken, game: lobby.reqGame,
+				mission: st.mission || '', level: st.level || 1, name: lobby.name};
+		}
 		const url = DxxBrowser.joinUrl({ws_url: ev.ws_url}, location, ev.token);
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
 				bootAfterGesture(url, lobby.name);
 		});
+	}
+
+	// The creator's live map control only exists while this browser is in a
+	// game it hosts.  A guest never sees it (it has no host token).
+	function renderHostBar() {
+		$('host-map-bar').hidden = !(booted && hostedRoom && hostedRoom.hostToken);
+	}
+
+	function syncHostMapLevels() {
+		const mission = missionFor('hx-mission');
+		const levels = Math.max(1, mission.levels | 0);
+		if ($('hx-level').options.length !== levels)
+			fillSelect($('hx-level'), Array.from({length: levels}, function (_, i) { return ['Level ' + (i + 1), String(i + 1)]; }));
+		$('hx-level').value = '1';
+		$('hx-level-row').hidden = levels <= 1;
+	}
+
+	function openHostMap() {
+		if (!hostedRoom || !hostedRoom.hostToken)
+			return;
+		if (!$('hx-pack').options.length)
+			fillPackSelect($('hx-pack'));
+		const current = roomOptions().missions.find(function (m) { return m.slug === hostedRoom.mission; });
+		$('hx-pack').value = current && current.pack ? current.pack : 'default';
+		$('hx-mission-search').value = '';
+		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', hostedRoom.mission || '');
+		syncHostMapLevels();
+		if (hostedRoom.level)
+			$('hx-level').value = String(hostedRoom.level);
+		setFormError('hx-error', '');
+		openModal('host-map-modal');
+	}
+
+	async function applyHostMap() {
+		const room = hostedRoom;
+		if (!room || !room.hostToken)
+			return;
+		const mission = $('hx-mission').value;
+		const level = Number($('hx-level').value) || 1;
+		setFormError('hx-error', 'Switching map...');
+		try {
+			const res = await DxxBrowser.lobbyHostCall(netDeps(), base, room.id, room.hostToken, 'POST', '/switch-map',
+				{mission: mission, level: level});
+			if (!res.ok) {
+				setFormError('hx-error', res.body.error || 'The gateway refused that (HTTP ' + res.status + ').');
+				return;
+			}
+			room.mission = mission;
+			room.level = level;
+			$('host-map-modal').hidden = true;
+			lobbyToast(1, 'Map switch requested: ' + (mission || 'Built-in Campaign') + ' level ' + level + '.');
+		} catch (e) {
+			setFormError('hx-error', e && e.message || String(e));
+		}
 	}
 
 	function renderLobby() {
@@ -1341,7 +1491,8 @@
 		$('lb-game').textContent = GAME_NAME[DxxBrowser.gameKey(st.game)] || st.game;
 		$('lb-mode').textContent = MODE_LABELS[st.mode] || st.mode;
 		$('lb-map').textContent = (st.mission_title || 'Built-in Campaign') + ' - Level ' + st.level;
-		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none');
+		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none') +
+			', join in progress ' + (st.allow_join_in_progress === false ? 'off' : 'on');
 		const invite = st.unlisted && st.invite_url ? st.invite_url : '';
 		$('lb-invite-row').hidden = !invite;
 		if (invite) {
@@ -1381,12 +1532,17 @@
 	// The host's controls show the lobby's settings; their choices come from the gateway's Create Game options.
 	function syncHostControls(st) {
 		const opts = roomOptions();
-		if (!$('lb-mission').options.length) {
-			fillSelect($('lb-mission'), [[opts.default_mission || 'Built-in Campaign', '']].concat(opts.missions.map(function (m) { return [m.title, m.slug]; })));
+		if (!$('lb-pack').options.length)
+			fillPackSelect($('lb-pack'));
+		if (!$('lb-mode-select').options.length)
 			fillSelect($('lb-mode-select'), opts.modes.map(function (m) { return [MODE_LABELS[m] || m, m]; }));
+		if (!$('lb-players').options.length)
 			fillSelect($('lb-players'), ROOM_PLAYERS.map(function (n) { return [String(n), String(n)]; }));
-		}
-		$('lb-mission').value = st.mission || '';
+		const current = st.mission || '';
+		const visible = Array.from($('lb-mission').options).map(function (o) { return o.value; });
+		if (!visible.length || visible.indexOf(current) < 0)
+			fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', current);
+		$('lb-mission').value = current;
 		const mission = missionFor('lb-mission');
 		const levels = Math.max(1, mission.levels | 0);
 		if ($('lb-level').options.length !== levels)
@@ -1400,6 +1556,7 @@
 		$('lb-kills').value = String(st.kill_goal);
 		$('lb-time').value = String(st.time_limit);
 		$('lb-players').value = String(st.max_players);
+		$('lb-joinprogress').checked = st.allow_join_in_progress !== false;
 	}
 
 	// Runs a host action on the open lobby.  Resolves to the reply when the gateway accepted it; a refusal shows inline.
@@ -1428,6 +1585,26 @@
 		if (res && lobbyView === lobby) {
 			lobby.state = res.body;
 			renderLobby();
+		}
+	}
+
+	// The host switches map or level.  The same endpoint serves a live match,
+	// where the gateway forwards it to the dedicated server's switch_map RPC.
+	async function hostSwitchMap(mission, level) {
+		const lobby = lobbyView;
+		if (!lobby || !lobby.isHost)
+			return;
+		const body = {mission: mission};
+		if (level)
+			body.level = Number(level);
+		const res = await hostAction('POST', '/switch-map', body);
+		if (res && lobbyView === lobby) {
+			if (res.body.lobby) {
+				lobby.state = res.body.lobby;
+				renderLobby();
+			} else {
+				lobbyToast(1, 'Switched to ' + mission + (level ? ' level ' + level : '') + '.');
+			}
 		}
 	}
 
@@ -1477,7 +1654,7 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal', 'host-map-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -2364,14 +2541,38 @@
 	$('data-clear-open').addEventListener('click', confirmClearGame);
 	$('btn-create').addEventListener('click', openCreate);
 	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
+	$('cg-pack').addEventListener('change', function () {
+		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', '');
+		updateLevels();
+		updateModes();
+	});
+	$('cg-mission-search').addEventListener('input', function () {
+		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', $('cg-mission').value);
+		updateLevels();
+		updateModes();
+	});
 	$('create-form').addEventListener('submit', submitCreate);
 	$('lb-leave').addEventListener('click', function () { endLobby(''); });
 	$('lb-cancel').addEventListener('click', cancelLobby);
 	$('lb-start').addEventListener('click', startLobby);
 	$('lb-chat-form').addEventListener('submit', function (e) { e.preventDefault(); sendLobbyChat(); });
-	$('lb-mission').addEventListener('change', function () { lobbyPatch({mission: $('lb-mission').value}); });
+	$('lb-mission').addEventListener('change', function () {
+		hostSwitchMap($('lb-mission').value, 1);
+	});
+	$('lb-pack').addEventListener('change', function () {
+		fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', lobbyView && lobbyView.state ? lobbyView.state.mission : '');
+	});
+	$('lb-mission-search').addEventListener('input', function () {
+		fillMissionSelect('lb-mission', 'lb-pack', 'lb-mission-search', lobbyView && lobbyView.state ? lobbyView.state.mission : '');
+	});
+	$('lb-joinprogress').addEventListener('change', function () {
+		lobbyPatch({allow_join_in_progress: $('lb-joinprogress').checked});
+	});
 	$('lb-mode-select').addEventListener('change', function () { lobbyPatch({mode: $('lb-mode-select').value}); });
-	$('lb-level').addEventListener('change', function () { lobbyPatch({level: Number($('lb-level').value)}); });
+	$('lb-level').addEventListener('change', function () {
+		const mission = lobbyView && lobbyView.state ? lobbyView.state.mission || '' : $('lb-mission').value;
+		hostSwitchMap(mission, Number($('lb-level').value));
+	});
 	$('lb-kills').addEventListener('change', function () { lobbyPatch({kill_goal: Number($('lb-kills').value)}); });
 	$('lb-time').addEventListener('change', function () { lobbyPatch({time_limit: Number($('lb-time').value)}); });
 	$('lb-players').addEventListener('change', function () { lobbyPatch({max_players: Number($('lb-players').value)}); });
@@ -2380,6 +2581,17 @@
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
 	$('about-ok').addEventListener('click', closeModals);
+	$('host-map-open').addEventListener('click', openHostMap);
+	$('hx-pack').addEventListener('change', function () {
+		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', '');
+		syncHostMapLevels();
+	});
+	$('hx-mission-search').addEventListener('input', function () {
+		fillMissionSelect('hx-mission', 'hx-pack', 'hx-mission-search', '');
+		syncHostMapLevels();
+	});
+	$('hx-mission').addEventListener('change', syncHostMapLevels);
+	$('hx-apply').addEventListener('click', applyHostMap);
 	for (const tab of document.querySelectorAll('.mode-tab'))
 		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
 	setMode(mode);

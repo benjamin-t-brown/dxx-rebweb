@@ -60,10 +60,12 @@ function makeShell(cfg, pathname, data, search) {
 	const store = new Map([['dxx.callsign', 'Ace']]);
 	const stub = {fullscreen: 0, exits: 0, kbdLocks: 0, kbdUnlocks: 0};
 	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}}),
-		lobby: () => ({status: 200, body: {}})};
+		lobby: () => ({status: 200, body: {}}), joinCheck: () => ({status: 200, body: {admitted: true}})};
 	const SERVERS = [
 		{id: 'open', name: 'Open Arena', game: 'd2x', mode: 'Anarchy', online: true, shareware: false, ws_url: '/ws/game/open', players: 0, max_players: 8, player_list: []},
 		{id: 'vault', name: 'Vault', game: 'd2x', mode: 'Anarchy', online: true, shareware: true, ws_url: '/ws/game/vault', players: 1, max_players: 8, password_required: true, player_list: []},
+		{id: 'live-blocked', name: 'Live Blocked', game: 'd2x', mode: 'Anarchy', state: 'playing', online: true, shareware: false,
+			ws_url: '/ws/game/live-blocked', players: 2, max_players: 8, allow_join_in_progress: false, player_list: []},
 		{id: 'room-open', name: 'Lobby Open', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, ws_url: '/ws/lobby/room-open', players: 1, max_players: 4, player_list: [{slot: 1, name: 'Host'}]},
 		{id: 'room-vault', name: 'Lobby Vault', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, password_required: true, ws_url: '/ws/lobby/room-vault', players: 0, max_players: 4, player_list: []},
 	];
@@ -98,8 +100,9 @@ function makeShell(cfg, pathname, data, search) {
 		if (url === '/api/servers') return reply({status: 200, body: {servers: SERVERS}});
 		if (url === '/api/ping') return reply({status: 200, body: {pong: true}});
 		if (/\/api\/servers\/[^/]+\/auth$/.test(url)) return reply(await replies.auth(body));
+		if (/\/api\/servers\/[^/]+\/join-check$/.test(url)) return reply(await replies.joinCheck(url, opts));
 		if (url === '/api/rooms') return reply(await replies.rooms(body));
-		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close|switch-map))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
@@ -223,6 +226,29 @@ async function passwordScenarios() {
 	assert.ok(M.arguments.includes('-notitles') && M.arguments.includes('-nomovies'), 'a password join skips intros');
 }
 
+// Clicking Join on a live match with join-in-progress off is not blocked
+// locally (a rostered player must be able to reclaim a slot): the gateway's
+// join-check answers, and a refusal shows its "wait for the next round"
+// message instead of booting the engine.
+async function liveJoinCheckScenario() {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
+	const {el, scripts, replies, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	replies.joinCheck = () => ({status: 409, body: {error: 'this match is in progress; wait for the next round'}});
+	joinButton(shell, 'Live Blocked').listeners.click({stopPropagation() {}});
+	await wait();
+	assert.strictEqual(scripts.length, 0, 'a refused newcomer does not boot the engine');
+	const toast = el('toasts').children[el('toasts').children.length - 1];
+	assert.ok(/wait for the next round/.test(toast.textContent), toast.textContent);
+
+	// A rostered player is admitted by the same check and boots normally.
+	replies.joinCheck = () => ({status: 200, body: {admitted: true}});
+	joinButton(shell, 'Live Blocked').listeners.click({stopPropagation() {}});
+	await wait();
+	assert.strictEqual(scripts.length, 1, 'a rostered player still joins the live match');
+}
+
 async function createScenarios() {
 	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
 	const {sandbox, el, net, scripts, stub, replies, settle: wait, store} = shell;
@@ -266,19 +292,38 @@ async function createScenarios() {
 	const pending = el('create-form').listeners.submit({preventDefault() {}});
 	await wait();
 	assert.strictEqual(stub.fullscreen, 0, 'no fullscreen while the room is being created');
-	answer({status: 200, body: {id: 'room-ab12cd34', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-ab12cd34', password_required: true, token: 'room-tok'}});
+	answer({status: 200, body: {id: 'room-ab12cd34', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-ab12cd34', password_required: true, token: 'room-tok', host_token: 'host-tok'}});
 	await pending;
 	await wait();
 	assert.strictEqual(stub.fullscreen, 1, 'fullscreen requested once the room is accepted');
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.strictEqual(post.method, 'POST');
-	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false});
+	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false, allow_join_in_progress: true});
 	assert.strictEqual(scripts.length, 1, 'boots into the new room');
 	assert.strictEqual(el('cg-password').value, '', 'the room password is cleared from the form');
 	const joined = [];
 	sandbox.Module.dxxWebConnectServer = (u) => { joined.push(u); return true; };
 	sandbox.Module.postRun[0]();
 	assert.deepStrictEqual(joined, ['wss://play.test/ws/game/room-ab12cd34?token=room-tok']);
+
+	// The creator's host token survives the start of a direct-start room, so
+	// the live match still offers the host map/level control.
+	assert.strictEqual(el('host-map-bar').hidden, false, 'the creator sees the live host map control');
+	const switched = [];
+	replies.lobby = (url, opts, body) => {
+		switched.push({url, method: opts.method, host: opts.headers['X-Host-Token'], body});
+		return {status: 200, body: {ok: true, mission: body.mission, level: body.level, result: {slug: body.mission, level: body.level}}};
+	};
+	el('host-map-open').listeners.click();
+	assert.strictEqual(el('host-map-modal').hidden, false, 'the live host map window opens');
+	el('hx-mission').value = 'adak';
+	el('hx-mission').listeners.change();
+	el('hx-level').value = '2';
+	el('hx-apply').listeners.click();
+	await wait();
+	assert.deepStrictEqual(switched, [{url: '/api/rooms/room-ab12cd34/switch-map', method: 'POST', host: 'host-tok',
+		body: {mission: 'adak', level: 2}}], 'the live host map switch uses the host action API');
+	assert.strictEqual(el('host-map-modal').hidden, true, 'a successful switch closes the window');
 }
 
 async function sharewareRoomCreateIsBlocked() {
@@ -334,7 +379,7 @@ async function missionPickerScenarios() {
 	await wait();
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'anarchy', mission: 'adak', level: 3,
-		max_players: 8, kill_goal: 20, time_limit: 0, password: '', wait_in_lobby: false}, 'the mission and starting level are sent');
+		max_players: 8, kill_goal: 20, time_limit: 0, password: '', wait_in_lobby: false, allow_join_in_progress: true}, 'the mission and starting level are sent');
 	assert.strictEqual(scripts.length, 1, 'boots into the room at the chosen level');
 
 	// The built-in campaign at its last level: an empty mission and level 24.
@@ -945,12 +990,119 @@ async function lobbyScenarios() {
 	}
 }
 
+
+// Mission packs and search keep a 200-mission catalog usable: Default hides the
+// add-on packs, Retail and All widen the list, and the built-in campaign stays
+// one click away.  The join-in-progress switch reaches the create request.
+async function missionPackScenario() {
+	const rooms = {d2: Object.assign({}, ROOMS.d2, {missions: [
+		{slug: 'adak', title: 'Adak', levels: 4, pack: 'default'},
+		{slug: 'gigadeth', title: 'Giga Death', levels: 1, pack: 'allmissions'},
+		{slug: 'stadium', title: 'Stadium', levels: 1, pack: 'retail'}]})};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms}));
+	const {el, net, replies, store, settle: wait} = shell;
+	await wait();
+	await new Promise((r) => setTimeout(r, 20));
+	el('btn-create').listeners.click();
+	const missionValues = () => el('cg-mission').options.map((o) => o.value);
+	assert.deepStrictEqual(el('cg-pack').options.map((o) => o.value), ['default', 'retail', 'all', 'allmissions'],
+		'packs are Default, Retail, All, then deployment tags');
+	assert.deepStrictEqual(missionValues(), ['', 'adak'], 'Default shows the curated pack and the campaign');
+
+	el('cg-pack').value = 'retail';
+	el('cg-pack').listeners.change();
+	assert.deepStrictEqual(missionValues(), ['', 'stadium'], 'Retail shows stock retail content');
+	el('cg-pack').value = 'all';
+	el('cg-pack').listeners.change();
+	assert.deepStrictEqual(missionValues(), ['', 'adak', 'gigadeth', 'stadium'], 'All shows every pack');
+	el('cg-mission-search').value = 'giga';
+	el('cg-mission-search').listeners.input();
+	assert.deepStrictEqual(missionValues(), ['gigadeth'], 'search narrows the pack');
+
+	el('cg-mission-search').value = '';
+	el('cg-mission-search').listeners.input();
+	el('cg-pack').value = 'default';
+	el('cg-pack').listeners.change();
+	el('cg-mission').value = 'adak';
+	el('cg-mission').listeners.change();
+	el('cg-joinprogress').checked = false;
+	store.set('dxx.callsign', 'Ace');
+	el('cg-name').value = 'Lab Arena';
+	replies.rooms = () => ({status: 200, body: {id: 'room-pack', name: 'Lab Arena', game: 'd2x', ws_url: '/ws/game/room-pack', password_required: false}});
+	await el('create-form').listeners.submit({preventDefault() {}});
+	await wait();
+	const post = net.filter((c) => c.url === '/api/rooms').pop();
+	assert.strictEqual(post.body.mission, 'adak');
+	assert.strictEqual(post.body.allow_join_in_progress, false, 'the join-in-progress switch is sent');
+}
+
+// The host switches map and level through POST /switch-map, and toggles whether
+// latecomers may join.  The replies are the gateway's lobby state.
+async function lobbyMapSwitchScenarios() {
+	const shell = await hostedLobbyShell();
+	const {el} = shell;
+	const seen = [];
+	shell.replies.lobby = (url, opts, body) => {
+		seen.push({url, method: opts.method, body});
+		return {status: 200, body: lobbyState({allow_join_in_progress: false})};
+	};
+	el('lb-joinprogress').checked = false;
+	el('lb-joinprogress').listeners.change();
+	await shell.settle();
+	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1', method: 'PATCH', body: {allow_join_in_progress: false}}],
+		'the join-in-progress switch is a host PATCH');
+	assert.ok(el('lb-rules').textContent.includes('join in progress off'), 'the lobby shows the switch');
+
+	seen.length = 0;
+	shell.replies.lobby = (url, opts, body) => {
+		seen.push({url, method: opts.method, body});
+		return {status: 200, body: {ok: true, lobby: lobbyState({mission: 'adak', mission_title: 'Adak', level: 1, allow_join_in_progress: false})}};
+	};
+	el('lb-mission').value = 'adak';
+	el('lb-mission').listeners.change();
+	await shell.settle();
+	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/switch-map', method: 'POST', body: {mission: 'adak', level: 1}}],
+		'the host map change uses the host action API');
+	assert.strictEqual(el('lb-map').textContent, 'Adak - Level 1', 'the lobby follows the switch');
+
+	seen.length = 0;
+	el('lb-level').value = '3';
+	el('lb-level').listeners.change();
+	await shell.settle();
+	assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/switch-map', method: 'POST', body: {mission: 'adak', level: 3}}],
+		'the level change stays on the current mission');
+}
+
+// A live match with join-in-progress off is advisory in the browser (a
+// rostered player must still be able to reclaim a slot); the gateway's
+// join-check answers with the definitive admit/refuse decision.
+async function joinInProgressBrowserChecks() {
+	const DxxBrowser = require('./play/browser.js');
+	assert.strictEqual(DxxBrowser.joinWaitSuggested({state: 'playing', allow_join_in_progress: false}), true);
+	assert.strictEqual(DxxBrowser.joinWaitSuggested({state: 'waiting_for_players', allow_join_in_progress: false}), false);
+	assert.strictEqual(DxxBrowser.joinWaitSuggested({state: 'playing', allow_join_in_progress: true}), false);
+	assert.strictEqual(DxxBrowser.joinWaitSuggested({state: 'lobby', allow_join_in_progress: false}), false, 'a lobby is never gated');
+
+	const call = async (status, body) => DxxBrowser.checkJoin({fetch: async (url) => {
+		assert.strictEqual(url, '/api/servers/room-1/join-check');
+		return {ok: status >= 200 && status < 300, status: status, json: async () => body};
+	}}, '', 'room-1');
+	assert.deepStrictEqual(await call(200, {admitted: true}), {ok: true, body: {admitted: true}});
+	const refused = await call(409, {error: 'wait for the next round'});
+	assert.deepStrictEqual([refused.ok, refused.status, refused.error], [false, 409, 'wait for the next round']);
+	assert.deepStrictEqual(await call(404, {}), {ok: true, unchecked: true}, 'an older gateway without the check does not block');
+}
+
 async function run() {
 	await lobbyScenarios();
 	await passwordScenarios();
+	await liveJoinCheckScenario();
 	await createScenarios();
 	await sharewareRoomCreateIsBlocked();
 	await missionPickerScenarios();
+	await missionPackScenario();
+	await lobbyMapSwitchScenarios();
+	await joinInProgressBrowserChecks();
 	await anarchyOnlyModeScenario();
 	await createFailureScenario();
 	await delayedAnswerScenarios();

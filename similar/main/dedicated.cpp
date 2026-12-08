@@ -9,7 +9,9 @@
 #include <chrono>
 #include <cctype>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -44,6 +46,7 @@
 #include "net_udp_v17.h"
 #include "net_anticheat.h"
 #include "palette.h"
+#include "physfs_list.h"
 #include "physfsx.h"
 #include "player.h"
 #include "strutil.h"
@@ -84,6 +87,14 @@ struct server_config
 	bool visibility_public = true;
 	bool prune_disconnected_players = true;
 	unsigned reconnect_grace_seconds = 45;
+	/* New players may enter a live match.  When false, a newcomer waits for
+	 * the next round; a retained slot may still be reclaimed by its owner.
+	 */
+	bool allow_join_in_progress = true;
+	/* Gateway identities whose owners the host admitted before the round
+	 * started.  They may complete a first join after the first player spawned.
+	 */
+	std::vector<uint64_t> join_roster;
 	std::string admin_socket;
 	std::string admin_rpc_socket;
 	uint16_t admin_rpc_port = 0;
@@ -198,6 +209,26 @@ server_config read_config(const std::string &path)
 	config.visibility_public = visibility == "public";
 	config.prune_disconnected_players = bool_value("prune_disconnected_players", config.visibility_public);
 	config.reconnect_grace_seconds = unsigned_value("reconnect_grace_seconds", config.reconnect_grace_seconds, 0, 600);
+	config.allow_join_in_progress = bool_value("allow_join_in_progress", config.allow_join_in_progress);
+	if (root.isMember("join_roster"))
+	{
+		/* Gateway identities the host admitted before the match started.  Each
+		 * is a hexadecimal 64-bit token; native deployments omit the list.
+		 */
+		const auto &roster = root["join_roster"];
+		if (!roster.isArray() || roster.size() > 256)
+			throw std::runtime_error("join_roster must be an array of at most 256 identity strings");
+		for (const auto &entry : roster)
+		{
+			if (!entry.isString() || entry.asString().empty() || entry.asString().find('\0') != std::string::npos)
+				throw std::runtime_error("join_roster entries must be nonempty identity strings");
+			char *end = nullptr;
+			const auto value = std::strtoull(entry.asString().c_str(), &end, 16);
+			if (!end || *end || !value)
+				throw std::runtime_error("join_roster entries must be hexadecimal 64-bit identities");
+			config.join_roster.push_back(static_cast<uint64_t>(value));
+		}
+	}
 
 	config.max_players = unsigned_value("max_players", config.max_players, 1, MAX_PLAYABLE_PLAYERS);
 	config.pps = unsigned_value("pps", config.pps, MIN_PPS, MAX_PPS);
@@ -447,6 +478,65 @@ bool supported_level_file(const std::string &path, const char *const name, const
 #endif
 }
 
+/* The mission.cpp descriptor parser helpers, repeated here for the catalog
+ * scan (mission.cpp keeps them private). */
+bool descriptor_token(const char *line, const char *const token)
+{
+	return d_strnicmp(line, token, std::strlen(token)) == 0;
+}
+
+const char *descriptor_value(const char *line)
+{
+	const auto equals = std::strchr(line, '=');
+	if (!equals)
+		return nullptr;
+	auto value = equals + 1;
+	while (std::isspace(static_cast<unsigned char>(*value)))
+		++value;
+	return *value ? value : nullptr;
+}
+
+/* Append every compatible level of the mission currently in Current_mission.
+ * Empty when the mission is not playable with this configuration.
+ */
+bool append_loaded_mission_levels(const server_config &config, const descent_hog_size base_size,
+	const std::string &mission_path, std::vector<rotation_level> &out)
+{
+	const auto &mission = *Current_mission;
+	std::string slug = &*mission.filename;
+	if (slug.empty())
+		slug = "descent";
+	std::transform(slug.begin(), slug.end(), slug.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+#if DXX_BUILD_DESCENT == 2
+	if (config.shareware && mission.descent_version != Mission::descent_version_type::descent2)
+	{
+		std::fprintf(stderr, "Skipping mission %s: requires game data outside D2 shareware\n", mission_path.c_str());
+		return false;
+	}
+#endif
+	if (!udp_packet::valid_mission_slug(slug) ||
+		(config.mode == network_game_type::cooperative && ANARCHY_ONLY_MISSION))
+	{
+		std::fprintf(stderr, "Skipping mission %s: incompatible mission name or game mode\n", mission_path.c_str());
+		return false;
+	}
+	bool any = false;
+	for (int level = 1; level <= mission.last_level; ++level)
+	{
+		const char *name = mission.level_names[level - 1];
+		if (!supported_level_file(mission.path, name, config.shareware, base_size))
+		{
+			std::fprintf(stderr, "Skipping %s level %d (%s): %s\n", mission_path.c_str(), level, name,
+				config.shareware ? "missing or incompatible with shareware data" : "missing or invalid level file");
+			continue;
+		}
+		out.push_back({mission_path, slug, mission.mission_name.data(), level});
+		any = true;
+	}
+	return any;
+}
+
+/* The startup rotation: the configured mission_pool, loaded and validated. */
 std::vector<rotation_level> scan_rotation(server_config &config, const descent_hog_size base_size)
 {
 	if (config.mission_pool.empty())
@@ -467,41 +557,7 @@ std::vector<rotation_level> scan_rotation(server_config &config, const descent_h
 			std::fprintf(stderr, "Skipping mission %s: %s\n", path.c_str(), error);
 			continue;
 		}
-		const auto &mission = *Current_mission;
-		std::string slug = &*mission.filename;
-		std::transform(slug.begin(), slug.end(), slug.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
-#if DXX_BUILD_DESCENT == 1
-		if (slug.empty())
-			slug = "descent";
-		else if (!d_stricmp(slug.c_str(), "descent"))
-		{
-			std::fprintf(stderr, "Skipping mission %s: descent is the built-in mission slug\n", path.c_str());
-			continue;
-		}
-#else
-		if (config.shareware && mission.descent_version != Mission::descent_version_type::descent2)
-		{
-			std::fprintf(stderr, "Skipping mission %s: requires game data outside D2 shareware\n", path.c_str());
-			continue;
-		}
-#endif
-		if (!udp_packet::valid_mission_slug(slug) ||
-			(config.mode == network_game_type::cooperative && ANARCHY_ONLY_MISSION))
-		{
-			std::fprintf(stderr, "Skipping mission %s: incompatible mission name or game mode\n", path.c_str());
-			continue;
-		}
-		for (int level = 1; level <= mission.last_level; ++level)
-		{
-			const char *name = mission.level_names[level - 1];
-			if (!supported_level_file(mission.path, name, config.shareware, base_size))
-			{
-				std::fprintf(stderr, "Skipping %s level %d (%s): %s\n", path.c_str(), level, name,
-					config.shareware ? "missing or incompatible with shareware data" : "missing or invalid level file");
-				continue;
-			}
-			rotation.push_back({path, slug, mission.mission_name.data(), level});
-		}
+		append_loaded_mission_levels(config, base_size, path, rotation);
 	}
 	Current_mission.reset();
 	if (rotation.empty())
@@ -509,8 +565,239 @@ std::vector<rotation_level> scan_rotation(server_config &config, const descent_h
 	return rotation;
 }
 
+/* One mission descriptor found under the PHYSFS missions/ tree.  The catalog
+ * scan reads only the small text descriptor, not the mission HOG/HAM: a
+ * 200-map catalog must not load every mission's robots and sounds at startup.
+ */
+struct catalog_mission
+{
+	std::string path;	// relative to the PHYSFS root, without the extension
+	std::string slug;
+	std::string title;
+	std::vector<std::string> level_names;
+	bool anarchy_only = false;
+	bool descent2 = false;
+};
+
+bool descriptor_extension(const char *name, bool &descent2)
+{
+	const auto extension = std::strrchr(name, '.');
+	if (!extension)
+		return false;
+	if (!d_stricmp(extension, ".mn2"))
+	{
+		descent2 = true;
+		return true;
+	}
+	descent2 = false;
+	return !d_stricmp(extension, ".msn");
+}
+
+bool parse_catalog_descriptor(const std::string &filename, catalog_mission &info)
+{
+	std::string mutable_name = filename;
+	auto &&[file, error] = PHYSFSX_openReadBuffered_updateCase(mutable_name.data());
+	if (!file)
+		return false;
+	PHYSFSX_gets_line_t<PATH_MAX> buf;
+	bool first = true;
+	bool have_name = false;
+	unsigned remaining = 0;
+	while (PHYSFSX_fgets(buf, file))
+	{
+		const char *const line = buf.line().data();
+		if (first)
+		{
+			first = false;
+			/* Only .mn2 missions may use the extended name keys; a .msn
+			 * mission is Descent 1 data and D2X ignores them too. */
+			for (const char *const key : {"name", "xname", "zname", "!name"})
+			{
+				if (!info.descent2 && std::strcmp(key, "name"))
+					continue;
+				if (!descriptor_token(line, key))
+					continue;
+				if (const auto value = descriptor_value(line))
+				{
+					for (const char *p = value; *p; ++p)
+					{
+						const auto c = static_cast<unsigned char>(*p);
+						if (c >= 0x20 && c < 0x7f)
+							info.title.push_back(static_cast<char>(c));
+					}
+					while (!info.title.empty() && info.title.back() == ' ')
+						info.title.pop_back();
+					have_name = !info.title.empty();
+				}
+				break;
+			}
+			if (!have_name)
+				return false;
+			continue;
+		}
+		if (remaining)
+		{
+			std::string name;
+			for (const char *p = line; *p && !std::isspace(static_cast<unsigned char>(*p)); ++p)
+				name.push_back(*p);
+			/* d_fname holds 12 characters.  The engine stops reading names
+			 * at the first one it cannot store. */
+			if (name.empty() || name.size() > FILENAME_LEN - 1)
+				break;
+			info.level_names.push_back(std::move(name));
+			--remaining;
+			continue;
+		}
+		if (descriptor_token(line, "type"))
+		{
+			if (const auto value = descriptor_value(line); value && descriptor_token(value, "anarchy"))
+				info.anarchy_only = true;
+			continue;
+		}
+		if (!descriptor_token(line, "num_levels"))
+			continue;
+		const auto value = descriptor_value(line);
+		if (!value)
+			continue;
+		char *end = nullptr;
+		const auto count = std::strtoul(value, &end, 10);
+		if (end == value)
+			continue;
+		while (*end && std::isspace(static_cast<unsigned char>(*end)))
+			++end;
+		if (*end && *end != ';')
+			continue;
+		if (count > MAX_LEVELS_PER_MISSION)
+			continue;
+		info.level_names.clear();
+		remaining = static_cast<unsigned>(count);
+	}
+	file.reset();
+	return !info.level_names.empty();
+}
+
+void scan_catalog_dir(std::vector<catalog_mission> &found, const std::string &dir, const unsigned depth)
+{
+	if (depth > 4)
+		return;
+	const ::dcx::PHYSFSX_uncounted_list entries{PHYSFS_enumerateFiles(dir.c_str())};
+	if (!entries)
+		return;
+	for (const char *const entry : entries)
+	{
+		if (!entry || !*entry || !std::strcmp(entry, ".") || !std::strcmp(entry, ".."))
+			continue;
+		std::string full = dir + "/" + entry;
+		if (PHYSFS_Stat stat{}; PHYSFS_stat(full.c_str(), &stat) && stat.filetype == PHYSFS_FILETYPE_DIRECTORY)
+		{
+			scan_catalog_dir(found, std::move(full), depth + 1);
+			continue;
+		}
+		bool descent2 = false;
+		if (!descriptor_extension(entry, descent2))
+			continue;
+#if DXX_BUILD_DESCENT == 1
+		/* D1X-Rebirth cannot play a Descent 2 mission. */
+		if (descent2)
+			continue;
+#endif
+		const auto extension = std::strrchr(entry, '.');
+		const std::size_t basename_length = static_cast<std::size_t>(extension - entry);
+		std::string slug(entry, basename_length);
+		std::transform(slug.begin(), slug.end(), slug.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (!udp_packet::valid_mission_slug(slug) || slug == "descent" || slug == "d2" || slug == "d2demo")
+			continue;
+		/* Drop the extension, keeping the path relative to the PHYSFS root. */
+		full.erase(full.size() - std::strlen(extension));
+		catalog_mission mission;
+		mission.path = full;
+		mission.slug = slug;
+		mission.descent2 = descent2;
+		if (!parse_catalog_descriptor(full + extension, mission))
+			continue;
+		if (mission.title.empty())
+			mission.title = slug;
+		found.push_back(std::move(mission));
+	}
+}
+
+/* All missions PHYSFS can see, including the built-in campaigns.  `all` keeps
+ * one entry per playable level; it is sorted by mission slug so the admin map
+ * list groups a multi-level mission together.
+ */
+std::vector<rotation_level> scan_catalog(server_config &config, const descent_hog_size base_size)
+{
+	std::vector<catalog_mission> descriptors;
+	scan_catalog_dir(descriptors, MISSION_DIR, 0);
+
+	std::vector<rotation_level> all;
+	for (const auto &mission : descriptors)
+	{
+		if (config.mode == network_game_type::cooperative && mission.anarchy_only)
+			continue;
+		/* A mission HOG holds its level files.  Mount it for the validation
+		 * (reading only its directory is far cheaper than loading the mission,
+		 * its HAM and sounds) and unmount it afterwards. */
+		bool mounted = false;
+		std::string hog = mission.path + ".hog";
+		std::array<char, PATH_MAX> mounted_path{};
+		if (PHYSFSX_exists_ignorecase(hog.data()))
+		{
+			std::string rel = hog;
+			mounted = PHYSFSX_addRelToSearchPath(rel.data(), mounted_path, physfs_search_path::prepend) == PHYSFS_ERR_OK;
+		}
+		for (std::size_t i = 0; i < mission.level_names.size(); ++i)
+		{
+			const auto &name = mission.level_names[i];
+			if (!supported_level_file(mission.path, name.c_str(), config.shareware, base_size))
+				continue;
+			/* `path` is the mission path, not the level path. */
+			all.push_back({mission.path, mission.slug, mission.title, static_cast<int>(i + 1)});
+		}
+		if (mounted)
+		{
+			std::string rel = hog;
+			PHYSFSX_removeRelFromSearchPath(rel.data());
+		}
+	}
+
+	/* Built-in campaigns are not text descriptors under missions/. */
+	const auto add_builtin = [&](const char *const path) {
+		Current_mission.reset();
+		if (load_server_mission(path))
+			return;
+		append_loaded_mission_levels(config, base_size, path, all);
+	};
+#if DXX_BUILD_DESCENT == 1
+	add_builtin("descent");
+#else
+	add_builtin(config.shareware ? "d2demo" : "d2");
+	add_builtin("descent");	// D2X can emulate Descent 1 when descent.hog is present
+#endif
+	Current_mission.reset();
+
+	/* A configured mission_pool entry may be mounted outside missions/ (the
+	 * built-in campaigns above excepted); keep its known-good levels too. */
+	return all;
+}
+
+void sort_and_deduplicate_catalog(std::vector<rotation_level> &all)
+{
+	std::stable_sort(all.begin(), all.end(), [](const rotation_level &a, const rotation_level &b) {
+		if (a.slug != b.slug)
+			return a.slug < b.slug;
+		return a.level < b.level;
+	});
+	all.erase(std::unique(all.begin(), all.end(), [](const rotation_level &a, const rotation_level &b) {
+		return a.slug == b.slug && a.level == b.level;
+	}), all.end());
+}
+
 void load_rotation_level(const rotation_level &level)
 {
+	/* A fresh level is not live until a player has actually spawned; the
+	 * waiting-for-players handoff must admit the round's roster. */
+	dedicated_udp_set_match_live(false);
 	dedicated_udp_reset_level();
 	Current_mission.reset();
 	if (const auto error = load_server_mission(level.mission_path))
@@ -548,12 +835,14 @@ bool kill_goal_reached(const unsigned goal)
 	return {level.slug, std::move(title), level.level};
 }
 
-/* The first rotation entry of the first mission in the pool, at start_level. */
-std::size_t starting_rotation_index(const std::vector<rotation_level> &rotation, const unsigned start_level)
+/* The catalog index of the first rotation entry of the first mission in the
+ * pool, at start_level. */
+std::size_t starting_catalog_index(const std::vector<rotation_level> &catalog,
+	const std::vector<rotation_level> &rotation, const unsigned start_level)
 {
 	const auto &first = rotation.front();
-	for (std::size_t i = 0; i < rotation.size(); ++i)
-		if (rotation[i].slug == first.slug && std::cmp_equal(rotation[i].level, start_level))
+	for (std::size_t i = 0; i < catalog.size(); ++i)
+		if (catalog[i].slug == first.slug && std::cmp_equal(catalog[i].level, start_level))
 			return i;
 	int last = 0;
 	for (const auto &level : rotation)
@@ -612,12 +901,27 @@ public:
 		std::optional<std::size_t> target;	// none: end the level and let the rotation choose
 	};
 
-	match_controller(server_config &c, const std::vector<rotation_level> &levels) :
-		config(c), all(levels), started(clock::now())
+	match_controller(server_config &c, const std::vector<rotation_level> &catalog,
+		const std::vector<rotation_level> &rotation, const std::size_t start) :
+		config(c), all(catalog), current(start), started(clock::now())
 	{
-		active.resize(all.size());
-		for (std::size_t i = 0; i < all.size(); ++i)
-			active[i] = i;
+		/* The rotation is the configured mission_pool, mapped onto the full
+		 * catalog.  Only `all` is searched by an admin/host map change, so a
+		 * room or server can switch to any mission PHYSFS can see. */
+		for (const auto &entry : rotation)
+		{
+			const auto found = std::ranges::find_if(all, [&entry](const rotation_level &level) {
+				return level.slug == entry.slug && level.level == entry.level;
+			});
+			if (found != all.end())
+				active.push_back(static_cast<std::size_t>(found - all.begin()));
+		}
+		if (active.empty())
+		{
+			active.resize(all.size());
+			for (std::size_t i = 0; i < all.size(); ++i)
+				active[i] = i;
+		}
 	}
 
 	server_config &config;
@@ -658,6 +962,7 @@ public:
 		o.set("visibility", config.visibility_public ? "public" : "private");
 		o.set("prune_disconnected_players", config.prune_disconnected_players);
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
+		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("udp_port", config.udp_port);
 		o.set("uptime_sec", static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(clock::now() - started).count()));
 		o.set("queued_next", queued ? level_json(*queued) : json_value());
@@ -707,6 +1012,7 @@ public:
 		o.set("visibility", config.visibility_public ? "public" : "private");
 		o.set("prune_disconnected_players", config.prune_disconnected_players);
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
+		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("max_players", config.max_players);
 		o.set("pps", config.pps);
 		o.set("playtime_seconds", config.playtime);
@@ -874,6 +1180,12 @@ public:
 					return admin::result::fail("reconnect_grace_seconds must be an integer in 0..600");
 				next.reconnect_grace_seconds = integer();
 			}
+			else if (key == "allow_join_in_progress")
+			{
+				if (!v.is_bool())
+					return admin::result::fail("allow_join_in_progress must be a boolean");
+				next.allow_join_in_progress = v.as_bool();
+			}
 			else if (key == "playtime_seconds")
 			{
 				if (integer() > std::numeric_limits<fix>::max() / F1_0)
@@ -934,6 +1246,7 @@ public:
 		}
 		config = std::move(next);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
+		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
 		::dcx::anticheat::runtime::configure(config.anticheat);
 		Netgame.game_name.copy_if(config.name.c_str(), config.name.size() + 1);
 		Netgame.max_numplayers = config.max_players + 1;
@@ -1032,6 +1345,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			(void)dedicated_mapvote_take_rtv();
 			(void)dedicated_mapvote_take_dirty();
 			state = dedicated_match_state::waiting_for_players;
+			dedicated_udp_set_match_live(false);
 			std::printf("WaitingForPlayers on UDP port %u\n", static_cast<unsigned>(config.udp_port));
 		}
 
@@ -1043,6 +1357,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			break;
 		dedicated_udp_pump();
 		control.match_state = state;
+		dedicated_udp_set_match_live(state == dedicated_match_state::playing || state == dedicated_match_state::intermission);
 		dedicated_admin_poll();
 		const auto now = clock::now();
 		auto admin_action = admin.read_command();
@@ -1061,6 +1376,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		if (state == dedicated_match_state::waiting_for_players && playing_count)
 		{
 			state = dedicated_match_state::playing;
+			dedicated_udp_set_match_live(true);
 			last_frame = now;
 			std::puts("Playing");
 		}
@@ -1095,6 +1411,9 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		{
 			intermission_requested = false;
 			state = dedicated_match_state::intermission;
+			/* Players may still be in the match between levels; the round is
+			 * not over until the next level waits for players. */
+			dedicated_udp_set_match_live(true);
 			Network_status = network_state::endlevel;
 			LevelUniqueObjectState.ControlCenterState.Countdown_seconds_left = 0;
 			multi::udp::dispatch->send_endlevel_packet();
@@ -1161,7 +1480,10 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				}
 			}
 			if (done)
+			{
 				state = dedicated_match_state::loading_mission;
+				dedicated_udp_set_match_live(false);
+			}
 			else if (now - last_announcement >= 1s)
 			{
 				last_announcement = now;
@@ -1171,6 +1493,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		else if (state == dedicated_match_state::playing && !playing_count)
 		{
 			state = dedicated_match_state::waiting_for_players;
+			dedicated_udp_set_match_live(false);
 			std::puts("WaitingForPlayers");
 		}
 	}
@@ -1194,6 +1517,8 @@ int run_dedicated_server(char *base_hog)
 	{
 		auto config = read_config(CGameArg.SysServerConfig);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
+		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
+		dedicated_udp_configure_join_roster(config.join_roster);
 		const auto base_size = descent_hog_size{PHYSFSX_fsize(base_hog)};
 		if (config.shareware != matches_shareware(base_size))
 			throw std::runtime_error("data_mode does not match the installed base HOG");
@@ -1226,7 +1551,13 @@ int run_dedicated_server(char *base_hog)
 		const auto rotation = scan_rotation(config, base_size);
 		if (stop_requested)
 			return EXIT_SUCCESS;
-		const auto start_index = starting_rotation_index(rotation, config.start_level);
+		auto catalog = scan_catalog(config, base_size);
+		/* A mission_pool entry may live outside missions/ (for example a
+		 * separately mounted mission); keep the levels scan_rotation validated
+		 * even if the descriptor scan did not find them. */
+		catalog.insert(catalog.end(), rotation.begin(), rotation.end());
+		sort_and_deduplicate_catalog(catalog);
+		const auto start_index = starting_catalog_index(catalog, rotation, config.start_level);
 		const admin_socket admin(config.admin_socket);
 		dedicated_mapvote_configure(config.mapvote, make_vote_pool(rotation),
 			static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -1255,7 +1586,7 @@ int run_dedicated_server(char *base_hog)
 		Netgame.team_vector = 0xaa;
 		GameUniqueState.Difficulty_level = Netgame.difficulty;
 
-		match_controller control(config, rotation);
+		match_controller control(config, catalog, rotation, start_index);
 		::dsx::dedicated_admin_settings admin_settings;
 		admin_settings.socket_path = config.admin_rpc_socket;
 		admin_settings.port = config.admin_rpc_port;
@@ -1267,7 +1598,7 @@ int run_dedicated_server(char *base_hog)
 			~admin_cleanup() { dedicated_admin_stop(); }
 		} admin_guard;
 
-		run_matches(config, rotation, start_index, admin, control);
+		run_matches(config, catalog, start_index, admin, control);
 		std::puts("Dedicated server shutting down");
 		return EXIT_SUCCESS;
 	}

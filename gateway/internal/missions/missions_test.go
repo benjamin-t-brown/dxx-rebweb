@@ -328,8 +328,125 @@ func TestRejectsBadFiles(t *testing.T) {
 	if len(c.List()) != 1 || c.List()[0].Slug != "ok" {
 		t.Fatalf("only 'ok' expected, got %d; skipped %+v", len(c.List()), c.Skipped)
 	}
-	if len(c.Skipped) < 5 {
-		t.Fatalf("expected >=5 skips: %+v", c.Skipped)
+	// Upper-case companions are matched case-insensitively now, so UPPER is
+	// rejected for its missing declared level rather than for its name.
+	if len(c.Skipped) < 4 {
+		t.Fatalf("expected >=4 skips: %+v", c.Skipped)
+	}
+}
+
+func TestCaseInsensitiveMissionNames(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "CaMeNaE.MN2", []byte("name = Mixed Case\nnum_levels = 1\nLevel1.RL2\n"))
+	write(t, dir, "camENAE.HoG", hogWithLevels("level1.rl2"))
+	c, err := Scan(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.List()) != 1 || c.List()[0].Slug != "camenae" || c.List()[0].Game != "d2" {
+		t.Fatalf("case-insensitive mission rejected: %+v (skipped %+v)", c.List(), c.Skipped)
+	}
+	if c.List()[0].Files[0].Name != "CaMeNaE.MN2" || c.List()[0].Files[1].Name != "camENAE.HoG" {
+		t.Fatalf("original file names not preserved: %+v", c.List()[0].Files)
+	}
+}
+
+func TestLooseLevelMissions(t *testing.T) {
+	dir := t.TempDir()
+	// D1 MINERVA-style: descriptor plus a loose .RDL level, no .hog.
+	write(t, dir, "MINERVA.MSN", []byte("name = MINERVA\ntype = normal\nnum_levels = 1\nMINERVA.rdl\n"))
+	write(t, dir, "MINERVA.RDL", levelWithPalette(1, 28, "ignored"))
+	// D2 multi-level loose mission with a case-mismatched level name.
+	write(t, dir, "tile.mn2", []byte("name = Tiles\ntype = normal\nnum_levels = 2\ntile1.rl2\nTILE2.RL2\n"))
+	write(t, dir, "TILE1.RL2", levelWithPalette(5, 28, "groupa.256\n"))
+	write(t, dir, "tile2.rl2", levelWithPalette(5, 28, "groupa.256\n"))
+	// A descriptor naming a missing loose level is rejected.
+	write(t, dir, "broken.msn", []byte("name = Broken\nnum_levels = 1\nmissing.rdl\n"))
+	c, err := Scan(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.List()) != 2 {
+		t.Fatalf("want 2 loose missions, got %d (skipped %+v)", len(c.List()), c.Skipped)
+	}
+	minerva, ok := c.Get("minerva")
+	if !ok || minerva.Game != "d1" || minerva.LevelCount != 1 || len(minerva.Files) != 2 || minerva.Files[1].Name != "MINERVA.RDL" {
+		t.Fatalf("bad MINERVA: %+v", minerva)
+	}
+	if minerva.SharewareCompatible {
+		t.Fatal("a .rdl loose level is not shareware compatible")
+	}
+	if minerva.SHA256 != minerva.Files[0].SHA256 {
+		t.Fatal("a loose mission must be identified by its descriptor hash, as the engine does")
+	}
+	tile, ok := c.Get("tile")
+	if !ok || tile.Game != "d2" || tile.LevelCount != 2 || len(tile.Files) != 3 || tile.SHA256 == "" {
+		t.Fatalf("bad multi-level loose mission: %+v", tile)
+	}
+	if tile.SharewareCompatible {
+		t.Fatal("a .rl2 loose mission is not shareware compatible")
+	}
+
+	srv := newServer(t, c)
+	resp, body := get(t, srv.URL+"/api/missions/minerva/manifest.json", nil)
+	var man Mission
+	if err := json.Unmarshal(body, &man); err != nil || resp.StatusCode != 200 || len(man.Files) != 2 {
+		t.Fatalf("bad loose manifest: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := get(t, srv.URL+"/api/missions/minerva/files/MINERVA.RDL", nil); resp.StatusCode != 200 || len(body) == 0 {
+		t.Fatalf("loose level download failed: %d", resp.StatusCode)
+	}
+	if reasons := skipReasons(c); reasons["broken.msn"] == "" {
+		t.Fatalf("missing loose level was not reported: %+v", c.Skipped)
+	}
+}
+
+func skipReasons(c *Catalog) map[string]string {
+	out := map[string]string{}
+	for _, s := range c.Skipped {
+		out[s.Name] = s.Reason
+	}
+	return out
+}
+
+func TestScanSourcesTagPacks(t *testing.T) {
+	custom := t.TempDir()
+	retail := t.TempDir()
+	write(t, custom, "custom.mn2", []byte("name = Custom\nnum_levels = 1\nc.rl2\n"))
+	write(t, custom, "custom.hog", hogWithLevels("c.rl2"))
+	write(t, retail, "retail.msn", []byte("name = Stock\nnum_levels = 1\nr.rdl\n"))
+	write(t, retail, "retail.hog", hogWithLevels("r.rdl"))
+	missing := filepath.Join(t.TempDir(), "absent")
+	c, err := ScanSources([]Source{
+		{Dir: custom, Pack: "default"},
+		{Dir: retail, Pack: "retail"},
+		{Dir: missing, Pack: "retail"},
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.List()) != 2 {
+		t.Fatalf("want two missions, got %+v", c.List())
+	}
+	if m, _ := c.Get("custom"); m.Pack != "default" {
+		t.Errorf("custom pack = %q", m.Pack)
+	}
+	if m, _ := c.Get("retail"); m.Pack != "retail" {
+		t.Errorf("retail pack = %q", m.Pack)
+	}
+	if len(c.Skipped) != 1 {
+		t.Fatalf("missing optional source not recorded: %+v", c.Skipped)
+	}
+	srv := newServer(t, c)
+	_, body := get(t, srv.URL+"/api/missions", nil)
+	var list struct {
+		Missions []listEntry `json:"missions"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil || len(list.Missions) != 2 {
+		t.Fatalf("bad list: %s", body)
+	}
+	if list.Missions[0].Pack == "" || len(list.Missions[0].Packs) != 1 || list.Missions[0].LevelCount == 0 {
+		t.Fatalf("list entry lacks pack/level metadata: %s", body)
 	}
 }
 
@@ -694,5 +811,104 @@ func TestLevelNameRecordsAreNotDirectives(t *testing.T) {
 	}
 	if m, ok := c.Get("named"); !ok || m.LevelCount != 1 {
 		t.Fatalf("level-name record was read as a directive: %+v (skipped %+v)", m, c.Skipped)
+	}
+}
+
+// The synced local catalog (scratch/sync_custom_missions.py) merges the
+// Descent archives with a D2 install.  It is git-ignored, so the test skips
+// when the helper has not run.
+func TestLocalMissionCatalog(t *testing.T) {
+	dir := filepath.Join("..", "..", "..", "data", "missions")
+	if _, err := os.Stat(dir); err != nil {
+		t.Skipf("local mission catalog not present: %v", err)
+	}
+	c, err := ScanSources([]Source{{Dir: dir, Pack: "default"}}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(c.List()); got < 20 {
+		t.Fatalf("catalog has only %d missions; skipped %+v", got, c.Skipped)
+	}
+	packs := map[string]bool{}
+	for _, m := range c.List() {
+		packs[m.Pack] = true
+		if m.Pack == "" || m.Game == "" || m.LevelCount < 1 || len(m.Files) < 2 {
+			t.Fatalf("bad catalog entry: %+v", m)
+		}
+	}
+	for _, want := range []string{"default", "allmissions", "ranger"} {
+		if !packs[want] {
+			t.Errorf("pack %q is empty", want)
+		}
+	}
+	// D1's MINERVA and TILEMMA are loose descriptor + .RDL missions.
+	for _, slug := range []string{"minerva", "tilemma"} {
+		m, ok := c.Get(slug)
+		if !ok || m.Game != "d1" || len(m.Files) != 2 || strings.ToLower(filepath.Ext(m.Files[1].Name)) != ".rdl" {
+			t.Fatalf("%s is not a loose D1 mission: %+v", slug, m)
+		}
+	}
+	// Every curated D1 map from the Descent archive and the D2 archive's own
+	// missions plus the add-on folders are present.
+	for _, slug := range []string{"anarchy", "athena", "battledo", "megadeth", "minerva", "norest", "oblivion", "phatcat", "tilemma", "tot"} {
+		if m, ok := c.Get(slug); !ok || m.Game != "d1" {
+			t.Errorf("D1 mission %s is missing", slug)
+		}
+	}
+	for _, slug := range []string{"argon2", "camenae", "chaos2", "dmlshr", "hermes", "metalgarden", "phoenix", "vulcanix", "adak", "athena2"} {
+		if m, ok := c.Get(slug); !ok || m.Game != "d2" {
+			t.Errorf("D2 mission %s is missing", slug)
+		}
+	}
+	// The same slug in both games is kept as two entries.
+	if m, ok := c.Get("megadeth_d2"); !ok || m.Game != "d2" {
+		t.Fatalf("D2 MEGADETH was not qualified: %+v", m)
+	}
+	if m, ok := c.Get("megadeth"); !ok || m.Game != "d1" {
+		t.Fatalf("D1 MEGADETH is missing: %+v", m)
+	}
+	// A multi-level pack survives with all of its levels.
+	if m, ok := c.Get("chaos2"); !ok || m.LevelCount != 5 || !m.AnarchyOnly {
+		t.Fatalf("chaos2 lost its levels or anarchy flag: %+v", m)
+	}
+}
+
+// A single mounted /data/missions tree carries pack folders; the scan tags
+// each mission with its folder and keeps one flat slug namespace.
+func TestScanReadsPackFolders(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		dir     string
+		slug    string
+		ext     string
+		level   string
+		wantTag string
+	}{
+		{"default", "custom", ".mn2", "c.rl2", "default"},
+		{"retail", "stock", ".mn2", "s.rl2", "retail"},
+		{"allmissions", "extra", ".mn2", "e.rl2", "allmissions"},
+		{"d1", "d1map", ".msn", "d.rdl", "default"},
+	} {
+		dir := filepath.Join(root, tc.dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, tc.slug+tc.ext, []byte("name = "+tc.slug+"\nnum_levels = 1\n"+tc.level+"\n"))
+		write(t, dir, tc.slug+".hog", hogWithLevels(tc.level))
+		_ = tc.wantTag
+	}
+	c, err := Scan(root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.List()) != 4 {
+		t.Fatalf("want 4 missions, got %d: %+v", len(c.List()), c.Skipped)
+	}
+	want := map[string]string{"custom": "default", "stock": "retail", "extra": "allmissions", "d1map": "default"}
+	for slug, pack := range want {
+		m, ok := c.Get(slug)
+		if !ok || m.Pack != pack {
+			t.Errorf("%s: pack = %q, want %q (%+v)", slug, m.Pack, pack, m)
+		}
 	}
 }

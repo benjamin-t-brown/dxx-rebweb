@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	// DefaultPack is the pack of the curated custom-mission folders shipped
+	// with a Descent installation (the engine's missions/ directory).
+	DefaultPack = "default"
+	// RetailPack marks stock missions shipped with retail game data.
+	RetailPack = "retail"
 )
 
 const (
@@ -59,12 +68,17 @@ type File struct {
 	modTime time.Time
 }
 
-// Mission is a validated .msn/.mn2 + .hog pair.
+// Mission is a validated mission: either a .msn/.mn2 descriptor paired with a
+// .hog, or a descriptor with loose .rdl/.rl2 level files beside it.
 type Mission struct {
 	Slug  string `json:"slug"`
 	Title string `json:"title"`
 	// Game is "d1" for .msn missions and "d2" for .mn2 missions.
 	Game string `json:"game"`
+	// Pack groups missions into a small, selectable list.  "default" is the
+	// curated custom-mission folder; "retail" is stock retail content.  A
+	// deployment may configure further tags.
+	Pack string `json:"pack"`
 	// LevelCount is the descriptor's num_levels: the regular levels a player
 	// may start at, 1 to LevelCount.
 	LevelCount int `json:"level_count"`
@@ -74,7 +88,8 @@ type Mission struct {
 	// AnarchyOnly marks a descriptor whose second line is "type = anarchy".
 	// The engine refuses such a mission in Cooperative games.
 	AnarchyOnly bool `json:"anarchy_only,omitempty"`
-	// SHA256 identifies the mission data (the .hog hash).
+	// SHA256 identifies the mission data: the .hog hash, or the descriptor's
+	// hash for a loose-level mission (matching the engine's mission digest).
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 	Files  []File `json:"files"`
@@ -86,9 +101,19 @@ type Skipped struct {
 	Reason string
 }
 
+// Source is one scanned directory of missions.  Every mission found there is
+// tagged with Pack so the browser can offer a compact pack selector.
+type Source struct {
+	Dir  string `json:"dir"`
+	Pack string `json:"pack"`
+}
+
 // Options tunes scanning.
 type Options struct {
 	MaxFileSize int64
+	// Sources are scanned in order.  When empty, the directory passed to Scan
+	// is the single "default" source.
+	Sources []Source
 }
 
 // Catalog is an immutable set of validated missions.
@@ -98,36 +123,97 @@ type Catalog struct {
 	Skipped  []Skipped
 }
 
-// Scan validates every mission in dir.  Rejected files are recorded in
-// Catalog.Skipped rather than failing the scan.  Symlinks, subdirectories and
-// non-regular files are never followed or served.
+// Scan validates every mission in dir and tags them with the default pack.
 func Scan(dir string, opts Options) (*Catalog, error) {
+	return ScanSources([]Source{{Dir: dir, Pack: DefaultPack}}, opts)
+}
+
+// ScanSources validates the missions of every source in order.  Rejected files
+// are recorded in Catalog.Skipped rather than failing the scan.  Symlinks and
+// non-regular files are never followed or served; one level of pack
+// subdirectories is scanned (see scanSubdirs).  An unreadable first source is
+// an error; a later missing source is recorded and skipped, so an optional
+// retail or add-on folder may be absent.
+func ScanSources(sources []Source, opts Options) (*Catalog, error) {
 	if opts.MaxFileSize <= 0 {
 		opts.MaxFileSize = DefaultMaxFileSize
 	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
 	c := &Catalog{missions: map[string]*Mission{}}
+	scanned := 0
+	for _, src := range sources {
+		dir := strings.TrimSpace(src.Dir)
+		if dir == "" {
+			continue
+		}
+		root, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			if scanned == 0 {
+				return nil, err
+			}
+			c.Skipped = append(c.Skipped, Skipped{dir, "unreadable mission source: " + err.Error()})
+			continue
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			if scanned == 0 {
+				return nil, err
+			}
+			c.Skipped = append(c.Skipped, Skipped{dir, "unreadable mission source: " + err.Error()})
+			continue
+		}
+		c.scanDir(root, entries, normalizePack(src.Pack), opts)
+		c.scanSubdirs(root, entries, normalizePack(src.Pack), opts)
+		scanned++
+	}
+	if scanned == 0 {
+		return nil, fmt.Errorf("missions: no readable mission sources configured")
+	}
+	sort.Slice(c.order, func(i, j int) bool { return c.order[i].Slug < c.order[j].Slug })
+	return c, nil
+}
+
+// normalizePack keeps a configured pack tag URL/JSON friendly.
+func normalizePack(pack string) string {
+	pack = strings.ToLower(strings.TrimSpace(pack))
+	if pack == "" {
+		return DefaultPack
+	}
+	var b strings.Builder
+	for _, r := range pack {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 || b.Len() > 24 {
+		return DefaultPack
+	}
+	return b.String()
+}
+
+// scanDir adds the missions of one directory to the catalog.
+func (c *Catalog) scanDir(root string, entries []os.DirEntry, pack string, opts Options) {
+	// File names are matched case-insensitively: Descent mission folders are
+	// a mix of upper and lower case, and Windows installs rely on that.
 	names := map[string]os.DirEntry{}
 	for _, e := range entries {
-		names[e.Name()] = e
+		lower := strings.ToLower(e.Name())
+		if _, dup := names[lower]; !dup {
+			names[lower] = e
+		}
 	}
 	skip := func(name, reason string) { c.Skipped = append(c.Skipped, Skipped{name, reason}) }
 
 	for _, e := range entries {
 		name := e.Name()
+		if e.IsDir() {
+			continue
+		}
 		ext := strings.ToLower(filepath.Ext(name))
 		if ext != ".msn" && ext != ".mn2" {
 			continue
 		}
-		base := strings.TrimSuffix(name, filepath.Ext(name))
-		if name != strings.ToLower(name) || ext != filepath.Ext(name) || !ValidSlug(base) {
+		base := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
+		if !ValidSlug(base) {
 			skip(name, "invalid mission slug")
 			continue
 		}
@@ -136,12 +222,7 @@ func Scan(dir string, opts Options) (*Catalog, error) {
 			continue
 		}
 		if _, dup := c.missions[base]; dup {
-			skip(name, "duplicate slug")
-			continue
-		}
-		hogName := base + ".hog"
-		if _, ok := names[hogName]; !ok {
-			skip(name, "missing .hog")
+			skip(name, "duplicate slug in this catalog")
 			continue
 		}
 		desc, info, err := scanFile(root, name, MaxDescriptorSize, "")
@@ -158,32 +239,158 @@ func Scan(dir string, opts Options) (*Catalog, error) {
 			skip(name, "missing or invalid num_levels")
 			continue
 		}
-		hog, hogInfo, err := scanFile(root, hogName, opts.MaxFileSize, hogMagic)
-		if err != nil {
-			skip(hogName, err.Error())
-			continue
-		}
 		game := "d1"
 		if ext == ".mn2" {
 			game = "d2"
 		}
-		if !validDeclaredLevels(info.levelNames, hogInfo.hogEntries, info.levels) {
-			skip(name, fmt.Sprintf("declared regular levels are missing, malformed, or exceed engine filename limits (found %d of %d)", len(info.levelNames), info.levels))
-			continue
+		desc.URL = fileURL(base, name)
+		files := []*File{desc}
+		var sharewareCompatible bool
+		// The engine identifies a mission by its .hog, or by its descriptor
+		// when the level files are loose.  Keep that hash so a web client's
+		// mid-game mission fetch matches the host's advertised digest.
+		sha := desc.SHA256
+		if hogEntry, ok := names[base+".hog"]; ok && !hogEntry.IsDir() {
+			hog, hogInfo, err := scanFile(root, hogEntry.Name(), opts.MaxFileSize, hogMagic)
+			if err != nil {
+				skip(hogEntry.Name(), err.Error())
+				continue
+			}
+			if !validDeclaredLevels(info.levelNames, hogInfo.hogEntries, info.levels) {
+				skip(name, fmt.Sprintf("declared regular levels are missing, malformed, or exceed engine filename limits (found %d of %d)", len(info.levelNames), info.levels))
+				continue
+			}
+			hog.URL = fileURL(base, hogEntry.Name())
+			files = append(files, hog)
+			sha = hog.SHA256
+			sharewareCompatible = hogHasSharewareLevels(info.levelNames, hogInfo.hogEntries, game, info.levels)
+		} else {
+			// A loose mission is a descriptor with its level files beside it,
+			// as with the D1 MINERVA and TILEMMA packs.  The engine resolves a
+			// level name through the missions search path, which the dedicated
+			// server mounts with -add-missions-dir.
+			levels, ok, err := scanLooseLevels(root, names, base, info.levelNames, info.levels, game, opts.MaxFileSize)
+			if err != nil {
+				skip(name, err.Error())
+				continue
+			}
+			sharewareCompatible = ok
+			files = append(files, levels...)
 		}
 		title := info.title
 		if title == "" {
 			title = base
 		}
-		desc.URL = fileURL(base, name)
-		hog.URL = fileURL(base, hogName)
-		sharewareCompatible := hogHasSharewareLevels(info.levelNames, hogInfo.hogEntries, game, info.levels)
-		m := &Mission{Slug: base, Title: title, Game: game, LevelCount: info.levels, SharewareCompatible: sharewareCompatible, AnarchyOnly: info.anarchyOnly, SHA256: hog.SHA256, Size: desc.Size + hog.Size, Files: []File{*desc, *hog}}
+		var size int64
+		for _, f := range files {
+			size += f.Size
+		}
+		m := &Mission{Slug: base, Title: title, Game: game, Pack: pack, LevelCount: info.levels,
+			SharewareCompatible: sharewareCompatible, AnarchyOnly: info.anarchyOnly, SHA256: sha, Size: size,
+			Files: derefFiles(files)}
 		c.missions[base] = m
 		c.order = append(c.order, m)
 	}
-	sort.Slice(c.order, func(i, j int) bool { return c.order[i].Slug < c.order[j].Slug })
-	return c, nil
+}
+
+// scanSubdirs treats one level of subdirectories as mission packs: the folder
+// name tags its missions, which lets a single mounted /data/missions tree carry
+// the default catalog and optional retail/add-on packs.  A d1/ or d2/ folder
+// keeps its parent's pack, since it is a game split rather than a pack.
+func (c *Catalog) scanSubdirs(root string, entries []os.DirEntry, basePack string, opts Options) {
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		pack := normalizePack(e.Name())
+		if pack == "d1" || pack == "d2" {
+			pack = basePack
+		}
+		sub := filepath.Join(root, e.Name())
+		subEntries, err := os.ReadDir(sub)
+		if err != nil {
+			c.Skipped = append(c.Skipped, Skipped{sub, "unreadable mission pack: " + err.Error()})
+			continue
+		}
+		c.scanDir(sub, subEntries, pack, opts)
+	}
+}
+
+func derefFiles(files []*File) []File {
+	out := make([]File, 0, len(files))
+	for _, f := range files {
+		out = append(out, *f)
+	}
+	return out
+}
+
+// scanLooseLevels validates and hashes the level files a descriptor names.
+// The files are regular siblings, matched case-insensitively.  The returned
+// bool reports shareware compatibility.
+func scanLooseLevels(root string, names map[string]os.DirEntry, slug string, levelNames []string, levels int, game string, maxSize int64) ([]*File, bool, error) {
+	if levels < 1 || len(levelNames) != levels {
+		return nil, false, fmt.Errorf("declared regular levels are missing or malformed (found %d of %d)", len(levelNames), levels)
+	}
+	allowed := map[string]bool{".rdl": true, ".sdl": true}
+	sharewareExt := ".sdl"
+	if game == "d2" {
+		allowed = map[string]bool{".rl2": true, ".sl2": true}
+		sharewareExt = ".sl2"
+	}
+	var files []*File
+	shareware := true
+	seen := map[string]bool{}
+	for _, declared := range levelNames {
+		if !validLevelFileName(declared) {
+			return nil, false, fmt.Errorf("declared level name %q is not a safe engine filename", declared)
+		}
+		lower := strings.ToLower(declared)
+		if seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		entry, ok := names[lower]
+		if !ok || entry.IsDir() {
+			return nil, false, fmt.Errorf("declared level %s is missing beside the mission", declared)
+		}
+		ext := strings.ToLower(filepath.Ext(declared))
+		if !allowed[ext] {
+			return nil, false, fmt.Errorf("declared level %s has an unsupported extension", declared)
+		}
+		f, data, err := scanBinary(root, entry.Name(), maxSize)
+		if err != nil {
+			return nil, false, fmt.Errorf("level %s: %w", declared, err)
+		}
+		if !validLevelHeader(data) {
+			return nil, false, fmt.Errorf("declared level %s is not a valid level file", declared)
+		}
+		if ext != sharewareExt || !sharewareLevelHeader(data, game) {
+			shareware = false
+		}
+		f.URL = fileURL(slug, entry.Name())
+		files = append(files, f)
+	}
+	return files, shareware && len(files) == levels, nil
+}
+
+// validLevelFileName reports whether the engine can store name in d_fname and
+// whether the catalog can serve it safely: at most 12 printable characters,
+// no path separators and no platform-reserved punctuation.
+func validLevelFileName(name string) bool {
+	if len(name) == 0 || len(name) > 12 || name == "." || name == ".." || filepath.Base(name) != name {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < 0x21 || c > 0x7e {
+			return false
+		}
+		switch c {
+		case '"', '*', '/', ':', '<', '>', '?', '\\', '|':
+			return false
+		}
+	}
+	return true
 }
 
 // Descriptors name each regular level explicitly. The engine stores level
@@ -201,7 +408,7 @@ func validDeclaredLevels(levelNames []string, hogEntries []hogEntry, levels int)
 		entries[strings.ToLower(entry.name)] = entry.data
 	}
 	for _, name := range levelNames {
-		if len(name) > 12 || filepath.Base(name) != name {
+		if !validLevelFileName(name) {
 			return false
 		}
 		data, ok := entries[strings.ToLower(name)]
@@ -398,6 +605,46 @@ func scanFile(root, name string, maxSize int64, magic string) (*File, descriptor
 	return &File{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), path: path, modTime: fi.ModTime()}, info, nil
 }
 
+// scanBinary validates and hashes one loose level file.  It returns the file
+// and its contents, so the caller can apply the engine's level-header checks.
+func scanBinary(root, name string, maxSize int64) (*File, []byte, error) {
+	path := filepath.Join(root, name)
+	li, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !li.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("not a regular file (symlink or special)")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !os.SameFile(li, fi) || !fi.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("file changed during scan")
+	}
+	if fi.Size() > maxSize {
+		return nil, nil, fmt.Errorf("file too large (%d > %d)", fi.Size(), maxSize)
+	}
+	if fi.Size() == 0 {
+		return nil, nil, fmt.Errorf("empty file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > maxSize || int64(len(data)) != fi.Size() {
+		return nil, nil, fmt.Errorf("file size changed during scan")
+	}
+	sum := sha256.Sum256(data)
+	return &File{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(sum[:]), path: path, modTime: fi.ModTime()}, data, nil
+}
+
 func parseHOGEntries(b []byte) ([]hogEntry, error) {
 	var entries []hogEntry
 	for at := 3; at < len(b); {
@@ -580,18 +827,25 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 type listEntry struct {
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Game        string `json:"game"`
-	SHA256      string `json:"sha256"`
-	Size        int64  `json:"size"`
-	ManifestURL string `json:"manifest_url"`
+	Slug                string   `json:"slug"`
+	Title               string   `json:"title"`
+	Game                string   `json:"game"`
+	Pack                string   `json:"pack"`
+	Packs               []string `json:"packs"`
+	LevelCount          int      `json:"level_count"`
+	SharewareCompatible bool     `json:"shareware_compatible,omitempty"`
+	AnarchyOnly         bool     `json:"anarchy_only,omitempty"`
+	SHA256              string   `json:"sha256"`
+	Size                int64    `json:"size"`
+	ManifestURL         string   `json:"manifest_url"`
 }
 
 func (c *Catalog) handleList(w http.ResponseWriter, r *http.Request) {
 	out := make([]listEntry, 0, len(c.order))
 	for _, m := range c.order {
-		out = append(out, listEntry{m.Slug, m.Title, m.Game, m.SHA256, m.Size, "/api/missions/" + m.Slug + "/manifest.json"})
+		out = append(out, listEntry{Slug: m.Slug, Title: m.Title, Game: m.Game, Pack: m.Pack, Packs: []string{m.Pack},
+			LevelCount: m.LevelCount, SharewareCompatible: m.SharewareCompatible, AnarchyOnly: m.AnarchyOnly,
+			SHA256: m.SHA256, Size: m.Size, ManifestURL: "/api/missions/" + m.Slug + "/manifest.json"})
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	writeJSON(w, http.StatusOK, map[string]any{"missions": out})
@@ -645,7 +899,9 @@ func (c *Catalog) handleFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("ETag", `"`+file.SHA256+`"`)
 	h.Set("Cache-Control", "public, max-age=86400")
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", `attachment; filename="`+file.Name+`"`)
+	if disposition := mime.FormatMediaType("attachment", map[string]string{"filename": file.Name}); disposition != "" {
+		h.Set("Content-Disposition", disposition)
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, file.Name, file.modTime, f)
 }

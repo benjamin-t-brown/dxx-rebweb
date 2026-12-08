@@ -68,6 +68,11 @@ type Config struct {
 	// Public reports whether a server is publicly listed.  Nil means public.
 	// The datacenter/VPN blocklist only applies to public servers.
 	Public func(id string) bool
+	// AdmitJoin is consulted for each game socket before its join token is
+	// spent.  A non-nil error refuses the join with 409 Conflict and the
+	// error text; nil admits everyone.  It lets a room enforce a
+	// join-in-progress policy at the gateway edge.
+	AdmitJoin func(id string, r *http.Request, ip netip.Addr, sid, account string) error
 
 	WebRTC *webrtc.Server // optional shared UDP mux
 
@@ -362,6 +367,12 @@ func (b *Bridge) handleWS(w http.ResponseWriter, r *http.Request) {
 	if b.cfg.Login != nil && b.cfg.Login.Required(l.id) && !b.cfg.Login.Allowed(r) {
 		http.Error(w, "this server requires a verified login: "+b.cfg.Login.LoginURL("/"), http.StatusForbidden)
 		return
+	}
+	if b.cfg.AdmitJoin != nil {
+		if err := b.cfg.AdmitJoin(l.id, r, ip, sid, account); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 	}
 	if b.total.Add(1) > int64(b.cfg.MaxConns) {
 		b.total.Add(-1)

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +50,22 @@ void dedicated_udp_pump();
  * as greyed-out scoreboard entries for the match.
  */
 void dedicated_udp_configure_disconnected_players(bool prune, unsigned grace_seconds);
+/* New players may enter a live match.  When false, a newcomer is refused with
+ * the "game closed" reason; a retained slot still admits its identified owner.
+ */
+void dedicated_udp_configure_join_in_progress(bool allow);
+/* Names the players the host admitted before the match began, by the stable
+ * gateway identity the bridge attaches to their datagrams.  They are part of
+ * the round's roster even when their first game connection completes after the
+ * first player spawned, so join-in-progress=false does not lock them out of
+ * the match they were waiting in the lobby for.
+ */
+void dedicated_udp_configure_join_roster(std::span<const uint64_t> identities);
+/* Track whether a round is actually live (playing or intermission).  The
+ * dedicated server's Network_status is playing during the waiting-for-players
+ * handoff too, so it cannot be used for the join-in-progress gate.
+ */
+void dedicated_udp_set_match_live(bool live);
 void dedicated_udp_announce_level();
 bool dedicated_udp_join_in_progress();
 unsigned dedicated_udp_match_player_count();

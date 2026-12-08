@@ -110,10 +110,26 @@ def stage_flat_missions(dest: Path) -> int:
         if not src.is_dir():
             continue
         for f in src.iterdir():
-            if f.is_file() and f.suffix.lower() in (".msn", ".mn2", ".hog"):
+            if f.is_file() and f.suffix.lower() in (".msn", ".mn2", ".hog", ".rdl", ".rl2"):
                 shutil.copy2(f, dest / f.name.lower())
                 count += 1
     return count
+
+
+def choose_missions_dir(run_dir: Path) -> tuple[Path, str]:
+    """Use the synced ./data/missions catalog when present, else stage shareware maps.
+
+    data/missions is built by scratch/sync_custom_missions.py and split into
+    pack folders (default/, retail/, allmissions/, ranger/), which both the
+    gateway catalog scan and dxx-dedicated's -add-missions-dir recurse into.
+    """
+    local = ROOT / "data" / "missions"
+    if (local / "default").is_dir():
+        packs = sorted(p.name for p in local.iterdir() if p.is_dir())
+        return local, "local catalog (" + ", ".join(packs) + ")"
+    staged = run_dir / "missions"
+    count = stage_flat_missions(staged)
+    return staged, f"staged shareware missions ({count} files)"
 
 
 def build_gateway(exe: Path, env: dict[str, str]) -> None:
@@ -175,13 +191,13 @@ def main() -> int:
     env = rq.prepare_child_env()
     # Keep smoke stack runtime artifacts under git-ignored build/smoke-stack/
     run_dir = ROOT / "build" / "smoke-stack"
-    missions_dir = run_dir / "missions"
     state_d1 = run_dir / "state-d1"
     state_d2 = run_dir / "state-d2"
-    for d in (run_dir, missions_dir, state_d1, state_d2):
+    for d in (run_dir, state_d1, state_d2):
         d.mkdir(parents=True, exist_ok=True)
 
-    stage_flat_missions(missions_dir)
+    missions_dir, missions_note = choose_missions_dir(run_dir)
+    print(f"Mission catalog: {missions_dir} ({missions_note})")
 
     # Retail zips for the browser's Game Data modal; only the zips packed this run are served.
     retail_dir = run_dir / "retail"
@@ -234,7 +250,7 @@ def main() -> int:
         "state_dir": str(state_d2),
     }
     if d2_retail:
-        d2_cfg["mission_pool"] = ["minerva", "athena2", "adak", "stadium", "shootout", "minerva2"]
+        d2_cfg["mission_pool"] = ["athena2", "adak", "stadium", "shootout", "camenae", "joust"]
     gw_cfg = {
         "listen": f"127.0.0.1:{args.port}",
         "missions_dir": str(missions_dir),
@@ -306,7 +322,7 @@ def main() -> int:
                 [
                     str(d1_exe),
                     "-hogdir", str(ROOT / "shareware-data" / "d1"),
-                    "-add-missions-dir", str(ROOT / "shareware-data" / "missions" / "d1"),
+                    "-add-missions-dir", str(missions_dir),
                     "-server-config", str(d1_cfg_path),
                 ],
                 env=env,
@@ -318,7 +334,7 @@ def main() -> int:
                 [
                     str(d2_exe),
                     "-hogdir", str(d2_retail if d2_retail else (ROOT / "shareware-data" / "d2")),
-                    "-add-missions-dir", str(ROOT / "shareware-data" / "missions" / "d2"),
+                    "-add-missions-dir", str(missions_dir),
                     "-server-config", str(d2_cfg_path),
                 ],
                 env=env,
@@ -361,6 +377,7 @@ def main() -> int:
         print(f"  Web Admin UI:       {base}/admin/   (password: {args.admin_password})", flush=True)
         print(f"  Servers API:        {base}/api/servers   ({len(servers.get('servers', servers))} servers)", flush=True)
         print(f"  Missions API:       {base}/api/missions  ({len(missions.get('missions', missions))} missions)", flush=True)
+        print(f"  Mission catalog:    {missions_dir} ({missions_note})", flush=True)
         print(f"  In-game /admin pwd: {args.admin_password}", flush=True)
         print(f"  HTTP checks:        /={shell_status}, /admin/={admin_status}", flush=True)
         web_cfg = json.loads(urllib.request.urlopen(f"{base}/api/web-config", timeout=3).read())

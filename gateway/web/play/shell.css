@@ -317,6 +317,34 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 
 /* In-game overlays (never floating action buttons) */
 #vote { position: absolute; right: 12px; top: 12px; z-index: 12; width: 280px; background: rgba(0, 0, 0, 0.78); border: 1px solid #ffb020; padding: 8px; }
+/* The room creator's live map control.  It is an overlay, not a floating
+   action button: a small top-left label that opens the regular modal. */
+#host-map-bar { position: absolute; left: 12px; top: 12px; z-index: 12; }
+#host-map-bar[hidden], #host-map-modal[hidden] { display: none; }
+#host-map-bar button {
+	font-family: 'DescMenu', 'NotoSans', sans-serif; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase;
+	color: #eee; background: rgba(0, 0, 0, 0.72); border: 1px solid #555; padding: 3px 9px; cursor: pointer;
+}
+#host-map-bar button:hover, #host-map-bar button:focus-visible { border-color: #ffb020; color: #fff570; }
+#host-map-modal [data-bitmap] {
+	font-family: 'DescMenu', 'NotoSans', sans-serif;
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%);
+	-webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+	filter: drop-shadow(0 2px 1px #000);
+}
+#host-map-modal [data-bitmap="2"] { font-size: 20px; }
+#host-map-modal [data-bitmap="3"] { font-size: 28px; }
+#host-map-modal h2[data-bitmap] { text-transform: uppercase; letter-spacing: 0.04em; }
+#host-map-modal button[data-bitmap] {
+	position: relative; margin: 0; padding: 4px 12px; border: none; cursor: pointer; line-height: 1.2;
+	text-transform: uppercase; letter-spacing: 0.04em;
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%), linear-gradient(to bottom, #3a3a3a, #000);
+	-webkit-background-clip: text, padding-box; background-clip: text, padding-box;
+}
+#host-map-modal button[data-bitmap]:hover, #host-map-modal button[data-bitmap]:focus-visible {
+	background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%), linear-gradient(to bottom, #3a3a3a, #000);
+}
+.host-map-note { margin: 0 0 8px; color: #ccc; font-size: 14px; }
 #vote[hidden], #mission-overlay[hidden] { display: none; }
 .vote-head { color: #ffb020; font-weight: bold; margin-bottom: 6px; }
 .vote-card { display: grid; grid-template-columns: 1fr 34px; grid-template-areas: "t c" "b b"; width: 100%; margin: 4px 0; padding: 4px 6px; background: #151515; color: #ddd; border: 1px solid #444; text-align: left; cursor: pointer; }

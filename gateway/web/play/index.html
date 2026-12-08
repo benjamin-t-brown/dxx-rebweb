@@ -14,10 +14,27 @@
 	<div id="transport-hud" hidden title="Round-trip time and smoothed variation in round-trip time"></div>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 	<div id="vote" hidden></div>
+	<div id="host-map-bar" hidden><button type="button" id="host-map-open" data-bitmap="2">Host: Change Map</button></div>
 	<div id="toasts"></div>
 	<div id="mission-overlay" hidden>
 		<div id="mission-text"></div>
 		<div class="bar"><div id="mission-fill"></div></div>
+	</div>
+</div>
+
+<div id="host-map-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Change Map">
+	<div class="modal-box cg-box">
+		<button type="button" class="modal-close" data-close="host-map-modal" aria-label="Close">&times;</button>
+		<h2 data-bitmap="3">Change Map</h2>
+		<p class="host-map-note">Switch this live game to another mission or level. Players are moved at the next safe point.</p>
+		<div class="mission-filter">
+			<label>Mission Pack <select id="hx-pack" aria-label="Mission pack"></select></label>
+			<label>Search Maps <input id="hx-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
+		</div>
+		<label>Map / Mission <select id="hx-mission"></select></label>
+		<label id="hx-level-row">Starting Level <select id="hx-level"></select></label>
+		<div id="hx-error" class="field-msg" role="alert"></div>
+		<div class="modal-actions"><button type="button" id="hx-apply" data-bitmap="3">Switch Map</button></div>
 	</div>
 </div>
 
@@ -267,6 +284,10 @@
 			<h2 data-bitmap="3">Create Game</h2>
 			<form id="create-form" autocomplete="off">
 				<label>Server Name <input id="cg-name" maxlength="32" autocomplete="off" spellcheck="false"></label>
+				<div class="mission-filter">
+					<label>Mission Pack <select id="cg-pack" aria-label="Mission pack"></select></label>
+					<label>Search Maps <input id="cg-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
+				</div>
 				<label>Map / Mission <select id="cg-mission"></select></label>
 				<label id="cg-level-row">Starting Level <select id="cg-level"></select></label>
 				<label>Mode <select id="cg-mode"></select></label>
@@ -275,6 +296,7 @@
 				<label>Time Limit in minutes (0 = none) <input id="cg-time" type="number" min="0" max="60" step="1" value="0"></label>
 				<label>Optional Join Password <input id="cg-password" type="password" maxlength="64" autocomplete="new-password" spellcheck="false"></label>
 				<label class="cg-check"><input id="cg-lobby" type="checkbox" checked> Wait in lobby until I click Start</label>
+				<label class="cg-check"><input id="cg-joinprogress" type="checkbox" checked> Allow players to join after the match starts</label>
 				<label class="cg-check"><input id="cg-unlisted" type="checkbox"> Unlisted: join only by invite link</label>
 				<label class="cg-check" id="cg-login-row" hidden><input id="cg-login" type="checkbox"> Require a verified Discord login</label>
 				<div id="cg-error" class="field-msg" role="alert"></div>
@@ -295,12 +317,17 @@
 					<p class="lb-line">Map: <span id="lb-map"></span></p>
 					<p class="lb-line">Rules: <span id="lb-rules"></span></p>
 					<div id="lb-host-controls" hidden>
+						<div class="mission-filter">
+							<label>Mission Pack <select id="lb-pack" aria-label="Mission pack"></select></label>
+							<label>Search Maps <input id="lb-mission-search" type="search" placeholder="Search maps" autocomplete="off" spellcheck="false" aria-label="Search maps"></label>
+						</div>
 						<label>Map / Mission <select id="lb-mission"></select></label>
 						<label id="lb-level-row">Starting Level <select id="lb-level"></select></label>
 						<label>Mode <select id="lb-mode-select"></select></label>
 						<label>Kill Goal (0 = none) <input id="lb-kills" type="number" min="0" max="100" step="1"></label>
 						<label>Time Limit in minutes (0 = none) <input id="lb-time" type="number" min="0" max="60" step="1"></label>
 						<label>Max Players <select id="lb-players"></select></label>
+						<label class="cg-check"><input id="lb-joinprogress" type="checkbox"> Allow players to join after the match starts</label>
 					</div>
 					<p id="lb-wait" class="lb-wait">Waiting for host to start...</p>
 				</section>

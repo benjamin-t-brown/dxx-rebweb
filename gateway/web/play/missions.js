@@ -13,7 +13,12 @@
 	'use strict';
 
 	const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-	const FILE_RE = /^[a-z0-9][a-z0-9_-]{0,31}\.(msn|mn2|hog)$/;
+	// A mission file is the descriptor (named after the slug) or one of its
+	// levels: a .hog, or loose .rdl/.rl2/.sdl/.sl2 level files shipped beside
+	// the descriptor (D1 MINERVA and TILEMMA work this way).  Engine level
+	// names are at most 12 characters and may use the punctuation below; the
+	// case of both the name and the extension follows the folder on disk.
+	const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.^~-]{0,31}\.(msn|mn2|hog|rdl|rl2|sdl|sl2)$/i;
 
 	function toHex(buffer) {
 		return Array.from(new Uint8Array(buffer), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
@@ -81,15 +86,25 @@
 				throw new Error('server mission hash differs from the gateway copy');
 			const files = manifest.files || [];
 			let total = 0;
+			let hasDescriptor = false;
+			const seen = new Set();
 			for (const f of files) {
-				if (!FILE_RE.test(f.name) || f.name.split('.')[0] !== slug)
+				if (!FILE_RE.test(f.name))
 					throw new Error('unexpected file ' + f.name);
+				const lower = f.name.toLowerCase();
+				if (seen.has(lower))
+					throw new Error('duplicate file ' + f.name);
+				seen.add(lower);
+				const stem = lower.replace(/\.[^.]+$/, '');
+				const ext = lower.slice(lower.lastIndexOf('.') + 1);
+				if (stem === slug && (ext === 'msn' || ext === 'mn2'))
+					hasDescriptor = true;
 				if (typeof f.url !== 'string' || !f.url.startsWith('/api/missions/' + slug + '/files/'))
 					throw new Error('unexpected file URL for ' + f.name);
 				total += f.size || 0;
 			}
-			if (!files.length)
-				throw new Error('empty manifest');
+			if (!files.length || !hasDescriptor)
+				throw new Error('manifest has no mission descriptor');
 			FS.mkdirTree(dir);
 			let received = 0;
 			const staged = [];

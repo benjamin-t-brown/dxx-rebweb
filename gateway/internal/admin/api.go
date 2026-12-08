@@ -320,16 +320,18 @@ func (a *Admin) handleRemoveBan(w http.ResponseWriter, r *http.Request, p *princ
 
 func (a *Admin) handleCatalog(w http.ResponseWriter, r *http.Request, p *principal) {
 	type entry struct {
-		Slug   string `json:"slug"`
-		Title  string `json:"title"`
-		Game   string `json:"game"`
-		SHA256 string `json:"sha256"`
-		Size   int64  `json:"size"`
+		Slug       string `json:"slug"`
+		Title      string `json:"title"`
+		Game       string `json:"game"`
+		Pack       string `json:"pack"`
+		LevelCount int    `json:"level_count"`
+		SHA256     string `json:"sha256"`
+		Size       int64  `json:"size"`
 	}
 	out := []entry{}
 	if a.cfg.Missions != nil {
 		for _, m := range a.cfg.Missions() {
-			out = append(out, entry{m.Slug, m.Title, m.Game, m.SHA256, m.Size})
+			out = append(out, entry{m.Slug, m.Title, m.Game, m.Pack, m.LevelCount, m.SHA256, m.Size})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"missions": out})

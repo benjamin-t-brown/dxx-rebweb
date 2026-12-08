@@ -44,14 +44,13 @@ const (
 // lobby is the staging state of a room: who is waiting, and the settings the
 // game starts with.  Every field is guarded by Manager.mu.
 type lobby struct {
-	req        Request           // the settings; Password is never kept, see protected
-	v          validated         // req after validate: the settings the start uses
-	protected  bool              // a join password is set; the auth store holds its digest
-	hostDigest [sha256.Size]byte // digest of the current host token
-	hostName   string            // callsign of the host's connection; "" until it joins
-	members    []*member         // in join order
-	everJoined bool              // someone joined, so an empty lobby ends at once
-	starting   bool              // Start was accepted; the roster is frozen
+	req        Request // the settings; Password is never kept, see protected
+	v          validated
+	protected  bool      // a join password is set; the auth store holds its digest
+	hostName   string    // callsign of the host's connection; "" until it joins
+	members    []*member // in join order
+	everJoined bool      // someone joined, so an empty lobby ends at once
+	starting   bool      // Start was accepted; the roster is frozen
 }
 
 // member is one player's socket on a lobby.  Frames for it go through out, and
@@ -83,28 +82,33 @@ type lobbyPatch struct {
 	MaxPlayers *int    `json:"max_players"`
 	Password   *string `json:"password"`
 	Unlisted   *bool   `json:"unlisted"`
+	// AllowJoinInProgress changes whether a newcomer may enter the live match.
+	AllowJoinInProgress *bool `json:"allow_join_in_progress"`
 }
 
 // lobbyState is the roster and settings every member sees.  It never carries a
 // host token or a password.
 type lobbyState struct {
-	Type             string        `json:"type"`
-	ID               string        `json:"id"`
-	Name             string        `json:"name"`
-	Game             string        `json:"game"`
-	Mode             string        `json:"mode"`
-	Mission          string        `json:"mission"`
-	MissionTitle     string        `json:"mission_title"`
-	Level            int           `json:"level"`
-	KillGoal         int           `json:"kill_goal"`
-	TimeLimit        int           `json:"time_limit"`
-	MaxPlayers       int           `json:"max_players"`
-	PasswordRequired bool          `json:"password_required"`
-	Unlisted         bool          `json:"unlisted"`
-	RequireLogin     bool          `json:"require_login"`
-	InviteURL        string        `json:"invite_url,omitempty"`
-	Host             string        `json:"host"`
-	Players          []lobbyPlayer `json:"players"`
+	Type             string `json:"type"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Game             string `json:"game"`
+	Mode             string `json:"mode"`
+	Mission          string `json:"mission"`
+	MissionTitle     string `json:"mission_title"`
+	Level            int    `json:"level"`
+	KillGoal         int    `json:"kill_goal"`
+	TimeLimit        int    `json:"time_limit"`
+	MaxPlayers       int    `json:"max_players"`
+	PasswordRequired bool   `json:"password_required"`
+	Unlisted         bool   `json:"unlisted"`
+	RequireLogin     bool   `json:"require_login"`
+	// AllowJoinInProgress tells the players whether the host admits latecomers
+	// once the match is live.
+	AllowJoinInProgress bool          `json:"allow_join_in_progress"`
+	InviteURL           string        `json:"invite_url,omitempty"`
+	Host                string        `json:"host"`
+	Players             []lobbyPlayer `json:"players"`
 }
 
 type lobbyPlayer struct {
@@ -113,10 +117,10 @@ type lobbyPlayer struct {
 	Host bool   `json:"host"`
 }
 
-// hostMatches reports whether tok is the lobby's current host token.
-func (lb *lobby) hostMatches(tok string) bool {
+// hostMatches reports whether tok is the room's current host token.
+func (r *room) hostMatches(tok string) bool {
 	d := sha256.Sum256([]byte(tok))
-	return tok != "" && subtle.ConstantTimeCompare(d[:], lb.hostDigest[:]) == 1
+	return tok != "" && subtle.ConstantTimeCompare(d[:], r.hostDigest[:]) == 1
 }
 
 func (lb *lobby) indexOf(mem *member) int {
@@ -160,14 +164,9 @@ func (m *Manager) missionTitle(slug string) string {
 	return builtinMission
 }
 
-// openLobby stages a new room: the creator gets the host token and, for a
-// passworded lobby, a join token for the lobby socket.
-func (m *Manager) openLobby(r *room, req Request, v validated) (Response, error) {
-	hostTok, err := randomHex(16)
-	if err != nil {
-		m.remove(r)
-		return Response{}, err
-	}
+// openLobby stages a new room.  The creator already holds the room's host
+// token; a passworded lobby also issues a join token for the lobby socket.
+func (m *Manager) openLobby(r *room, req Request, v validated, hostTok string) (Response, error) {
 	// The listing and the later server share the lobby's id.  The password goes
 	// to the auth store as a digest, and the lobby keeps no copy of it.
 	if err := m.deps.Auth.SetPassword(r.id, v.password); err != nil {
@@ -176,7 +175,7 @@ func (m *Manager) openLobby(r *room, req Request, v validated) (Response, error)
 	}
 	level := v.level
 	req.Level = &level
-	lb := &lobby{req: req, v: v, protected: v.password != "", hostDigest: sha256.Sum256([]byte(hostTok))}
+	lb := &lobby{req: req, v: v, protected: v.password != ""}
 	lb.req.Password, lb.v.password = "", ""
 	m.mu.Lock()
 	ok := !m.closed && m.rooms[r.id] == r
@@ -191,7 +190,7 @@ func (m *Manager) openLobby(r *room, req Request, v validated) (Response, error)
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.lobbyWSURL(r.id),
 		PasswordRequired: lb.protected, Lobby: true, HostToken: hostTok,
-		Unlisted: v.unlisted, RequireLogin: v.requireLogin}
+		Unlisted: v.unlisted, RequireLogin: v.requireLogin, AllowJoinInProgress: v.allowJoinInProgress}
 	if v.unlisted {
 		resp.InviteURL = m.inviteURL(r.id)
 	}
@@ -217,7 +216,8 @@ func (m *Manager) syncLobbyLocked(r *room) {
 	s := registry.Server{ID: r.id, Name: r.name, Game: g.key, Mode: lb.v.mode, Mission: lb.v.mission,
 		MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level, Players: len(lb.members),
 		MaxPlayers: lb.v.maxPlayers, PlayerList: players, Shareware: !g.retail, WSURL: m.lobbyWSURL(r.id),
-		Unlisted: r.unlisted, RequireLogin: r.requireLogin, UpdatedAt: m.deps.Now()}
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin, UpdatedAt: m.deps.Now(),
+		AllowJoinInProgress: lb.v.allowJoinInProgress}
 	if mi, ok := m.missions[lb.v.mission]; ok {
 		s.MissionSHA256 = mi.SHA256
 	}
@@ -233,7 +233,7 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		Mission: lb.v.mission, MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level,
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
-		Unlisted: r.unlisted, RequireLogin: r.requireLogin}
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress}
 	if r.unlisted {
 		st.InviteURL = m.inviteURL(r.id)
 	}
@@ -279,7 +279,7 @@ func (m *Manager) hostLobbyLocked(req *http.Request) (*room, error) {
 	if r.lobby == nil {
 		return nil, &Error{http.StatusConflict, "that game has already started"}
 	}
-	if !r.lobby.hostMatches(req.Header.Get("X-Host-Token")) {
+	if !r.hostMatches(req.Header.Get("X-Host-Token")) {
 		return nil, &Error{http.StatusForbidden, "only the lobby host can do that"}
 	}
 	return r, nil
@@ -306,7 +306,7 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 		}
 	}
 	if hostToken != "" {
-		if !lb.hostMatches(hostToken) || lb.hostName != "" {
+		if !r.hostMatches(hostToken) || lb.hostName != "" {
 			return &Error{http.StatusForbidden, "that host token is not valid for this lobby"}
 		}
 		mem.host = true
@@ -326,7 +326,7 @@ func (m *Manager) claimHostLocked(r *room, mem *member, tok string) error {
 	if mem.host {
 		return nil
 	}
-	if !lb.hostMatches(tok) {
+	if !r.hostMatches(tok) {
 		return &Error{http.StatusForbidden, "that is not the host token for this lobby"}
 	}
 	if lb.hostName != "" {
@@ -351,7 +351,7 @@ func (m *Manager) promoteLocked(r *room) {
 	next := lb.members[0]
 	next.host = true
 	lb.hostName = next.name
-	lb.hostDigest = sha256.Sum256([]byte(tok))
+	r.hostDigest = sha256.Sum256([]byte(tok))
 	m.sendLocked(next, eventFrame(false, map[string]any{"type": "host_token", "token": tok}))
 }
 
@@ -601,6 +601,11 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	}
 	m.mu.Lock()
 	v := r.lobby.v
+	/* Everyone waiting in the lobby is part of the round's roster, even if
+	 * their first game connection completes after the first player spawned. */
+	for _, mem := range r.lobby.members {
+		r.addJoinRoster(mem.sid, mem.account)
+	}
 	m.mu.Unlock()
 	// The server takes seconds to answer its RPC, so the spawn runs unlocked.
 	// Shutdown and the host's own close are the only other ways out of here.
@@ -629,6 +634,10 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	r.started = m.deps.Now()
 	wsURL := m.wsURL(r.id)
 	for _, mem := range lb.members {
+		// Every waiting player is now part of the match, even when
+		// join-in-progress is off: their browser identity may reclaim the
+		// slot after a disconnect.
+		m.rememberRosterLocked(r, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
 		token := ""
 		if lb.protected {
 			tok, err := m.deps.Auth.Issue(r.id)
@@ -720,6 +729,9 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	if p.Unlisted != nil {
 		next.Unlisted = *p.Unlisted
 	}
+	if p.AllowJoinInProgress != nil {
+		next.AllowJoinInProgress = p.AllowJoinInProgress
+	}
 	if p.Password != nil && (len(*p.Password) > maxPasswordLen || !printable(*p.Password)) {
 		return invalid("password must be up to %d printable characters", maxPasswordLen)
 	}
@@ -738,8 +750,12 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	}
 	lb.req, lb.v = next, v
 	r.unlisted = v.unlisted
+	r.allowJoinInProgress = v.allowJoinInProgress
+	r.req, r.v = next, v
+	r.req.Password = ""
 	level := v.level
 	lb.req.Level = &level
+	r.req.Level = &level
 	m.broadcastStateLocked(r)
 	m.syncLobbyLocked(r)
 	return nil

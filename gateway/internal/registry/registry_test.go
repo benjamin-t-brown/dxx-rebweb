@@ -111,6 +111,23 @@ func TestPollAndServe(t *testing.T) {
 	}
 }
 
+// The dedicated server's status carries its live rules, so a server.json value
+// or a Web Admin set_rules change is reflected in GET /api/servers instead of
+// the static configuration.
+func TestStatusAllowJoinInProgressOverridesConfig(t *testing.T) {
+	allow := true
+	status := `{"name":"Rules","game":"d2x","mode":"anarchy","state":"playing","mission":"adak","title":"Adak","level":1,"players":2,"max_players":8,"uptime_sec":1,"allow_join_in_progress":false}`
+	ep := fakeRPC(t, status, playersJSON)
+	r := New(Options{Servers: []ServerConfig{{ID: "d2-rules", Game: "d2x", RPC: ep, AllowJoinInProgress: &allow}}})
+	r.PollOnce(context.Background())
+	mux := http.NewServeMux()
+	r.Register(mux)
+	list := getServers(t, mux)
+	if len(list) != 1 || list[0].AllowJoinInProgress {
+		t.Fatalf("status allow_join_in_progress did not override the config: %+v", list)
+	}
+}
+
 func TestPing(t *testing.T) {
 	r := New(Options{})
 	mux := http.NewServeMux()

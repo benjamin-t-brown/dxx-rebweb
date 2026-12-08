@@ -40,6 +40,7 @@ import (
 //	{
 //	  "listen": "127.0.0.1:8080",
 //	  "missions_dir": "/data/missions",
+//	  "mission_sources": [{"dir": "/data/missions/retail", "pack": "retail"}],
 //	  "public_ws_base": "wss://play.example.com",
 //	  "webrtc_udp_port": 8443,
 //	  "webrtc_public_ip": "203.0.113.10",
@@ -68,10 +69,14 @@ import (
 //
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
 type fileConfig struct {
-	Admin             *adminConfig            `json:"admin,omitempty"`
-	Web               *webConfig              `json:"web,omitempty"`
-	Listen            string                  `json:"listen"`
-	MissionsDir       string                  `json:"missions_dir"`
+	Admin       *adminConfig `json:"admin,omitempty"`
+	Web         *webConfig   `json:"web,omitempty"`
+	Listen      string       `json:"listen"`
+	MissionsDir string       `json:"missions_dir"`
+	// MissionSources are optional extra mission folders, each tagged with a
+	// pack so the browser can segment the catalog.  MissionsDir is always
+	// scanned first as the "default" pack.  A missing extra folder is skipped.
+	MissionSources    []missions.Source       `json:"mission_sources,omitempty"`
 	MaxMissionBytes   int64                   `json:"max_mission_file_bytes"`
 	PublicWSBase      string                  `json:"public_ws_base"`
 	WebRTCUDPPort     int                     `json:"webrtc_udp_port"`  // zero disables WebRTC
@@ -302,11 +307,16 @@ func build(cfg fileConfig) (http.Handler, *registry.Registry, error) {
 }
 
 func buildApp(cfg fileConfig) (result *app, err error) {
-	cat, err := missions.Scan(cfg.MissionsDir, missions.Options{MaxFileSize: cfg.MaxMissionBytes})
+	sources := make([]missions.Source, 0, 1+len(cfg.MissionSources))
+	if cfg.MissionsDir != "" {
+		sources = append(sources, missions.Source{Dir: cfg.MissionsDir, Pack: missions.DefaultPack})
+	}
+	sources = append(sources, cfg.MissionSources...)
+	cat, err := missions.ScanSources(sources, missions.Options{MaxFileSize: cfg.MaxMissionBytes})
 	if err != nil {
 		return nil, fmt.Errorf("scan missions: %w", err)
 	}
-	log.Printf("mission catalog: %d missions from %s", len(cat.List()), cfg.MissionsDir)
+	log.Printf("mission catalog: %d missions from %d source(s)", len(cat.List()), len(sources))
 	for _, s := range cat.Skipped {
 		log.Printf("mission catalog: skipped %s: %s", s.Name, s.Reason)
 	}
@@ -382,6 +392,13 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		}
 	}
 	bc.Auth = auth
+	var admitJoin func(id string, r *http.Request, ip netip.Addr, sid, account string) error
+	bc.AdmitJoin = func(id string, r *http.Request, ip netip.Addr, sid, account string) error {
+		if admitJoin == nil {
+			return nil
+		}
+		return admitJoin(id, r, ip, sid, account)
+	}
 	var publicLookup func(string) bool
 	bc.Public = func(id string) bool {
 		if publicLookup == nil {
@@ -442,6 +459,9 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		rm.Register(mux)
 		out.rooms = rm
 		publicLookup = rm.Public
+		admitJoin = func(id string, _ *http.Request, ip netip.Addr, sid, account string) error {
+			return rm.AdmitJoin(id, rooms.Requester{IP: ip.String(), Session: sid, Account: account})
+		}
 	}
 
 	if cfg.Web != nil && cfg.Web.Enabled {

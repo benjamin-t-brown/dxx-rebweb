@@ -9,6 +9,9 @@
   let lastRules = {};
   let rulesDirty = false;
   let catalog = [];
+  // data_mode reported by the selected server, so the Retail pack can offer
+  // the right built-in campaign (descent / d2 / d2demo).
+  let lastDataMode = "";
 
   // Supported live rules (mirrors dxx-dedicated's set_rules validator).
   const RULES = [
@@ -25,6 +28,7 @@
     { key: "visibility", label: "Visibility", type: "select", options: ["public", "private"] },
     { key: "prune_disconnected_players", label: "Prune disconnected players", type: "bool" },
     { key: "reconnect_grace_seconds", label: "Reconnect grace (s)", type: "int", min: 0, max: 600 },
+    { key: "allow_join_in_progress", label: "Allow join in progress", type: "bool" },
   ];
 
   function el(tag, props, ...kids) {
@@ -125,7 +129,7 @@
     showLogin();
   });
 
-  $("server-select").addEventListener("change", (ev) => { serverId = ev.target.value; rulesDirty = false; rotation = []; rotation._editing = false; renderPasswordStatus(); connect(); });
+  $("server-select").addEventListener("change", (ev) => { serverId = ev.target.value; rulesDirty = false; rotation = []; rotation._editing = false; renderPasswordStatus(); renderMaps(); connect(); });
 
   // ---- join password --------------------------------------------------
   // Only whether a password is set is ever shown; the value goes out once, in the POST body.
@@ -263,6 +267,11 @@
 
   function renderRules(rules) {
     lastRules = rules;
+    const dataMode = String(rules.data_mode || "");
+    if (dataMode && dataMode !== lastDataMode) {
+      lastDataMode = dataMode;
+      renderMaps();
+    }
     renderRulesReadonly(rules);
     const form = $("rules-form");
     if (!form.dataset.built) {
@@ -323,11 +332,86 @@
   });
 
   // ---- maps & rotation ------------------------------------------------
+  const PACK_LABELS = {default: "Default", retail: "Retail", allmissions: "All Missions", ranger: "Ranger Missions"};
+
+  function packLabel(pack) {
+    if (PACK_LABELS[pack]) return PACK_LABELS[pack];
+    const s = String(pack || "");
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Other";
+  }
+
+  function packOptions() {
+    const extra = [];
+    for (const m of catalog) {
+      const p = m.pack || "default";
+      if (p !== "default" && p !== "retail" && !extra.includes(p)) extra.push(p);
+    }
+    extra.sort();
+    return [["Default", "default"], ["Retail", "retail"], ["All", "all"]].concat(extra.map((p) => [packLabel(p), p]));
+  }
+
+  // The stock campaign is not a catalog file: the engine resolves it by name.
+  // Include it under the Retail and All views so an admin can return a server
+  // to retail levels as well as choosing a community pack.
+  function builtinCatalogEntry() {
+    const sv = servers.find((x) => x.id === serverId);
+    const gm = /^d([12])/i.exec(String((sv && sv.game) || ""));
+    if (!gm) return null;
+    const game = "d" + gm[1], shareware = lastDataMode === "shareware";
+    const slug = game === "d1" ? "descent" : (shareware ? "d2demo" : "d2");
+    const levels = game === "d1" ? (shareware ? 7 : 27) : (shareware ? 3 : 24);
+    return { slug, title: "Built-in Campaign", game, pack: "retail", level_count: levels };
+  }
+
+  function catalogWithBuiltin() {
+    const builtin = builtinCatalogEntry();
+    return builtin ? catalog.concat([builtin]) : catalog;
+  }
+
+  function filteredCatalog() {
+    const pack = $("map-pack").value || "default";
+    const q = $("map-search").value.trim().toLowerCase();
+    const sv = servers.find((x) => x.id === serverId);
+    const gm = /^d([12])/i.exec(String((sv && sv.game) || ""));
+    const game = gm ? "d" + gm[1] : "";
+    return catalogWithBuiltin().filter((m) => {
+      if (game && m.game !== game) return false;
+      // The built-in campaign belongs to Retail; keep it visible in Default
+      // and All too, so it is always one click away.
+      const builtin = m.pack === "retail" && /^(descent|d2|d2demo)$/.test(m.slug);
+      if (!builtin && pack !== "all" && (m.pack || "default") !== pack) return false;
+      if (!q) return true;
+      return String(m.title || "").toLowerCase().includes(q) || String(m.slug || "").toLowerCase().includes(q);
+    });
+  }
+
   function renderMaps() {
+    const packSel = $("map-pack");
+    const keep = packSel.value;
+    packSel.replaceChildren();
+    for (const [label, value] of packOptions()) packSel.append(el("option", { value, text: label }));
+    packSel.value = keep && Array.from(packSel.options).some((o) => o.value === keep) ? keep : "default";
     const sel = $("map-select");
     sel.replaceChildren();
-    for (const m of catalog) sel.append(el("option", { value: m.slug, text: m.title ? m.title + " (" + m.slug + ")" : m.slug }));
+    for (const m of filteredCatalog()) sel.append(el("option", { value: m.slug, text: m.title ? m.title + " (" + m.slug + ")" : m.slug }));
+    renderLevels();
   }
+
+  // Levels come from the chosen catalog mission, so the admin never guesses a
+  // level the mission does not have.
+  function renderLevels() {
+    const slug = $("map-select").value;
+    const m = catalogWithBuiltin().find((x) => x.slug === slug);
+    const count = Math.max(1, (m && m.level_count) | 0);
+    const sel = $("map-level");
+    sel.replaceChildren();
+    for (let i = 1; i <= count; i++) sel.append(el("option", { value: String(i), text: "Level " + i }));
+    sel.value = "1";
+  }
+
+  $("map-pack").addEventListener("change", renderMaps);
+  $("map-search").addEventListener("input", renderMaps);
+  $("map-select").addEventListener("change", renderLevels);
 
   function mapBody() {
     return { slug: $("map-select").value, level: parseInt($("map-level").value, 10) || 1 };

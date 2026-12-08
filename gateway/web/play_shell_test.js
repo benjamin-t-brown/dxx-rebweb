@@ -278,6 +278,18 @@ assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #
 assert.ok(/<button type="button" id="lb-start" data-bitmap="3">Start Game<\/button>/.test(lobbyHtml), 'Start Game is a Descent-font button');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
 assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
+// A room creator can switch the live match's mission and level as well as the staging lobby.
+assert.ok(/id="host-map-bar"[^>]*\bhidden\b/.test(html) && /id="host-map-open"/.test(html), 'the in-game host map control starts hidden');
+assert.ok(/id="host-map-modal" class="modal" hidden/.test(html), 'the live host map window starts hidden');
+const hostMapHtml = html.slice(at('id="host-map-modal"'), at('<div id="launch">'));
+for (const id of ['hx-pack', 'hx-mission-search', 'hx-mission', 'hx-level', 'hx-error', 'hx-apply'])
+	assert.ok(hostMapHtml.includes('id="' + id + '"'), 'live host map window has #' + id);
+assert.ok(/function openHostMap\(\)/.test(js) && /function applyHostMap\(\)/.test(js) && /'\/switch-map'/.test(js),
+	'shell.js wires the live host map window to POST /switch-map');
+assert.ok(/hostedRoom = \{id: room\.id, hostToken: room\.host_token/.test(js),
+	'a direct-start room keeps its host token for live map switches');
+assert.ok(/hostedRoom = \{id: lobby\.id, hostToken: lobby\.hostToken/.test(js),
+	'a lobby transition keeps the host token for live map switches');
 
 // browser.js: the lobby helpers the page builds on.  Loaded by Node as a CommonJS module.
 async function lobbyHelperChecks() {	const DxxBrowser = require('./play/browser.js');

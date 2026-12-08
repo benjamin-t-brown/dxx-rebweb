@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -535,4 +536,48 @@ func TestFrameCarriesRejoinIdentity(t *testing.T) {
 	if f.Identity != 0x1122334455667788 || f.Account != 0xaabbccddeeff0011 {
 		t.Fatalf("identity: %x %x", f.Identity, f.Account)
 	}
+}
+
+// A refused join is answered before the WebSocket upgrades and before the
+// dedicated server sees a session or the join token is spent.
+func TestAdmitJoinRefusesBeforeUpgrade(t *testing.T) {
+	f := newFake(t, false)
+	refused := false
+	b, s := setup(t, Config{
+		AllowedOrigins: []string{"play.example.com"},
+		AdmitJoin: func(id string, r *http.Request, ip netip.Addr, sid, account string) error {
+			if id != "d2-1" || sid != "" || account != "" {
+				t.Errorf("unexpected admission identity: %q %q %q", id, sid, account)
+			}
+			refused = true
+			return errors.New("match in progress")
+		},
+	}, f)
+	_, resp, err := dial(s, "d2-1", "https://play.example.com", nil)
+	if err == nil {
+		t.Fatal("refused join upgraded")
+	}
+	if resp == nil || resp.StatusCode != http.StatusConflict {
+		t.Fatalf("want 409, got %+v", resp)
+	}
+	if !refused {
+		t.Fatal("AdmitJoin was not consulted")
+	}
+	if _, ok := f.first(FrameOpen); ok {
+		t.Fatal("refused join reached the dedicated server")
+	}
+	if n := b.Connections(); n != 0 {
+		t.Fatalf("refused join counted as a connection: %d", n)
+	}
+}
+
+func TestAdmitJoinAdmitsMatch(t *testing.T) {
+	f := newFake(t, true)
+	_, s := setup(t, Config{AllowedOrigins: []string{"play.example.com"},
+		AdmitJoin: func(string, *http.Request, netip.Addr, string, string) error { return nil }}, f)
+	c, _, err := dial(s, "d2-1", "https://play.example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close(websocket.StatusNormalClosure, "")
 }

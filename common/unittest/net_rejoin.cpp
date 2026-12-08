@@ -224,3 +224,19 @@ BOOST_AUTO_TEST_CASE(private_rooms_retain_disconnected_players_for_the_match)
 	BOOST_TEST(!prune_disconnected_slot(slot_state::disconnected, false, 100, 100000, 45,
 		default_prune_disconnected(server_visibility::private_server)));
 }
+
+BOOST_AUTO_TEST_CASE(join_in_progress_policy_admits_rostered_players_only)
+{
+	/* With join-in-progress enabled every request is admitted.  With it off,
+	 * a request before the match starts is admitted, but a newcomer asking
+	 * to spawn into a live match is refused.  The host still admits a
+	 * returning player whose retained slot was reclaimed, and a player the
+	 * host pre-rostered (a staging-lobby member) for the round. */
+	BOOST_TEST(join_in_progress_allows(true, false, false));
+	BOOST_TEST(join_in_progress_allows(true, true, false));
+	BOOST_TEST(join_in_progress_allows(false, false, false));
+	BOOST_TEST(!join_in_progress_allows(false, true, false));
+	BOOST_TEST(join_in_progress_allows(false, true, true));
+	BOOST_TEST(join_in_progress_allows(false, true, false, true));
+	BOOST_TEST(!join_in_progress_allows(false, true, false, false));
+}
