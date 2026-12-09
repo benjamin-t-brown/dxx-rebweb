@@ -18938,7 +18938,7 @@
       "id": "P7-17",
       "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
       "title": "Leaving a Live Match Returns the Host to the Room Lobby in a Read-Only 'Match in Progress' Mode (Rejoin, Then Auto-Transition to Post-Game)",
-      "description": "REWRITTEN by the user on 2026-12-09. The original design (P7-14 follow-up: guess from the cached room listing whether other pilots are still playing, and cut the 10 s awaitPostGameLobby wait short) failed review on 4 attempts: the gateway refreshes listings every 5 s, so a stale listing cannot tell the departing host's own slot or an already-departed rival from a pilot who is really still playing. DO NOT use occupancy heuristics. The room STATE is the only signal.\n\nNew design: the pre-game lobby, the match-in-progress lobby and the post-game lobby are the same lobby window in three modes. When a gateway-room host's engine exits while the room is still live (state 'playing'), do not wait and do not redirect to the server browser: open the room's lobby window in MATCH-IN-PROGRESS mode. Same layout as pre-game and post-game (roster, chat, invite link). Differences: (1) the host cannot change anything about the running match: room name, rules, map/mission and every other match setting is read-only for everybody including the host, and there is no Start button; (2) a Rejoin button boots the player back into the live game through the normal join flow (retail data / callsign checks as for any live join). The window follows the room: when the room's state becomes 'postgame' (the match ended, whether the host was alone or others kept playing) the same window becomes the post-game lobby with no reload needed; if the room closes or 404s, go to the server browser with a toast. A solo abort needs no special case: the room turns post-game on its own and the window transitions.\n\nRemove awaitPostGameLobby's 10 s wait and its heuristics from shell.js/browser.js: POST_GAME_WAIT_MS deadline, POST_GAME_BUSY_POLLS, POST_GAME_SOLO_GRACE_MS, DxxBrowser.othersPlaying, DxxBrowser.hasOtherNamedPlayer and their tests. NOTE: the working tree already contains uncommitted edits from the failed attempts to shell.js, browser.js and play_shell_test.js (plus unrelated uncommitted gateway work); remove the heuristic code, do not 'git stash' or 'git checkout' anything, and leave unrelated changes alone. Non-host and no-room exits are unchanged (server browser).\n\nEvidence first: (a) check what the gateway does today for a room in state 'playing': does the lobby websocket (gateway/internal/rooms/lobby.go, rooms.go) accept a connection, what do the state events carry (is there a phase/state field?), and which client messages (settings change, start, rename, map change) are accepted. (b) If the lobby socket refuses a live room or cannot convey the 'playing' phase, make the SMALLEST gateway change: allow a read-only lobby socket for a live room and expose the phase in the state event. (c) Read-only must be ENFORCED SERVER-SIDE: settings/start/rename/map-change messages sent while the room is playing are rejected (Go test), not just disabled in the UI. Then write the failing JS test, then implement. No C++/WASM/dedicated changes. Out of scope (separate backlog item): post-game mode reporting the last match's results in lobby chat.\n\nRE-SCOPE NOTE (2026-12-09): after 5 review attempts the work is parked on git branch wip/p7-17-live-lobby (commit 4c20d7be4; also C:\\progs\\p717-wip-2026-12-09.patch). Root cause of the repeated failures: the gateway infers 'round ended' from polled status flags and the engine's ever_occupied latch never clears between rounds. P7-18 and P7-19 (per-round engine occupancy signal) land first. When this task runs, start from master plus P7-18/P7-19: `git diff master wip/p7-17-live-lobby` shows the previous UI/read-only/live-lobby work to reuse; use the per-round signal for phase, and do NOT add a 'returning' flag or other new round-end inference to the reaper.\n\nUPDATE: the WIP branch was merged into master as commit 7bdc39fee (P7-14 plus this task's live-lobby work, one continuous baseline); there is no separate branch any more. When this task runs after P7-19, only fix what the reviewers flagged (phase inference races, Rejoin password prompt lifecycle, initial Start/Cancel visibility) using the per-round signal from P7-19.",
+      "description": "REWRITTEN by the user on 2026-12-09. The original design (P7-14 follow-up: guess from the cached room listing whether other pilots are still playing, and cut the 10 s awaitPostGameLobby wait short) failed review on 4 attempts: the gateway refreshes listings every 5 s, so a stale listing cannot tell the departing host's own slot or an already-departed rival from a pilot who is really still playing. DO NOT use occupancy heuristics. The room STATE is the only signal.\n\nNew design: the pre-game lobby, the match-in-progress lobby and the post-game lobby are the same lobby window in three modes. When a gateway-room host's engine exits while the room is still live (state 'playing'), do not wait and do not redirect to the server browser: open the room's lobby window in MATCH-IN-PROGRESS mode. Same layout as pre-game and post-game (roster, chat, invite link). Differences: (1) the host cannot change anything about the running match: room name, rules, map/mission and every other match setting is read-only for everybody including the host, and there is no Start button; (2) a Rejoin button boots the player back into the live game through the normal join flow (retail data / callsign checks as for any live join). The window follows the room: when the room's state becomes 'postgame' (the match ended, whether the host was alone or others kept playing) the same window becomes the post-game lobby with no reload needed; if the room closes or 404s, go to the server browser with a toast. A solo abort needs no special case: the room turns post-game on its own and the window transitions.\n\nRemove awaitPostGameLobby's 10 s wait and its heuristics from shell.js/browser.js: POST_GAME_WAIT_MS deadline, POST_GAME_BUSY_POLLS, POST_GAME_SOLO_GRACE_MS, DxxBrowser.othersPlaying, DxxBrowser.hasOtherNamedPlayer and their tests. NOTE: the working tree already contains uncommitted edits from the failed attempts to shell.js, browser.js and play_shell_test.js (plus unrelated uncommitted gateway work); remove the heuristic code, do not 'git stash' or 'git checkout' anything, and leave unrelated changes alone. Non-host and no-room exits are unchanged (server browser).\n\nEvidence first: (a) check what the gateway does today for a room in state 'playing': does the lobby websocket (gateway/internal/rooms/lobby.go, rooms.go) accept a connection, what do the state events carry (is there a phase/state field?), and which client messages (settings change, start, rename, map change) are accepted. (b) If the lobby socket refuses a live room or cannot convey the 'playing' phase, make the SMALLEST gateway change: allow a read-only lobby socket for a live room and expose the phase in the state event. (c) Read-only must be ENFORCED SERVER-SIDE: settings/start/rename/map-change messages sent while the room is playing are rejected (Go test), not just disabled in the UI. Then write the failing JS test, then implement. No C++/WASM/dedicated changes. Out of scope (separate backlog item): post-game mode reporting the last match's results in lobby chat.\n\nRE-SCOPE NOTE (2026-12-09): after 5 review attempts the work is parked on git branch wip/p7-17-live-lobby (commit 4c20d7be4; also C:\\progs\\p717-wip-2026-12-09.patch). Root cause of the repeated failures: the gateway infers 'round ended' from polled status flags and the engine's ever_occupied latch never clears between rounds. P7-18 and P7-19 (per-round engine occupancy signal) land first. When this task runs, start from master plus P7-18/P7-19: `git diff master wip/p7-17-live-lobby` shows the previous UI/read-only/live-lobby work to reuse; use the per-round signal for phase, and do NOT add a 'returning' flag or other new round-end inference to the reaper.\n\nUPDATE: the WIP branch was merged into master as commit 7bdc39fee (P7-14 plus this task's live-lobby work, one continuous baseline); there is no separate branch any more. When this task runs after P7-19, only fix what the reviewers flagged (phase inference races, Rejoin password prompt lifecycle, initial Start/Cancel visibility) using the per-round signal from P7-19.\n\nP7-18 and P7-19 are now committed on master. P7-19 added a per-round `round_occupied` flag in the dedicated status (reset at round start, also set on retained-slot rejoin) and the gateway reaper uses it; P7-18 added roundGen stale-sample discard, detach-under-lock expiry and the bounded next-round grace. Read both commits first. Resolve the live-lobby phase (playing/postgame/gone) for a returning host from this signal, remove the 'returning' workaround and any other round-end inference this task added to the reaper, and fix the remaining reviewer findings: Rejoin password prompt must be tied to the live lobby phase (cleared on post-game/room close, dismissal closes only the prompt, late auth response ignored); Start/Cancel must be hidden in the initial markup until the first state frame; toast container must stay inside the fullscreen target; host-token endpoint must not 409/404 while the phase is being resolved.",
       "depends_on": [
         "P7-14",
         "P7-19"
@@ -18975,9 +18975,9 @@
         "rationale": "Same lobby window in a third mode, driven by room state rather than occupancy guesses; keep the change small and the read-only rule enforced server-side."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
-      "blocked_reason": null,
+      "status": "blocked",
+      "attempts": 2,
+      "blocked_reason": "Failed review after 2 attempts: All requested Node suites and Go race tests passed, and the gateway built. Independent headless probes found three regressions: an occupied intermission unlocks host settings while a rival keeps playing, a missed latch reset can stall the post-game transition, and a canceled Rejoin can enter fullscreen after Start Next Match fails. No tracked files were edited during review.",
       "history": [
         {
           "attempt": 1,
@@ -19937,9 +19937,254 @@
           "timestamp": "2026-12-09T16:25:08Z",
           "note": "Parked until P7-19 lands; work on branch wip/p7-17-live-lobby",
           "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T18:15:07Z",
+          "finished_at": "2026-12-09T18:27:49Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-17\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 505.06,
+            "status": "DONE",
+            "summary": "Returning hosts enter the read-only room lobby without polling listings or waiting for a timeout. The gateway keeps the socket attached while it resolves the phase, uses the per-round occupancy signal to recognize quick aborts, and transitions the same window to post-game. Protected host-token exchange is independent of phase resolution. Rejoin is canceled on prompt dismissal, phase change, or room closure, and Start and Cancel stay hidden until the first state frame. Fullscreen notices remain inside the viewport. The host-exit regression caught an injected return to the server browser. Browser behavior was verified with mocked-DOM tests.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites passed."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed, including D1 and D2 host-return coverage and server-side mutation rejection."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway binary built successfully."
+              },
+              {
+                "command": "git diff --name-only -- similar common contrib d1x-rebirth d2x-rebirth SConstruct",
+                "passed": true,
+                "notes": "Empty output confirms no C++, WASM, or dedicated source changes."
+              },
+              {
+                "command": "git diff --check -- gateway",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 256.43,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All requested Node suites and Go race tests passed, and the gateway built. Two additional headless regressions failed. The gateway can miss a completed later round when its first sample is intermission, and a canceled Rejoin can enter fullscreen after the lobby has switched to post-game. No tracked files were edited during review.",
+            "acceptance_checks": [
+              {
+                "criterion": "A host who exits a live match immediately opens the room lobby without polling or redirecting to the server browser.",
+                "passed": true,
+                "evidence": "The Node exit test verified immediate navigation to the room lobby, and the join test verified that the destination opens a lobby socket and renders the playing state. Restoring the old server-browser redirect in memory failed the host-exit assertion."
+              },
+              {
+                "criterion": "The playing lobby shows roster, chat and invite, keeps match settings read-only for hosts and guests, and offers Rejoin through the normal join flow.",
+                "passed": true,
+                "evidence": "play_join_test.js covered host and guest controls, roster, chat, invite, and live Rejoin. The protected Rejoin scenario authenticated and passed the resulting token to the engine connection."
+              },
+              {
+                "criterion": "The gateway rejects lobby WebSocket messages that would change a running match.",
+                "passed": true,
+                "evidence": "TestLiveMatchLobbyIsReadOnlyThenBecomesPostGame verified refusal of Start, settings, rename, switch_map and patch messages. It also verified HTTP 409 for host rules, mission, Start and close actions."
+              },
+              {
+                "criterion": "The same lobby becomes post-game when the match ends, including solo aborts, and a closed or missing room returns the player to the server browser with a toast.",
+                "passed": false,
+                "evidence": "Existing tests covered the same-socket transition, quick solo aborts, room closure and 404s. An independent Go overlay test saw a later round waiting with a clear latch, then saw its first completed-round sample in intermission with round_occupied=true. The room still had no post-game lobby after the engine reset the latch during rotation."
+              },
+              {
+                "criterion": "A protected Rejoin is canceled on dismissal, phase change or room closure, and late work cannot affect the lobby.",
+                "passed": false,
+                "evidence": "Existing Node tests verified prompt dismissal, phase and room closure cleanup, and ignored late authentication. An independent mocked-DOM test delayed fullscreen completion until after post-game canceled the attempt. The engine stayed stopped and the prompt closed, but the fullscreen viewport covered the post-game lobby."
+              },
+              {
+                "criterion": "Start and Cancel stay hidden until the first state frame, in-game toasts remain inside the fullscreen target, and host-token exchange works before phase resolution.",
+                "passed": true,
+                "evidence": "The markup and mocked-DOM tests verified hidden initial buttons and confirmed that the in-game toast container is inside #viewport. TestProtectedHostCanReturnBeforeFirstReap exchanged valid host tokens for D1 and D2 before the first reap and verified the resulting playing and postgame states."
+              },
+              {
+                "criterion": "The old wait and occupancy heuristics are removed, and non-host and no-room exits still go straight to the server browser.",
+                "passed": true,
+                "evidence": "No references to awaitPostGameLobby, its three timer constants, othersPlaying or hasOtherNamedPlayer remain in the web code or tests. The Node exit scenarios passed for non-host and no-room exits."
+              },
+              {
+                "criterion": "No C++, WASM or dedicated source files changed, and the requested verification commands pass.",
+                "passed": true,
+                "evidence": "All five requested Node suites and go test -race -count=1 ./... passed. The gateway built successfully with output directed to a temporary file. The source-path diff and gateway whitespace check were clean."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "At line 1479, roundStarting causes the reaper to discard round_occupied=true on every intermission sample. That also discards evidence from the current round after the gateway has already observed its cleared latch in waiting_for_players. If the next sample arrives after map rotation resets the latch again, the lobby stays unresolved until startup grace expires.",
+                "required_fix": "Distinguish the previous round's intermission from an intermission after the current round's reset has been confirmed. Preserve the stale-sample guard and add a regression for a later round first observed after play in intermission."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "gestureSetup discards the asynchronous fullscreen request, so cancelRejoin can run before document.fullscreenElement is set. When the request completes afterward, #viewport enters fullscreen and hides the launcher even though the Rejoin was canceled and the engine never booted.",
+                "required_fix": "Tie fullscreen completion to the Rejoin attempt. Release fullscreen if that attempt was canceled while its request was pending, without interrupting a newer launch. Add a mocked-DOM regression that resolves the fullscreen request after the post-game frame."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-09T18:27:49Z",
+          "finished_at": "2026-12-09T18:34:55Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-17\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 141.73,
+            "status": "DONE",
+            "summary": "Fixed both remaining P7-17 regressions. Once the gateway observes the next round’s occupancy latch reset, it can recognize that round’s first occupied intermission sample and transition the same lobby socket to post-game. A canceled Rejoin releases fullscreen if its request completes late and leaves fullscreen alone if a newer launch owns it. Both regressions failed before the fixes and passed afterward. Browser verification used a mocked DOM.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites passed."
+              },
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed from the gateway directory."
+              },
+              {
+                "command": "go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "The gateway built successfully from the gateway directory."
+              },
+              {
+                "command": "git diff --name-only -- similar common contrib d1x-rebirth d2x-rebirth SConstruct",
+                "passed": true,
+                "notes": "No changes were reported in the engine, dedicated server, or WASM paths."
+              },
+              {
+                "command": "git diff --check",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 283.79,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All requested Node suites and Go race tests passed, and the gateway built. Independent headless probes found three regressions: an occupied intermission unlocks host settings while a rival keeps playing, a missed latch reset can stall the post-game transition, and a canceled Rejoin can enter fullscreen after Start Next Match fails. No tracked files were edited during review.",
+            "acceptance_checks": [
+              {
+                "criterion": "A host who exits a playing room immediately opens its match-in-progress lobby.",
+                "passed": true,
+                "evidence": "play_shell_test.js verified immediate navigation to the room lobby with zero exit polls. play_join_test.js verified that the destination opens the lobby socket and renders the playing phase. Restoring the old server-browser redirect in memory failed the host-exit assertion."
+              },
+              {
+                "criterion": "The playing lobby shows roster, chat and invite, hides settings and Start for hosts and guests, and offers Rejoin through the normal live join flow.",
+                "passed": true,
+                "evidence": "The mocked-DOM tests verified the playing controls for hosts and guests, the roster, chat and invite, and an authenticated Rejoin that passed its token to the engine connection. Rejoin uses the shared retail-data and callsign checks."
+              },
+              {
+                "criterion": "The gateway rejects match changes while the room is playing.",
+                "passed": false,
+                "evidence": "The existing Go test verified WebSocket rejections for Start, settings, rename and map change, plus HTTP 409 for host mutations in the playing phase. An independent overlay test drove an occupied intermission followed by resumed play. The host settings PATCH then returned HTTP 200 and changed the kill goal."
+              },
+              {
+                "criterion": "The same window becomes post-game when the match ends, including solo aborts, and room closure or 404 returns the player to the server browser with a toast.",
+                "passed": false,
+                "evidence": "The existing tests passed for same-socket transition, quick solo abort, closure and 404. An independent Go overlay test skipped the later round's reset sample, reported its first occupied sample in empty intermission, then reported waiting after rotation cleared the latch. The returning host's socket still had no phase."
+              },
+              {
+                "criterion": "The Rejoin prompt is tied to the playing phase, dismissal closes only the prompt, and late work cannot affect the lobby.",
+                "passed": false,
+                "evidence": "The checked-in Node tests passed for dismissal, phase change, room closure, late authentication and late fullscreen completion with a successful newer launch. An independent mocked-DOM test rejected the newer Start and its fullscreen request. The canceled Rejoin's late request still put the viewport in fullscreen and covered the post-game lobby."
+              },
+              {
+                "criterion": "Start and Cancel begin hidden, in-game toasts stay inside the fullscreen target, and host-token exchange works before phase resolution.",
+                "passed": true,
+                "evidence": "The markup and Node tests verified hidden Start and Cancel before the first state frame and confirmed that the in-game toast container is inside the fullscreen viewport. TestProtectedHostCanReturnBeforeFirstReap verified token exchange and the resulting playing and post-game states for D1 and D2."
+              },
+              {
+                "criterion": "The exit wait and occupancy heuristics are removed, and non-host and no-room exits still go straight to the browser.",
+                "passed": true,
+                "evidence": "The old wait function, timer constants, named-player helpers and returning reaper override are absent. The Node exit tests passed for non-host and no-room exits."
+              },
+              {
+                "criterion": "The requested Node suites, Go race suite and build pass, with no C++, WASM or dedicated source changes.",
+                "passed": true,
+                "evidence": "All five Node suites and go test -race -count=1 ./... passed. The gateway built to a temporary executable. The staged and unstaged engine-path diffs were empty, and git diff --check passed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "At lines 1510–1515, an occupied intermission opens the editable post-game lobby. The dedicated engine keeps the match live during intermission while remaining pilots carry into the next level. Once the gateway sets post-game, a later playing sample leaves the lobby editable. The review probe confirmed that a host could change the kill goal after the rival resumed play.",
+                "required_fix": "Keep the lobby read-only through an intermission with remaining pilots. Verify that an occupied intermission followed by resumed play leaves the same socket in the live lobby and that the host's PATCH and Start requests still return 409."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "At lines 1483–1486, a later round's occupied intermission sample is ignored unless the gateway previously sampled the cleared latch or saw another qualifying phase. If polling misses that reset and the engine clears the latch again during rotation, the completed round leaves the host in the connecting lobby until startup grace expires.",
+                "required_fix": "Resolve a completed later round from the per-round signal even if polling misses the cleared sample, while keeping the roundGen stale-sample guard and preventing the previous round's intermission from reopening the lobby. Add a regression that skips both waiting and playing before the first occupied intermission sample."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "At lines 1004–1016, a new fullscreen request takes ownership before it succeeds. If post-game cancels Rejoin and Start Next Match then fails along with its fullscreen request, the canceled Rejoin's late completion skips cleanup and hides the still-open lobby.",
+                "required_fix": "Release fullscreen when a canceled Rejoin completes unless a newer live launch still needs it. Clear ownership when the newer launch fails, and add a mocked-DOM regression for a failed Start after Rejoin cancellation."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
         }
       ],
-      "total_duration_sec": 5464.94
+      "total_duration_sec": 6652.41
     },
     {
       "id": "P7-18",

@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -176,9 +177,14 @@ func TestLiveMatchLobbyIsReadOnlyThenBecomesPostGame(t *testing.T) {
 	if kg == 5 {
 		t.Fatal("a refused request changed the settings")
 	}
-	// The match ends: the same socket sees the post-game lobby with its roster.
+	// The engine may report playing with zero players for one status sample.
+	// Keep the room and socket until it reports that the match ended.
 	fakeWrite(t, h, resp.ID, "players", "0\n")
-	fakeWrite(t, h, resp.ID, "fake_state", "intermission")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) || roomInPostGame(h, resp.ID) {
+		t.Fatal("a transient empty playing status ended the room or match")
+	}
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
 	h.m.reapOnce(time.Now())
 	lc.waitState("post-game lobby", func(ev map[string]any) bool {
 		return ev["state"] == "postgame" && ev["post_game"] == true && hasPlayer(ev, "Ace")
@@ -424,16 +430,51 @@ func TestPostGameNextRoundStaleRoundLatchIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := resp.ID
-	fakeWrite(t, h, id, "round_occupied", "true")
 	lc := openPostGameLobby(t, h, srv, id)
 	startNextRound(t, srv, lc, resp.HostToken, id)
 	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "round_occupied", "true")
+	fakeWrite(t, h, id, "fake_state", "intermission")
+	h.m.reapOnce(time.Now())
+	h.m.mu.Lock()
+	starting := h.m.rooms[id] != nil && h.m.rooms[id].roundStarting
+	h.m.mu.Unlock()
+	if !starting {
+		t.Fatal("the previous round's latch ended startup grace")
+	}
+	fakeWrite(t, h, id, "round_occupied", "false")
 	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
 	h.m.reapOnce(time.Now())
 	if !roomExists(h, id) || roomInPostGame(h, id) {
 		t.Fatal("a round nobody joined was judged by the previous round's latch")
 	}
 	requireEndsAfterGrace(t, h, id)
+}
+
+func TestPostGameNextRoundFirstOccupiedSampleIsIntermission(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.42", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.ID
+	lc := openPostGameLobby(t, h, srv, id)
+	startNextRound(t, srv, lc, resp.HostToken, id)
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	fakeWrite(t, h, id, "round_occupied", "false")
+
+	lc, _, err = dialLobby(t, srv, id, "Ace", "", resp.HostToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireUnresolvedLobby(t, lc)
+	// The next poll misses play entirely, and map rotation will clear the latch again.
+	fakeWrite(t, h, id, "fake_state", "intermission")
+	fakeWrite(t, h, id, "round_occupied", "true")
+	h.m.reapOnce(time.Now())
+	requirePostGame(t, h, id)
+	lc.waitState("post-game lobby", func(ev map[string]any) bool { return ev["state"] == "postgame" })
 }
 
 // A reap poll that sampled the previous round before the host's Start must not
@@ -639,9 +680,9 @@ func TestLiveMatchLobbyRejectsKick(t *testing.T) {
 	}
 }
 
-// The phase comes from the match lifecycle, not from the process being up: a
-// server still waiting_for_players has no match to watch or rejoin.
-func TestWaitingServerOffersNoLiveLobby(t *testing.T) {
+// A room awaiting its first connection seats the host but sends no playing
+// state until the dedicated server actually reports play.
+func TestWaitingServerKeepsLobbyAttachedUntilPlaying(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4})
 	resp, err := h.m.Create(t.Context(), "198.51.100.33", sampleRequest())
 	if err != nil {
@@ -649,44 +690,70 @@ func TestWaitingServerOffersNoLiveLobby(t *testing.T) {
 	}
 	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
 	h.m.reapOnce(time.Now())
-	if _, _, err := dialLobby(t, srv, resp.ID, "Ace", "", ""); err == nil {
-		t.Fatal("a room that is only waiting_for_players accepted a live lobby socket")
+	lc, _, err := dialLobby(t, srv, resp.ID, "Ace", "", resp.HostToken)
+	if err != nil {
+		t.Fatalf("lobby socket while waiting for players: %v", err)
 	}
-	if code, _, _ := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/host-token", resp.HostToken, ""); code != 409 {
-		t.Fatalf("host-token on a waiting server: %d, want 409", code)
-	}
+	requireUnresolvedLobby(t, lc)
 	fakeWrite(t, h, resp.ID, "players", "2\n")
 	fakeWrite(t, h, resp.ID, "fake_state", "playing")
 	h.m.reapOnce(time.Now())
-	lc, _, err := dialLobby(t, srv, resp.ID, "Ace", "", "")
-	if err != nil {
-		t.Fatalf("lobby socket once the match is playing: %v", err)
-	}
 	lc.waitState("playing lobby", func(ev map[string]any) bool { return ev["state"] == "playing" })
 }
 
+func requireUnresolvedLobby(t *testing.T, lc *lobbyConn) {
+	t.Helper()
+	// The error is ordered after any state frame queued during admission.
+	lc.send(`{"type":"start"}`)
+	select {
+	case ev := <-lc.events:
+		if ev["type"] != "error" {
+			t.Fatalf("expected a read-only refusal before any phase, got %v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("unresolved lobby did not reject Start")
+	}
+}
+
 // A host returning before the first reap gets a host token for a live room and
-// for a short round that already ended: the exchange resolves the phase like the
-// lobby socket does, instead of answering 409.
-func TestHostTokenResolvesPhaseBeforeReap(t *testing.T) {
-	h, srv := newLobbyHarness(t, Config{D2Retail: true})
-	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != 200 {
-		t.Fatalf("start: %d %s", status, raw)
+// for a short round that already ended.
+func TestProtectedHostCanReturnBeforeFirstReap(t *testing.T) {
+	for _, game := range []string{"d1", "d2"} {
+		for _, phase := range []string{"playing", "postgame"} {
+			t.Run(game+"/"+phase, func(t *testing.T) {
+				h, srv := newLobbyHarness(t, Config{D2Retail: true})
+				req := lobbyRequest()
+				req.Game, req.Password = game, "sesame"
+				resp, _ := hostedLobby(t, h, srv, req, "Hostie")
+				if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != 200 {
+					t.Fatalf("start: %d %s", status, raw)
+				}
+				fakeWrite(t, h, resp.ID, "round_occupied", "true")
+				if phase == "playing" {
+					fakeWrite(t, h, resp.ID, "players", "2\n")
+					fakeWrite(t, h, resp.ID, "fake_state", "playing")
+				}
+				token := exchangeHostToken(t, srv, resp)
+				lc, _, err := dialLobby(t, srv, resp.ID, "Hostie", token, resp.HostToken)
+				if err != nil {
+					t.Fatalf("return handshake: %v", err)
+				}
+				if ev := lc.next("state"); ev["state"] != phase {
+					t.Fatalf("return state = %v, want %s", ev["state"], phase)
+				}
+			})
+		}
 	}
-	fakeWrite(t, h, resp.ID, "players", "2\n")
-	fakeWrite(t, h, resp.ID, "fake_state", "playing")
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/host-token", resp.HostToken, ""); code != 200 {
-		t.Fatalf("host-token for a live room before the first reap: %d %s", code, raw)
+}
+
+func exchangeHostToken(t *testing.T, srv *httptest.Server, resp Response) string {
+	t.Helper()
+	code, body, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/host-token", resp.HostToken, "")
+	token, _ := body["token"].(string)
+	if code != http.StatusOK || token == "" {
+		t.Fatalf("protected host-token exchange: %d %s", code, raw)
 	}
-	fakeWrite(t, h, resp.ID, "ever_occupied", "true")
-	fakeWrite(t, h, resp.ID, "players", "0\n")
-	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
-	h.m.reapOnce(time.Now())
-	requirePostGame(t, h, resp.ID)
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/host-token", resp.HostToken, ""); code != 200 {
-		t.Fatalf("host-token for a finished room: %d %s", code, raw)
-	}
+	return token
 }
 
 // A later round that starts and ends between polls leaves neither wasLive nor
@@ -708,6 +775,7 @@ func TestLaterRoundReturnHandshakeWithoutGrace(t *testing.T) {
 	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != 200 {
 		t.Fatalf("next round start: %d %s", status, raw)
 	}
+	fakeWrite(t, h, resp.ID, "round_occupied", "true")
 	fakeWrite(t, h, resp.ID, "players", "0\n")
 	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
 	lc, _, err := dialLobby(t, srv, resp.ID, "Hostie", "", resp.HostToken)

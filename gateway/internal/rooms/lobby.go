@@ -57,10 +57,9 @@ type lobby struct {
 	// round instead of spawning a new one.
 	postGame bool
 	summary  *matchSummary
-	// live marks the read-only lobby of a running match.  Its members are
-	// pilots who left the game window; nothing about the match can be changed
-	// from it, and it becomes the post-game lobby when the match ends.  It is
-	// never listed: the polled live server is the room's listing.
+	// live marks the read-only lobby attached to a running dedicated server.
+	// It can seat returning pilots before the match phase is known. It becomes
+	// the post-game lobby when the match ends. The server keeps its live listing.
 	live bool
 }
 
@@ -180,29 +179,10 @@ func (m *Manager) liveLobbyLocked(r *room) *lobby {
 	if r == nil {
 		return nil
 	}
-	if r.lobby == nil && m.matchRunningLocked(r) {
+	if r.lobby == nil && r.serverUp() {
 		r.lobby = &lobby{req: r.req, v: r.v, protected: m.deps.Auth.Required(r.id), live: true}
 	}
 	return r.lobby
-}
-
-// matchRunningLocked reports whether the room's match is under way: its server
-// runs and has reached play, as seen by the reaper or the registry's polled
-// state.  A server that is still waiting_for_players has no match to rejoin,
-// so process liveness alone never makes a room "playing".  m.mu must be held.
-func (m *Manager) matchRunningLocked(r *room) bool {
-	if !r.serverUp() {
-		return false
-	}
-	if r.wasLive {
-		return true
-	}
-	if m.deps.Registry != nil {
-		if s, ok := m.deps.Registry.Get(r.id); ok {
-			return s.Online && (s.State == "playing" || s.State == "intermission")
-		}
-	}
-	return false
 }
 
 // serverUp reports whether the room has a running dedicated server.
@@ -359,6 +339,11 @@ func (m *Manager) sendLocked(mem *member, f frame) {
 }
 
 func (m *Manager) broadcastStateLocked(r *room) {
+	// A socket can wait in the read-only lobby before this round is resolved.
+	// Only send a playing state once the dedicated server has reported play.
+	if r.lobby.live && !r.wasLive {
+		return
+	}
 	f := eventFrame(false, m.lobbyStateLocked(r))
 	for _, mem := range r.lobby.members {
 		m.sendLocked(mem, f)
@@ -751,36 +736,6 @@ func validCallsign(s string) bool {
 	return len(s) >= callsignMin && len(s) <= callsignMax && printable(s)
 }
 
-// resolveLobbyRoom reports whether the room's lobby can be entered, and whether
-// the room is public.  A returning player may arrive before either poller saw a
-// short round play or end, so the room's phase is resolved first: a round that
-// ran is offered as the post-game lobby instead of a 404 (or a host-token 409)
-// the next reap would contradict.  A server that never saw a player stays closed
-// to the lobby.  Shared by the lobby socket and the host-token exchange.
-func (m *Manager) resolveLobbyRoom(id string) (r *room, open, public bool) {
-	check := func() {
-		r = m.rooms[id]
-		open = r != nil && (r.lobby != nil && !r.lobby.starting || r.lobby == nil && m.matchRunningLocked(r))
-		public = r == nil || !r.unlisted
-	}
-	m.mu.Lock()
-	check()
-	var rpc rpcclient.Endpoint
-	resolve := !open && r != nil && r.lobby == nil && r.serverUp() && (r.freshRound || r.laterRound)
-	if resolve {
-		rpc = r.rpc
-	}
-	target := r
-	m.mu.Unlock()
-	if resolve {
-		m.reapResolve(m.deps.Now(), target, rpc, true)
-		m.mu.Lock()
-		check()
-		m.mu.Unlock()
-	}
-	return r, open, public
-}
-
 // handleLobbyWS serves GET /ws/lobby/{id}?callsign=...&token=...  The token is
 // required when the lobby has a password, and is spent here.  X-Host-Token
 // makes the connection the host, as the first-message form does.
@@ -806,9 +761,16 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	addr, _ := netip.ParseAddr(m.deps.ClientIP(req))
-	_, open, public := m.resolveLobbyRoom(id)
-	if !open {
-		http.Error(w, "no such lobby, or the game has started", http.StatusNotFound)
+	m.mu.Lock()
+	r := m.rooms[id]
+	public := r == nil || !r.unlisted
+	var ep rpcclient.Endpoint
+	if r != nil && r.serverUp() && (r.lobby == nil || r.lobby.live) {
+		ep = r.rpc
+	}
+	m.mu.Unlock()
+	if r == nil {
+		http.Error(w, "no such room", http.StatusNotFound)
 		return
 	}
 	if m.banned(Requester{IP: m.deps.ClientIP(req), Session: sid, Account: account}, public) {
@@ -822,6 +784,11 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 	if m.deps.Auth.Required(id) && !m.deps.Auth.Consume(id, req.URL.Query().Get("token")) {
 		http.Error(w, "join token missing, invalid, expired or already used", http.StatusForbidden)
 		return
+	}
+	// Get a fresh status for a returning pilot. If the phase is still unknown,
+	// joinLobby seats them until a normal reap resolves it or removes the room.
+	if ep != "" {
+		m.reapTarget(m.deps.Now(), r, ep)
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
@@ -916,6 +883,7 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 		r.freshRound = false
 		r.laterRound = true
 		r.roundStarting = true
+		r.roundResetSeen = false
 		r.roundGen++
 		r.occupied = false
 		wsURL := m.wsURL(r.id)
@@ -1184,15 +1152,6 @@ func (m *Manager) handleHostJoinToken(w http.ResponseWriter, req *http.Request) 
 	m.mu.Lock()
 	r, err := m.hostRoomLocked(req)
 	m.mu.Unlock()
-	if err == nil {
-		// Same phase resolution as the lobby socket, so a host returning before the next reap gets a token.
-		_, open, _ := m.resolveLobbyRoom(r.id)
-		m.mu.Lock()
-		if !open && r.lobby == nil {
-			err = &Error{http.StatusConflict, "that game has already started"}
-		}
-		m.mu.Unlock()
-	}
 	if err != nil {
 		writeError(w, err)
 		return

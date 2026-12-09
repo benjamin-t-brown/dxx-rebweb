@@ -316,7 +316,11 @@ assert.ok(/<h2 data-bitmap="3">Game Lobby<\/h2>/.test(lobbyHtml), 'Game Lobby ti
 for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Mission:', 'Rules:'])
 	assert.ok(lobbyHtml.includes(label), 'Game Lobby shows ' + label);
 assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #launch so the Descent label styles apply');
-assert.ok(/<button type="button" id="lb-start" data-bitmap="3">Start Game<\/button>/.test(lobbyHtml), 'Start Game is a Descent-font button');
+assert.ok(/<button type="button" id="lb-start" data-bitmap="3" hidden>Start Game<\/button>/.test(lobbyHtml), 'Start Game uses the Descent font and starts hidden');
+assert.ok(/id="lb-cancel"[^>]*\bhidden\b/.test(lobbyHtml), 'Cancel Lobby also starts hidden');
+const viewportHtml = html.slice(at('<div id="viewport">'), at('<div id="launch-toasts">'));
+assert.ok(viewportHtml.indexOf('id="toasts"') > 0 && viewportHtml.indexOf('id="toasts"') < viewportHtml.indexOf('\n</div>'),
+	'in-game toasts stay inside the fullscreen viewport');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
 assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wait-in-lobby checkbox is not stretched across the form');
 

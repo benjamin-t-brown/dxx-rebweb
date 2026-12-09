@@ -463,8 +463,10 @@
 	}
 
 	// Runs fn when the selected game's retail data is cached; otherwise opens Game Data with the reason.
-	function withCurrentData(fn) {
+	function withCurrentData(fn, attempt) {
 		whenDataCurrent(function (ready) {
+			if (!rejoinIsCurrent(attempt))
+				return;
 			if (ready)
 				fn();
 			else
@@ -480,9 +482,11 @@
 	// it meanwhile.  Resolves to whether retail data is still cached.  When it is not, fullscreen is released, Game Data
 	// opens and nothing boots.  When the player has switched games since the request, the answer is obsolete: fullscreen
 	// is released and nothing boots, but Game Data is left alone.
-	async function dataStillReady(forGame) {
+	async function dataStillReady(forGame, attempt) {
 		if (forGame === game)
 			await refreshData();
+		if (!rejoinIsCurrent(attempt))
+			return false;
 		if (forGame === game && dataReady)
 			return true;
 		leaveFullscreen();
@@ -994,11 +998,25 @@
 	}
 
 	// Fullscreen, keyboard lock and audio must be requested inside the click.
-	function gestureSetup(fullscreen) {
-		if (!fullscreen)
+	let fullscreenRequest = null;
+	function gestureSetup(fullscreen, attempt) {
+		if (!fullscreen || attempt && attempt.fullscreen && attempt.fullscreen === fullscreenRequest)
 			return;
+		const request = {canceled: false};
+		fullscreenRequest = request;
+		if (attempt)
+			attempt.fullscreen = request;
 		const swallow = function (p) { if (p && p.catch) p.catch(function () {}); };
-		try { swallow(viewport.requestFullscreen && viewport.requestFullscreen()); } catch (e) {}
+		try {
+			const pending = viewport.requestFullscreen && viewport.requestFullscreen();
+			if (pending) {
+				swallow(pending.then(function () {
+					// The browser may enter fullscreen after Rejoin has been canceled.
+					if (request.canceled && fullscreenRequest === request && document.fullscreenElement === viewport)
+						leaveFullscreen();
+				}));
+			}
+		} catch (e) {}
 		try { const k = navigator.keyboard; swallow(k && k.lock && k.lock()); } catch (e) {}
 	}
 	function audioSetup() {
@@ -1018,9 +1036,9 @@
 			return;
 		}
 		withCurrentData(function () {
-			gestureSetup(fullscreen);
+			gestureSetup(fullscreen, room && room.rejoin);
 			bootAfterGesture(join, name, room);
-		});
+		}, room && room.rejoin);
 	}
 
 	// Boots straight into a server URL once the gesture setup has run.  name is the server's display name, which the
@@ -1032,10 +1050,12 @@
 			return;
 		}
 		audioSetup();
-		bootRoom = room || null;
+		const attempt = room && room.rejoin;
 		const launchGame = game;
 		const launchProfile = ensureProfile();
 		whenSettingsReady(function () {
+			if (!rejoinIsCurrent(attempt))
+				return;
 			// A game, callsign or profile switch during the native-settings read
 			// must not launch the wrong game (or a profile the player did not
 			// choose).
@@ -1045,10 +1065,12 @@
 			}
 			// A lobby window still open (Rejoin from the match lobby) gives way to the game only now, so a
 			// launch that is refused leaves the player in it.
-			// A rejoin only commits while its lobby window is still the live match's.
-			if (room && room.lobby && (lobbyView !== room.lobby || room.lobby.phase !== 'playing')) {
-				leaveFullscreen();
-				return;
+			if (attempt) {
+				// The game now owns fullscreen. Ending the lobby just clears the prompt.
+				attempt.fullscreen = null;
+				bootRoom = {id: room.id, game: room.game, host: room.host};
+			} else {
+				bootRoom = room || null;
 			}
 			if (lobbyView)
 				endLobby('');
@@ -1109,13 +1131,13 @@
 	}
 
 	// opts.host marks a returning host (Rejoin from the match lobby), so leaving the match again lands in the
-	// room's lobby window like the first exit did.  opts.lobby is that window: the join is dropped if the
-	// window has left the "playing" phase by the time it would commit.
+	// room's lobby window like the first exit did. opts.rejoin tracks the attempt through launch.
 	async function joinServer(s, opts) {
+		const attempt = opts && opts.rejoin;
 		if (opts && opts.host)
 			s = Object.assign({}, s, {rejoinHost: true});
-		if (opts && opts.lobby)
-			s = Object.assign({}, s, {rejoinLobby: opts.lobby});
+		if (attempt)
+			s = Object.assign({}, s, {rejoin: attempt});
 		if (importing) {
 			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
 			return;
@@ -1128,15 +1150,18 @@
 		// A live match with join-in-progress off is only refused at the gateway for a newcomer; a rostered
 		// player must still be able to reclaim a slot.  Ask the gateway, which knows the roster and the live
 		// rules, and show its "wait for the next round" message instead of booting into a socket failure.
-		// The fullscreen gesture is taken first so awaiting the check does not lose it.
+		// Take the fullscreen gesture before the lookup, unless a Rejoin password prompt needs the launcher.
 		if (DxxBrowser.joinWaitSuggested(s)) {
-			gestureSetup(launchFullscreen());
+			if (!attempt || !s.password_required)
+				gestureSetup(launchFullscreen(), attempt);
 			let check;
 			try {
 				check = await DxxBrowser.checkJoin(netDeps(), base, s.id);
 			} catch (e) {
 				check = {ok: true, unchecked: true};
 			}
+			if (!rejoinIsCurrent(attempt))
+				return;
 			if (!check.ok) {
 				leaveFullscreen();
 				lobbyToast(1, check.error);
@@ -1145,6 +1170,8 @@
 		}
 		// A login-gated server sends the player through Discord first.
 		requireVerifiedLogin(s, function () {
+			if (!rejoinIsCurrent(attempt))
+				return;
 			// A lobby invite works before game data is loaded: the lobby has its
 			// own retail .zip installer, so a friend never loses their place.
 			if (DxxBrowser.isLobby(s)) {
@@ -1166,9 +1193,9 @@
 					openPassword(s);
 					return;
 				}
-				start(launchFullscreen(), DxxBrowser.joinUrl(s, location, null), s.name, {id: s.id, game: game, host: !!s.rejoinHost, lobby: s.rejoinLobby});
-			});
-		});
+				start(launchFullscreen(), DxxBrowser.joinUrl(s, location, null), s.name, {id: s.id, game: game, host: !!s.rejoinHost, rejoin: attempt});
+			}, attempt);
+		}, attempt);
 	}
 
 	// Opens a lobby from its invite or listing.  A password-protected lobby asks for the password, except
@@ -1213,10 +1240,12 @@
 
 	// A server or room marked require_login needs a verified account.  Anonymous
 	// players are sent to the OAuth start page and returned to this URL.
-	function requireVerifiedLogin(s, proceed) {
+	function requireVerifiedLogin(s, proceed, attempt) {
 		if (!s.require_login)
 			return proceed();
 		fetch('/auth/session', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (st) {
+			if (!rejoinIsCurrent(attempt))
+				return;
 			if (st && st.verified)
 				return proceed();
 			lobbyToast(2, 'This game requires a verified Discord login. Redirecting to sign in...');
@@ -1262,24 +1291,39 @@
 		pendingToLobby = !!toLobby;
 		$('pw-server').textContent = s.name + ' is password protected.';
 		$('pw-input').value = '';
+		$('pw-submit').disabled = false;
 		setFormError('pw-error', '');
 		openModal('password-modal');
 		$('pw-input').focus();
 	}
 
-	// A Rejoin password prompt is tied to the lobby window it came from: it goes with the "playing" phase.
-	function dropRejoinPrompt(lobby) {
-		if (!pendingServer || pendingServer.rejoinLobby !== lobby)
+	function rejoinIsCurrent(attempt) {
+		return !attempt || lobbyView === attempt.lobby && lobbyView.phase === 'playing' && lobbyView.rejoin === attempt;
+	}
+
+	// Leaving the playing phase or dismissing its password prompt cancels the entire attempt.
+	function cancelRejoin(lobby) {
+		const attempt = lobby.rejoin;
+		if (!attempt)
 			return;
-		pendingServer = null;
-		$('pw-input').value = '';
-		$('password-modal').hidden = true;
+		lobby.rejoin = null;
+		if (attempt.fullscreen) {
+			attempt.fullscreen.canceled = true;
+			if (attempt.fullscreen === fullscreenRequest)
+				leaveFullscreen();
+		}
+		if (pendingServer && pendingServer.rejoin === attempt) {
+			pendingServer = null;
+			$('pw-input').value = '';
+			$('pw-submit').disabled = false;
+			$('password-modal').hidden = true;
+		}
 	}
 
 	async function submitPassword(e) {
 		e.preventDefault();
 		const s = pendingServer;
-		if (!s || booted)
+		if (!s || booted || $('pw-submit').disabled)
 			return;
 		// The game this join was asked for: the answer boots only while it is still the selected game.
 		const reqGame = game;
@@ -1289,7 +1333,11 @@
 			return;
 		}
 		const targetLobby = pendingToLobby || DxxBrowser.isLobby(s);
-		if (!targetLobby && !(dataIsCurrent() ? dataReady : await currentDataReady())) {
+		const attempt = s.rejoin;
+		const ready = targetLobby || (dataIsCurrent() ? dataReady : await currentDataReady());
+		if (!rejoinIsCurrent(attempt) || pendingServer !== s || $('pw-submit').disabled)
+			return;
+		if (!ready) {
 			setFormError('pw-error', 'Game data is missing; load it from Game Data first.');
 			return;
 		}
@@ -1297,28 +1345,32 @@
 		try {
 			const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
 			// A Rejoin prompt belongs to its lobby's "playing" phase; a late answer after post-game or closure is dropped.
-			if (s.rejoinLobby && (pendingServer !== s || lobbyView !== s.rejoinLobby || s.rejoinLobby.phase !== 'playing'))
+			if (!rejoinIsCurrent(attempt) || attempt && pendingServer !== s)
 				return;
-			if (!targetLobby && !(await dataStillReady(reqGame)))
+			if (!targetLobby && !(await dataStillReady(reqGame, attempt)))
 				return;
 			// Dismissing the prompt or a phase change during the data check cancels the pending Rejoin.
-			if (s.rejoinLobby && (pendingServer !== s || lobbyView !== s.rejoinLobby || s.rejoinLobby.phase !== 'playing'))
+			if (!rejoinIsCurrent(attempt) || attempt && pendingServer !== s)
 				return;
 			$('pw-input').value = '';
-			pendingServer = null;
+			if (!attempt)
+				pendingServer = null;
 			if (targetLobby) {
 				closeModals();
 				openLobbyWindow(s, token, sessionStore.getItem(hostTokenKey(s.id)) || '');
 			} else {
 				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
-				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, game: reqGame, host: !!s.rejoinHost, lobby: s.rejoinLobby});
+				gestureSetup(launchFullscreen(), attempt);
+				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, game: reqGame, host: !!s.rejoinHost, rejoin: attempt});
 			}
 		} catch (err) {
+			if (!rejoinIsCurrent(attempt) || attempt && pendingServer !== s)
+				return;
 			leaveFullscreen();
 			setFormError('pw-error', err && err.message || String(err));
 		} finally {
-			$('pw-submit').disabled = false;
+			if (pendingServer === s || !pendingServer)
+				$('pw-submit').disabled = false;
 		}
 	}
 
@@ -1894,6 +1946,12 @@
 		const lobby = {id: room.id, name: room.name, ws_url: room.ws_url, token: token || '', hostToken: hostToken || '',
 			callsign: callsign(), reqGame: game, state: null, ws: null, seen: false, isHost: false};
 		lobbyView = lobby;
+		for (const id of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row', 'lb-summary'])
+			$(id).hidden = true;
+		$('lb-roster').textContent = '';
+		$('lb-wait').hidden = false;
+		$('lb-wait').textContent = 'Connecting to the room...';
+		$('lb-leave').hidden = false;
 		$('lb-start').disabled = false;
 		$('lb-chat-log').textContent = '';
 		setFormError('lb-error', '');
@@ -1965,7 +2023,7 @@
 		if (!lobby)
 			return;
 		lobbyView = null;
-		dropRejoinPrompt(lobby);
+		cancelRejoin(lobby);
 		if (editingLobby)
 			closeEditGame();
 		if (levelViewOpen)
@@ -1990,6 +2048,9 @@
 		const lobby = lobbyView;
 		if (!lobby || lobby.phase !== 'playing')
 			return;
+		cancelRejoin(lobby);
+		const attempt = {lobby: lobby};
+		lobby.rejoin = attempt;
 		setFormError('lb-error', '');
 		let s = null, gone = false;
 		try {
@@ -1999,7 +2060,7 @@
 			else if (r.ok)
 				s = await r.json();
 		} catch (e) { /* reported below */ }
-		if (lobbyView !== lobby || lobby.phase !== 'playing')
+		if (!rejoinIsCurrent(attempt))
 			return;
 		if (gone) {
 			endLobby('That room has closed.', 2);
@@ -2012,7 +2073,7 @@
 		// The match ended meanwhile: the socket is about to turn this window into the post-game lobby.
 		if (DxxBrowser.isLobby(s))
 			return;
-		joinServer(s, {host: lobby.isHost, lobby: lobby});
+		return joinServer(s, {host: lobby.isHost, rejoin: attempt});
 	}
 
 	// The game started: leave the lobby and boot into the new server with this player's own join token.
@@ -2036,7 +2097,7 @@
 		if (lobby.phase !== st.state) {
 			lobby.phase = st.state;
 			$('lb-start').disabled = false;
-			dropRejoinPrompt(lobby);
+			cancelRejoin(lobby);
 		}
 		$('lb-name').textContent = st.name;
 		$('lb-game').textContent = GAME_NAME[DxxBrowser.gameKey(st.game)] || st.game;
@@ -2198,8 +2259,8 @@
 	// The X and Esc: while the invite window is open they cancel it; while the lobby editor or the Level Viewer is open they close only it, never the lobby underneath.
 	function dismissModal() {
 		// The Rejoin password prompt sits over the open match lobby: its X closes only the prompt.
-		if (pendingServer && pendingServer.rejoinLobby && !$('password-modal').hidden) {
-			dropRejoinPrompt(pendingServer.rejoinLobby);
+		if (pendingServer && pendingServer.rejoin && !$('password-modal').hidden) {
+			cancelRejoin(pendingServer.rejoin.lobby);
 			return;
 		}
 		if (inviteJoin) {

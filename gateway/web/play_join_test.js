@@ -52,7 +52,7 @@ const descend = (node, out = []) => { for (const c of node.children) { out.push(
 const all = (root, sel) => descend(root).filter((c) => matches(c, sel));
 
 // Builds a shell in its own sandbox.  cfg is the /api/web-config reply.
-function makeShell(cfg, pathname, data, search) {
+function makeShell(cfg, pathname, data, search, beforeShell) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
 	const net = [];
@@ -129,6 +129,8 @@ function makeShell(cfg, pathname, data, search) {
 	// The data check reads IndexedDB; here retail data for both games is present unless a test says otherwise.
 	const have = {data: data !== false};
 	for (const f of SHELL_FILES) {
+		if (f === 'shell.js' && beforeShell)
+			beforeShell(sandbox);
 		vm.runInContext(read(f), sandbox, {filename: f});
 		if (f === 'shareware.js') {
 			// The cached files (name and byte length pairs, with the header each name starts with): retail for both games unless
@@ -1345,7 +1347,8 @@ async function matchLobbyScenarios() {
 		ws_url: '/ws/game/room-live', players: 2, max_players: 8, player_list: [{slot: 1, name: 'Rival'}]};
 	const page = async (opts) => {
 		opts = opts || {};
-		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', true, opts.search || '?game=d2&lobby=room-live&view=lobby');
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), '/', true,
+			opts.search || '?game=d2&lobby=room-live&view=lobby', opts.beforeShell);
 		shell.servers.push(Object.assign({}, LIVE, opts.listing || {}));
 		shell.el('password-modal').hidden = true;
 		shell.el('lobby-modal').hidden = true;
@@ -1370,6 +1373,8 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(sockets.length, 1, 'one lobby socket');
 		assert.ok(/\/ws\/lobby\/room-live\?/.test(sockets[0].url), 'it joins the lobby socket of the room, not the game socket: ' + sockets[0].url);
 		assert.strictEqual(el('lobby-modal').hidden, false, 'the lobby window is open at once');
+		assert.strictEqual(el('lb-start').hidden, true, 'Start stays hidden before the first state frame');
+		assert.strictEqual(el('lb-cancel').hidden, true, 'Cancel stays hidden before the first state frame');
 		sockets[0].open();
 		assert.deepStrictEqual(sockets[0].sent, [{type: 'auth', host_token: 'host-secret'}], 'the host reclaims its role');
 		state(shell, 'Ace', 'playing');
@@ -1498,7 +1503,43 @@ async function matchLobbyScenarios() {
 		assert.ok(/closed/.test(toasts(shell)), toasts(shell));
 		assert.strictEqual(shell.sockets.length, 0);
 	}
-	// A protected Rejoin asks for its password with the lobby still open underneath, and a post-game turn cancels the join.
+	// A join check that finishes after post-game cannot open a protected Rejoin prompt.
+	{
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true, allow_join_in_progress: false}});
+		const {el, sockets, replies} = shell;
+		sockets[0].open();
+		state(shell, 'Rival', 'playing');
+		let answer;
+		replies.joinCheck = () => new Promise((resolve) => { answer = resolve; });
+		const rejoin = el('lb-rejoin').listeners.click();
+		await shell.settle();
+		state(shell, 'Rival', 'postgame', {post_game: true});
+		answer({status: 200, body: {admitted: true}});
+		await rejoin;
+		await shell.settle();
+		assert.strictEqual(el('password-modal').hidden, true, 'a late join check cannot open a password prompt');
+	}
+	// A protected Rejoin that passes the join check can submit its password and boot.
+	{
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true, allow_join_in_progress: false}});
+		const {el, sockets, scripts} = shell;
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		assert.strictEqual(el('password-modal').hidden, false, 'Rejoin opens the password prompt');
+		assert.strictEqual(shell.stub.fullscreen, 0, 'the launcher stays visible until the password is accepted');
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		await shell.settle();
+		assert.strictEqual(scripts.length, 1, 'the password boots the engine');
+		const joined = [];
+		const engine = shell.sandbox.Module;
+		engine.dxxWebConnectServer = (url) => { joined.push(url); return true; };
+		engine.postRun[0]();
+		assert.deepStrictEqual(joined, ['wss://play.test/ws/game/room-live?token=tok-1']);
+		assert.strictEqual(el('password-modal').hidden, true, 'launch clears the prompt');
+	}
+	// The lobby stays open underneath a Rejoin prompt and its post-game turn cancels the join.
 	{
 		const shell = await page({hostToken: 'host-secret', listing: {password_required: true}});
 		const {el, sockets, scripts} = shell;
@@ -1569,6 +1610,67 @@ async function matchLobbyScenarios() {
 		await shell.settle();
 		assert.strictEqual(scripts.length, 0, 'dismissal during the data check boots nothing');
 		assert.strictEqual(el('lobby-modal').hidden, false, 'and leaves the lobby open');
+	}
+	// A Rejoin still waiting for pilot settings keeps its prompt cancelable until launch commits.
+	{
+		let releaseSettings;
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
+			beforeShell: (sandbox) => {
+				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
+			}});
+		const {el, sockets, scripts} = shell;
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		assert.strictEqual(scripts.length, 0, 'the engine waits for pilot settings');
+		assert.strictEqual(el('password-modal').hidden, false, 'the pending launch still owns the prompt');
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		assert.strictEqual(el('password-modal').hidden, true, 'post-game clears the prompt during the settings read');
+		releaseSettings(null);
+		await shell.settle();
+		assert.strictEqual(scripts.length, 0, 'the late settings read cannot boot the ended match');
+		assert.strictEqual(el('lobby-modal').hidden, false, 'the same lobby stays open');
+	}
+	// A fullscreen request may finish after the lobby has canceled Rejoin.
+	for (const startNextMatch of [false, true]) {
+		let releaseSettings;
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
+			beforeShell: (sandbox) => {
+				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
+			}});
+		const {el, sockets, scripts, sandbox, stub} = shell;
+		const viewport = el('viewport');
+		const requestFullscreen = viewport.requestFullscreen;
+		let finishFullscreen;
+		viewport.requestFullscreen = () => new Promise((resolve) => {
+			finishFullscreen = () => resolve(requestFullscreen());
+		});
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		assert.ok(finishFullscreen, 'Rejoin has a fullscreen request in flight');
+		assert.strictEqual(sandbox.document.fullscreenElement, null);
+
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		assert.strictEqual(el('password-modal').hidden, true);
+		if (startNextMatch) {
+			viewport.requestFullscreen = requestFullscreen;
+			await el('lb-start').listeners.click();
+			assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'Start Next Match owns fullscreen');
+		}
+		const exits = stub.exits;
+		finishFullscreen();
+		releaseSettings(null);
+		await shell.settle();
+		assert.strictEqual(scripts.length, 0, 'the canceled Rejoin cannot boot');
+		assert.strictEqual(el('lobby-modal').hidden, false);
+		assert.strictEqual(sandbox.document.fullscreenElement, startNextMatch ? viewport : null,
+			'a late Rejoin request releases fullscreen unless a newer launch owns it');
+		assert.strictEqual(stub.exits, exits + (startNextMatch ? 0 : 1));
 	}
 }
 

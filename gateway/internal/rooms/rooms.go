@@ -347,11 +347,18 @@ type room struct {
 	// the level reset), so occupancy seen in that window is not evidence that a
 	// member of the new round connected and must not end the startup grace.
 	roundStarting bool
+	// roundResetSeen records that the new round reported a clear latch while
+	// waiting. Its next occupied sample can then belong to this round even
+	// if the gateway missed play and first sees it in intermission.
+	roundResetSeen bool
 	// roundGen counts the next rounds started from the post-game lobby.  A reap
 	// poll captures it before it asks the server for status and drops its sample
 	// if a Start bumped it meanwhile: that sample describes the previous round.
 	// It is guarded by Manager.mu.
 	roundGen int
+	// Only one periodic reap or lobby handshake may sample this room at a time.
+	// Never acquire this lock under Manager.mu.
+	reapMu sync.Mutex
 }
 
 // Manager owns the spawned rooms.
@@ -1429,15 +1436,16 @@ func (m *Manager) reapOnce(now time.Time) {
 }
 
 func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
-	m.reapResolve(now, r, ep, false)
-}
-
-// reapResolve is one reaper look at a room.  returning marks a look made for a
-// player coming back to the lobby: a later round with no players that is not in
-// play has ended even if no poll ever saw it play, since the returning player
-// is the one who just left it.
-func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, returning bool) {
+	if !r.reapMu.TryLock() {
+		// The poll already in flight can resolve the phase for this lobby.
+		return
+	}
+	defer r.reapMu.Unlock()
 	m.mu.Lock()
+	if m.rooms[r.id] != r {
+		m.mu.Unlock()
+		return
+	}
 	staging := r.lobby != nil && !r.lobby.postGame && !r.lobby.live
 	gen := r.roundGen
 	m.mu.Unlock()
@@ -1472,7 +1480,10 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 	// The engine clears its per-round latch when the round starts, so in a later
 	// round it also ends the grace: somebody did connect, even if they were gone
 	// before any poll saw them.
-	roundLatched := r.laterRound && st.RoundOccupied
+	if r.roundStarting && st.State == "waiting_for_players" && !st.RoundOccupied {
+		r.roundResetSeen = true
+	}
+	roundLatched := st.RoundOccupied && (!r.roundStarting || r.roundResetSeen || st.State == "playing" || st.State == "waiting_for_players")
 	if r.roundStarting && (now.Sub(r.started) > m.grace || st.State == "playing" && st.Players > 0 || roundLatched) {
 		r.roundStarting = false
 	}
@@ -1487,30 +1498,26 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 		// per-round one.
 		r.occupied = true
 	}
-	if st.State == "playing" && st.Players > 0 {
+	if st.State == "playing" && !r.wasLive {
 		r.wasLive = true
+		if r.lobby != nil && r.lobby.live {
+			m.broadcastStateLocked(r)
+		}
 	}
 	post := r.lobby != nil && r.lobby.postGame
-	// A match that has finished keeps its lobby instead of the room being torn
-	// down: newcomers may join and the host may start the next round.  A room
-	// whose players simply left mid-round is still reaped.
-	// A fresh round that ended with the latch set and nobody left is a match
-	// that ran, even if the reaper never saw it in play.  The players still
-	// syncing into the round show up in st.Players, so they never match this.
-	abortedRound := r.freshRound && st.EverOccupied && st.Players == 0
-	endedLater := r.laterRound && st.Players == 0 && (r.occupied || returning || now.Sub(r.started) > m.grace)
+	// Intermission ends a round. Waiting for players only ends a round that
+	// already ran and has emptied, including a quick abort between status polls.
+	ran := r.occupied && (r.wasLive || roundLatched && (r.freshRound || r.laterRound))
+	ended := ran && (st.State == "intermission" || st.State == "waiting_for_players" && st.Players == 0)
+	// Preserve the bounded startup grace for a next round that nobody joins.
+	nextRoundTimedOut := r.laterRound && st.Players == 0 && now.Sub(r.started) > m.grace
 	openPost := !post && (r.lobby == nil || r.lobby.live) && st.State != "playing" &&
-		((r.occupied && (r.wasLive || abortedRound)) || endedLater)
-	// The engine can publish an empty "playing" status for a moment after the last
-	// player of a later round leaves, before it goes back to waiting.  A round
-	// known only from the per-round latch is not reaped on that sample: the lobby
-	// opens when the engine publishes its next state.
-	holdEmptyPlaying := roundLatched && !r.wasLive && st.State == "playing" && st.Players == 0
+		(ended || nextRoundTimedOut)
 	expired := false
-	if !openPost && !holdEmptyPlaying {
+	if !openPost {
 		if post {
 			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.postGameGrace()
-		} else if r.lobby == nil || r.lobby.live {
+		} else if st.State != "playing" && (r.lobby == nil || r.lobby.live) {
 			expired = st.Players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
 		}
 	}
