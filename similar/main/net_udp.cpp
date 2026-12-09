@@ -404,6 +404,7 @@ static void net_udp_listen();
 }
 namespace dsx {
 static bool dedicated_match_had_player;
+static bool dedicated_round_had_player;
 namespace multi {
 namespace udp {
 const dispatch_table dispatch{};
@@ -2104,7 +2105,7 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 
 	if (!udp_packet::valid_player(pnum, Netgame.max_numplayers) || pnum == 0 || pnum == Player_num || pnum > N_players)
 		return;
-	dedicated_match_had_player = true;
+	dedicated_match_had_player = dedicated_round_had_player = true;
 	
 	if (Newdemo_state == ND_STATE_RECORDING) {
 		int new_player;
@@ -3008,6 +3009,10 @@ void net_udp_send_rejoin_sync(const Network_player_added network_player_added, c
 		return;
 	}
 
+	/* A reclaimed retained slot never passes through net_udp_new_player, so the
+	 * per-round latch is set here for every successfully synced player. */
+	dedicated_round_had_player = true;
+
 	if (network_player_added != Network_player_added::_0)
 	{
 		const UDP_sequence_addplayer_packet add(UDP_sync_player.rank, UDP_sync_player.callsign, UDP_sync_player.player_num);
@@ -3108,7 +3113,7 @@ static void net_udp_add_player(const UDP_sequence_request_packet &p, const struc
 	}
 
 	Netgame.players[N_players].callsign = p.callsign;
-	dedicated_match_had_player = true;
+	dedicated_match_had_player = dedicated_round_had_player = true;
 	::dcx::dedicated_gateway_player[N_players] = ::dcx::UDP_CurrentReceivePeer;
 	Netgame.players[N_players].protocol.udp.addr = udp_addr;
 	Netgame.players[N_players].identity = UDP_Transport.mux.identity_of(::dcx::UDP_CurrentReceivePeer);
@@ -8470,6 +8475,16 @@ unsigned dedicated_udp_occupancy_player_count()
 bool dedicated_udp_match_ever_occupied()
 {
 	return dedicated_match_had_player;
+}
+
+bool dedicated_udp_round_ever_occupied()
+{
+	return dedicated_round_had_player;
+}
+
+void dedicated_udp_reset_round_occupancy()
+{
+	dedicated_round_had_player = false;
 }
 
 bool dedicated_udp_all_players_finished()

@@ -76,6 +76,10 @@ bool dedicated_udp_join_in_progress();
 unsigned dedicated_udp_match_player_count();
 unsigned dedicated_udp_occupancy_player_count();
 bool dedicated_udp_match_ever_occupied();
+/* Like the match latch, but cleared by dedicated_udp_reset_round_occupancy()
+ * whenever a round starts, so it says whether a player connected this round. */
+bool dedicated_udp_round_ever_occupied();
+void dedicated_udp_reset_round_occupancy();
 bool dedicated_udp_all_players_finished();
 void dedicated_udp_reset_votes();
 void dedicated_udp_tally_votes(::dcx::udp_packet::vote_state_packet &);

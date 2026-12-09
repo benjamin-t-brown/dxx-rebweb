@@ -354,6 +354,88 @@ func TestPostGameNextRoundNobodyConnects(t *testing.T) {
 	requireEndsAfterGrace(t, h, resp.ID)
 }
 
+// A member joins the next round and leaves again between two reap polls, so no
+// poll ever sees a player.  The engine's ever_occupied latch is still set from
+// round one, so only its per-round latch tells this from a round nobody joined:
+// the quick abort opens the post-game lobby at once instead of leaving the room
+// in startup limbo until the grace runs out.
+func TestPostGameNextRoundQuickAbortOpensPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.39", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := openPostGameLobby(t, h, srv, resp.ID)
+	startNextRound(t, srv, lc, resp.HostToken, resp.ID)
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) || roomInPostGame(h, resp.ID) {
+		t.Fatal("next-round room did not stay in startup inside its grace")
+	}
+	// A player connected and left before the next poll.
+	fakeWrite(t, h, resp.ID, "round_occupied", "true")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) {
+		t.Fatal("next-round quick abort was reaped")
+	}
+	if !roomInPostGame(h, resp.ID) {
+		t.Fatal("next-round quick abort did not open the post-game lobby")
+	}
+}
+
+// The engine can report "playing" with nobody left for a moment after the last
+// player of the next round quits.  The per-round latch says somebody connected,
+// so that sample neither reaps the room nor opens the lobby early; the lobby
+// opens once the engine publishes its next state.
+func TestPostGameNextRoundQuickAbortSurvivesEmptyPlaying(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 1})
+	resp, err := h.m.Create(t.Context(), "198.51.100.41", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := openPostGameLobby(t, h, srv, resp.ID)
+	startNextRound(t, srv, lc, resp.HostToken, resp.ID)
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "playing")
+	fakeWrite(t, h, resp.ID, "round_occupied", "true")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) {
+		t.Fatal("empty playing status after a next-round quick abort reaped the room")
+	}
+	// Even past the startup grace the transient sample does not reap it.
+	h.m.reapOnce(time.Now().Add(time.Minute))
+	if !roomExists(h, resp.ID) {
+		t.Fatal("empty playing status past the grace reaped the room")
+	}
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now().Add(time.Minute))
+	if !roomExists(h, resp.ID) || !roomInPostGame(h, resp.ID) {
+		t.Fatal("post-game lobby did not open once the engine left playing")
+	}
+}
+
+// The per-round latch is cleared when the next round starts: the previous
+// round's latch, still reported until the engine resets, opens nothing early.
+func TestPostGameNextRoundStaleRoundLatchIgnored(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.40", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.ID
+	fakeWrite(t, h, id, "round_occupied", "true")
+	lc := openPostGameLobby(t, h, srv, id)
+	startNextRound(t, srv, lc, resp.HostToken, id)
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, id) || roomInPostGame(h, id) {
+		t.Fatal("a round nobody joined was judged by the previous round's latch")
+	}
+	requireEndsAfterGrace(t, h, id)
+}
+
 // A reap poll that sampled the previous round before the host's Start must not
 // apply that sample to the next round once it finally completes.
 func TestPostGameNextRoundDiscardsInFlightPreviousRoundPoll(t *testing.T) {

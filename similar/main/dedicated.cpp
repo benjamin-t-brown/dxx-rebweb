@@ -984,6 +984,7 @@ public:
 		o.set("players", dedicated_udp_match_player_count());
 		o.set("occupancy_players", dedicated_udp_occupancy_player_count());
 		o.set("ever_occupied", dedicated_udp_match_ever_occupied());
+		o.set("round_occupied", dedicated_udp_round_ever_occupied());
 		o.set("max_players", config.max_players);
 		o.set("spectators", dedicated_udp_spectator_count());
 		o.set("max_spectators", dedicated_udp_max_spectators());
@@ -1128,6 +1129,9 @@ public:
 		}
 		pending_mode = new_mode;
 		forced = force_request{*index};
+		/* The next round has begun as far as the host is concerned: players that connect
+		 * from now on are its players, and the previous round's latch must not speak for them. */
+		dedicated_udp_reset_round_occupancy();
 		return admin::result::success(level_json(*index));
 	}
 
@@ -1398,6 +1402,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				Netgame.gamemode = *mode;
 			}
 			load_rotation_level(rotation[current]);
+			dedicated_udp_reset_round_occupancy();
 			if (config.replays_enabled)
 			{
 				::dcx::replay::replay_begin_info replay;

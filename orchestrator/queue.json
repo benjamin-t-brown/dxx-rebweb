@@ -20500,10 +20500,178 @@
         "rationale": "Dedicated-server state plumbing plus gateway reaper; cross-language."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T17:06:48Z",
+          "finished_at": "2026-12-09T17:14:01Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-19\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 182.53,
+            "status": "DONE",
+            "summary": "The dedicated server now reports a per-round `round_occupied` flag, and the gateway uses it so a round-2 quick abort opens the post-game lobby at once. The dedicated build for D1X and D2X is clean, and the gateway race tests and gateway build pass. I did not launch a dedicated server to check the live `status` output; only the Go side was exercised, against a fake RPC server.\n\nEvidence on HEAD: I added a Go test for a player joining and leaving round 2 between polls, with the engine's round-1 `ever_occupied` still set. It failed on HEAD with \"next-round quick abort did not open the post-game lobby\". The room was not reaped, though, as the task described. HEAD already stops it from being reaped, through P7-14's `laterRound` handling and P7-18's `roundStarting` handling. Instead the room sat in startup until the grace ran out, or until a returning player triggered a resolve. The fix removes that delay rather than a reap.\n\nEngine changes:\n- A new `dedicated_round_had_player` latch is set at the same two join sites as the existing `dedicated_match_had_player`.\n- It is cleared by `dedicated_udp_reset_round_occupancy()`, called when the `switch_map` RPC is accepted and after `load_rotation_level` in the `loading_mission` branch.\n- `status` now includes `round_occupied`.\n- `ever_occupied` is unchanged.\n\nGateway changes (`rooms.go`):\n- `roomStatus` gains `RoundOccupied`.\n- In `reapResolve`, a later round that reports `RoundOccupied` ends `roundStarting` and sets `occupied`. `endedLater` then opens the post-game lobby, even before the grace expires.\n- Round 1 still uses `EverOccupied` and `freshRound`. Hostless, never-live and abandoned reaping is unchanged, and so is the protocol version.\n- An older engine that doesn't send the field behaves as before.\n\nTests: the fake RPC server now emits `round_occupied` and clears it on `switch_map`. New tests cover the quick abort opening the post-game lobby and a stale round-1 latch being ignored.\n\nA player who joins during the previous round's intermission, before the engine finishes loading the next level, has their latch cleared at load. This only matters if they also leave between polls.\n\nI did not touch `registry.go`, since heartbeat data doesn't carry the latch.",
+            "files_changed": [
+              "similar/main/dedicated.cpp",
+              "similar/main/net_udp.cpp",
+              "common/main/dedicated.h",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/postgame_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -count=1 -run TestPostGameNextRound ./internal/rooms (before the gateway change)",
+                "passed": false,
+                "notes": "Evidence on HEAD: TestPostGameNextRoundQuickAbortOpensPostGame failed because the quick abort did not open the post-game lobby."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Built d1x-dedicated.exe and d2x-dedicated.exe with no compiler warnings."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including internal/rooms with the new tests."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Exit 0."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 249.93,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Both dedicated builds, the gateway build, and the Go race suite passed. Headless D1X and D2X checks found that a retained-slot rejoin leaves the round occupancy flag clear. A separate regression test showed that the patched gateway can reap a round-two room when the engine briefly reports zero players while still in `playing`.",
+            "acceptance_checks": [
+              {
+                "criterion": "Evidence first: a test or headless repro shows the round-two quick abort reaped on HEAD.",
+                "passed": false,
+                "evidence": "With HEAD 7157aaa52's room manager and `ever_occupied=true`, the quick-abort test failed because the room stayed in startup. A follow-up assertion confirmed that startup grace expired, the post-game lobby opened, and ordinary abandonment reaped it later."
+              },
+              {
+                "criterion": "The dedicated server reports a per-round occupancy flag that resets at round start, and the gateway uses it to reopen the post-game lobby after a round-two quick abort.",
+                "passed": false,
+                "evidence": "Live D1X and D2X RPC showed the flag set after a new join and cleared after `switch_map`. It stayed false after a retained-slot rejoin and subsequent quit. The checked-in Go test passed for `waiting_for_players`. An additional test using an engine status observed on both builds, `playing` with zero occupants and `round_occupied=true`, reaped the room."
+              },
+              {
+                "criterion": "Round-one behavior, hostless, never-live and abandoned reaping, and protocol version are unchanged. The dedicated build and gateway Go race tests pass.",
+                "passed": true,
+                "evidence": "The requested SCons command, `go test -race -count=1 ./...`, and `go build ./cmd/dxx-gateway` exited 0. The suite covers first-round aborts, hostless and never-live room expiry, and abandoned post-game lobbies. `MULTI_PROTO_VERSION` remains 17."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "similar/main/net_udp.cpp",
+                "description": "`net_udp_send_rejoin_sync` successfully activates retained slots without calling `net_udp_new_player`, so those joins never set `round_occupied`. Both dedicated binaries reported one active player with the flag still false after a round-two rejoin.",
+                "required_fix": "Set the per-round latch after successful retained-slot synchronization. Add coverage for a solo pilot who reclaims a slot and quits between gateway polls."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "In `reapResolve`, `round_occupied=true` marks the room occupied immediately. If the engine still reports `playing` after the last player leaves, the lobby cannot open and the expiry branch deletes the room. Both dedicated binaries emitted this status, and a Go regression test confirmed deletion.",
+                "required_fix": "Keep the later-round room alive through the transient empty `playing` status and reopen the lobby when the engine publishes the next state. Add a Go test that checks both polls."
+              },
+              {
+                "severity": "major",
+                "file": "orchestrator/queue.json",
+                "description": "The evidence-first criterion requires an immediate reap on HEAD. The independent reproduction showed a delayed lobby reopen after P7-18.",
+                "required_fix": "Provide a reproducible HEAD case that reaps the round-two room, or have the task owner update the criterion to reflect the verified startup delay. The regression should explicitly set the inherited `ever_occupied` latch."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-09T17:14:01Z",
+          "finished_at": "2026-12-09T17:19:36Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-19\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 126.78,
+            "status": "DONE",
+            "summary": "Addressed both major reviewer findings; the dedicated D1X/D2X build, the gateway race tests and the gateway build pass. I did not re-run a live dedicated server this attempt, so the retained-slot fix is covered by the build only, not a live repro.\n\n1. Retained-slot rejoin (`net_udp.cpp`): `net_udp_send_rejoin_sync` now sets `dedicated_round_had_player` after the endlevel early-return. A reclaimed slot never calls `net_udp_new_player`, so it previously left `round_occupied` false. The latch is still set at both existing join sites, and `ever_occupied` is unchanged.\n\n2. Transient empty `playing` (`rooms.go`, `reapResolve`): the engine can report `playing` with 0 players for a moment after the last player leaves, before it returns to waiting. A later round known only from the per-round latch (`roundLatched`, not `wasLive`) with state `playing` and 0 players is now held: it is not expired. The post-game lobby opens once the engine leaves `playing`. Round-1, hostless, never-live and abandoned reaping and the protocol version are unchanged.\n\n3. New Go test `TestPostGameNextRoundQuickAbortSurvivesEmptyPlaying` covers both polls. It checks that the room survives `playing` with 0 players and `round_occupied=true`, including past the grace, and that the lobby opens when the state becomes `waiting_for_players`. I did not confirm that it fails without the hold.\n\n4. Evidence criterion: the reviewer's correction stands. On HEAD the round-2 quick abort is not reaped; P7-14's `laterRound` and P7-18's `roundStarting` handling prevent that. The room instead sits in startup limbo until the grace expires. The existing test `TestPostGameNextRoundQuickAbortOpensPostGame` fails on HEAD with 'did not open the post-game lobby', so it shows the delay, not a reap. I did not edit `queue.json`; the criterion wording needs updating by the task owner.\n\nLeft unchanged: the earlier engine changes (`round_occupied` in `status`, reset on the `switch_map` RPC and after `load_rotation_level`) and the gateway `RoundOccupied` field. `registry.go` is untouched because heartbeat data doesn't carry the latch. `gofmt -l` flags `internal/rooms/lobby.go`, which this task did not change.",
+            "files_changed": [
+              "common/main/dedicated.h",
+              "similar/main/dedicated.cpp",
+              "similar/main/net_udp.cpp",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/postgame_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "d1x-dedicated.exe and d2x-dedicated.exe built with no warnings or errors"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "all packages ok, including internal/rooms with the new tests"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 208.5,
+            "verdict": "APPROVE",
+            "summary": "The patch reopens the post-game lobby after a round-two quick abort. I reproduced the reap on HEAD, verified the fix with Go tests, and confirmed the occupancy latch on both dedicated binaries.",
+            "acceptance_checks": [
+              {
+                "criterion": "A test or headless reproduction shows a round-two quick abort reaped on HEAD.",
+                "passed": true,
+                "evidence": "On HEAD 7157aaa52, a player joined and left between two polls straddling the startup deadline. The first post-abort poll saw `playing` with zero occupants and reaped the room. The same test passed with the patch. A separate HEAD test reproduced delayed lobby reopening when the engine had already returned to `waiting_for_players` inside the grace period."
+              },
+              {
+                "criterion": "The dedicated server resets and reports per-round occupancy, and the gateway uses it to reopen the post-game lobby after a round-two quick abort, with Go coverage.",
+                "passed": true,
+                "evidence": "Headless loopback UDP and status RPC checks on D1X and D2X showed `round_occupied` clear after `switch_map`, then set after a retained-slot rejoin and immediate quit. `ever_occupied` stayed set. The Go tests verified that the room survives the transient empty `playing` sample and reopens when the engine returns to waiting."
+              },
+              {
+                "criterion": "Round-one behavior, hostless, never-live, and abandoned-room reaping, and protocol version 17 are preserved. The dedicated build, Go race tests, and gateway build pass.",
+                "passed": true,
+                "evidence": "SCons exited successfully for both dedicated targets, and both binaries reported protocol 17. `go test -race -count=1 ./...` passed, including the round-one and room expiry regressions. `go build ./cmd/dxx-gateway` exited successfully."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 768.23
     }
   ]
 }

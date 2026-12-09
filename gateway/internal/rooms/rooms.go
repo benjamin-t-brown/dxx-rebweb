@@ -1469,16 +1469,22 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 	}
 	// The next round's startup grace ends when the round is seen playing with
 	// players, or when the grace runs out and the usual rules take over.
-	if r.roundStarting && (now.Sub(r.started) > m.grace || st.State == "playing" && st.Players > 0) {
+	// The engine clears its per-round latch when the round starts, so in a later
+	// round it also ends the grace: somebody did connect, even if they were gone
+	// before any poll saw them.
+	roundLatched := r.laterRound && st.RoundOccupied
+	if r.roundStarting && (now.Sub(r.started) > m.grace || st.State == "playing" && st.Players > 0 || roundLatched) {
 		r.roundStarting = false
 	}
 	if r.roundStarting {
 		// Previous-round slots and the stale latch count for nothing yet.
 	} else if st.Players > 0 {
 		r.occupied = true
-	} else if st.EverOccupied && !r.occupied && !r.laterRound {
+	} else if !r.occupied && (st.EverOccupied && !r.laterRound || roundLatched) {
 		// The engine latches successful joins so a player who joins and
-		// leaves between gateway polls still ends startup grace.
+		// leaves between gateway polls still ends startup grace.  Its
+		// ever-occupied latch spans rounds, so a later round is judged by the
+		// per-round one.
 		r.occupied = true
 	}
 	if st.State == "playing" && st.Players > 0 {
@@ -1495,8 +1501,13 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 	endedLater := r.laterRound && st.Players == 0 && (r.occupied || returning || now.Sub(r.started) > m.grace)
 	openPost := !post && (r.lobby == nil || r.lobby.live) && st.State != "playing" &&
 		((r.occupied && (r.wasLive || abortedRound)) || endedLater)
+	// The engine can publish an empty "playing" status for a moment after the last
+	// player of a later round leaves, before it goes back to waiting.  A round
+	// known only from the per-round latch is not reaped on that sample: the lobby
+	// opens when the engine publishes its next state.
+	holdEmptyPlaying := roundLatched && !r.wasLive && st.State == "playing" && st.Players == 0
 	expired := false
-	if !openPost {
+	if !openPost && !holdEmptyPlaying {
 		if post {
 			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.postGameGrace()
 		} else if r.lobby == nil || r.lobby.live {
@@ -1529,18 +1540,19 @@ func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var st struct {
-		Players      int    `json:"players"`
-		Occupancy    *int   `json:"occupancy_players"`
-		EverOccupied bool   `json:"ever_occupied"`
-		State        string `json:"state"`
-		Mission      string `json:"mission"`
-		Title        string `json:"title"`
-		Level        int    `json:"level"`
+		Players       int    `json:"players"`
+		Occupancy     *int   `json:"occupancy_players"`
+		EverOccupied  bool   `json:"ever_occupied"`
+		RoundOccupied bool   `json:"round_occupied"`
+		State         string `json:"state"`
+		Mission       string `json:"mission"`
+		Title         string `json:"title"`
+		Level         int    `json:"level"`
 	}
 	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
 		return roomStatus{}, err
 	}
-	out := roomStatus{Players: st.Players, EverOccupied: st.EverOccupied, State: st.State,
+	out := roomStatus{Players: st.Players, EverOccupied: st.EverOccupied, RoundOccupied: st.RoundOccupied, State: st.State,
 		Mission: st.Mission, Title: st.Title, Level: st.Level}
 	if st.Occupancy != nil {
 		out.Players = *st.Occupancy
@@ -1553,10 +1565,14 @@ func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 type roomStatus struct {
 	Players      int
 	EverOccupied bool
-	State        string
-	Mission      string
-	Title        string
-	Level        int
+	// RoundOccupied is the engine's per-round latch: a player connected since
+	// the current round was loaded.  Unlike EverOccupied it starts clear in
+	// every round.
+	RoundOccupied bool
+	State         string
+	Mission       string
+	Title         string
+	Level         int
 }
 
 // captureScoreboard records the live match's scoreboard for the post-game

@@ -113,6 +113,10 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 	if b, err := os.ReadFile(filepath.Join(dir, "ever_occupied")); err == nil {
 		everOccupied = strings.TrimSpace(string(b)) == "true"
 	}
+	roundOccupied := false
+	if b, err := os.ReadFile(filepath.Join(dir, "round_occupied")); err == nil {
+		roundOccupied = strings.TrimSpace(string(b)) == "true"
+	}
 	res := "null"
 	switch req.Method {
 	case "status":
@@ -125,7 +129,7 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 			state = strings.TrimSpace(string(b))
 		}
 		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": state,
-			"mission": mission, "title": mission, "level": 1, "players": players, "occupancy_players": occupancyPlayers, "ever_occupied": everOccupied, "max_players": maxPlayers}
+			"mission": mission, "title": mission, "level": 1, "players": players, "occupancy_players": occupancyPlayers, "ever_occupied": everOccupied, "round_occupied": roundOccupied, "max_players": maxPlayers}
 		if configuredAllow != nil {
 			st["allow_join_in_progress"] = *configuredAllow
 		}
@@ -138,6 +142,8 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 	case "switch_map":
 		// Record the request so the test can assert what the gateway forwarded.
 		_ = os.WriteFile(filepath.Join(dir, "switch_map.json"), line, 0o600)
+		// The engine starts the round with a clear per-round occupancy latch.
+		_ = os.Remove(filepath.Join(dir, "round_occupied"))
 		res = `{"slug":"switched","level":1}`
 	case "players":
 		if b, err := os.ReadFile(filepath.Join(dir, "scores.json")); err == nil {
