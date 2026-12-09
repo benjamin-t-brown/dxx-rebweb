@@ -50,6 +50,11 @@ body.capture-wanted #capture-hint { display: block; }
 }
 #launch.hidden { display: none; }
 /* Game tabs left, callsign centered, actions right; the two side groups share equal width so the callsign stays mid-bar. */
+/* The title bar across the top of the server browser: the app icon and tagline. */
+#title-bar { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 16px; background: #2a2a2a; border-bottom: 1px solid #444; }
+.title-icon { width: 32px; height: 32px; }
+.title-text { color: #fff; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+body.sp-page #title-bar { display: none; }
 #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 8px 16px; border-bottom: 1px solid #333; background: #0a0a0a; }
 #game-tabs { display: flex; gap: 22px; flex: 1 1 0; min-width: 322px; }
 #mode-tabs { display: flex; gap: 6px; }
@@ -331,11 +336,9 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 7rem; }
 #server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 10rem; }
 #server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 5rem; }
-#server-table col.col-spec, #server-table th.col-spec, #server-table td.col-spec { width: 4rem; }
 #server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 5.5rem; }
 #server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 10rem; }
-/* Join sits at the left of its cell and Spec at the right, both the same fixed width, so every row lines up whether or
-   not it offers Spectate.  The cell must not clip or ellipsise its buttons (an ellipsis hides a whole button that does not fit). */
+/* Join sits at the left of its cell, at a fixed width, so every row lines up.  The cell must not clip or ellipsise its buttons (an ellipsis hides a whole button that does not fit). */
 #server-table td.col-join { white-space: nowrap; text-align: left; overflow: visible; text-overflow: clip; }
 #server-table td.col-join button { margin: 0 2px; box-sizing: border-box; text-align: center; }
 #server-table td.col-join button.join { width: 4.5rem; padding-left: 4px; padding-right: 4px; }

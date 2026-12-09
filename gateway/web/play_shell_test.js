@@ -40,17 +40,18 @@ for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscre
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
 assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
 assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
-assert.strictEqual((main.match(/<th\b/g) || []).length, 7, 'server table has 7 columns');
+assert.strictEqual((main.match(/<th\b/g) || []).length, 6, 'server table has 6 columns');
 // Fixed column layout: the RTT cell reserves its width and the table never re-flows as ping digits change.
-assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-spec"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
+assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
 assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
 const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
 assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
 assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*5\.5rem/.test(css), 'the RTT column reserves its width');
 assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
 assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*13rem/.test(css), 'the name column reserves a readable width');
-assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*10rem/.test(css), 'the Join/Spectate column has a fixed width');
-assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*width:\s*4\.5rem/.test(css) && !/button\.spectate\s*\{/.test(css), 'Join and Spec are the same fixed size, Join at the left and Spec at the right, so rows line up');
+assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*10rem/.test(css), 'the Join column has a fixed width');
+assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server table has no spectator column');
+assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
 assert.ok(/#server-table\s*\{[^}]*min-width:\s*54.5rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
 assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*51.5rem/.test(css), 'the narrow table has its own scroll width');
 assert.ok(/@media \(max-width: 640px\)\s*\{[\s\S]*?#server-table col\.col-name[^{]*\{[^}]*width:\s*11rem/.test(css), 'the narrow table keeps a fixed name width');
@@ -91,6 +92,9 @@ assert.ok(/#cg-map-preview\s*\{[^}]*flex:\s*1 1 auto/.test(css) && /#cg-map-prev
 assert.ok(/\.cg-box\s*\{\s*width:\s*min\(560px, 100%\)/.test(css), 'the Change Map window keeps the compact box width');
 assert.ok(/\.mission-filter\s*\{[^}]*display:\s*flex/.test(css), 'Mission Pack and Search Maps share one filter row');
 assert.ok(/\.about-box\s*\{[^}]*width:\s*min\(520px/.test(css) && /class="about-icon" src="\/assets\/dxx-web\.png"/.test(html), 'About is 520px wide and headed by the app icon');
+assert.ok(html.indexOf('id="title-bar"') < html.indexOf('id="topbar"') && html.includes('DXX-RebWeb - Browser-based classic Descent!') && /id="title-bar">\s*<img class="title-icon" src="\/assets\/dxx-web\.png"/.test(html), 'a title bar with the icon and tagline sits above the top bar');
+assert.ok(/#title-bar\s*\{[^}]*justify-content:\s*center/.test(css), 'the title bar content is centered');
+assert.ok(/body\.sp-page #title-bar\s*\{[^}]*display:\s*none/.test(css), 'the title bar belongs to the server browser, not the Singleplayer page');
 const ivHtml = html.slice(at('id="invite-modal"'), at('id="callsign-modal"'));
 for (const id of ['iv-callsign', 'iv-callsign-msg', 'iv-data-status', 'iv-data-dropzone', 'iv-data-file', 'iv-data-url', 'iv-data-url-load', 'iv-data-bar', 'iv-data-detail', 'iv-join', 'iv-cancel'])
 	assert.ok(ivHtml.includes('id="' + id + '"'), 'Join Lobby has #' + id);
@@ -2030,9 +2034,9 @@ const activeProfileKey = () => 'dxx.settings:' + (storeMap.get('dxx.game') || 'd
 const saved = () => JSON.parse(storeMap.get(activeProfileKey()));
 // Join button of the row for a server name in the server table.
 const joinOf = (name) => {
-	const row = el('server-body').children.find((tr) => tr.children.length === 7 && tr.children[0].text === name);
+	const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
 	assert.ok(row, 'server row ' + name);
-	return row.children[6].children[0];
+	return row.children[5].children[0];
 };
 
 // ---- P7-06 fixtures: compiled level bytes and a DHF HOG around them ----
@@ -2657,7 +2661,7 @@ async function mapShellChecks() {
 	try {
 		sandbox.DxxShell.setGame('d2');
 		await settle();
-		const row = el('server-body').children.find((tr) => tr.children.length === 7 && tr.children[0].text === 'X');
+		const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === 'X');
 		assert.ok(row, 'the D2 server row exists');
 		row.listeners.click();
 		for (let i = 0; i < 200; i++) {
@@ -2667,6 +2671,7 @@ async function mapShellChecks() {
 		}
 		const details = el('server-body').children[1];
 		assert.ok(details && details.className === 'roster', 'expanding a server adds its details row');
+		assert.strictEqual(details.children[0].colSpan, 6, 'the details row spans the six server-table columns');
 		const box = details.children[0].children[0];
 		assert.ok(box && /map-preview/.test(box.className), 'the details row carries the preview');
 		const previewCanvas = box.children.find((c) => c.tag === 'canvas');
@@ -3783,7 +3788,8 @@ setImmediate(async () => {
 	// Top-bar tab filters the server table; no Game column.
 	sandbox.DxxShell.setGame('d1');
 	assert.strictEqual(el('server-body').children.length, 1, 'D1 tab shows only D1 servers');
-	assert.strictEqual(el('server-body').children[0].children.length, 7, 'server row has 7 cells');
+	assert.strictEqual(el('server-body').children[0].children.length, 6, 'server row has 6 cells: no spectator column');
+	assert.ok(!el('server-body').children[0].children.some((td) => td.children.some((c) => /spec/i.test(c.textContent))), 'no Spectate button in the server row');
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
 	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);

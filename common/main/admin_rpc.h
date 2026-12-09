@@ -1733,6 +1733,13 @@ public:
 				if (!v.is_bool())
 					return key + " must be a boolean";
 			}
+			else if (key == "max_spectators")
+			{
+				/* Spectating is parked (P7-13): only 0 is accepted. */
+				known = true;
+				if (!v.is_integer() || v.as_integer() != 0)
+					return "spectating is disabled: max_spectators must be 0";
+			}
 			else if (key == "visibility")
 			{
 				known = true;

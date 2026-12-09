@@ -529,6 +529,11 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"prune_disconnected_players":"yes"}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"reconnect_grace_seconds":601}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"allow_join_in_progress":"no"}}})"));
+	// Spectating is parked: only max_spectators 0 is accepted.
+	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":0}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":1}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":8}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":"0"}}})"));
 
 	// Events record the moderation actions, newest last, and honour the limit.
 	const auto events = h.call(R"({"id":1,"method":"recent_events","params":{"limit":3}})");

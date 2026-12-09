@@ -17808,56 +17808,453 @@
       "total_duration_sec": 846.51
     },
     {
-      "id": "P7-13",
+      "id": "P7-16",
       "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
-      "title": "Fix Spectating a Match Crashing/Freezing the Browser Client",
-      "description": "User report: \"when I spectate a game it just crashes the browser and doesn't work.\" Clicking Spectate on a live match in the server browser makes the tab crash or hang, and the spectator never sees the match. Spectate was added in P7-08 (commit 371c32d50). No logs were captured.\n\nSpectate path to investigate:\n- the server browser Spectate button (`gateway/web/play/shell.js` ~717-729) -> `joinServer(s, true)` (~1069);\n- `DxxBrowser.joinUrl(..., spectate)` adds `spectate=1` (`gateway/web/play/browser.js` ~90-103), and canSpectate/spectateLabel (~162-175);\n- `start`/`bootAfterGesture` -> `boot({spectate})` -> `Module.dxxWebConnectServer(wsUrl, callsign, name, 1)` (`contrib/emscripten/pre.js` ~1319);\n- `dxx_web_connect_server` (`similar/main/net_transport_web.cpp`);\n- spectator handling in `similar/main/net_udp.cpp` (UDP_spectators, UDP_requested_spectator, UDP_client_spectating, spectator_sync_state), plus `multi.cpp`, `gamerend.cpp`, `gamecntl.cpp`;\n- the gateway websocket relay/room join path, if spectate=1 changes it.\n\nRequired:\n1. REPRODUCE FIRST, headlessly. Build the D1 and D2 WASM. Start a local gateway and a dedicated server, put one headless browser client (or scripted player) into a live match, and have a second headless client spectate it. Extend `scratch/verify_web_join.mjs` / `scratch/verify_wasm_headless.mjs` or write a new scratch harness. Capture the console, `window.dxxFatal`, abort messages and whether the tab hangs (main-thread watchdog / page.evaluate timeout). Record the root cause in your summary: the exact failing function and the reason, e.g. an infinite loop waiting for sync, an out-of-range player index for a spectator slot, a null object/player dereference, an assert, or unbounded allocation.\n2. Fix the root cause in the smallest correct place, C++ or JS. Primary-source edits in `similar/main/*` / `common/*` / `contrib/emscripten/*` ARE allowed for this task. Spectators must not occupy a player slot or be counted as players. They must render the match from a valid observer viewpoint and must not send gameplay input.\n3. After the fix, a spectator joins a live D1 and D2 match, sees it for at least 30 seconds of game time without a crash, hang or fatal error, and can leave back to the server browser. Players in the match are unaffected: no desync and no kick.\n4. Add regression coverage. Use a native/unit test where the bug is in C++ logic. Add or update JS tests (play_join_test.js / play_shell_test.js) for any shell/browser.js part. Commit the headless harness under scratch/ and document how to run it at the top of the file.\n5. Rebuild the dedicated server too if net_udp.cpp changed, and keep the native/dedicated build green.\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.",
+      "title": "Remove All Spectate Entry Points (Web UI, Gateway, Client Flag & Dedicated Spectator Slots, D1X & D2X)",
+      "description": "User decision: spectating is parked (see backlog P7-13) and must be impossible to use. Remove every way to start spectating and leave the dormant engine internals in place. Do NOT rip out common/main/spectate.h, the spectator code paths in similar/main/net_udp.cpp/multi.cpp/gamerend.cpp/gamecntl.cpp/automap.cpp/gauges.cpp, the protocol v17 spectator opcodes, or the test-spectate-d1x/d2x unit tests. They stay compiled and their tests must still pass, so the backlog task can revive the feature.\n\nEntry points to remove (from git grep at 30032d017):\n1. Web shell: the Spectate button in the server table (gateway/web/play/shell.js ~717-729), the spectators/max_spectators cell (~666), and the spectate plumbing through joinServer(s, spectate) (~1066-1080), start/bootAfterGesture/boot({spectate}) (~958, ~1027, ~1121, ~1209). Remove the related .spectate CSS and its comment in shell.css (~343).\n2. gateway/web/play/browser.js: canSpectate, spectateLabel and their export (~162-175, ~285), and the spectate parameter / 'spectate=1' query in joinUrl (~90-103).\n3. contrib/emscripten/pre.js: Module.dxxWebConnectServer drops its spectate argument (~1313-1320) and always requests a normal join. dxx_web_connect_server in similar/main/net_transport_web.cpp must not be able to enter spectator mode. Keep the C export ABI simple, either by removing the parameter or by ignoring it with a comment.\n4. Gateway: remove the spectate=1 handling in gateway/cmd/dxx-gateway/main.go (~505-513) and gateway/internal/rooms/rooms.go (AdmitJoinSpectate ~647-656, the spectate bool in admitJoin ~658-676, the query check ~699-700). SECURITY: spectate used to bypass the join-in-progress / participant lock (`spectate || !live || ...`). After this change a ?spectate=1 socket must be treated exactly like a normal join, with every gate applied. Add a Go test proving it. Stop exposing spectators/max_spectators in the public server-list JSON (gateway/internal/registry/registry.go ~79-80, ~374-375, ~431). Dedicated heartbeats may still carry the fields: accept and ignore them so older servers do not fail validation (~591-647).\n5. Native/WASM client flag: remove -spectate (similar/misc/args.cpp ~366-367, CGameArg.MplSpectate in common/include/args.h ~132-133) and every reader of MplSpectate. The client must never send a spectator join request.\n6. Dedicated server (similar/main/dedicated.cpp): spectator slots are always 0. The default max_spectators becomes 0. The server.json key and the admin RPC 'set max_spectators' accept only 0 and reject anything else with a clear 'spectating is disabled' error. dedicated_udp_configure_spectators is always called with 0. A spectator join request that still arrives (e.g. from an old client) is refused through the existing 'no spectator slots' path without crashing and without taking a player slot. Server info / RPC output may drop the spectator fields or report 0, but keep the gateway admin dashboard working.\n7. Tests: update gateway/web/play_test.js, play_join_test.js, play_shell_test.js, gateway/internal/rooms/rooms_test.go and gateway/internal/registry/registry_test.go. Drop the spectate assertions and add absence/rejection assertions. Add a native or RPC-level check that max_spectators>0 is rejected, if practical.\n\nKeep-list: replays (P7-09: similar/main/replay.cpp, common/main/replay.h, gateway/internal/replays, gateway/web/play/replay.js, its follow-cam/free-fly) are separate code and must keep working; replay_test.js must pass. Do not touch orchestrator/, AGENTS.md, scratch/park/.\n\nCONCURRENT USER EDITS: the working tree has uncommitted user changes to gateway/web/play/index.html, gateway/web/play/shell.css and gateway/web/play_shell_test.js (a #title-bar above the top bar). They belong to the user. Never revert or reformat them, and only add or remove spectate-related lines in those files. Reviewer: judge only this task's changes.\n\nNo browser or game run is needed for this task. Use unit, Node and Go tests and builds. If you do launch anything, it must be headless and silent (SDL dummy drivers, headless Chromium --mute-audio, pointer-lock/fullscreen stubbed). Give every long command a bounded timeout. If something blocks you, return BLOCKED with evidence. Do not loop.\n\nFINAL PASS (facilitator note, supersedes earlier instructions): two attempts are done and the working tree already holds the removal. Sol approved everything except TWO items. Fix ONLY these two. Do not refactor or touch anything else, and do not rerun the full builds unless a changed file needs it.\n1. (major) gateway/cmd/dxx-gateway: add a regression test that builds the PRODUCTION admission wiring (the real AdmitJoin callback main.go installs on the /ws/game/{id} route, not a test-local callback) and asserts HTTP 409 for a newcomer on a locked live match, both with and without the legacy ?spectate=1 query. If the wiring is not testable from main.go as written, extract the smallest helper that lets both main.go and the test share it. Keep the behaviour identical.\n2. (minor) similar/main/dedicated.cpp: the max_spectators config parser uses JsonCpp isUInt(), which accepts floating-point 0.0. Reject Json::realValue before the zero check and keep the 'spectating is disabled' message. Cover integer 0 (accepted) and 0.0 (rejected) in config validation, with a unit test if one exists for the config path; otherwise verify with a short compiled probe and report the output.\nRun: `cd gateway && go test -race -count=1 ./...`, the Node suite, the d1x/d2x dedicated build, and `git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js similar/misc/args.cpp common/include/args.h` (must print nothing). Bounded timeouts on every command. If blocked, return BLOCKED with evidence. Do not loop.",
       "depends_on": [
         "P7-12"
       ],
       "target_files": [
-        "similar/main/net_udp.cpp",
-        "similar/main/net_transport_web.cpp",
-        "similar/main/multi.cpp",
-        "similar/main/gamerend.cpp",
-        "similar/main/gamecntl.cpp",
-        "contrib/emscripten/pre.js",
         "gateway/web/play/shell.js",
         "gateway/web/play/browser.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/index.html",
+        "contrib/emscripten/pre.js",
+        "similar/main/net_transport_web.cpp",
+        "gateway/cmd/dxx-gateway/main.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/internal/registry/registry.go",
+        "gateway/internal/registry/registry_test.go",
+        "similar/misc/args.cpp",
+        "common/include/args.h",
+        "similar/main/dedicated.cpp",
+        "gateway/web/play_test.js",
         "gateway/web/play_join_test.js",
-        "scratch/verify_web_join.mjs"
+        "gateway/web/play_shell_test.js"
       ],
       "acceptance_criteria": [
-        "Root cause of the spectate crash/hang is identified and stated with evidence from a headless reproduction.",
-        "A headless spectator joins a live D1 and a live D2 match, watches for 30s+ without crash, hang or dxxFatal, and leaves cleanly.",
-        "The spectator takes no player slot, sends no gameplay input, and causes no desync or kick for players.",
-        "Regression tests cover the fix. The headless spectate harness is in scratch/ with run instructions.",
-        "WASM, dedicated and native builds succeed. Node web tests and Go race tests pass."
+        "The web client has no Spectate button, no spectator count column and no spectate code path: `git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js` returns nothing.",
+        "Module.dxxWebConnectServer and dxx_web_connect_server cannot start a spectator session. The -spectate command-line flag and CGameArg.MplSpectate are gone.",
+        "The gateway has no spectate admission path. A ?spectate=1 game socket goes through the normal join gates, including the join-in-progress lock, and a Go test proves it. The public server list no longer exposes spectators/max_spectators, and heartbeats that carry them are still accepted.",
+        "Dedicated servers always run with 0 spectator slots. max_spectators>0 in server.json or via admin RPC is rejected with a clear error, and a stray spectator join request is refused without a crash or a player slot being taken.",
+        "Dormant spectate internals (spectate.h, net_udp/multi spectator paths, v17 opcodes) still compile, and test-spectate-d1x/d2x still pass. Replays still work, and replay_test.js and the replay Go tests pass.",
+        "The user's uncommitted #title-bar edits in index.html/shell.css/play_shell_test.js are intact.",
+        "WASM, dedicated and native test builds succeed. The Node web tests and Go race tests pass."
       ],
       "verification_commands": [
         "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
         "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
-        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
-        "cd gateway && go test -race -count=1 ./..."
+        "scons sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests -j8 check",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js && node gateway/web/replay_test.js",
+        "cd gateway && go test -race -count=1 ./...",
+        "git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js similar/misc/args.cpp common/include/args.h gateway/cmd gateway/internal/rooms/rooms.go"
       ],
       "model_recommendations": {
-        "implementor": "smart",
+        "implementor": "competent",
         "reviewer": "smart",
-        "rationale": "Cross-layer netcode/WASM crash needing reproduction and root-cause analysis."
+        "rationale": "Mechanical removal of entry points with a clear keep-list; reviewer must check the join-gate security change."
       },
-      "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
+      "max_attempts": 1,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T01:27:13Z",
+          "finished_at": "2026-12-09T01:46:21Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-16\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 584.73,
+            "status": "DONE",
+            "summary": "Spectate entry points removed across the web shell, browser.js, pre.js/C export, gateway, native client flag, and dedicated server. Dormant engine internals (spectate.h, net_udp/multi spectator paths, v17 opcodes, test-spectate-d1x/d2x) stay compiled. Web: Spectate button, Spec column (index.html col/th and shell.js cell and button), canSpectate/spectateLabel exports, and the joinUrl spectate param are removed; the user's #title-bar edits are untouched. Module.dxxWebConnectServer and dxx_web_connect_server dropped the spectate argument (web_connect_request.spectate removed); manual_join_menu no longer takes a spectate flag; UDP_requested_spectator is always false on join paths; the -spectate flag and CGameArg.MplSpectate are removed. Gateway: AdmitJoinSpectate and the spectate bool are removed; ?spectate=1 on the WebSocket and join-check gets the normal AdmitJoin gates; public Server JSON no longer exposes spectators/max_spectators; heartbeats still accept and ignore those fields. Dedicated: max_spectators defaults to 0; server.json and admin set_rules reject non-zero values with 'spectating is disabled' messages; dedicated_udp_configure_spectators is always called with 0, so a spectator request hits the existing denied_disabled path without taking a player slot. Tests: play_test, play_shell_test and play_join_test have absence assertions (6-cell row, no Spectate button); rooms_test has a Go test proving ?spectate=1 is refused on a live join-in-progress-off match via join-check and AdmitJoin; registry_test has a heartbeat test that accepts spectator fields without listing them. common/unittest/net_transport.cpp was edited (not in the expected list) because the removed field broke its calls. Not done: an RPC or native check that max_spectators>0 is rejected, since there is no practical unit harness for dedicated.cpp config/RPC parsing. Native P2P hosts still advertise spectator slots in game info; that is out of scope because the spec covers dedicated servers only.",
+            "files_changed": [
+              "common/include/args.h",
+              "common/main/net_transport.h",
+              "common/unittest/net_transport.cpp",
+              "contrib/emscripten/pre.js",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/registry_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_test.js",
+              "similar/main/dedicated.cpp",
+              "similar/main/net_transport_web.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/misc/args.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; WASM build links cleanly."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0; D1X and D2X dedicated builds succeed."
+              },
+              {
+                "command": "scons sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests -j8 check",
+                "passed": true,
+                "notes": "Exit 0; test-spectate-d1x, test-spectate-d2x, test-replay, test-net-transport and test-mapvote all report No errors detected."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js && node gateway/web/replay_test.js",
+                "passed": true,
+                "notes": "All six pass; replay_test.js reports all replay tests passed."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including rooms (new ?spectate=1 gate test), registry (heartbeat spectator-field test) and cmd/dxx-gateway. gofmt clean after a registry.go fix."
+              },
+              {
+                "command": "git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js similar/misc/args.cpp common/include/args.h gateway/cmd gateway/internal/rooms/rooms.go (excluding replay)",
+                "passed": true,
+                "notes": "No matches."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 562.43,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The web controls and client flag are removed. Two spectator entry paths remain in the UDP engine, the admin RPC rejects even zero, and the Go regression test misses the game WebSocket route.",
+            "acceptance_checks": [
+              {
+                "criterion": "Remove the Spectate button, spectator count column, and web spectate plumbing.",
+                "passed": true,
+                "evidence": "The required git grep returned no matches. The server table has six headers and six cells per server row. All six requested Node tests passed."
+              },
+              {
+                "criterion": "Remove the browser and native options that request a spectator join.",
+                "passed": true,
+                "evidence": "Both WASM binaries export the three-argument dxx_web_connect_server. The JS wrapper passes three arguments, and grep found neither the -spectate flag nor MplSpectate in client source."
+              },
+              {
+                "criterion": "Apply normal admission gates to game WebSockets carrying ?spectate=1 and prove it with a Go test.",
+                "passed": false,
+                "evidence": "The production bridge calls AdmitJoin before upgrading and ignores the legacy query. The new test checks the HTTP join-check endpoint and calls AdmitJoin directly. Coverage of the production game WebSocket route is missing."
+              },
+              {
+                "criterion": "Omit spectator counts from the public server list and accept legacy heartbeats.",
+                "passed": true,
+                "evidence": "The public handlers serialize registry.Server, which has neither spectator field. The legacy heartbeat with both fields returned 204 in the passing Go test."
+              },
+              {
+                "criterion": "Keep dedicated spectator slots at zero, enforce zero-only configuration and RPC, and refuse stray requests without taking a player slot.",
+                "passed": false,
+                "evidence": "Both dedicated configuration calls pass zero, server.json rejects positive values with the required diagnostic, and the live-match refusal returns before slot allocation. A compiled probe showed that the RPC validator returns \"unknown rule: max_spectators\" for both zero and one."
+              },
+              {
+                "criterion": "Leave spectator internals dormant while preserving protocol v17 and replay behavior.",
+                "passed": false,
+                "evidence": "Protocol v17 and the spectator and replay sources remain in place. Both spectator unit binaries passed all six cases, and the native, Node, and Go replay tests passed. Native hosts can still grant spectator slots, and clients can still accept an unsolicited spectator state or sync."
+              },
+              {
+                "criterion": "Preserve the user's uncommitted title-bar edits.",
+                "passed": true,
+                "evidence": "The title-bar markup, CSS, and three assertions remain in the diff. play_shell_test.js passed."
+              },
+              {
+                "criterion": "Verify WASM, dedicated, and native test builds plus the Node and Go race suites.",
+                "passed": false,
+                "evidence": "All requested Node tests and go test -race -count=1 ./... passed. Existing D1X and D2X WASM and dedicated binaries contain the current changes. Fresh WASM verification timed out during toolchain detection, the dedicated repeat timed out during compilation, and the native check failed in the unchanged PhysicsFS RWops fixture. A standalone PhysicsFS probe reproduced the initialization failure."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "common/main/admin_rpc.h",
+                "description": "The set_rules validator at line 1661 rejects max_spectators as an unknown rule before the dedicated zero-only handler runs. Both zero and one return the same error.",
+                "required_fix": "Accept integer zero in the dispatcher, return the spectating-disabled error for every other value, and add RPC tests for zero and a positive value."
+              },
+              {
+                "severity": "major",
+                "file": "similar/main/net_udp.cpp",
+                "description": "The shared spectator capacity starts at eight on line 816, and native peer hosts can still grant slots. The client also accepts spectator state and sync without a pending spectator request.",
+                "required_fix": "Set native host spectator capacity to zero and guard the client receive paths against unsolicited spectator state and sync. Keep the protocol opcodes, dormant engine code, and unit tests in place."
+              },
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms_test.go",
+                "description": "TestSpectateQueryGetsNoJoinInProgressBypass covers join-check and a direct AdmitJoin call. It would miss a regression in the production game-socket admission callback.",
+                "required_fix": "Add a Go test through the production /ws/game/{id} route that asserts a newcomer gets HTTP 409 before upgrade on a live match with join-in-progress disabled, with and without the legacy query."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/shell.js",
+                "description": "The expanded roster row still uses colSpan = 7 at line 727, creating an implicit seventh column in the six-column server table.",
+                "required_fix": "Set the details row span to six and assert it in the existing shell test."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/registry/registry_test.go",
+                "description": "The heartbeat test re-encodes a typed Server value after decoding the response. The decoder discards unknown keys, so the assertion can miss fields emitted directly by the public handler.",
+                "required_fix": "Assert that spectators and max_spectators are absent from the raw /api/servers response entry."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-09T01:46:21Z",
+          "finished_at": "2026-12-09T01:56:22Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-16\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 242.55,
+            "status": "DONE",
+            "summary": "Attempt 2 of P7-16 addresses all five reviewer findings and all verification commands now pass. This supersedes the earlier FAILED result, which was sent before the background builds finished. Changes: (1) common/main/admin_rpc.h validate_rules_patch has a max_spectators branch that accepts only integer 0 and otherwise returns \"spectating is disabled: max_spectators must be 0\"; common/unittest/admin_rpc.cpp adds cases for 0 (accepted) and 1, 8, \"0\" (rejected). (2) similar/main/net_udp.cpp: UDP_max_spectators defaults to 0; net_udp_process_game_info_heavy refuses a host game-info that assigns a spectator slot unless UDP_requested_spectator is set; the upid::spectate_state handler ignores state unless UDP_requested_spectator is set. (3) gateway/internal/rooms/rooms_test.go: the harness bridge wires AdmitJoin as cmd/dxx-gateway does, and TestGameSocketRouteRefusesSpectateQueryNewcomer expects HTTP 409 on /ws/game/{id} with and without ?spectate=1. (4) gateway/web/play/shell.js roster colSpan 7 -> 6, with a matching assertion in gateway/web/play_shell_test.js. (5) gateway/internal/registry/registry_test.go checks the raw /api/servers JSON for absent spectators and max_spectators. Verification: go test -race -count=1 ./... in gateway passes (all packages ok); the Node suite zip/play/play_shell/play_join/render/replay passes; git grep -i spectat over the listed paths is empty; the dedicated build (build-dedicated) exits 0; the native test build (build-tests, check) exits 0, with test-admin-rpc reporting 11 cases and no errors; the WASM build (build-wasm) exits 0 and links d1x-rebirth.js and d2x-rebirth.js. The user's #title-bar edits in index.html, shell.css and play_shell_test.js are intact. Not done: no native test drives max_spectators>0 through dedicated.cpp config or RPC parsing (the RPC validator is covered by the unit test instead). Dormant spectator internals, spectate.h, v17 opcodes and test-spectate-d1x/d2x are untouched.",
+            "files_changed": [
+              "similar/main/net_udp.cpp",
+              "common/main/admin_rpc.h",
+              "common/unittest/admin_rpc.cpp",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/registry/registry_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js && node gateway/web/replay_test.js",
+                "passed": true,
+                "notes": "All six suites pass, exit 0"
+              },
+              {
+                "command": "git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js similar/misc/args.cpp common/include/args.h gateway/cmd gateway/internal/rooms/rooms.go",
+                "passed": true,
+                "notes": "No matches"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Exit 0"
+              },
+              {
+                "command": "scons sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests -j8 check",
+                "passed": true,
+                "notes": "Exit 0; test-admin-rpc 11 cases no errors; the other native suites also report no errors"
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Exit 0; d1x-rebirth.js and d2x-rebirth.js linked"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 357.58,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The spectate entry points are removed, and the requested builds and test suites passed. The checked-in socket test misses the production callback where the bypass previously lived, and the dedicated config parser accepts floating-point zero.",
+            "acceptance_checks": [
+              {
+                "criterion": "The web client has no Spectate button, spectator count column, or spectate code path.",
+                "passed": true,
+                "evidence": "The requested git grep returned no matches. The Node shell tests passed and confirmed the server table and expanded roster use six columns."
+              },
+              {
+                "criterion": "The web connection exports and native clients cannot start spectating. The -spectate flag and CGameArg.MplSpectate are gone.",
+                "passed": true,
+                "evidence": "Both generated WASM loaders use the three-argument C export. The queued request carries no spectator flag, all remaining UDP spectator-request flag assignments set it to false, and clients reject unsolicited spectator assignments and state."
+              },
+              {
+                "criterion": "The legacy socket query follows normal admission, a checked-in Go test proves it, and the public list omits spectator fields while accepting legacy heartbeats.",
+                "passed": false,
+                "evidence": "An independent test of the production gateway returned the same HTTP 409 with and without ?spectate=1. The registry test passed and verified both fields are absent from the raw public JSON. The checked-in socket test installs its own callback, so it would miss a bypass reintroduced in production wiring."
+              },
+              {
+                "criterion": "Dedicated servers have zero spectator slots, accept only integer 0 in config and RPC, and refuse legacy spectator requests without consuming a player slot.",
+                "passed": false,
+                "evidence": "Both dedicated binaries rejected 1 and the string \"0\" with the disabled message, but both accepted 0.0 and moved on to the next config check. The RPC validator tests passed. Both server setup paths configure zero slots, and source inspection confirms that the legacy request handler returns before allocating a slot."
+              },
+              {
+                "criterion": "Dormant spectator internals and protocol v17 remain compiled, and spectator and replay tests pass.",
+                "passed": true,
+                "evidence": "Both spectator unit suites passed with six cases each. The v17 protocol definitions and replay sources are unchanged. The native replay suite, replay_test.js, and the Go replay package passed."
+              },
+              {
+                "criterion": "The user's uncommitted title-bar edits are intact.",
+                "passed": true,
+                "evidence": "The diff preserves the title bar markup, CSS, and assertions in all three protected files. The Node shell suite passed."
+              },
+              {
+                "criterion": "WASM, dedicated, and native test builds succeed, and the Node web suite and Go race suite pass.",
+                "passed": true,
+                "evidence": "All three SCons commands exited 0, all six Node suites passed, and go test -race -count=1 ./... passed. The WASM and native commands passed after rerunning with normal Windows access."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/rooms_test.go",
+                "description": "TestGameSocketRouteRefusesSpectateQueryNewcomer wires its own AdmitJoin callback and therefore bypasses the production callback where the old query exception lived.",
+                "required_fix": "Add a regression test in gateway/cmd/dxx-gateway that builds the production handler and verifies HTTP 409 for a newcomer to a locked live match, both with and without ?spectate=1."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/dedicated.cpp",
+                "description": "JsonCpp's isUInt() accepts floating-point zero. Both binaries accepted 0.0, which the previous integer config validation rejected and the current RPC validator still rejects.",
+                "required_fix": "Reject Json::realValue before checking for zero, preserve the disabled error message, and cover both integer zero and floating-point zero in config validation."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-09T01:58:16Z",
+          "note": "Final narrow pass: Sol approved all but the production-wiring Go test and the 0.0 config edge case",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T02:01:32Z",
+          "finished_at": "2026-12-09T02:19:33Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-16\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "haiku",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 812.02,
+            "status": "DONE",
+            "summary": "Final narrow pass for P7-16 is complete. (1) Added gateway/cmd/dxx-gateway/rooms_test.go TestBuiltGameSocketRefusesNewcomerToLockedMatch, which calls the real build() (the production handler, with the admitJoin closure main.go installs on /ws/game/{id}) and asserts HTTP 409 for a newcomer to a locked live match, with and without ?spectate=1. The live state comes from a loopback fake JSON-RPC status/players server configured as a static server with join-in-progress disabled, so no room process is spawned. No main.go change was needed, so no helper was extracted. The test first returned 403 because the production bridge rejects a missing Origin header; it now sends a browser Origin matching AllowedOrigins, which is the real path. (2) similar/main/dedicated.cpp: the max_spectators config check now rejects Json::realValue before the isUInt/zero check, keeping the 'spectating is disabled' message. A compiled JsonCpp probe of the exact predicate (MSYS2 libjsoncpp, in %TEMP, not the repo) gave: 0 accepted, 0.0 REJECTED, 1 REJECTED, \"0\" REJECTED, absent accepted. No config-path unit test exists, so the probe is the verification. The user's #title-bar edits in index.html, shell.css and play_shell_test.js are intact (title-bar still present). I did not touch any other file.",
+            "files_changed": [
+              "gateway/cmd/dxx-gateway/rooms_test.go",
+              "similar/main/dedicated.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "go test -race -count=1 -run TestBuiltGameSocketRefusesNewcomerToLockedMatch -v ./cmd/dxx-gateway/ (cd gateway)",
+                "passed": true,
+                "notes": "First run returned 403 (no Origin header, production origin rule); after adding the allowed Origin the test returns 409 for both the plain and ?spectate=1 routes."
+              },
+              {
+                "command": "go test -race -count=1 ./... (cd gateway)",
+                "passed": true,
+                "notes": "All packages ok: cmd/dxx-gateway, internal/admin, auth, bans, bridge, joinauth, missions, registry, replays, rooms, rpcclient, webshell, web."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js && node gateway/web/replay_test.js",
+                "passed": true,
+                "notes": "Each of the six suites exited 0."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Rebuilt similar/main/dedicated.cpp for D1X and D2X and linked d1x-dedicated.exe and d2x-dedicated.exe; scons reported done building targets."
+              },
+              {
+                "command": "JsonCpp probe of the max_spectators predicate (g++ -std=c++17 with MSYS2 ucrt64 jsoncpp, built in %TEMP)",
+                "passed": true,
+                "notes": "{max_spectators:0} accepted; 0.0 rejected; 1 rejected; \"0\" rejected; key absent accepted."
+              },
+              {
+                "command": "git grep -n -i spectat -- gateway/web/play contrib/emscripten/pre.js similar/misc/args.cpp common/include/args.h",
+                "passed": true,
+                "notes": "Empty output (git grep exit 1, no matches)."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 268.28,
+            "verdict": "APPROVE",
+            "summary": "Both final-pass fixes are verified. The production gateway returns HTTP 409 for a newcomer to a locked live match with either query form, and dedicated config accepts integer 0 while rejecting 0.0. No tracked files were edited during review.",
+            "acceptance_checks": [
+              {
+                "criterion": "The web shell has no Spectate button, spectator count column, or spectate join path.",
+                "passed": true,
+                "evidence": "The scoped git grep returned no matches. The Node shell suite verified the six-column table and the absence of a Spectate button."
+              },
+              {
+                "criterion": "The browser and native clients cannot request spectator mode.",
+                "passed": true,
+                "evidence": "Both generated WASM wrappers take three arguments. A Node probe confirmed that a legacy fourth argument is discarded. The C export queues only URL, callsign, and server name. The -spectate flag and MplSpectate are gone, and every remaining assignment to the client spectator request flag sets it to false."
+              },
+              {
+                "criterion": "The gateway applies normal admission to legacy spectator queries and omits spectator counts from the public list.",
+                "passed": true,
+                "evidence": "TestBuiltGameSocketRefusesNewcomerToLockedMatch exercised the production handler and verified HTTP 409 with and without ?spectate=1. The rooms tests also verified join-check rejection. The registry regression verified HTTP 204 for a heartbeat carrying legacy counts and confirmed both fields are absent from the public server list."
+              },
+              {
+                "criterion": "Dedicated servers expose zero spectator slots, reject nonzero settings, and safely refuse stray spectator requests.",
+                "passed": true,
+                "evidence": "Both dedicated configuration call sites pass 0. A compiled probe of the config parser check accepted integer 0 and an omitted key, and rejected 0.0, 1, and \"0\" with the message 'spectating is disabled'. The native RPC tests passed. Code inspection confirmed that a stray spectator request in a live match returns the existing disabled response before slot allocation. The gateway admin tests passed."
+              },
+              {
+                "criterion": "Dormant spectator internals, protocol v17, and replay support remain intact.",
+                "passed": true,
+                "evidence": "Both native spectator suites passed all six cases each. Both protocol v17 suites passed all 26 cases each. The native, Node, and Go replay suites passed."
+              },
+              {
+                "criterion": "The user's uncommitted title-bar edits are intact.",
+                "passed": true,
+                "evidence": "The working-tree diff retains the title-bar markup, styling, and assertions. The shell suite passed its checks for placement, centering, and single-player visibility."
+              },
+              {
+                "criterion": "WASM, dedicated, and native test builds succeed, and the Node and Go race suites pass.",
+                "passed": true,
+                "evidence": "The dedicated SCons command exited 0 for both targets. The existing D1X and D2X WASM build outputs were inspected, and Node validated both modules. The full native SCons check passed all 36 suites outside the Windows sandbox after PhysicsFS initialization failed inside it. All six Node suites and go test -race -count=1 ./... exited 0."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2828.84
     },
     {
       "id": "P7-14",
       "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
       "title": "Return the Host to the Post-Game Lobby When an Aborted Match Ends With No Players",
-      "description": "User request: \"if I create a game, start the game, then abort game and the game ends because there are no more players, then I should be returned to the post game lobby.\"\n\nCurrent behavior:\n- When the host leaves a live match through the in-game abort and no players remain, the client's `Module.onExit` (`gateway/web/play/shell.js` ~941) calls `reloadToBrowser()`, which lands on the server browser.\n- On the gateway, `reapTarget` (`gateway/internal/rooms/rooms.go` ~1522-1580) only opens the post-game lobby when `st.State != \"playing\"` while occupied and wasLive. \"A room whose players simply left mid-round is still reaped\" (`expired = st.Players == 0 && r.occupied`). The room is torn down, and the post-game poll (`pollBootRoom`, shell.js ~1047) never sees `isPostGame`.\n\nRequired:\n1. Gateway: when a room that was live (wasLive) and was created through the web lobby with a host still holding a valid host token becomes empty because its players left mid-round, open the persistent post-game lobby (`openPostGame`) instead of reaping the room. This includes the case where the host's own abort was the last leave. Keep the existing reaping rules for:\n   - rooms with no lobby/host, e.g. admin-started or native rooms;\n   - rooms that were never live;\n   - post-game lobbies that stay empty past the grace period.\n   The post-game lobby summary should reflect the aborted match without errors. Partial or empty scoreboards are fine.\n2. Client: when the engine exits (onExit) or the player aborts while `bootRoom` is set and this browser holds the room's host token (sessionStorage `hostTokenKey(room.id)`), do not go straight to the server browser. Poll `/api/servers/{id}` for a short bounded window (e.g. up to ~10s) until the room reports post-game, then navigate to `/?lobby=<id>` so the host is re-seated as host. Fall back to `reloadToBrowser()` if the room vanished or never turns post-game. Non-host players keep their current behavior.\n3. Handle the race: the client exit can happen before the gateway's next reap poll. The host's re-seat must not let the empty post-game lobby be reaped before the host arrives. Lobby membership and grace must cover it.\n4. Tests:\n   - Go tests in `rooms_test.go` covering: live room -> all players leave mid-round -> post-game lobby opened (not reaped) when lobby-hosted; still reaped when there is no host/lobby; empty post-game lobby is reaped after grace.\n   - JS tests (play_shell_test.js / play_join_test.js) covering: host exit -> waits for post-game -> navigates to /?lobby=<id>; non-host exit -> server browser; timeout -> server browser.\n5. An end-to-end headless check against a local gateway + dedicated server, if feasible: create game -> start -> abort -> lands in the post-game lobby as host and can start the next round.\n\nDo not change the post-game lobby's next-match flow beyond what this needs. Do not reintroduce host in-game map change (removed in P7-12).\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.",
+      "description": "User request: \"if I create a game, start the game, then abort game and the game ends because there are no more players, then I should be returned to the post game lobby.\"\n\nCurrent behavior:\n- When the host leaves a live match through the in-game abort and no players remain, the client's `Module.onExit` (`gateway/web/play/shell.js` ~941) calls `reloadToBrowser()`, which lands on the server browser.\n- On the gateway, `reapTarget` (`gateway/internal/rooms/rooms.go` ~1522-1580) only opens the post-game lobby when `st.State != \"playing\"` while occupied and wasLive. \"A room whose players simply left mid-round is still reaped\" (`expired = st.Players == 0 && r.occupied`). The room is torn down, and the post-game poll (`pollBootRoom`, shell.js ~1047) never sees `isPostGame`.\n\nRequired:\n1. Gateway: when a room that was live (wasLive) and was created through the web lobby with a host still holding a valid host token becomes empty because its players left mid-round, open the persistent post-game lobby (`openPostGame`) instead of reaping the room. This includes the case where the host's own abort was the last leave. Keep the existing reaping rules for:\n   - rooms with no lobby/host, e.g. admin-started or native rooms;\n   - rooms that were never live;\n   - post-game lobbies that stay empty past the grace period.\n   The post-game lobby summary should reflect the aborted match without errors. Partial or empty scoreboards are fine.\n2. Client: when the engine exits (onExit) or the player aborts while `bootRoom` is set and this browser holds the room's host token (sessionStorage `hostTokenKey(room.id)`), do not go straight to the server browser. Poll `/api/servers/{id}` for a short bounded window (e.g. up to ~10s) until the room reports post-game, then navigate to `/?lobby=<id>` so the host is re-seated as host. Fall back to `reloadToBrowser()` if the room vanished or never turns post-game. Non-host players keep their current behavior.\n3. Handle the race: the client exit can happen before the gateway's next reap poll. The host's re-seat must not let the empty post-game lobby be reaped before the host arrives. Lobby membership and grace must cover it.\n4. Tests:\n   - Go tests in `rooms_test.go` covering: live room -> all players leave mid-round -> post-game lobby opened (not reaped) when lobby-hosted; still reaped when there is no host/lobby; empty post-game lobby is reaped after grace.\n   - JS tests (play_shell_test.js / play_join_test.js) covering: host exit -> waits for post-game -> navigates to /?lobby=<id>; non-host exit -> server browser; timeout -> server browser.\n5. An end-to-end headless check against a local gateway + dedicated server, if feasible: create game -> start -> abort -> lands in the post-game lobby as host and can start the next round.\n\nDo not change the post-game lobby's next-match flow beyond what this needs. Do not reintroduce host in-game map change (removed in P7-12).\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy video/audio drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. If you need a local gateway or dedicated server, start your own on unused ports under a scratch build dir and stop it when done. Do not touch the already-running stack in build/smoke-stack. If Windows refuses to overwrite a WASM output because the file is in use, build to a scratch builddir and report it rather than killing processes you did not start.\n\nCONCURRENT WORK (facilitator note): the user is editing the web shell at the same time as this task. Uncommitted changes present before this task starts, e.g. the server-browser #title-bar in index.html/shell.css/play_shell_test.js or a Settings-dialog (.set-box) resize, belong to the user. Implementor: never revert, reformat or 'clean up' changes you did not make. If such a change makes a check fail, report it instead of undoing it. Reviewer: judge only this task's own changes. Do not ask for unrelated concurrent edits to be reverted. The facilitator commits only this task's hunks.",
       "depends_on": [
-        "P7-13"
+        "P7-16"
       ],
       "target_files": [
         "gateway/internal/rooms/rooms.go",
@@ -17884,6 +18281,47 @@
         "implementor": "smart",
         "reviewer": "smart",
         "rationale": "Gateway room lifecycle change plus client exit flow with race handling."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "P7-15",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Enable Player-Created Rooms in the Docker Deploy, Sized for an 8 GB Mac Mini (max_rooms 48) with a Room Load Test",
+      "description": "Enable player-created rooms (Create Game / lobbies) in the Docker deployment and size it for the production host: a Mac mini with 8 GB RAM and a multicore Apple Silicon (arm64) CPU, running Docker Desktop. The user wants far more than the code default of 8 concurrent rooms.\n\nCurrent state:\n- `config/gateway.json` (mounted by `docker-compose.yml`) has no `rooms` block, so rooms are disabled in production. Only the two static d1x/d2x servers exist.\n- Rooms are spawned by the gateway as child `d1x-dedicated`/`d2x-dedicated` processes (`gateway/internal/rooms/rooms.go`: freeUDPPort, loopback RPC/IPC ports, generated server.json in `work_dir`). But `docker/Dockerfile.gateway` ships only `dxx-gateway` + `dxx-healthcheck` on `distroless/static`, with no dedicated binaries and none of the libs they need (libphysfs, libjsoncpp, libstdc++).\n- The gateway container mounts only `./data/missions`, not the D1/D2 game data.\n- The gateway container's limits are mem 512m, cpus 1.0, pids_limit 128, with a read_only rootfs and tmpfs /tmp noexec. This is far too small for many rooms.\n- Measured on the Windows dev host: an idle dedicated server uses ~20 MB RSS and near-zero CPU, and the gateway ~25-55 MB.\n\nRequired:\n1. `docker/Dockerfile.gateway`:\n   - Also build `d1x-dedicated` and `d2x-dedicated`, reusing the same hardened scons flags as `docker/Dockerfile.dedicated`, or a shared stage.\n   - Put them in the gateway image with their runtime libs. Switch the final base to `distroless/cc` if needed.\n   - Keep the image non-root (10001) and minimal.\n   - Everything must build natively for linux/arm64 as well as amd64: no arch-specific base images, flags or downloads.\n2. `config/gateway.json`: add a `rooms` block:\n   - `enabled` true, `max_rooms` 48, `max_rooms_per_ip` 2;\n   - sensible `idle_timeout_sec`/`startup_grace_sec`;\n   - `d1x_bin`/`d2x_bin` set to the in-image paths;\n   - `d1_data_dir`/`d2_data_dir` under the mounted `/data`, with `d1_retail`/`d2_retail` matching the static servers' data;\n   - `missions_dir` `/data/missions`, and `work_dir` on a writable volume (gateway-state or a dedicated rw volume/tmpfs; the generated room configs are data, not executables).\n   Rooms must work with the read_only rootfs.\n3. `docker-compose.yml` gateway service:\n   - mount `./data:/data:ro`, not just missions;\n   - raise the limits to fit ~48 rooms on the Mac mini: about mem_limit 4g, cpus 4.0, pids_limit 2048. Count threads per dedicated process, since pids counts threads, and justify the numbers in a comment;\n   - keep the existing hardening (cap_drop ALL, no-new-privileges, read_only, non-root).\n   Make `max_rooms` and the limits easy to tune: document them in the deployment docs, with a note on Docker Desktop's VM memory setting on macOS (give it ~5-6 GB).\n4. Make the code default sane: raise `defaultMaxRooms` in `gateway/internal/rooms/rooms.go` from 8 to a larger value (e.g. 32), or document why not, and update tests. Keep `max_rooms_per_ip` default 2 and the 6/min create rate limit.\n5. Load test: add `scratch/room_load_test.py`, documented at the top of the file:\n   - It runs against a running gateway (local smoke stack or the compose stack) and creates N rooms via `POST /api/rooms`. Use distinct test client IPs via a trusted-proxy header or a test-only config so the per-IP cap/rate limit doesn't stop it, without weakening production config.\n   - It optionally puts headless or scripted clients into a few rooms, samples per-room memory and CPU (process RSS, or `docker stats` for the compose stack), then tears everything down.\n   Run it at N=8, 24 and 48 locally (Windows host or Docker Desktop on this machine), headless and silent only. Report the measured per-room idle and active memory/CPU, and a recommended `max_rooms` for an 8 GB Mac mini, in your summary and in the deployment docs.\n6. Keep the static d1x/d2x services working unchanged.\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. Start your own stack on unused ports and stop it when done. Do not touch the already-running stack in build/smoke-stack or containers you did not start. Do not push images anywhere.\n\nCONCURRENT WORK (facilitator note): the user may be editing files at the same time. Never revert or reformat changes you did not make. Reviewer: judge only this task's own changes.",
+      "depends_on": [
+        "P7-14"
+      ],
+      "target_files": [
+        "docker/Dockerfile.gateway",
+        "docker-compose.yml",
+        "config/gateway.json",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "scratch/room_load_test.py"
+      ],
+      "acceptance_criteria": [
+        "The gateway image contains working d1x-dedicated/d2x-dedicated binaries and libs, runs non-root, and builds for linux/arm64 and amd64.",
+        "With docker compose, Create Game works end to end: a room spawns inside the gateway container, appears in the server browser, and a headless client can join it.",
+        "config/gateway.json enables rooms with max_rooms 48 / per-IP 2. Compose limits are raised and justified. Hardening is kept.",
+        "defaultMaxRooms is raised (or kept with a documented reason) with tests updated. Rate and per-IP limits are unchanged.",
+        "scratch/room_load_test.py measures per-room memory/CPU at N=8/24/48. The results and a recommended max_rooms for an 8 GB Mac mini are documented.",
+        "The static d1x/d2x services are unchanged. Go race tests and docker compose config/build pass."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./...",
+        "docker compose config",
+        "docker compose build",
+        "python scratch/room_load_test.py --help"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Container build changes, multi-arch concerns, runtime limits and a measured load test."
       },
       "max_attempts": 3,
       "status": "pending",

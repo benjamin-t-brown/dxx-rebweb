@@ -1310,12 +1310,12 @@ const dxxRecordEscapeKeydown = (function () {
 
 /*
  * Join a match from the Web Server Browser without typing an address:
- *   Module.dxxWebConnectServer('wss://host/game', 'Callsign', 'Server name', spectate)
- * returns true if the request was queued.  `spectate` requests a read-only
- * spectator slot instead of a playable one.  The game starts the join from its
- * main menu (see dxx_web_connect_server in net_transport_web.cpp).  The join
- * screen shows serverName instead of an address.
+ *   Module.dxxWebConnectServer('wss://host/game', 'Callsign', 'Server name')
+ * returns true if the request was queued.  The request is always a normal,
+ * playable join.  The game starts the join from its main menu (see
+ * dxx_web_connect_server in net_transport_web.cpp).  The join screen shows
+ * serverName instead of an address.
  */
-Module.dxxWebConnectServer = function (wsUrl, callsign, serverName, spectate) {
-	return !!Module.ccall('dxx_web_connect_server', 'number', ['string', 'string', 'string', 'number'], [wsUrl, callsign || '', serverName || '', spectate ? 1 : 0]);
+Module.dxxWebConnectServer = function (wsUrl, callsign, serverName) {
+	return !!Module.ccall('dxx_web_connect_server', 'number', ['string', 'string', 'string'], [wsUrl, callsign || '', serverName || '']);
 };

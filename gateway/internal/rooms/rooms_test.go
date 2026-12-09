@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,6 +201,7 @@ type harness struct {
 	t    *testing.T
 	m    *Manager
 	reg  *registry.Registry
+	br   *bridge.Bridge
 	auth *joinauth.Store
 	work string
 }
@@ -234,13 +236,20 @@ func newHarness(t *testing.T, cfg Config, mut func(*Deps)) *harness {
 		mut(&deps)
 	}
 	reg := registry.New(registry.Options{PollInterval: time.Hour, Auth: auth, Login: deps.Login, Bans: deps.Bans})
-	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}, AllowEmptyOrigin: true}, nil)
+	var m *Manager
+	/* The game socket gate is wired as cmd/dxx-gateway wires it, so a route
+	 * test exercises the production admission path. */
+	br := bridge.New(bridge.Config{AllowedOrigins: []string{"*"}, AllowEmptyOrigin: true,
+		AdmitJoin: func(id string, _ *http.Request, ip netip.Addr, sid, account string) error {
+			return m.AdmitJoin(id, Requester{IP: ip.String(), Session: sid, Account: account})
+		}}, nil)
 	deps.Registry, deps.Bridge = reg, br
-	m, err := New(cfg, deps)
+	var err error
+	m, err = New(cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, m: m, reg: reg, auth: auth, work: work}
+	h := &harness{t: t, m: m, reg: reg, br: br, auth: auth, work: work}
 	t.Cleanup(m.Close)
 	return h
 }
@@ -1123,12 +1132,12 @@ func TestJoinInProgressGate(t *testing.T) {
 	}
 }
 
-// A spectator does not consume a playable slot, so it is admitted to a live
-// match even when join-in-progress is off.  The flag is only a browser hint:
-// the same admission hook still records the requester, and a different
-// browser is still refused the player gate.
-func TestSpectateAdmitsLiveMatchWithoutOpeningThePlayerGate(t *testing.T) {
-	h := newHarness(t, Config{D2Retail: true}, nil)
+// Spectating is parked.  A socket or join check that still carries the old
+// spectate=1 query gets exactly the normal join gates: a newcomer to a live
+// match with join-in-progress off is refused, and it is not recorded as
+// admitted for another browser either.
+func TestSpectateQueryGetsNoJoinInProgressBypass(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	req := sampleRequest()
 	req.AllowJoinInProgress = boolPtr(false)
 	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.9", Session: "sess-a"}, req)
@@ -1149,16 +1158,57 @@ func TestSpectateAdmitsLiveMatchWithoutOpeningThePlayerGate(t *testing.T) {
 
 	watcher := Requester{IP: "203.0.113.6", Session: "sess-watch"}
 	if err := h.m.AdmitJoin(resp.ID, watcher); err == nil {
-		t.Fatal("a player joined a live match with join-in-progress off")
+		t.Fatal("a newcomer joined a live match with join-in-progress off")
 	}
-	if err := h.m.AdmitJoinSpectate(resp.ID, watcher); err != nil {
-		t.Fatalf("spectator refused a live match: %v", err)
+	for _, query := range []string{"", "?spectate=1"} {
+		check, err := http.Get(srv.URL + "/api/servers/" + resp.ID + "/join-check" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check.Body.Close()
+		if check.StatusCode != http.StatusConflict {
+			t.Fatalf("join-check%s on a live match with join-in-progress off: %d, want 409", query, check.StatusCode)
+		}
 	}
-	// The watcher was recorded on the roster, but that does not let another
-	// browser spawn into the live match.
-	other := Requester{IP: "203.0.113.9", Session: "sess-other"}
-	if err := h.m.AdmitJoin(resp.ID, other); err == nil {
-		t.Fatal("spectate admission opened the player gate for another browser")
+	// Nothing was recorded for the watcher, so another browser is refused too.
+	if err := h.m.AdmitJoin(resp.ID, Requester{IP: "203.0.113.9", Session: "sess-other"}); err == nil {
+		t.Fatal("a refused join left the player gate open for another browser")
+	}
+}
+
+// The production game socket, /ws/game/{id}, runs the join gate before it
+// upgrades.  A newcomer to a live match with join-in-progress off gets 409
+// with or without the legacy spectate=1 query, so the query cannot bypass the
+// participant lock.
+func TestGameSocketRouteRefusesSpectateQueryNewcomer(t *testing.T) {
+	h := newHarness(t, Config{D2Retail: true}, nil)
+	mux := http.NewServeMux()
+	h.br.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	req := sampleRequest()
+	req.AllowJoinInProgress = boolPtr(false)
+	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.9", Session: "sess-a"}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.work, resp.ID)
+	if err := os.WriteFile(filepath.Join(dir, "fake_state"), []byte("playing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "players"), []byte("2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.reg.PollOnce(t.Context())
+	for _, query := range []string{"", "?spectate=1"} {
+		r, err := http.Get(srv.URL + "/ws/game/" + resp.ID + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusConflict {
+			t.Fatalf("/ws/game/{id}%s for a newcomer to a live match: %d, want 409", query, r.StatusCode)
+		}
 	}
 }
 

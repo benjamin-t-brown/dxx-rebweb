@@ -129,8 +129,6 @@ struct CArg : prohibit_void_ptr<>
 	int SysRenderZoomAdjustment;
 	uint16_t MplUdpHostPort;
 	uint16_t MplUdpMyPort;
-	/* Join the next game as a read-only spectator. */
-	bool MplSpectate;
 	// Remote ship smoothing; see net_smooth.h.  A smoothing time of 0 disables it.
 	int NetSmoothMs;
 	bool NetDebugHud;

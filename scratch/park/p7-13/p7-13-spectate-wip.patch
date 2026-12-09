@@ -1,0 +1,765 @@
+diff --git a/common/arch/sdl/event.cpp b/common/arch/sdl/event.cpp
+index 0dc2c0dc7..22cd84454 100644
+--- a/common/arch/sdl/event.cpp
++++ b/common/arch/sdl/event.cpp
+@@ -429,6 +429,18 @@ void event_set_web_gameplay_active(const bool active)
+ 		Module.dxxGameplayActive = !!$0;
+ 	}, active ? 1 : 0);
+ }
++
++/* Publish the simulation clock (GameTime64, in seconds).  It advances by the
++ * clamped per-frame FrameTime, so unlike wall time it stalls when the engine
++ * stalls; the headless verification harnesses use it to prove that a match
++ * was actually simulated.
++ */
++void event_report_web_sim_time(const double seconds)
++{
++	EM_ASM({
++		Module.dxxSimTime = $0;
++	}, seconds);
++}
+ #endif
+ 
+ #if DXX_USE_EDITOR
+diff --git a/common/include/fwd-event.h b/common/include/fwd-event.h
+index 6a2329745..18af818fb 100644
+--- a/common/include/fwd-event.h
++++ b/common/include/fwd-event.h
+@@ -46,6 +46,7 @@ static inline void event_toggle_focus(int activate_focus)
+ // Tell the browser shell whether a game session is active, so it can guard
+ // against accidental tab closure.
+ void event_set_web_gameplay_active(bool active);
++void event_report_web_sim_time(double seconds);
+ #endif
+ 
+ #if DXX_USE_EDITOR
+diff --git a/common/main/spectate.h b/common/main/spectate.h
+index f41bfee2d..44fcf2e75 100644
+--- a/common/main/spectate.h
++++ b/common/main/spectate.h
+@@ -72,6 +72,117 @@ struct spectator_roster
+ 	}
+ };
+ 
++/* What a client does when a level starts and it has finished syncing.  A
++ * playing client binds ConsoleObject to its own ship, places it at a start
++ * position and announces it.  A spectator owns no ship: its player slot is the
++ * dedicated host's virtual slot 0, whose ghost object sits in no segment, so
++ * binding the console to it (or placing or announcing it) gives the game loop
++ * a viewpoint with segment index 0xFFFF and an invalid out-of-array index.
++ * The spectator keeps the camera object and sends nothing. */
++struct level_start_policy
++{
++	bool binds_console_to_ship;
++	bool places_ship;
++	bool announces_ship;
++	bool appearance_effect;
++};
++
++[[nodiscard]] constexpr level_start_policy spectator_level_start_policy(const bool spectating)
++{
++	return {!spectating, !spectating, !spectating, !spectating};
++}
++
++/* A spectator never collects powerups.  While following a ship, ConsoleObject
++ * is that live ship, which would otherwise pass the ghost check in
++ * do_powerup and let the spectator consume (and announce the removal of) a
++ * pickup next to the followed player. */
++[[nodiscard]] constexpr bool spectator_may_collect_powerups(const bool spectating)
++{
++	return !spectating;
++}
++
++/* The reactor countdown and a spectator.  When the countdown expires every
++ * playing client dies in the mine and advances with the server.  A spectator
++ * has no ship to kill: running that path on it shows a blocking "died in the
++ * mine" message, zeroes the host ghost in slot 0 and drives AdvanceLevel, and
++ * it also rocks the *followed* ship's local copy.  It keeps watching instead;
++ * the next level reaches it through the server's mission announcement. */
++template <typename Result, typename KillLocalPlayer>
++Result reactor_countdown_expired(const bool spectating, const Result keep_watching, KillLocalPlayer &&kill_local_player)
++{
++	if (spectating)
++		return keep_watching;
++	return kill_local_player();
++}
++
++[[nodiscard]] constexpr bool spectator_may_rock_console(const bool spectating)
++{
++	return !spectating;
++}
++
++/* Leaving a match.  A player announces its departure by sending its final
++ * position, dropping its items and a quit message in its own name.  A
++ * spectator is only a transport peer: its slot is the dedicated host's
++ * virtual slot 0, so those messages would impersonate the host. */
++struct leave_policy
++{
++	bool sends_final_position;
++	bool drops_items;
++	bool sends_quit;
++};
++
++[[nodiscard]] constexpr leave_policy spectator_leave_policy(const bool spectating, const bool is_master)
++{
++	return {!spectating && !is_master, !spectating && !is_master, !spectating};
++}
++
++/* The level-start transition, expressed over caller-supplied actions so that
++ * the production code (multi_prep_level_player, StartLevel) and the unit test
++ * run the same decision code.  `bind_ship` points the viewpoint at the local
++ * ship, `attach_camera` at the spectator camera, `place_ship` and
++ * `announce_ship` position and announce the local ship. */
++template <typename BindShip, typename AttachCamera>
++void level_start_bind_viewpoint(const bool spectating, BindShip &&bind_ship, AttachCamera &&attach_camera)
++{
++	if (spectator_level_start_policy(spectating).binds_console_to_ship)
++		bind_ship();
++	else
++		attach_camera();
++}
++
++template <typename PlaceShip>
++bool level_start_place_ship(const bool spectating, PlaceShip &&place_ship)
++{
++	if (!spectator_level_start_policy(spectating).places_ship)
++		return false;
++	place_ship();
++	return true;
++}
++
++template <typename AnnounceShip>
++bool level_start_announce_ship(const bool spectating, AnnounceShip &&announce_ship)
++{
++	if (!spectator_level_start_policy(spectating).announces_ship)
++		return false;
++	announce_ship();
++	return true;
++}
++
++/* Finalising the console as the local ship (control_source = flying +
++ * reset_player_object, and the auto-levelling flag poke in object_move_all).
++ * A spectator's ConsoleObject is the out-of-array camera object, so turning it
++ * into a flying ship corrupts the camera and lets the frame body treat it as
++ * the local player (P7-13).  Expressed over a caller action so the production
++ * call sites and the unit test run the same decision code. */
++template <typename SetupConsoleShip>
++bool spectator_setup_console_ship(const bool spectating, SetupConsoleShip &&setup_console_ship)
++{
++	if (!spectator_level_start_policy(spectating).binds_console_to_ship)
++		return false;
++	setup_console_ship();
++	return true;
++}
++
+ /* Return the next connected player slot, in the requested direction.  Slot 0
+  * is the dedicated host and is never a follow target.  Returns `current` when
+  * no other player exists, so a lone spectator always has a stable camera. */
+@@ -208,6 +319,9 @@ bool multi_spectator_active();
+ [[nodiscard]] bool multi_spectator_free_fly();
+ void multi_spectator_begin(unsigned spectator_slot, unsigned spectators, unsigned max_spectators);
+ void multi_spectator_end();
++/* Point Viewer and ConsoleObject back at the spectator camera.  Level start
++ * code rebinds them to the local ship, which a spectator does not have. */
++void multi_spectator_attach_camera();
+ void multi_spectator_cycle(int direction);
+ void multi_spectator_toggle_free_fly();
+ /* Update the follow/free-fly camera and point Viewer/ConsoleObject at it. */
+diff --git a/common/unittest/spectate.cpp b/common/unittest/spectate.cpp
+index 14e90de0a..9c1d4436c 100644
+--- a/common/unittest/spectate.cpp
++++ b/common/unittest/spectate.cpp
+@@ -285,4 +285,111 @@ BOOST_AUTO_TEST_CASE(spectator_authorization_blocks_every_gameplay_mutation)
+ 	BOOST_TEST(!spectator_authorized(chat));
+ }
+ 
++namespace {
++
++/* A stand-in for the engine viewpoint.  The ghost is slot 0 of a dedicated
++ * host: it sits in no segment (0xFFFF), the value that crashed the tab. */
++struct fake_viewpoint
++{
++	static constexpr unsigned ghost_segnum = 0xFFFF;
++	static constexpr unsigned camera_segnum = 0;
++	unsigned console_segnum = 12;
++	unsigned placed = 0;
++	unsigned announced = 0;
++	void level_start(const bool spectating)
++	{
++		/* Same helper calls as multi_prep_level_player and StartLevel. */
++		level_start_bind_viewpoint(spectating,
++			[this] { console_segnum = ghost_segnum; },
++			[this] { console_segnum = camera_segnum; });
++		level_start_place_ship(spectating, [this] { ++placed; });
++		level_start_announce_ship(spectating, [this] { ++announced; });
++	}
++};
++
++}
++
++BOOST_AUTO_TEST_CASE(spectator_level_start_never_binds_or_announces_a_ship)
++{
++	/* Regression (P7-13): StartNewLevelSub ran multi_prep_level_player and
++	 * StartLevel after the spectator snapshot.  They rebound ConsoleObject to
++	 * player slot 0 (the dedicated host's ghost, in no segment), so the first
++	 * game frame indexed the segment array with 0xFFFF and the tab hung or
++	 * threw.  A spectator must keep its camera and announce no ship. */
++	fake_viewpoint spectator;
++	spectator.level_start(true);
++	BOOST_TEST(spectator.console_segnum == fake_viewpoint::camera_segnum);
++	BOOST_TEST(spectator.console_segnum != fake_viewpoint::ghost_segnum);
++	BOOST_TEST(spectator.placed == 0u);
++	BOOST_TEST(spectator.announced == 0u);
++
++	fake_viewpoint player;
++	player.level_start(false);
++	BOOST_TEST(player.console_segnum == fake_viewpoint::ghost_segnum);	/* bound to its own ship */
++	BOOST_TEST(player.placed == 1u);
++	BOOST_TEST(player.announced == 1u);
++
++	const auto policy = spectator_level_start_policy(true);
++	BOOST_TEST(!policy.appearance_effect);
++	BOOST_TEST(spectator_level_start_policy(false).appearance_effect);
++}
++
++BOOST_AUTO_TEST_CASE(spectator_never_finalizes_console_as_a_ship)
++{
++	/* Regression (P7-13): multi_prep_level_player ended with
++	 * `ConsoleObject->control_source = flying; reset_player_object(*ConsoleObject)`,
++	 * which turned a spectator's out-of-array camera into a flying ship, and
++	 * object_move_all poked its auto-levelling flag.  Both now go through
++	 * spectator_setup_console_ship, which must be a no-op while spectating. */
++	unsigned setups = 0;
++	const auto setup = [&setups] { ++setups; };
++	BOOST_TEST(!spectator_setup_console_ship(true, setup));
++	BOOST_TEST(setups == 0u);
++	BOOST_TEST(spectator_setup_console_ship(false, setup));
++	BOOST_TEST(setups == 1u);
++}
++
++BOOST_AUTO_TEST_CASE(spectator_never_collects_powerups)
++{
++	/* Following a live ship makes ConsoleObject a non-ghost, so the pickup
++	 * code needs an explicit spectator check. */
++	BOOST_TEST(!spectator_may_collect_powerups(true));
++	BOOST_TEST(spectator_may_collect_powerups(false));
++}
++
++BOOST_AUTO_TEST_CASE(spectator_survives_reactor_countdown_expiry)
++{
++	/* Regression (P7-13): when the reactor countdown expired the spectator ran
++	 * DoPlayerDead like a player, which opens a blocking "died in the mine"
++	 * message and advances the level, freezing the browser tab.  The spectator
++	 * must keep watching and must not run the kill path. */
++	unsigned kills = 0;
++	const auto kill = [&kills] { ++kills; return 7; };
++	BOOST_TEST(reactor_countdown_expired(true, 3, kill) == 3);
++	BOOST_TEST(kills == 0u);
++	BOOST_TEST(reactor_countdown_expired(false, 3, kill) == 7);
++	BOOST_TEST(kills == 1u);
++	BOOST_TEST(!spectator_may_rock_console(true));
++	BOOST_TEST(spectator_may_rock_console(false));
++}
++
++BOOST_AUTO_TEST_CASE(spectator_leave_sends_no_player_messages)
++{
++	/* Regression (P7-13): multi_leave_game ran the player teardown for a
++	 * spectator, which is not the master, and sent position, item drops and a
++	 * quit message in the dedicated host's name. */
++	const auto spectator = spectator_leave_policy(true, false);
++	BOOST_TEST(!spectator.sends_final_position);
++	BOOST_TEST(!spectator.drops_items);
++	BOOST_TEST(!spectator.sends_quit);
++	const auto guest = spectator_leave_policy(false, false);
++	BOOST_TEST(guest.sends_final_position);
++	BOOST_TEST(guest.drops_items);
++	BOOST_TEST(guest.sends_quit);
++	const auto host = spectator_leave_policy(false, true);
++	BOOST_TEST(!host.sends_final_position);
++	BOOST_TEST(!host.drops_items);
++	BOOST_TEST(host.sends_quit);
++}
++
+ #endif
+diff --git a/gateway/web/play_join_test.js b/gateway/web/play_join_test.js
+index 8d64b2f4e..f95e321a7 100644
+--- a/gateway/web/play_join_test.js
++++ b/gateway/web/play_join_test.js
+@@ -66,7 +66,7 @@ function makeShell(cfg, pathname, data, search) {
+ 		{id: 'open', name: 'Open Arena', game: 'd2x', mode: 'Anarchy', online: true, shareware: false, ws_url: '/ws/game/open', players: 0, max_players: 8, player_list: []},
+ 		{id: 'vault', name: 'Vault', game: 'd2x', mode: 'Anarchy', online: true, shareware: true, ws_url: '/ws/game/vault', players: 1, max_players: 8, password_required: true, player_list: []},
+ 		{id: 'live-blocked', name: 'Live Blocked', game: 'd2x', mode: 'Anarchy', state: 'playing', online: true, shareware: false,
+-			ws_url: '/ws/game/live-blocked', players: 2, max_players: 8, allow_join_in_progress: false, player_list: []},
++			ws_url: '/ws/game/live-blocked', players: 2, max_players: 8, spectators: 0, max_spectators: 4, allow_join_in_progress: false, player_list: []},
+ 		{id: 'room-open', name: 'Lobby Open', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, ws_url: '/ws/lobby/room-open', players: 1, max_players: 4, player_list: [{slot: 1, name: 'Host'}]},
+ 		{id: 'room-vault', name: 'Lobby Vault', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, password_required: true, ws_url: '/ws/lobby/room-vault', players: 0, max_players: 4, player_list: []},
+ 	];
+@@ -255,6 +255,45 @@ async function liveJoinCheckScenario() {
+ 	assert.strictEqual(scripts.length, 1, 'a rostered player still joins the live match');
+ }
+ 
++// Spectate is not a newcomer slot: it skips the live-match join check, boots the engine, asks the gateway for a
++// spectator connection (spectate=1) and tells the engine to request a read-only spectator slot (P7-13: the
++// engine used to crash or hang on that path, so the hand-off must stay exactly this).
++async function spectateScenario() {
++	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
++	const {el, scripts, replies, settle: wait} = shell;
++	await wait();
++	await new Promise((r) => setTimeout(r, 20));
++	let checks = 0;
++	replies.joinCheck = () => { checks++; return {status: 409, body: {error: 'this match is in progress; wait for the next round'}}; };
++	const cell = rowFor(shell, 'Live Blocked').children[6];
++	const spectate = cell.children.find((c) => c.classes.has('spectate'));
++	assert.ok(spectate && spectate.textContent === 'Spec' && !spectate.disabled, 'a live match with free spectator slots offers Spec');
++	assert.ok(!cell.children[0].classes.has('spectate'), 'Join stays first, so row layouts do not move');
++	spectate.listeners.click({stopPropagation() {}});
++	await wait();
++	assert.strictEqual(checks, 0, 'a spectator never asks the newcomer join check');
++	assert.strictEqual(scripts.length, 1, 'Spectate boots the engine on a match that refuses new players');
++	assert.strictEqual(el('toasts').children.length, 0, 'and shows no refusal');
++	const M = shell.sandbox.Module;
++	const calls = [];
++	M.dxxWebConnectServer = (u, callsign, name, spec) => { calls.push([u, name, spec]); return true; };
++	M.postRun[0]();
++	assert.deepStrictEqual(calls, [['wss://play.test/ws/game/live-blocked?spectate=1', 'Live Blocked', 1]], 'the engine is told to join as a spectator');
++
++	// A plain Join must not ask for a spectator slot.
++	const again = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}));
++	await again.settle();
++	await new Promise((r) => setTimeout(r, 20));
++	again.replies.joinCheck = () => ({status: 200, body: {admitted: true}});
++	joinButton(again, 'Live Blocked').listeners.click({stopPropagation() {}});
++	await again.settle();
++	assert.strictEqual(again.scripts.length, 1);
++	const joinCalls = [];
++	again.sandbox.Module.dxxWebConnectServer = (u, callsign, name, spec) => { joinCalls.push([u, spec]); return true; };
++	again.sandbox.Module.postRun[0]();
++	assert.deepStrictEqual(joinCalls, [['wss://play.test/ws/game/live-blocked', 0]], 'Join requests a playable slot');
++}
++
+ async function createScenarios() {
+ 	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+ 	const {sandbox, el, net, scripts, stub, replies, settle: wait, store} = shell;
+@@ -1234,6 +1273,7 @@ async function run() {
+ 	await lobbyScenarios();
+ 	await passwordScenarios();
+ 	await liveJoinCheckScenario();
++	await spectateScenario();
+ 	await createScenarios();
+ 	await sharewareRoomCreateIsBlocked();
+ 	await missionPickerScenarios();
+diff --git a/similar/main/cntrlcen.cpp b/similar/main/cntrlcen.cpp
+index 2b7e1ae09..ed458d2db 100644
+--- a/similar/main/cntrlcen.cpp
++++ b/similar/main/cntrlcen.cpp
+@@ -224,7 +224,8 @@ window_event_result do_countdown_frame()
+ #endif
+ 
+ 	//	Control center destroyed, rock the player's ship.
+-	if (d_tick_step)
++	const bool spectating = multi_spectator_active();
++	if (d_tick_step && spectator_may_rock_console(spectating))
+ 	{
+ 		auto &rotvel = ConsoleObject->mtype.phys_info.rotvel;
+ 		const auto get_base_disturbance = [fc = std::min(LevelUniqueControlCenterState.Countdown_seconds_left, 16)]() {
+@@ -275,22 +276,25 @@ window_event_result do_countdown_frame()
+ 			digi_play_sample( sound_effect::SOUND_CONTROL_CENTER_WARNING_SIREN, F3_0 );
+ 		}
+ 	}  else {
+-		int flash_value;
+-
+ 		if (old_time > 0)
+ 			digi_play_sample( sound_effect::SOUND_MINE_BLEW_UP, F1_0 );
+ 
+-		flash_value = f2i(-Countdown_timer * (64 / 4));	// 4 seconds to total whiteness
+-		PALETTE_FLASH_SET(flash_value,flash_value,flash_value);
+-
+-		if (PaletteBlueAdd > 64 )	{
+-			gr_set_default_canvas();
+-			gr_clear_canvas(*grd_curcanv, BM_XRGB(31,31,31));				//make screen all white to match palette effect
+-			reset_palette_add();							//restore palette for death message
+-			//controlcen->MaxCapacity = Fuelcen_max_amount;
+-			//gauge_message( "Control Center Reset" );
+-			return DoPlayerDead();		//kill_player();
+-		}																				
++		/* The white-out and the death that follows belong to a playing
++		 * client; a spectator keeps watching (see reactor_countdown_expired). */
++		return reactor_countdown_expired(spectating, window_event_result::handled, [&]{
++			const int flash_value = f2i(-Countdown_timer * (64 / 4));	// 4 seconds to total whiteness
++			PALETTE_FLASH_SET(flash_value,flash_value,flash_value);
++
++			if (PaletteBlueAdd > 64 )	{
++				gr_set_default_canvas();
++				gr_clear_canvas(*grd_curcanv, BM_XRGB(31,31,31));				//make screen all white to match palette effect
++				reset_palette_add();							//restore palette for death message
++				//controlcen->MaxCapacity = Fuelcen_max_amount;
++				//gauge_message( "Control Center Reset" );
++				return DoPlayerDead();		//kill_player();
++			}
++			return window_event_result::handled;
++		});
+ 	}
+ 
+ 	return window_event_result::handled;
+diff --git a/similar/main/game.cpp b/similar/main/game.cpp
+index 14adfa6d7..4c8ad3afa 100644
+--- a/similar/main/game.cpp
++++ b/similar/main/game.cpp
+@@ -712,6 +712,9 @@ void calc_frame_time()
+ 		FrameTime = (last_frametime==0?1:last_frametime);		//...then use time from last frame
+ 
+ 	GameTime64 += FrameTime;
++#ifdef __EMSCRIPTEN__
++	event_report_web_sim_time(static_cast<double>(GameTime64) / F1_0);
++#endif
+ 
+ 	calc_d_tick();
+ #ifdef NEWHOMER
+@@ -2516,6 +2519,10 @@ void powerup_grab_cheat_all(void)
+ 		return;
+ 	if (Player_dead_state != player_dead_state::no)
+ 		return;
++	/* ConsoleObject is the followed ship (or the free-fly camera) for a
++	 * spectator; neither may pick anything up. */
++	if (!spectator_may_collect_powerups(multi_spectator_active()))
++		return;
+ 	const auto &&console = vmobjptr(ConsoleObject);
+ 	range_for (const auto objnum, objects_in(vmsegptr(console->segnum), vmobjptridx, vmsegptr))
+ 		if (objnum->type == object_type::OBJ_POWERUP)
+diff --git a/similar/main/gameseq.cpp b/similar/main/gameseq.cpp
+index aa15f3051..2ebd86917 100644
+--- a/similar/main/gameseq.cpp
++++ b/similar/main/gameseq.cpp
+@@ -2484,21 +2484,29 @@ static void StartLevel(int random_flag)
+ 	auto &vmobjptridx = Objects.vmptridx;
+ 	assert(Player_dead_state == player_dead_state::no);
+ 
+-	InitPlayerPosition(vmobjptridx, vmsegptridx, random_flag);
++	/* A spectator has no ship to place, announce or show.  Its console
++	 * stays bound to the camera object (see spectator_level_start_policy). */
++	const bool spectating = multi_spectator_active();
++	const auto start_policy = spectator_level_start_policy(spectating);
++	level_start_place_ship(spectating, [&] {
++		InitPlayerPosition(vmobjptridx, vmsegptridx, random_flag);
+ 
+-	verify_console_object();
++		verify_console_object();
+ 
+-	ConsoleObject->control_source	= object::control_type::flying;
+-	ConsoleObject->movement_source	= object::movement_type::physics;
++		ConsoleObject->control_source	= object::control_type::flying;
++		ConsoleObject->movement_source	= object::movement_type::physics;
++	});
+ 
+ 	// create_player_appearance_effect(ConsoleObject);
+-	Do_appearance_effect = 1;
++	Do_appearance_effect = start_policy.appearance_effect;
+ 
+ 	if (+(Game_mode & GM_MULTI))
+ 	{
+-		if (+(Game_mode & GM_MULTI_COOP))
+-			multi_send_score();
+-	 	multi_send_reappear();
++		level_start_announce_ship(spectating, [] {
++			if (+(Game_mode & GM_MULTI_COOP))
++				multi_send_score();
++			multi_send_reappear();
++		});
+ 		multi::dispatch->do_protocol_frame(1, 1);
+ 	}
+ 	else // in Singleplayer, after we died ...
+@@ -2511,6 +2519,8 @@ static void StartLevel(int random_flag)
+ 	ai_init_boss_for_ship();
+ 
+ 	reset_rear_view();
++	if (!start_policy.binds_console_to_ship)
++		return;
+ 	auto &player_info = ConsoleObject->ctype.player_info;
+ 	player_info.Auto_fire_fusion_cannon_time = 0;
+ 	player_info.Fusion_charge = 0;
+diff --git a/similar/main/multi.cpp b/similar/main/multi.cpp
+index 053025a20..82f27a257 100644
+--- a/similar/main/multi.cpp
++++ b/similar/main/multi.cpp
+@@ -157,7 +157,12 @@ void spectator_snap_to_player(const unsigned followed)
+ 	::dcx::Spectator_camera.free_orient = obj.orient;
+ 	spectator_camera_object.pos = obj.pos;
+ 	spectator_camera_object.orient = obj.orient;
+-	spectator_camera_object.segnum = obj.segnum;
++	/* A snapshot may carry a ship whose segment was mid-relink on the host
++	 * (segment_none).  Never let the camera inherit an out-of-range index:
++	 * render_frame does Segments.vmptridx(Viewer->segnum), which throws and
++	 * freezes the tab.  Keep the camera's last valid segment instead. */
++	if (obj.segnum != segment_none)
++		spectator_camera_object.segnum = obj.segnum;
+ 	spectator_camera_object_initialized = true;
+ 	spectator_ensure_camera_object(obj);
+ }
+@@ -197,11 +202,25 @@ void multi_spectator_begin(const unsigned spectator_slot, const unsigned spectat
+ 	Endlevel_sequence = endlevel_sequence::off;
+ 	spectator_ensure_camera_object(spectator_camera_object);
+ 	spectator_camera_object.segnum = segment_first;
+-	ConsoleObject = &spectator_camera_object;
++	multi_spectator_attach_camera();
+ 	spectator_camera_last_followed = UINT_MAX;
+ 	spectator_snap_to_player(followed);
+ }
+ 
++void multi_spectator_attach_camera()
++{
++	if (!::dcx::Spectator_camera.active)
++		return;
++	spectator_ensure_camera_object(spectator_camera_object);
++	/* The level may have just been reloaded (LoadLevel freed the old
++	 * segments).  A stale segment index here makes render_frame's
++	 * Segments.vmptridx(Viewer->segnum) throw out of range, freezing the tab
++	 * (P7-13).  The first segment of the current level is always valid; the
++	 * follow camera rebinds to the followed ship's segment afterwards. */
++	spectator_camera_object.segnum = segment_first;
++	Viewer = ConsoleObject = &spectator_camera_object;
++}
++
+ void multi_spectator_end()
+ {
+ 	::dcx::Spectator_camera.end();
+@@ -245,7 +264,8 @@ void multi_spectator_toggle_free_fly()
+ 	state.enter_free_fly(obj.pos, obj.orient);
+ 	spectator_camera_object.pos = obj.pos;
+ 	spectator_camera_object.orient = obj.orient;
+-	spectator_camera_object.segnum = obj.segnum;
++	if (obj.segnum != segment_none)
++		spectator_camera_object.segnum = obj.segnum;
+ 	spectator_camera_object_initialized = true;
+ 	spectator_ensure_camera_object(obj);
+ 	spectator_camera_last_followed = followed;
+@@ -284,13 +304,15 @@ void multi_spectator_camera_frame()
+ 	const auto target_player = state.followed;
+ 	if (target_player >= N_players)
+ 	{
+-		Viewer = &spectator_camera_object;
++		Viewer = ConsoleObject = &spectator_camera_object;
+ 		return;
+ 	}
+ 	const auto target_obj = LevelUniqueObjectState.Objects.vmptr.check_untrusted(vcplayerptr(target_player)->objnum);
+ 	if (!target_obj)
+ 	{
+-		Viewer = &spectator_camera_object;
++		/* The followed ship is gone.  ConsoleObject must not keep pointing at
++		 * it: the frame body reads ConsoleObject->segnum (do_ambient_sounds). */
++		Viewer = ConsoleObject = &spectator_camera_object;
+ 		return;
+ 	}
+ 	auto &target = **target_obj;
+@@ -350,21 +372,25 @@ void multi_spectator_camera_frame()
+ 		{
+ 			spectator_camera_object.pos = target.pos;
+ 			spectator_camera_object.orient = target.orient;
+-			spectator_camera_object.segnum = target.segnum;
++			if (target.segnum != segment_none)
++				spectator_camera_object.segnum = target.segnum;
+ 		}
+ 		else
+ 		{
+ 			const auto delta = vm_vec_build_sub(target.pos, spectator_camera_object.pos);
+ 			spectator_camera_object.pos = vm_vec_scale_add(spectator_camera_object.pos, delta, F1_0 / 4);
+ 			spectator_camera_object.orient = target.orient;
+-			spectator_camera_object.segnum = target.segnum;
++			if (target.segnum != segment_none)
++				spectator_camera_object.segnum = target.segnum;
+ 		}
+ 		spectator_camera_last_followed = state.followed;
+ 	}
+ 
+ 	Viewer = &spectator_camera_object;
+-	/* Automap, reticle and score HUD follow the spectated ship. */
+-	ConsoleObject = &target;
++	/* Automap, reticle and score HUD follow the spectated ship while it is
++	 * linked into a segment.  A ship that has left the level (segment_none)
++	 * keeps the camera as ConsoleObject, which always has a valid segment. */
++	ConsoleObject = target.segnum != segment_none ? &target : &spectator_camera_object;
+ }
+ 
+ namespace {
+@@ -1327,7 +1353,7 @@ window_event_result multi_do_frame()
+ 		for (unsigned i = 0; i < N_players; ++i)
+ 			if (vcplayerptr(i)->connected != player_connection_status::disconnected)
+ 			{
+-				if (i==Player_num)
++				if (i==Player_num && !multi_spectator_active())
+ 				{
+ 					multi_send_heartbeat();
+ 					lasttime = ThisLevelTime;
+@@ -1346,7 +1372,7 @@ window_event_result multi_do_frame()
+ 	if (Network_status == network_state::playing)
+ 	{
+ 		// Send out inventory three times per second
+-		if (!DXX_DEDICATED && timer_query() >= last_inventory_time + (F1_0/3))
++		if (!DXX_DEDICATED && !multi_spectator_active() && timer_query() >= last_inventory_time + (F1_0/3))
+ 		{
+ 			multi_send_player_inventory(multiplayer_data_priority::_0);
+ 			last_inventory_time = timer_query();
+@@ -1411,7 +1437,12 @@ void multi_leave_game()
+ 	if (!(Game_mode & GM_MULTI))
+ 		return;
+ 
+-	if (!multi_i_am_master())
++	/* A spectator owns no ship: its player slot is the dedicated host's
++	 * virtual slot 0.  Teardown is therefore only the transport leave; the
++	 * position, item-drop, deres and quit messages below describe a ship and
++	 * would be sent in the host's name. */
++	const auto leave = spectator_leave_policy(multi_spectator_active(), multi_i_am_master());
++	if (leave.sends_final_position)
+ 	{
+ 		/* The host does not need to send item drops, because the game will end
+ 		 * when the host quits.  The multi_send_quit after this block will
+@@ -1422,7 +1453,7 @@ void multi_leave_game()
+ 		const auto cobjp = vmobjptridx(get_local_player().objnum);
+ 		multi_send_position(cobjp);
+ 		auto &player_info = cobjp->ctype.player_info;
+-		if (!player_info.Player_eggs_dropped)
++		if (leave.drops_items && !player_info.Player_eggs_dropped)
+ 		{
+ 			player_info.Player_eggs_dropped = true;
+ 			drop_player_eggs(cobjp);
+@@ -1430,7 +1461,8 @@ void multi_leave_game()
+ 		multi_send_player_deres(deres_drop);
+ 	}
+ 
+-	multi_send_quit();
++	if (leave.sends_quit)
++		multi_send_quit();
+ 	multi::dispatch->leave_game();
+ 
+ #if DXX_BUILD_DESCENT == 1
+@@ -3834,7 +3866,9 @@ void multi_prep_level_player(void)
+ 	robot_agitation = {};
+ 	robot_fired = {};
+ 
+-	Viewer = ConsoleObject = &get_local_plrobj();
++	level_start_bind_viewpoint(multi_spectator_active(),
++		[] { Viewer = ConsoleObject = &get_local_plrobj(); },
++		&multi_spectator_attach_camera);
+ 
+ #if DXX_BUILD_DESCENT == 2
+ 	if (game_mode_hoard(Game_mode))
+@@ -3848,9 +3882,14 @@ void multi_prep_level_player(void)
+ 
+ 	multi_show_player_list();
+ 
+-	ConsoleObject->control_source = object::control_type::flying;
++	/* A spectator has no ship: ConsoleObject is the out-of-array camera
++	 * object, which must not be turned into a flying ship (that corrupts the
++	 * camera and lets the frame body treat it as the local player). */
++	spectator_setup_console_ship(multi_spectator_active(), [&] {
++		ConsoleObject->control_source = object::control_type::flying;
+ 
+-	reset_player_object(*ConsoleObject);
++		reset_player_object(*ConsoleObject);
++	});
+ 
+ 	imulti_new_game=0;
+ }
+diff --git a/similar/main/net_udp.cpp b/similar/main/net_udp.cpp
+index d0b2b436a..0c86a805b 100644
+--- a/similar/main/net_udp.cpp
++++ b/similar/main/net_udp.cpp
+@@ -2944,8 +2944,11 @@ static void net_udp_read_object_packet(const d_level_shared_robot_info_state &Le
+ 
+ 		const bool checksum = entry.number == udp_packet::object_checksum_marker;
+ 		const bool fixed_slot = entry.owner == player || entry.owner == UINT8_MAX;
+-		/* The spectator image must survive the checksum boundary. */
+-		if (!UDP_requested_spectator && (checksum || !fixed_slot) && rejoin_objects == rejoin_object_phase::fixed_slots)
++		/* A spectator's image occupies the same fixed slots, so its free list
++		 * must be rebuilt at this boundary too.  init_objects() leaves the
++		 * identity list, and obj_allocate would otherwise hand out a live
++		 * ship's slot for the next explosion (P7-13). */
++		if ((checksum || !fixed_slot) && rejoin_objects == rejoin_object_phase::fixed_slots)
+ 		{
+ 			special_reset_objects(LevelUniqueObjectState, Robot_info);
+ 			rejoin_objects = rejoin_object_phase::allocated_slots;
+@@ -3247,6 +3250,9 @@ void dispatch_table::send_endlevel_packet() const
+ 	auto &vmobjptr = Objects.vmptr;
+ 	std::size_t len{0};
+ 
++	/* A spectator's endlevel report would be sent in the host's slot 0. */
++	if (multi_spectator_active())
++		return;
+ 	if (multi_i_am_master())
+ 	{
+ 		std::array<uint8_t, udp_packet::endlevel_host_size> buf;
+@@ -5834,7 +5840,7 @@ static void net_udp_spectator_rebind_players()
+ 		const auto &obj = *vmobjptr(i);
+ 		if (obj.type != object_type::OBJ_PLAYER && obj.type != object_type::OBJ_GHOST)
+ 			continue;
+-		const auto id = get_player_id(obj);
++		const auto id = obj.type == object_type::OBJ_GHOST ? get_ghost_id(obj) : get_player_id(obj);
+ 		if (!id || id >= N_players)
+ 			continue;
+ 		/* The spectator snapshot carries ships named by their player slot.
+@@ -6646,6 +6652,10 @@ namespace udp {
+ void dispatch_table::send_data(const std::span<const uint8_t> buf, const multiplayer_data_priority priority) const
+ {
+ 	assert(Game_mode & GM_MULTI);
++	/* A spectator sends no gameplay messages (item drops, reactor fire,
++	 * robot updates, quit).  They would be relayed in the host's name. */
++	if (multi_spectator_active())
++		return;
+ 	const auto len = buf.size();
+ #if DXX_HAVE_POISON_VALGRIND
+ 	DXX_CHECK_MEM_IS_DEFINED(buf);
+@@ -7291,7 +7301,7 @@ namespace udp {
+ 
+ void dispatch_table::send_data_direct(const std::span<const uint8_t> data, const playernum_t pnum, const int needack) const
+ {
+-	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || pnum >= N_players ||
++	if (!(Game_mode & GM_NETWORK) || !UDP_Transport.active() || pnum >= N_players || multi_spectator_active() ||
+ 		!multi_slot_accepts_mdata(pnum, vcplayerptr(pnum)->connected, multi_i_am_master()))
+ 		return;
+ 
+@@ -7391,6 +7401,10 @@ void net_udp_send_pdata()
+ 
+ 	if (!(Game_mode&GM_NETWORK) || !UDP_Transport.active())
+ 		return;
++	/* A spectator's slot 0 is the host's ghost; it must not send a position
++	 * in the host's name.  The spectator keepalive keeps the slot alive. */
++	if (multi_spectator_active())
++		return;
+ 	auto &plr = get_local_player();
+ 	/* A dedicated host has connected == dedicated_host, so it never sends a
+ 	 * position of its own.
+diff --git a/similar/main/object.cpp b/similar/main/object.cpp
+index d019b652f..4ec0d030a 100644
+--- a/similar/main/object.cpp
++++ b/similar/main/object.cpp
+@@ -2233,10 +2233,15 @@ static window_event_result object_move_all(const d_level_shared_robot_info_state
+ 
+ 	obj_delete_all_that_should_be_dead();
+ 
+-	if (PlayerCfg.AutoLeveling)
+-		ConsoleObject->mtype.phys_info.flags |= PF_LEVELLING;
+-	else
+-		ConsoleObject->mtype.phys_info.flags &= ~PF_LEVELLING;
++	/* The auto-levelling flag belongs to the local ship.  A spectator's
++	 * ConsoleObject is the camera (or the followed ship), which must not be
++	 * poked. */
++	spectator_setup_console_ship(multi_spectator_active(), [&] {
++		if (PlayerCfg.AutoLeveling)
++			ConsoleObject->mtype.phys_info.flags |= PF_LEVELLING;
++		else
++			ConsoleObject->mtype.phys_info.flags &= ~PF_LEVELLING;
++	});
+ 
+ 	// Move all objects
+ 	range_for (const auto &&objp, vmobjptridx)
+diff --git a/similar/main/powerup.cpp b/similar/main/powerup.cpp
+index 6c40a968d..ce615adf2 100644
+--- a/similar/main/powerup.cpp
++++ b/similar/main/powerup.cpp
+@@ -385,6 +385,7 @@ int do_powerup(const vmobjptridx_t obj)
+ 	int special_used{0};		//for when hitting vulcan cannon gets vulcan ammo
+ 
+ 	if (Player_dead_state != player_dead_state::no ||
++		!spectator_may_collect_powerups(multi_spectator_active()) ||
+ 		ConsoleObject->type == object_type::OBJ_GHOST ||
+ 		get_local_plrobj().shields < 0)
+ 		return 0;

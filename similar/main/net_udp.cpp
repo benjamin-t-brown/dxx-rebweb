@@ -813,7 +813,10 @@ struct spectator_connection
 
 std::array<spectator_connection, max_spectator_slots> UDP_spectators;
 spectator_roster UDP_spectator_roster;
-unsigned UDP_max_spectators{max_spectator_slots};
+/* Spectating is parked (P7-13).  Zero keeps every host, native or dedicated,
+ * from granting a spectator slot; dedicated_udp_configure_spectators only
+ * ever passes zero. */
+unsigned UDP_max_spectators{0};
 
 /* True while a web/native client is trying to join as a spectator. */
 static bool UDP_requested_spectator;
@@ -1289,7 +1292,7 @@ struct manual_join_menu : manual_join_menu_items, newmenu
 	/* A web join shows only the status line under the name of the server being
 	 * joined: the address and ports mean nothing to a player in the browser.
 	 */
-	manual_join_menu(grs_canvas &src, std::string url = {}, std::string name = {}, bool spectate = false) :
+	manual_join_menu(grs_canvas &src, std::string url = {}, std::string name = {}) :
 		manual_join_menu_items(url.empty() ? std::string{} : name.empty() ? std::string{"JOINING SERVER"} : "JOINING " + name),
 		newmenu(menu_title{nullptr}, menu_subtitle{url.empty() ? "ENTER GAME ADDRESS" : web_subtitle.c_str()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore,
 			url.empty()
@@ -1298,10 +1301,7 @@ struct manual_join_menu : manual_join_menu_items, newmenu
 			src)
 	{
 		web_url = std::move(url);
-		web_spectate = spectate;
 	}
-	/* True when this join is by the browser Spectate action or -spectate. */
-	bool web_spectate{};
 	void begin_web_join();
 	virtual window_event_result event_handler(const d_event &event) override;
 };
@@ -1511,7 +1511,7 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 			else
 			{
 				s_last_inputs = *this;
-				UDP_requested_spectator = CGameArg.MplSpectate;
+				UDP_requested_spectator = false;
 				multi_new_game();
 				N_players = 0;
 				change_playernum_to(1);
@@ -1536,7 +1536,7 @@ window_event_result manual_join_menu::event_handler(const d_event &event)
 
 void manual_join_menu::begin_web_join()
 {
-	UDP_requested_spectator = web_spectate;
+	UDP_requested_spectator = false;
 	net_udp_init();
 	UDP_Transport.reset();
 	auto transport = net_transport::make_web_transport(web_url);
@@ -1608,7 +1608,7 @@ void net_udp_poll_web_connect()
 		return;
 	net_udp_init();
 	reset_UDP_MyPort();
-	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url), std::move(request->name), request->spectate);
+	auto menu = window_create<manual_join_menu>(grd_curscreen->sc_canvas, std::move(request->url), std::move(request->name));
 	(void)menu;
 }
 
@@ -1768,7 +1768,7 @@ window_event_result netgame_list_game_menu::event_handler(const d_event &event)
 				last_time = 0;
 				host_addr = Active_udp_games[(citem+(NLPage*UDP_NETGAMES_PPAGE))-4].game_addr;
 				Netgame.players[0].protocol.udp.addr = host_addr;
-				UDP_requested_spectator = CGameArg.MplSpectate;
+				UDP_requested_spectator = false;
 				connecting = direct_join::connect_type::connecting;
 #if DXX_USE_TRACKER
 				gameid = Active_udp_games[(citem+(NLPage*UDP_NETGAMES_PPAGE))-4].TrackerGameID;
@@ -3603,6 +3603,10 @@ static bool net_udp_process_game_info_heavy(const std::span<const uint8_t> data,
 	auto game = Netgame;
 	if (!udp_game_info::read_game_info(data, sync, Current_level_num, NumNetPlayerPositions, game))
 		return false;
+	/* Spectating is parked: refuse a host that assigns this client a
+	 * spectator slot it never asked for. */
+	if (!UDP_requested_spectator && game.protocol.udp.your_spectator != ::dcx::spectator_no_slot)
+		return false;
 	const auto player_index = game.protocol.udp.your_index;
 	/* A spectator has no playable slot, so the per-player rejoin checks do
 	 * not apply.  Its own slot is carried separately in `your_spectator`. */
@@ -4682,6 +4686,9 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 		case upid::spectate_state:
 		{
 			if (multi_i_am_master())
+				break;
+			/* Only a client that asked to spectate may act on spectator state. */
+			if (!UDP_requested_spectator)
 				break;
 			const auto state = udp_packet::read_spectate_state(buf);
 			if (!state)
@@ -6397,11 +6404,6 @@ namespace {
 
 int net_udp_do_join_game()
 {
-	/* A native -spectate launch (or a direct server-browser join) must use
-	 * the spectator request path, not the playable-slot path.  A web
-	 * Spectate request has already set the flag. */
-	if (CGameArg.MplSpectate)
-		UDP_requested_spectator = true;
 	if (Netgame.game_status == network_state::endlevel)
 	{
 		struct error_game_between_levels : passive_messagebox

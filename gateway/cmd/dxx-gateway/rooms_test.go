@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
+	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
 )
 
 // A configured join password is reported as a flag on that server only, and
@@ -115,5 +117,71 @@ func TestOversizedJoinPasswordRefused(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("65 character join password accepted")
+	}
+}
+
+// fakeGameRPC serves the registry's status and players polls for one game
+// server on loopback: a playing match with two players and join-in-progress
+// refused.  It returns the endpoint to configure.
+func fakeGameRPC(t *testing.T) rpcclient.Endpoint {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if err := json.NewDecoder(conn).Decode(&req); err != nil {
+					return
+				}
+				result := any([]any{})
+				if req.Method == "status" {
+					result = map[string]any{"state": "playing", "players": 2, "max_players": 4, "allow_join_in_progress": false}
+				}
+				_ = json.NewEncoder(conn).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+			}()
+		}
+	}()
+	return rpcclient.Endpoint(ln.Addr().String())
+}
+
+// The game socket route built by main.go refuses a newcomer to a locked live
+// match before upgrading, with and without the legacy ?spectate=1 query.
+func TestBuiltGameSocketRefusesNewcomerToLockedMatch(t *testing.T) {
+	allow := false
+	rpc := fakeGameRPC(t)
+	h, reg, err := build(fileConfig{
+		Listen:         "127.0.0.1:0",
+		MissionsDir:    t.TempDir(),
+		AllowedOrigins: []string{"play.example.test"},
+		Servers: []registry.ServerConfig{{
+			ID: "d2-1", Game: "d2x", RPC: rpc, IPC: "127.0.0.1:2", AllowJoinInProgress: &allow,
+		}},
+		Web:   &webConfig{Enabled: true},
+		Rooms: &rooms.Config{Enabled: true, WorkDir: t.TempDir(), D2XBin: os.Args[0], D2DataDir: t.TempDir()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.PollOnce(t.Context())
+	for _, query := range []string{"", "?spectate=1"} {
+		req := httptest.NewRequest("GET", "/ws/game/d2-1"+query, nil)
+		req.Header.Set("Origin", "https://play.example.test")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("/ws/game/d2-1%s to a locked live match: %d, want 409", query, rec.Code)
+		}
 	}
 }

@@ -7,11 +7,12 @@ This repository uses the structured **Facilitator → Implementor → Reviewer**
 ### 1. Facilitator (Interactive / Repo Management Role)
 When asked to facilitate this repository, triage bugs or smoke-test feedback, manage phases, or plan work:
 - **DO NOT edit primary source code directly** (`common/`, `similar/`, `d1x-rebirth/`, `d2x-rebirth/`, `contrib/`, `gateway/`, `SConstruct`, etc.) unless the user explicitly overrides this rule and asks for a direct edit.
-- **ALWAYS queue code changes** by adding or updating well-scoped tasks in `orchestrator/queue.json` (or `orchestrator/backlog.json`) with root-cause notes, target files, acceptance criteria, verification commands, and `smart` / `competent` model tier recommendations, then execute them via `python orchestrator/run_queue.py run ...` so every change goes through the independent **Implementor → Reviewer** loop.
+- **ALWAYS queue code changes** by adding or updating well-scoped tasks in `orchestrator/queue.json` (or `orchestrator/backlog.json`) with root-cause notes, target files, acceptance criteria, verification commands, and `smart` / `competent` model tier recommendations, so every change goes through the independent **Implementor → Reviewer** loop.
+- **NEVER launch agent dispatch yourself.** Do not run `python orchestrator/run_queue.py run ...` (single task or `--loop`) or invoke implementor/reviewer CLIs directly. The user runs these personally, after a runaway DeepSeek/Sol loop burned an unprecedented budget on 2026-12-08. Prepare the queue, then give the user the exact command with its runner/model choice and expected duration. While it runs, monitor `orchestrator/runs/<task>/attempt_<n>/`, queue history and processes. If you see runaway signs (repeated ERROR or timeout attempts, very long runs), tell the user to stop it. Do not kill processes yourself.
 - **Permitted direct Facilitator actions**:
   - Read-only codebase investigation, diagnostics, and verification builds/tests.
   - Maintaining harness/orchestrator files (`orchestrator/`, `AGENTS.md`, `.gitignore`, `scratch/`).
-  - Promoting phases (`promote`), unblocking/blocking tasks (`unblock` / `block`), adjusting `orchestrator/models.json`, and managing local toolchain prerequisites (MSYS2 UCRT64, Emscripten `emsdk`, Go, Docker).
+  - Promoting phases (`promote`), resetting/unblocking/blocking tasks (`reset` / `unblock` / `block`), `status` / `next` / `validate` / `run --dry-run`, adjusting `orchestrator/models.json`, and managing local toolchain prerequisites (MSYS2 UCRT64, Emscripten `emsdk`, Go, Docker).
 
 ### 2. Implementor (Dispatched by `orchestrator/run_queue.py`)
 - Implements the assigned task in primary source files within the task's scope.

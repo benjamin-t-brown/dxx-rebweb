@@ -641,21 +641,6 @@ func (m *Manager) liveState(id string, fallbackAllow bool) (live bool, allow boo
 // comes from the registry, which reflects both the server's configuration and
 // a live Web Admin set_rules change.
 func (m *Manager) AdmitJoin(id string, who Requester) error {
-	return m.admitJoin(id, who, false)
-}
-
-// AdmitJoinSpectate is the admission path for a browser that asked to watch
-// without playing.  A spectator consumes no playable slot, so the
-// join-in-progress rule does not apply to it.  Every other admission rule
-// still does: the request is recorded on the same roster, and the bridge
-// applies bans and login before this hook runs.  The spectate flag is a
-// browser hint, so the dedicated server remains the authority on whether the
-// connection actually becomes a read-only spectator.
-func (m *Manager) AdmitJoinSpectate(id string, who Requester) error {
-	return m.admitJoin(id, who, true)
-}
-
-func (m *Manager) admitJoin(id string, who Requester, spectate bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.rooms[id]
@@ -663,7 +648,7 @@ func (m *Manager) admitJoin(id string, who Requester, spectate bool) error {
 		/* A static server has no room roster, so remember the browser
 		 * identities that pass here; a reconnect can then reclaim its slot. */
 		live, allow := m.liveState(id, true)
-		if spectate || !live || allow || rosterHas(m.deps.Now(), m.staticRoster[id], who) {
+		if !live || allow || rosterHas(m.deps.Now(), m.staticRoster[id], who) {
 			m.rememberStaticLocked(id, who)
 			return nil
 		}
@@ -673,7 +658,7 @@ func (m *Manager) admitJoin(id string, who Requester, spectate bool) error {
 		return nil
 	}
 	live, allow := m.liveState(r.id, r.allowJoinInProgress)
-	if spectate || !live || allow || m.participantLocked(r, who) {
+	if !live || allow || m.participantLocked(r, who) {
 		m.rememberRosterLocked(r, who)
 		return nil
 	}
@@ -695,11 +680,7 @@ func (m *Manager) handleJoinCheck(w http.ResponseWriter, req *http.Request) {
 			who.Account = login.UserID
 		}
 	}
-	admit := m.AdmitJoin
-	if req.URL.Query().Get("spectate") == "1" {
-		admit = m.AdmitJoinSpectate
-	}
-	if err := admit(req.PathValue("id"), who); err != nil {
+	if err := m.AdmitJoin(req.PathValue("id"), who); err != nil {
 		writeError(w, err)
 		return
 	}

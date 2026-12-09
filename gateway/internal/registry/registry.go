@@ -76,8 +76,6 @@ type Server struct {
 	Level         int       `json:"level"`
 	Players       int       `json:"players"`
 	MaxPlayers    int       `json:"max_players"`
-	Spectators    int       `json:"spectators"`
-	MaxSpectators int       `json:"max_spectators"`
 	PlayerList    []Player  `json:"player_list"`
 	PingMS        int       `json:"ping_ms"` // gateway -> server RPC round trip
 	Shareware     bool      `json:"shareware"`
@@ -362,18 +360,16 @@ func (r *Registry) storePoll(e *entry, s *Server) {
 }
 
 type statusReply struct {
-	Name          string `json:"name"`
-	Game          string `json:"game"`
-	Mode          string `json:"mode"`
-	State         string `json:"state"`
-	Mission       string `json:"mission"`
-	Title         string `json:"title"`
-	Level         int    `json:"level"`
-	Players       int    `json:"players"`
-	MaxPlayers    int    `json:"max_players"`
-	Spectators    int    `json:"spectators"`
-	MaxSpectators int    `json:"max_spectators"`
-	Uptime        int64  `json:"uptime_sec"`
+	Name       string `json:"name"`
+	Game       string `json:"game"`
+	Mode       string `json:"mode"`
+	State      string `json:"state"`
+	Mission    string `json:"mission"`
+	Title      string `json:"title"`
+	Level      int    `json:"level"`
+	Players    int    `json:"players"`
+	MaxPlayers int    `json:"max_players"`
+	Uptime     int64  `json:"uptime_sec"`
 	// AllowJoinInProgress is the live rule, including a Web Admin set_rules
 	// change.  Nil keeps the configured value.
 	AllowJoinInProgress *bool `json:"allow_join_in_progress"`
@@ -428,7 +424,6 @@ func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 	out.Mode, out.State = clean(st.Mode, 32), clean(st.State, 32)
 	out.Mission, out.MissionTitle = clean(st.Mission, 32), clean(st.Title, 64)
 	out.Level, out.Players, out.MaxPlayers, out.UptimeSec = st.Level, st.Players, st.MaxPlayers, st.Uptime
-	out.Spectators, out.MaxSpectators = st.Spectators, st.MaxSpectators
 	if r.opts.MissionSHA != nil {
 		if sha, ok := r.opts.MissionSHA(st.Mission); ok {
 			out.MissionSHA256 = sha
@@ -578,16 +573,18 @@ func itoa(n int64) string {
 }
 
 type heartbeat struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Game          string   `json:"game"`
-	Mode          string   `json:"mode"`
-	Mission       string   `json:"mission"`
-	MissionTitle  string   `json:"mission_title"`
-	MissionSHA256 string   `json:"mission_sha256"`
-	Level         int      `json:"level"`
-	Players       int      `json:"players"`
-	MaxPlayers    int      `json:"max_players"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Game          string `json:"game"`
+	Mode          string `json:"mode"`
+	Mission       string `json:"mission"`
+	MissionTitle  string `json:"mission_title"`
+	MissionSHA256 string `json:"mission_sha256"`
+	Level         int    `json:"level"`
+	Players       int    `json:"players"`
+	MaxPlayers    int    `json:"max_players"`
+	// Spectating is parked.  Older dedicated servers still send these two
+	// fields, so they are accepted and ignored rather than refused.
 	Spectators    int      `json:"spectators"`
 	MaxSpectators int      `json:"max_spectators"`
 	PlayerList    []Player `json:"player_list"`
@@ -622,7 +619,7 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 	}
 	u, err := url.Parse(hb.WSURL)
 	if !idRe.MatchString(hb.ID) || err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" ||
-		(hb.Game != "d1x" && hb.Game != "d2x") || hb.Players < 0 || hb.MaxPlayers < 0 || hb.Spectators < 0 || hb.MaxSpectators < 0 || len(hb.PlayerList) > 32 ||
+		(hb.Game != "d1x" && hb.Game != "d2x") || hb.Players < 0 || hb.MaxPlayers < 0 || len(hb.PlayerList) > 32 ||
 		(hb.MissionSHA256 != "" && !sha256Re.MatchString(hb.MissionSHA256)) {
 		http.Error(w, "invalid heartbeat", http.StatusBadRequest)
 		return
@@ -644,7 +641,7 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 	s := &Server{
 		ID: hb.ID, Name: clean(hb.Name, 64), Game: hb.Game, Mode: clean(hb.Mode, 32), Mission: clean(hb.Mission, 32),
 		MissionTitle: clean(hb.MissionTitle, 64), MissionSHA256: hb.MissionSHA256, Level: hb.Level, Players: hb.Players,
-		MaxPlayers: hb.MaxPlayers, Spectators: hb.Spectators, MaxSpectators: hb.MaxSpectators, Shareware: hb.Shareware, WSURL: hb.WSURL, Online: true, Source: "heartbeat",
+		MaxPlayers: hb.MaxPlayers, Shareware: hb.Shareware, WSURL: hb.WSURL, Online: true, Source: "heartbeat",
 		UpdatedAt: r.opts.Now(), PlayerList: []Player{}, AllowJoinInProgress: true,
 	}
 	if s.Name == "" {

@@ -1,0 +1,3 @@
+start
+wasm exit=0
+ded exit=0

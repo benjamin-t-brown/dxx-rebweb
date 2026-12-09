@@ -93,7 +93,7 @@ func TestPollAndServe(t *testing.T) {
 	}
 	s := list[0]
 	if !s.Online || s.Game != "d2x" || s.Mode != "anarchy" || s.Mission != "adak" || s.MissionTitle != "Adak" ||
-		s.Players != 2 || s.MaxPlayers != 8 || s.Spectators != 3 || s.MaxSpectators != 8 || !s.Shareware || s.Name != "Test Arena" ||
+		s.Players != 2 || s.MaxPlayers != 8 || !s.Shareware || s.Name != "Test Arena" ||
 		s.WSURL != "wss://play.example.com/ws/game/d2-1" || s.MissionSHA256 != strings.Repeat("ab", 32) || s.Source != "poll" {
 		t.Fatalf("bad server: %+v", s)
 	}
@@ -205,6 +205,38 @@ func TestHeartbeat(t *testing.T) {
 			t.Fatal("expired heartbeat server still listed")
 		}
 	}
+}
+
+// Older dedicated servers still send spectator counts in a heartbeat.  The
+// heartbeat is accepted, and the public list no longer carries the fields.
+func TestHeartbeatSpectatorFieldsAcceptedButNotListed(t *testing.T) {
+	r := New(Options{HeartbeatToken: "s3cret", HeartbeatTTL: 30 * time.Second, Now: time.Now})
+	mux := http.NewServeMux()
+	r.Register(mux)
+	legacy := strings.Replace(hbBody("legacy1"), `"level":2`, `"level":2,"spectators":3,"max_spectators":8`, 1)
+	if c := post(mux, "s3cret", legacy).Code; c != 204 {
+		t.Fatalf("heartbeat with spectator fields refused: %d", c)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/servers", nil))
+	var raw struct {
+		Servers []map[string]json.RawMessage `json:"servers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range raw.Servers {
+		if string(s["id"]) != `"legacy1"` {
+			continue
+		}
+		for _, key := range []string{"spectators", "max_spectators"} {
+			if _, ok := s[key]; ok {
+				t.Fatalf("public server JSON still exposes %q: %s", key, rec.Body.String())
+			}
+		}
+		return
+	}
+	t.Fatal("heartbeat server with spectator fields not listed")
 }
 
 func TestHeartbeatDisabledWithoutToken(t *testing.T) {
