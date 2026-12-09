@@ -28,11 +28,13 @@
 #include "strutil.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -183,7 +185,9 @@ public:
 #else
 			o.set("anticheat_score", 0u);
 #endif
-			if (player.connected == player_connection_status::playing)
+			/* A pilot at the end-of-level menu still has real totals; only slots that
+			 * are not in the match report zeros. */
+			if (player.connected == player_connection_status::playing || player.connected == player_connection_status::end_menu)
 			{
 				const auto &info = LevelUniqueObjectState.Objects.vcptr(player.objnum)->ctype.player_info;
 				o.set("kills", info.net_kills_total);
@@ -487,6 +491,125 @@ struct admin_state
 
 std::unique_ptr<admin_state> state;
 
+/* Authoritative per-participant totals for the whole match.  A participant is one
+ * join of one slot: two pilots may share a callsign and a slot is reused, so
+ * neither keys the record.  Each record holds the LAST authoritative value read
+ * from the pilot's object (captured when they join, when the loop observes a
+ * change, when they disconnect and when the result is serialized), so a legal
+ * score drop is reported as it stands and a pilot who left early stays listed. */
+class match_ledger
+{
+	struct participant
+	{
+		unsigned slot;
+		std::string name;
+		std::string team;	// empty: not a team game
+		std::string state;
+		int kills = 0;
+		int deaths = 0;
+	};
+	/* Only a single-session server consumes the ledger (it becomes final.json);
+	 * a standalone rotating server would grow it for the life of the process. */
+	bool enabled = false;
+	std::vector<participant> list;	// in join order
+	std::array<std::optional<std::size_t>, MAX_PLAYERS> active{};
+	/* The record a slot last held: a retained slot reclaimed by its owner resumes
+	 * it (the engine keeps that slot's totals), while a fresh join starts a new one. */
+	std::array<std::optional<std::size_t>, MAX_PLAYERS> last{};
+
+	void capture(const unsigned slot, participant &p)
+	{
+		const auto &player = *vcplayerptr(slot);
+		const auto &info = LevelUniqueObjectState.Objects.vcptr(player.objnum)->ctype.player_info;
+		p.name = slot_name(slot);
+		p.kills = info.net_kills_total;
+		p.deaths = info.net_killed_total;
+		if (+(Game_mode & GM_TEAM))
+			p.team = multi_get_team_from_player(Netgame, slot) == team_number::red ? "red" : "blue";
+	}
+public:
+	void enable() { enabled = true; }
+	void joined(const unsigned slot)
+	{
+		if (!enabled || slot < 1 || slot >= MAX_PLAYERS)
+			return;
+		if (active[slot])
+			left(slot, false);
+		participant p{.slot = slot, .name = {}, .team = {}, .state = "playing"};
+		capture(slot, p);
+		active[slot] = last[slot] = list.size();
+		list.push_back(std::move(p));
+	}
+	void resumed(const unsigned slot)
+	{
+		if (!enabled)
+			return;
+		if (!last[slot])
+			return joined(slot);
+		active[slot] = last[slot];
+		auto &p = list[*last[slot]];
+		capture(slot, p);
+		p.state = state_name(vcplayerptr(slot)->connected);
+	}
+	/* capture_now: read the pilot's final totals; false when the slot's object may
+	 * already belong to someone else. */
+	void left(const unsigned slot, const bool capture_now)
+	{
+		if (slot >= MAX_PLAYERS || !active[slot])
+			return;
+		auto &p = list[*active[slot]];
+		if (capture_now)
+			capture(slot, p);
+		p.state = "disconnected";
+		active[slot].reset();
+	}
+	void observe()
+	{
+		if (!enabled)
+			return;
+		for (unsigned i = 1; i < MAX_PLAYERS; ++i)
+		{
+			const bool in_use = i < N_players && slot_in_use(i);
+			/* A slot in use with no active record was reclaimed without a new join. */
+			if (in_use && !active[i])
+				resumed(i);
+			else if (in_use)
+			{
+				auto &p = list[*active[i]];
+				capture(i, p);
+				p.state = state_name(vcplayerptr(i)->connected);
+			}
+			else if (active[i])
+				left(i, false);
+		}
+	}
+	void reset()
+	{
+		list.clear();
+		active = {};
+		last = {};
+	}
+	std::string json()
+	{
+		observe();
+		auto out = value::make_array();
+		for (const auto &p : list)
+		{
+			auto o = value::make_object();
+			o.set("slot", p.slot);
+			o.set("name", p.name);
+			o.set("state", p.state);
+			o.set("team", p.team.empty() ? value() : value(p.team));
+			o.set("kills", p.kills);
+			o.set("deaths", p.deaths);
+			out.push_back(std::move(o));
+		}
+		return admin::json::dump(out);
+	}
+};
+
+match_ledger ledger;
+
 class stream_listener
 {
 public:
@@ -586,6 +709,7 @@ void dedicated_admin_start(const dedicated_admin_settings &settings, ::dcx::admi
 
 void dedicated_admin_poll()
 {
+	ledger.observe();
 	if (!state)
 		return;
 	const auto now = unix_now();
@@ -597,6 +721,42 @@ void dedicated_admin_poll()
 	}
 	state->track_players();
 	state->poll_sockets();
+}
+
+std::string dedicated_admin_scoreboard_json()
+{
+	return ledger.json();
+}
+
+void dedicated_admin_participant_joined(const unsigned pnum)
+{
+	ledger.joined(pnum);
+}
+
+void dedicated_admin_participant_left(const unsigned pnum)
+{
+	ledger.left(pnum, true);
+}
+
+void dedicated_admin_participant_resumed(const unsigned pnum)
+{
+	if (pnum >= 1 && pnum < MAX_PLAYERS)
+		ledger.resumed(pnum);
+}
+
+void dedicated_admin_scores_changed()
+{
+	ledger.observe();
+}
+
+void dedicated_admin_scoreboard_reset()
+{
+	ledger.reset();
+}
+
+void dedicated_admin_scoreboard_enable()
+{
+	ledger.enable();
 }
 
 void dedicated_admin_stop()

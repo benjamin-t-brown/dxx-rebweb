@@ -310,52 +310,17 @@ type room struct {
 
 	started    time.Time
 	exited     chan struct{} // closed once the process has exited
+	exitRes    *exitResult   // how it exited; read only after exited is closed
 	proc       *exec.Cmd
 	logFile    *os.File
 	registered bool
-	occupied   bool
 	// lobby is set while the room is a staging lobby with no server running
 	// yet, and again after a match finishes: the persistent post-game lobby
 	// shares the live server.  Start clears it once the next round is up.
 	lobby *lobby
-	// lastScores is the scoreboard captured while the match was live, so the
-	// post-game summary can show final kills and deaths after the round ends.
-	lastScores  []matchScore
-	lastMission string
-	lastTitle   string
-	lastLevel   int
-	// chatSeq is the last in-game chat line relayed to the room's lobby.
-	chatSeq int64
-	// wasLive is true once the current round actually reached play, so a room
-	// whose intermission was shorter than the reap tick still opens its
-	// post-game lobby on the next state.
+	// wasLive is true once the dedicated server has reported play; a lobby
+	// opened beside the running match shows "playing" only from then on.
 	wasLive bool
-	// freshRound is true when the host started this round into a server that no
-	// player had joined before.  Only then does the engine's ever-occupied latch
-	// (which never clears) show that this round had a player: a round that ends
-	// with the latch set and nobody left opens its post-game lobby even if the
-	// reaper never saw it in play.
-	freshRound bool
-	// laterRound marks a round started on the already-running server from the
-	// post-game lobby.  The ever-occupied latch is stale then, so a round whose
-	// players joined and left between polls is told apart by occupancy this round
-	// or by the startup grace running out, and ends in the post-game lobby.
-	laterRound bool
-	// roundStarting is true from a post-game Start until the next round shows a
-	// player in play or its startup grace runs out.  The server still counts the
-	// previous round's slots right after switch_map (through intermission and
-	// the level reset), so occupancy seen in that window is not evidence that a
-	// member of the new round connected and must not end the startup grace.
-	roundStarting bool
-	// roundResetSeen records that the new round reported a clear latch while
-	// waiting. Its next occupied sample can then belong to this round even
-	// if the gateway missed play and first sees it in intermission.
-	roundResetSeen bool
-	// roundGen counts the next rounds started from the post-game lobby.  A reap
-	// poll captures it before it asks the server for status and drops its sample
-	// if a Start bumped it meanwhile: that sample describes the previous round.
-	// It is guarded by Manager.mu.
-	roundGen int
 	// Only one periodic reap or lobby handshake may sample this room at a time.
 	// Never acquire this lock under Manager.mu.
 	reapMu sync.Mutex
@@ -374,6 +339,19 @@ type Manager struct {
 	limiter  *joinauth.Limiter
 	hostJoin *joinauth.Limiter // host-token exchanges, keyed by room id
 	missions map[string]*missions.Mission
+
+	// afterStatus, set only by tests, runs between a reap's status sample and the
+	// decision made from it.
+	afterStatus func(*room)
+	// beforeCommit, set only by tests, runs after spawn published the engine and
+	// before Start commits and acknowledges it.
+	beforeCommit func(*room)
+	// afterUnlist, set only by tests, runs inside Start's commit once the lobby
+	// listing is withdrawn and before the exit is checked a last time.
+	afterUnlist func(*room)
+	// beforePublish, set only by tests, runs after a new engine registers and
+	// before spawn checks that it still lives.
+	beforePublish func(*room)
 
 	mu     sync.Mutex
 	closed bool
@@ -566,8 +544,8 @@ func (m *Manager) Servers() []Server {
 	defer m.mu.Unlock()
 	out := make([]Server, 0, len(m.rooms))
 	for _, r := range m.rooms {
-		if r.lobby != nil && !r.lobby.postGame && !r.lobby.live {
-			continue // no server yet, so nothing to administer
+		if !r.registered || r.rpc == "" || !r.serverUp() {
+			continue // no engine yet, or it has exited: nothing to administer
 		}
 		out = append(out, Server{ID: r.id, Name: r.name, Game: m.games[r.game].key, RPC: r.rpc})
 	}
@@ -839,10 +817,6 @@ func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request)
 	}
 	m.mu.Lock()
 	ok := !m.closed && m.rooms[r.id] == r
-	if ok {
-		// A directly started room is a fresh first round, like one started from a lobby.
-		r.freshRound = true
-	}
 	m.mu.Unlock()
 	if !ok {
 		m.remove(r)
@@ -1098,21 +1072,6 @@ func (m *Manager) inviteURL(id string) string {
 	return base + "/?lobby=" + id
 }
 
-// engineMissionSlug resolves an empty room-API mission (the built-in campaign)
-// to the engine's name for the game's data set.
-func (m *Manager) engineMissionSlug(game, mission string) string {
-	if mission != "" {
-		return mission
-	}
-	if game == "d2" {
-		if m.games[game].retail {
-			return "d2"
-		}
-		return "d2demo"
-	}
-	return "descent"
-}
-
 // publicURL places path on the public WebSocket base.  Without one, the path stands alone.
 func (m *Manager) publicURL(path string) string {
 	if m.deps.PublicWSBase == "" {
@@ -1155,6 +1114,15 @@ type serverConfig struct {
 	// match.  dxx-dedicated admits those players' first connection even after
 	// the round went live.
 	JoinRoster []string `json:"join_roster,omitempty"`
+	// SingleSession makes the process serve one match: it writes
+	// state/final.json and exits when the match ends or its last player
+	// leaves.  The exit is the room's "game over" event.
+	SingleSession bool `json:"single_session"`
+	// StartupGraceSec is how long the engine waits for its first player before
+	// it exits on its own, leaving no result.  The engine decides this itself,
+	// serialized with the admission of a first pilot, so an expiry can never
+	// cut a match that has just started.
+	StartupGraceSec int `json:"startup_grace_sec"`
 	// Replay recording.  A gateway-spawned room shares the gateway's replay
 	// directory so the replay store can index its finished matches.  When the
 	// gateway has no replay library, replays_enabled is written as false
@@ -1202,7 +1170,8 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		Intermission: 20, VoteSec: 15, UDPPort: udpPort, RPCPort: rpcPort, IPCPort: ipcPort,
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
-		AllowJoinInProgress: v.allowJoinInProgress,
+		AllowJoinInProgress: v.allowJoinInProgress, SingleSession: true,
+		StartupGraceSec: int(m.grace / time.Second),
 	}
 	/* Record into the gateway's shared replay directory so the finished match
 	 * is listed and downloadable.  Without one, recording must be off: the
@@ -1241,8 +1210,14 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	if dir := m.missionsDir(); dir != "" {
 		args = append(args, "-add-missions-dir", dir)
 	}
+	// A previous game's result must not be mistaken for this one's: if the old
+	// file cannot be cleared, the Start fails rather than risk reading it.
+	if err := os.Remove(filepath.Join(state, "final.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear previous result: %w", err)
+	}
 	m.mu.Lock()
 	r.dir, r.rpc, r.ipc = dir, rpcEndpoint(rpcPort), rpcEndpoint(ipcPort)
+	r.wasLive = false
 	m.mu.Unlock()
 	if err := m.start(r, g.bin, args); err != nil {
 		return err
@@ -1259,14 +1234,47 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		Unlisted: v.unlisted, RequireLogin: v.requireLogin,
 		AllowJoinInProgress: &v.allowJoinInProgress,
 	}
-	// The lobby's listing goes; its join password (held as a digest) stays for the live server.
-	m.deps.Registry.UnlistLobby(r.id)
+	// The server joins the registry while the lobby's listing still covers the
+	// room, so the room never drops out of lookups; its join password (held as a
+	// digest) stays for the live server.
 	if err := m.deps.Registry.AddServer(cfg); err != nil {
 		m.deps.Bridge.RemoveServer(r.id)
 		return err
 	}
+	if m.beforePublish != nil {
+		m.beforePublish(r)
+	}
+	// One last look at the engine before it is announced: a process that died
+	// since it answered is caught here, whether or not its exit was reaped yet.
+	if _, err := m.status(r.rpc); err != nil {
+		m.deps.Registry.DetachServer(r.id)
+		m.deps.Bridge.RemoveServer(r.id)
+		return errors.New("process stopped answering before it was published: " + m.logTail(r))
+	}
 	m.mu.Lock()
+	if m.closed || m.rooms[r.id] != r {
+		// The room was closed while the server registered: undo this process's
+		// entries, which teardown could not see.
+		m.mu.Unlock()
+		m.deps.Registry.RemoveServer(r.id)
+		m.deps.Bridge.RemoveServer(r.id)
+		return errClosed
+	}
+	select {
+	case <-r.exited:
+		// The engine died after it answered but before it was published: do not
+		// announce it.  The room keeps its password and its lobby listing.
+		m.mu.Unlock()
+		m.deps.Registry.DetachServer(r.id)
+		m.deps.Bridge.RemoveServer(r.id)
+		return errors.New("process exited before it was published: " + m.logTail(r))
+	default:
+	}
 	r.registered = true
+	/* The lobby's listing is left standing: it shadows the new server, so the
+	 * browser keeps showing the lobby until the caller has committed the server
+	 * (handleLobbyStart drops the listing under the same lock as its last exit
+	 * check).  A process that dies in between is never listed as playing. */
 	m.mu.Unlock()
 	return nil
 }
@@ -1292,6 +1300,9 @@ func rpcEndpoint(port int) rpcclient.Endpoint {
 	return rpcclient.Endpoint(fmt.Sprintf("tcp:127.0.0.1:%d", port))
 }
 
+// exitResult is how one process ended; err is set before its exited channel closes.
+type exitResult struct{ err error }
+
 // start launches the process.  Its output goes to server.log in the room dir.
 func (m *Manager) start(r *room, bin string, args []string) error {
 	logf, err := os.Create(filepath.Join(r.dir, "server.log"))
@@ -1315,11 +1326,15 @@ func (m *Manager) start(r *room, bin string, args []string) error {
 		logf.Close()
 		return errClosed
 	}
-	r.proc, r.logFile = cmd, logf
+	exited := make(chan struct{})
+	res := &exitResult{}
+	r.proc, r.logFile, r.exited, r.exitRes = cmd, logf, exited, res
 	m.mu.Unlock()
 	go func() {
-		_ = cmd.Wait()
-		close(r.exited)
+		// The outcome is published without Manager.mu, so a caller holding that lock
+		// still sees the exit the moment the process is reaped.
+		res.err = cmd.Wait()
+		close(exited)
 	}()
 	return nil
 }
@@ -1381,7 +1396,7 @@ func (m *Manager) remove(r *room) {
 func (m *Manager) teardown(r *room) {
 	m.dropLobby(r)
 	m.mu.Lock()
-	registered, proc, logf, dir := r.registered, r.proc, r.logFile, r.dir
+	registered, proc, logf, dir, exited := r.registered, r.proc, r.logFile, r.dir, r.exited
 	m.mu.Unlock()
 	if registered {
 		m.deps.Registry.RemoveServer(r.id)
@@ -1394,7 +1409,7 @@ func (m *Manager) teardown(r *room) {
 	if proc != nil {
 		_ = proc.Process.Kill()
 		select {
-		case <-r.exited:
+		case <-exited:
 		case <-time.After(stopTimeout):
 			log.Printf("rooms: %s did not exit after kill", r.id)
 		}
@@ -1435,68 +1450,54 @@ func (m *Manager) reapOnce(now time.Time) {
 	wg.Wait()
 }
 
-func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
+// reapTarget reports whether the engine's status call failed, which for a room
+// whose process is going away is how its exit first shows.
+func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) (statusFailed bool) {
 	if !r.reapMu.TryLock() {
 		// The poll already in flight can resolve the phase for this lobby.
-		return
+		return false
 	}
 	defer r.reapMu.Unlock()
 	m.mu.Lock()
 	if m.rooms[r.id] != r {
 		m.mu.Unlock()
-		return
+		return false
 	}
-	staging := r.lobby != nil && !r.lobby.postGame && !r.lobby.live
-	gen := r.roundGen
-	m.mu.Unlock()
-	if staging {
+	if r.lobby != nil && !r.lobby.live {
+		// A lobby with no server: staging, or post-game between matches.
+		m.mu.Unlock()
 		m.reapLobby(now, r)
-		return
+		return false
 	}
+	exited := r.exited
+	m.mu.Unlock()
 	select {
-	case <-r.exited:
-		m.remove(r)
-		return
+	case <-exited:
+		// The process serves one match: its exit is the end of the game.
+		m.endSession(now, r)
+		return false
 	default:
 	}
 	st, err := m.status(ep)
 	if err != nil {
-		return
+		return true
 	}
-	// A live match's scoreboard is captured now: after the round ends the
-	// engine may already have zeroed the per-player totals.
-	if st.State == "playing" && st.Players > 0 {
-		m.captureScoreboard(r, ep, st, gen)
+	if m.afterStatus != nil {
+		m.afterStatus(r)
 	}
 	m.mu.Lock()
-	if m.rooms[r.id] != r || r.roundGen != gen {
-		// Gone, or the host started the next round while this poll was in
-		// flight: the sample describes the previous round and changes nothing.
+	if m.rooms[r.id] != r || r.rpc != ep {
 		m.mu.Unlock()
-		return
+		return false
 	}
-	// The next round's startup grace ends when the round is seen playing with
-	// players, or when the grace runs out and the usual rules take over.
-	// The engine clears its per-round latch when the round starts, so in a later
-	// round it also ends the grace: somebody did connect, even if they were gone
-	// before any poll saw them.
-	if r.roundStarting && st.State == "waiting_for_players" && !st.RoundOccupied {
-		r.roundResetSeen = true
-	}
-	roundLatched := st.RoundOccupied && (!r.roundStarting || r.roundResetSeen || st.State == "playing" || st.State == "waiting_for_players")
-	if r.roundStarting && (now.Sub(r.started) > m.grace || st.State == "playing" && st.Players > 0 || roundLatched) {
-		r.roundStarting = false
-	}
-	if r.roundStarting {
-		// Previous-round slots and the stale latch count for nothing yet.
-	} else if st.Players > 0 {
-		r.occupied = true
-	} else if !r.occupied && (st.EverOccupied && !r.laterRound || roundLatched) {
-		// The engine latches successful joins so a player who joins and
-		// leaves between gateway polls still ends startup grace.  Its
-		// ever-occupied latch spans rounds, so a later round is judged by the
-		// per-round one.
-		r.occupied = true
+	select {
+	case <-r.exited:
+		// The match ended while the sample was in flight: it describes a process
+		// that is gone, so it cannot decide anything.
+		m.mu.Unlock()
+		m.endSession(now, r)
+		return false
+	default:
 	}
 	if st.State == "playing" && !r.wasLive {
 		r.wasLive = true
@@ -1504,136 +1505,179 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 			m.broadcastStateLocked(r)
 		}
 	}
-	post := r.lobby != nil && r.lobby.postGame
-	// Intermission ends a round. Waiting for players only ends a round that
-	// already ran and has emptied, including a quick abort between status polls.
-	ran := r.occupied && (r.wasLive || roundLatched && (r.freshRound || r.laterRound))
-	ended := ran && (st.State == "intermission" || st.State == "waiting_for_players" && st.Players == 0)
-	// Preserve the bounded startup grace for a next round that nobody joins.
-	nextRoundTimedOut := r.laterRound && st.Players == 0 && now.Sub(r.started) > m.grace
-	openPost := !post && (r.lobby == nil || r.lobby.live) && st.State != "playing" &&
-		(ended || nextRoundTimedOut)
-	expired := false
-	if !openPost {
-		if post {
-			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.postGameGrace()
-		} else if st.State != "playing" && (r.lobby == nil || r.lobby.live) {
-			expired = st.Players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
-		}
-	}
-	if expired {
-		// The verdict is committed under the lock that made it: a join or a
-		// post-game Start landing afterwards finds the room gone instead of
-		// being undone by this stale decision.
-		delete(m.rooms, r.id)
-	}
+	// The engine ends a match itself, including a startup nobody joined (its
+	// startup_grace_sec decision is serialized with admitting the first pilot in
+	// its own loop), and its exit resolves the room above.  A status sample can
+	// never decide a room's fate: it may be stale by the time it is applied.
 	m.mu.Unlock()
-	if openPost {
-		m.openPostGame(now, r, st, gen)
-		return
-	}
-	if expired {
-		log.Printf("rooms: reaping empty room %s", r.id)
-		m.teardown(r)
-		return
-	}
-	if post {
-		m.relayIngameChat(r, ep)
-	}
+	return false
 }
 
-// status asks a room's RPC for its view of the round.
+// status asks a room's RPC for its view of the match.
 func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var st struct {
-		Players       int    `json:"players"`
-		Occupancy     *int   `json:"occupancy_players"`
-		EverOccupied  bool   `json:"ever_occupied"`
-		RoundOccupied bool   `json:"round_occupied"`
-		State         string `json:"state"`
-		Mission       string `json:"mission"`
-		Title         string `json:"title"`
-		Level         int    `json:"level"`
+		Players   int    `json:"players"`
+		Occupancy *int   `json:"occupancy_players"`
+		State     string `json:"state"`
 	}
 	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
 		return roomStatus{}, err
 	}
-	out := roomStatus{Players: st.Players, EverOccupied: st.EverOccupied, RoundOccupied: st.RoundOccupied, State: st.State,
-		Mission: st.Mission, Title: st.Title, Level: st.Level}
+	out := roomStatus{Players: st.Players, State: st.State}
 	if st.Occupancy != nil {
 		out.Players = *st.Occupancy
 	}
 	return out, nil
 }
 
-// roomStatus is the subset of a dedicated server's status the room manager
-// uses for reaping and the post-game summary.
+// roomStatus is the subset of a dedicated server's status the reaper uses.
 type roomStatus struct {
-	Players      int
-	EverOccupied bool
-	// RoundOccupied is the engine's per-round latch: a player connected since
-	// the current round was loaded.  Unlike EverOccupied it starts clear in
-	// every round.
-	RoundOccupied bool
-	State         string
-	Mission       string
-	Title         string
-	Level         int
+	Players int
+	State   string
 }
 
-// captureScoreboard records the live match's scoreboard for the post-game
-// summary.  A failure leaves the previous capture in place.
-func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatus, gen int) {
-	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
-	defer cancel()
-	var list []struct {
-		Name   string  `json:"name"`
+// finalResult is state/final.json: what a single-session engine writes as its
+// match ends.
+type finalResult struct {
+	Reason  string `json:"reason"`
+	Mission string `json:"mission"`
+	Title   string `json:"title"`
+	Level   *int   `json:"level"`
+	Players *[]struct {
+		Name   *string `json:"name"`
 		Team   *string `json:"team"`
-		Kills  int     `json:"kills"`
-		Deaths int     `json:"deaths"`
-	}
-	if err := rpcclient.New(ep).Call(ctx, "players", nil, &list); err != nil {
-		log.Printf("rooms: capture scoreboard %s: %v", r.id, err)
-		return
-	}
-	scores := make([]matchScore, 0, len(list))
-	for _, p := range list {
-		row := matchScore{Name: cleanChat(p.Name), Kills: p.Kills, Deaths: p.Deaths}
-		if p.Team != nil {
-			row.Team = cleanChat(*p.Team)
-		}
-		scores = append(scores, row)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.rooms[r.id] != r || r.roundGen != gen {
-		return
-	}
-	r.lastScores = scores
-	r.lastMission, r.lastTitle, r.lastLevel = st.Mission, st.Title, st.Level
+		Kills  *int    `json:"kills"`
+		Deaths *int    `json:"deaths"`
+	} `json:"players"`
 }
 
-// openPostGame turns a finished match into a persistent lobby on the same
-// room.  The dedicated server stays up: the host's next Start calls its
-// switch_map and admits the waiting players to the new round.
-func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus, gen int) {
+// complete reports whether every field a result must carry is present.
+func (f *finalResult) complete() bool {
+	if f.Reason == "" || f.Mission == "" || f.Title == "" || f.Level == nil || *f.Level < 1 || f.Players == nil {
+		return false
+	}
+	for _, p := range *f.Players {
+		if p.Name == nil || p.Kills == nil || p.Deaths == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// readFinal loads the room's result file; nil means the process left none
+// (it crashed or was killed before a match ran) or left an incomplete one.
+func readFinal(dir string) *finalResult {
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "state", "final.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var fin finalResult
+	if err := json.Unmarshal(b, &fin); err != nil {
+		log.Printf("rooms: unreadable %s: %v", path, err)
+		return nil
+	}
+	if !fin.complete() {
+		log.Printf("rooms: %s is not a complete result", path)
+		return nil
+	}
+	return &fin
+}
+
+// stopServer releases a room's dedicated server: unlists it, kills the process
+// if it still runs and forgets it.  The room itself stays, with its join
+// password.
+func (m *Manager) stopServer(r *room) {
 	m.mu.Lock()
-	if m.rooms[r.id] != r || r.roundGen != gen || r.lobby != nil && !r.lobby.live || !(r.occupied || r.laterRound) {
+	registered, proc, logf, exited := r.registered, r.proc, r.logFile, r.exited
+	r.registered, r.proc, r.logFile = false, nil, nil
+	r.rpc, r.ipc = "", ""
+	m.mu.Unlock()
+	if registered {
+		m.deps.Registry.DetachServer(r.id)
+	}
+	m.deps.Bridge.RemoveServer(r.id)
+	if proc != nil {
+		_ = proc.Process.Kill()
+		select {
+		case <-exited:
+		case <-time.After(stopTimeout):
+			log.Printf("rooms: %s did not exit after kill", r.id)
+		}
+	}
+	if logf != nil {
+		_ = logf.Close()
+	}
+}
+
+// resolveExit moves a room whose process has exited out of its live phase,
+// waiting for a reap in flight on the same room rather than skipping past it.
+// A returning pilot calls it so that the room they find is the post-game lobby.
+func (m *Manager) resolveExit(r *room) {
+	r.reapMu.Lock()
+	defer r.reapMu.Unlock()
+	m.mu.Lock()
+	live := m.rooms[r.id] == r && (r.lobby == nil || r.lobby.live)
+	exited := r.exited
+	m.mu.Unlock()
+	if !live {
+		return
+	}
+	select {
+	case <-exited:
+		m.endSession(m.deps.Now(), r)
+	default:
+	}
+}
+
+// endSession handles a room whose dedicated process has exited.  When the
+// match left a result the room becomes a post-game lobby with no server: the
+// players still in the room's lobby stay, the others return to it, and the
+// host's next Start spawns a fresh process.  A process that left nothing
+// (crashed, or never ran a match) takes its room with it.
+func (m *Manager) endSession(now time.Time, r *room) {
+	m.mu.Lock()
+	if m.rooms[r.id] != r {
 		m.mu.Unlock()
 		return
 	}
-	// Pilots waiting in the live lobby carry over into the post-game lobby.
+	dir, res := r.dir, r.exitRes
+	m.mu.Unlock()
+	var exitErr error
+	if res != nil {
+		select {
+		case <-r.exited:
+			exitErr = res.err
+		default:
+		}
+	}
+	var fin *finalResult
+	if exitErr == nil {
+		fin = readFinal(dir)
+	}
+	if fin == nil {
+		log.Printf("rooms: %s exited without a usable result (exit: %v); removing it", r.id, exitErr)
+		m.remove(r)
+		return
+	}
+	m.mu.Lock()
+	if m.rooms[r.id] != r || r.lobby != nil && !r.lobby.live {
+		m.mu.Unlock()
+		return
+	}
+	// Pilots waiting in the read-only lobby carry over into the post-game lobby.
 	var waiting []*member
 	var hostName string
 	if r.lobby != nil {
 		waiting, hostName = r.lobby.members, r.lobby.hostName
 	}
 	req := r.req
-	mission, title, played := st.Mission, st.Title, st.Level
-	if r.lastMission != "" {
-		mission, title, played = r.lastMission, r.lastTitle, r.lastLevel
-	}
+	mission, title, played := fin.Mission, fin.Title, *fin.Level
 	// The engine reports its built-in campaign by data-set slug; the room API
 	// names it with an empty mission.
 	switch mission {
@@ -1647,9 +1691,17 @@ func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus, gen int) {
 		mission = r.v.mission
 		title = m.missionTitle(mission)
 	}
-	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, Players: append([]matchScore(nil), r.lastScores...)}
+	scores := make([]matchScore, 0, len(*fin.Players))
+	for _, p := range *fin.Players {
+		row := matchScore{Name: cleanChat(*p.Name), Kills: *p.Kills, Deaths: *p.Deaths}
+		if p.Team != nil {
+			row.Team = cleanChat(*p.Team)
+		}
+		scores = append(scores, row)
+	}
+	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, Players: scores}
 	summary.Winner = winningName(summary.Players)
-	// The next round defaults to the map just played; the host may change it.
+	// The next match defaults to the map just played; the host may change it.
 	req.Mission = mission
 	req.Level = &played
 	v := r.v
@@ -1659,15 +1711,27 @@ func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus, gen int) {
 	r.v = v
 	r.lobby = lb
 	r.started = now
-	r.roundStarting = false
+	r.wasLive = false
+	// The post-game listing covers the room before the engine's own entry goes,
+	// and both changes land under one lock so a Start cannot fall between them:
+	// lookups never miss the room and the next process's registration is never
+	// mistaken for this one's.  The room keeps its join password.
 	m.syncLobbyLocked(r)
+	registered, logf := r.registered, r.logFile
+	r.registered, r.proc, r.logFile = false, nil, nil
+	r.rpc, r.ipc = "", ""
+	if registered {
+		m.deps.Registry.DetachServer(r.id)
+	}
+	m.deps.Bridge.RemoveServer(r.id)
 	if len(waiting) > 0 {
 		m.broadcastStateLocked(r) // the open window becomes the post-game lobby
 	}
 	m.mu.Unlock()
-	log.Printf("rooms: %s entered post-game lobby", r.id)
-	// Seed the chat cursor so only chat sent after the lobby opened is bridged.
-	m.seedChatSeq(r)
+	if logf != nil {
+		_ = logf.Close()
+	}
+	log.Printf("rooms: %s entered post-game lobby (%s)", r.id, fin.Reason)
 }
 
 // winningName reports the match leader's callsign, or "Tie".  An empty

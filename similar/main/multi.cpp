@@ -1067,7 +1067,7 @@ static void net_destroy_controlcen(object_array &Objects, const d_robot_info_arr
 	net_destroy_controlcen_object(Robot_info, obj_find_first_of_type(Objects.vmptridx, object_type::OBJ_CNTRLCEN));
 }
 
-static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobjptridx_t killer, object &killed)
+static void multi_compute_kill_impl(const d_robot_info_array &Robot_info, const imobjptridx_t killer, object &killed)
 {
 #if DXX_BUILD_DESCENT == 2
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
@@ -1304,6 +1304,16 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 #if DXX_BUILD_DESCENT == 2
 	// clear the killed guys flags/headlights
 	killed.ctype.player_info.powerup_flags &= ~(player_flag::headlight_on); 
+#endif
+}
+
+/* Every score mutation of a network kill happens inside multi_compute_kill_impl;
+ * the dedicated match ledger records the totals as soon as it returns. */
+static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobjptridx_t killer, object &killed)
+{
+	multi_compute_kill_impl(Robot_info, killer, killed);
+#if DXX_DEDICATED
+	dedicated_admin_scores_changed();
 #endif
 }
 
@@ -4672,6 +4682,9 @@ void multi_do_capture_bonus(const playernum_t pnum)
 	player_info.powerup_flags &= ~player_flag::has_team_flag;  // Clear capture flag
 	player_info.net_kills_total += 5;
 	player_info.KillGoalCount += 5;
+#if DXX_DEDICATED
+	dedicated_admin_scores_changed();
+#endif
 
 	if (Netgame.KillGoal > 0 && !multi_has_dedicated_host(Netgame))
 	{
@@ -4748,6 +4761,9 @@ void multi_do_orb_bonus(const playernum_t pnum, const multiplayer_rspan<multipla
 	team_kills[multi_get_team_from_player(Netgame, pnum)]%=1000;
 	player_info.net_kills_total%=1000;
 	player_info.KillGoalCount %= 1000;
+#if DXX_DEDICATED
+	dedicated_admin_scores_changed();
+#endif
 
 	if (Netgame.KillGoal > 0 && !multi_has_dedicated_host(Netgame))
 	{

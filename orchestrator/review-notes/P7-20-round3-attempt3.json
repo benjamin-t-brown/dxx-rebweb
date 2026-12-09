@@ -1,0 +1,88 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "summary": "The required builds and suites passed. Independent probes found that Start can expose a dead replacement in the server browser before rolling back, and a canceled fullscreen request can still leave the lobby in fullscreen. Headless D1X and D2X checks confirmed the requested scorekeeping behavior.",
+  "acceptance_checks": [
+    {
+      "criterion": "Startup expiry is coordinated with first-player admission.",
+      "passed": true,
+      "evidence": "Both engines exited cleanly without a result when nobody joined. The gateway regression preserved a match that started after a waiting sample and failed in a temporary overlay that restored sample-based expiry."
+    },
+    {
+      "criterion": "A clean exit during the status RPC lets the returning host enter post-game.",
+      "passed": true,
+      "evidence": "The submitted regression and an independent EOF probe passed. The submitted regression failed in a temporary overlay with the handshake recovery disabled."
+    },
+    {
+      "criterion": "Post-game Start keeps a dead replacement out of public listings and leaves the lobby available.",
+      "passed": false,
+      "evidence": "The initial registry-poll probe confirmed that Start rejects a dead child and retains the lobby. A second probe waited for the child's exit before Start committed and found that the browser listing already reported playing. Start then returned an error and restored post-game."
+    },
+    {
+      "criterion": "Post-game requires a clean process exit and a complete result.",
+      "passed": true,
+      "evidence": "The Go tests discarded a reason-only result and a valid result followed by a nonzero exit. Both tests failed when the corresponding validation was disabled in a temporary overlay."
+    },
+    {
+      "criterion": "Final scores preserve each participant's last authoritative totals, including brief joins, and admin reports end-menu scores.",
+      "passed": true,
+      "evidence": "Headless probes in both engines produced distinct rows for identical callsigns, preserved a score decrease from four to three, retained a guest who disconnected immediately after joining, and returned the expected end-menu totals over admin RPC. Source inspection confirmed hooks for kills, D2X capture and orb bonuses, joins, reconnects, and disconnects."
+    },
+    {
+      "criterion": "Single-session restart_level rejects the request and end_level still works.",
+      "passed": true,
+      "evidence": "Both headless engines rejected restart_level, accepted end_level, wrote final.json, and exited with code zero. The admin RPC unit binary passed all 11 cases."
+    },
+    {
+      "criterion": "Rejected newer fullscreen requests let a canceled older request release fullscreen.",
+      "passed": false,
+      "evidence": "The submitted tests passed and failed against the corresponding prior behavior. Moving 20 rejected requests before the canceled request settled caused the current shell to leave fullscreen active after all newer requests rejected."
+    },
+    {
+      "criterion": "The temporary result stream is closed and checked before rename.",
+      "passed": true,
+      "evidence": "Source inspection confirmed close and stream-state checks before rename. Both engines exited nonzero when publication was blocked. Close-only failure was verified by inspection."
+    },
+    {
+      "criterion": "Web Admin excludes an exited engine before post-game publication.",
+      "passed": true,
+      "evidence": "TestServersSkipsAnExitedEngine passed and failed when the process-exit check was removed in a temporary overlay."
+    },
+    {
+      "criterion": "The repository contains the required native lifecycle regressions.",
+      "passed": false,
+      "evidence": "The independent headless probes passed, but the submitted diff adds no D1X or D2X tests for participant scoring or end-menu totals. The admin RPC unit test still exercises restart and end-level through a stub that always succeeds."
+    },
+    {
+      "criterion": "The required builds and suites pass, and the work remains uncommitted.",
+      "passed": true,
+      "evidence": "The full gateway race suite, gateway build, and all five Node suites passed. The requested SCons command exited zero and found both dedicated targets current. HEAD was unchanged, the index had no staged diff, and both dedicated files retained CRLF. The review made no tracked edits."
+    }
+  ],
+  "issues": [
+    {
+      "severity": "major",
+      "file": "gateway/internal/rooms/rooms.go",
+      "description": "At line 1271, spawn removes the post-game listing before handleLobbyStart performs its final exit check. A Go probe observed the dead replacement listed as playing after its exit channel closed and before Start rolled back.",
+      "required_fix": "Keep the post-game listing visible while preparing the replacement. Check readiness and the recorded exit at the Start commit boundary, then make the replacement visible and send starting events. Extend the regression to check the listing while Start is pending and after rollback."
+    },
+    {
+      "severity": "major",
+      "file": "gateway/web/play/shell.js",
+      "description": "At line 1030, pruning treats cancellation as settlement. A canceled Rejoin can be evicted while its fullscreen promise is pending. If it acquires fullscreen later, its deferred-release flag is invisible to the handlers for newer requests, so their rejection leaves the lobby in fullscreen.",
+      "required_fix": "Track promise settlement separately from cancellation and keep canceled pending requests until they settle and any deferred release is resolved. Add the ordering where history fills before the canceled request acquires fullscreen."
+    },
+    {
+      "severity": "major",
+      "file": "tests/e2e_server_test.py",
+      "description": "The required native cases are absent from the repository. The temporary review probes verified the behavior, but future changes can regress it without failing the submitted suites.",
+      "required_fix": "Add repeatable headless D1X and D2X cases for duplicate callsigns, decreasing totals, a brief join and departure, and end-menu admin totals. Cover single-session restart rejection and successful end_level through the real controller or a headless engine."
+    },
+    {
+      "severity": "minor",
+      "file": "similar/main/admin_rpc.cpp",
+      "description": "The new ledger also records every join on standalone rotating servers. Those servers never consume the final-result ledger, and a server can keep the same level across repeated joins and departures without clearing the growing history.",
+      "required_fix": "Enable historical participant tracking only for single-session matches and preserve the standalone admin scoreboard's live totals."
+    }
+  ],
+  "blocked_reason": null
+}

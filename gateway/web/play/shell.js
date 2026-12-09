@@ -999,25 +999,80 @@
 
 	// Fullscreen, keyboard lock and audio must be requested inside the click.
 	let fullscreenRequest = null;
-	function gestureSetup(fullscreen, attempt) {
-		if (!fullscreen || attempt && attempt.fullscreen && attempt.fullscreen === fullscreenRequest)
+	// Every request in order.  A canceled request that enters fullscreen while a newer one can still acquire it
+	// is marked `deferred`; its fullscreen is released once no newer request is live (pending or granted).
+	let fullscreenSeq = 0;
+	const fullscreenRequests = [];
+	// A request still pending, or granted and not yet exited, can hold fullscreen.  A grant the user has since
+	// exited (see the fullscreenchange handler below) no longer counts as ownership.
+	function holdsFullscreen(r) {
+		return !r.canceled && !r.rejected && (!r.settled || r.granted);
+	}
+	document.addEventListener('fullscreenchange', function () {
+		if (document.fullscreenElement !== viewport)
+			for (const r of fullscreenRequests)
+				r.granted = false;
+	});
+	function releaseDeferredFullscreen() {
+		const deferred = fullscreenRequests.filter(function (r) { return r.deferred; });
+		if (!deferred.length)
 			return;
-		const request = {canceled: false};
+		for (const d of deferred) {
+			const live = fullscreenRequests.some(function (r) { return r.seq > d.seq && holdsFullscreen(r); });
+			if (!live)
+				d.deferred = false;
+			if (!live && document.fullscreenElement === viewport)
+				leaveFullscreen();
+		}
+	}
+	// Returns the request this launch owns, so a refusal later can release exactly that one.
+	function gestureSetup(fullscreen, attempt) {
+		if (!fullscreen)
+			return {canceled: false, none: true};
+		if (attempt && attempt.fullscreen && attempt.fullscreen === fullscreenRequest)
+			return attempt.fullscreen;
+		const request = {canceled: false, rejected: false, deferred: false, settled: false, granted: false, seq: ++fullscreenSeq};
+		fullscreenRequests.push(request);
+		// Prune only requests whose browser promise has settled and that are canceled or rejected, with no
+		// release owed.  A request still pending, even a canceled one, may yet enter fullscreen and must stay
+		// visible to the handlers of newer requests until it resolves.
+		for (let i = 0; fullscreenRequests.length > 16 && i < fullscreenRequests.length - 1;) {
+			const old = fullscreenRequests[i];
+			if (old.settled && (old.canceled || old.rejected) && !old.deferred)
+				fullscreenRequests.splice(i, 1);
+			else
+				i++;
+		}
 		fullscreenRequest = request;
 		if (attempt)
 			attempt.fullscreen = request;
 		const swallow = function (p) { if (p && p.catch) p.catch(function () {}); };
 		try {
 			const pending = viewport.requestFullscreen && viewport.requestFullscreen();
-			if (pending) {
+			if (!pending)
+				request.settled = true;
+			else {
 				swallow(pending.then(function () {
-					// The browser may enter fullscreen after Rejoin has been canceled.
-					if (request.canceled && fullscreenRequest === request && document.fullscreenElement === viewport)
-						leaveFullscreen();
+					request.settled = true;
+					request.granted = true;
+					// The browser may enter fullscreen after the request was canceled or its launch refused.  A newer
+					// request that was rejected or canceled, or whose grant the user exited, does not own it.
+					if (request.canceled && document.fullscreenElement === viewport) {
+						const live = fullscreenRequests.some(function (r) { return r.seq > request.seq && holdsFullscreen(r); });
+						if (live)
+							request.deferred = true;
+						else
+							leaveFullscreen();
+					}
+				}, function () {
+					request.settled = true;
+					request.rejected = true;
+					releaseDeferredFullscreen();
 				}));
 			}
-		} catch (e) {}
+		} catch (e) { request.settled = true; }
 		try { const k = navigator.keyboard; swallow(k && k.lock && k.lock()); } catch (e) {}
+		return request;
 	}
 	function audioSetup() {
 		try {
@@ -1152,8 +1207,9 @@
 		// rules, and show its "wait for the next round" message instead of booting into a socket failure.
 		// Take the fullscreen gesture before the lookup, unless a Rejoin password prompt needs the launcher.
 		if (DxxBrowser.joinWaitSuggested(s)) {
+			let taken = null;
 			if (!attempt || !s.password_required)
-				gestureSetup(launchFullscreen(), attempt);
+				taken = gestureSetup(launchFullscreen(), attempt);
 			let check;
 			try {
 				check = await DxxBrowser.checkJoin(netDeps(), base, s.id);
@@ -1163,7 +1219,8 @@
 			if (!rejoinIsCurrent(attempt))
 				return;
 			if (!check.ok) {
-				leaveFullscreen();
+				if (taken)
+					leaveFullscreen(taken);
 				lobbyToast(1, check.error);
 				return;
 			}
@@ -1269,7 +1326,17 @@
 
 	// Fullscreen and keyboard lock are released when a join or start does not happen.  Password and Create
 	// requests take them only once the server has accepted them, so a refused request never enters fullscreen.
-	function leaveFullscreen() {
+	// request: the one this launch took.  A launch refused after a newer one has taken fullscreen leaves that
+	// one alone.  Without it, whatever request is current is released.
+	function leaveFullscreen(request) {
+		if (request) {
+			request.canceled = true;
+			releaseDeferredFullscreen();
+			if (request.none || fullscreenRequest && fullscreenRequest !== request && !fullscreenRequest.canceled && !fullscreenRequest.rejected)
+				return;
+		} else if (fullscreenRequest) {
+			fullscreenRequest.canceled = true;
+		}
 		try {
 			if (document.fullscreenElement && document.exitFullscreen) {
 				const p = document.exitFullscreen();
@@ -2201,12 +2268,12 @@
 			return;
 		// The Start click is the gesture: fullscreen and audio are requested here.  The engine boots when the
 		// starting event arrives over the socket.
-		gestureSetup(launchFullscreen());
+		const taken = gestureSetup(launchFullscreen());
 		audioSetup();
 		$('lb-start').disabled = true;
 		const res = await hostAction('POST', '/start');
 		if (!res) {
-			leaveFullscreen();
+			leaveFullscreen(taken);
 			$('lb-start').disabled = false;
 		}
 	}

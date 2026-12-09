@@ -1634,7 +1634,8 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lobby-modal').hidden, false, 'the same lobby stays open');
 	}
 	// A fullscreen request may finish after the lobby has canceled Rejoin.
-	for (const startNextMatch of [false, true]) {
+	for (const mode of ['none', 'start', 'refused', 'rejected']) {
+		const startNextMatch = mode !== 'none';
 		let releaseSettings;
 		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
 			beforeShell: (sandbox) => {
@@ -1658,9 +1659,15 @@ async function matchLobbyScenarios() {
 		state(shell, 'Ace', 'postgame', {post_game: true});
 		assert.strictEqual(el('password-modal').hidden, true);
 		if (startNextMatch) {
-			viewport.requestFullscreen = requestFullscreen;
+			// A rejected newer request cannot own the fullscreen an older canceled request enters later.
+			viewport.requestFullscreen = mode === 'rejected' ? () => Promise.reject(new Error('denied')) : requestFullscreen;
+			if (mode === 'refused') {
+				const inner = sandbox.fetch;
+				sandbox.window.fetch = sandbox.fetch = (u, o) => (u.endsWith('/start') ? Promise.resolve({ok: false, status: 422, json: async () => ({error: 'refused'}), text: async () => '{"error":"refused"}'}) : inner(u, o));
+			}
 			await el('lb-start').listeners.click();
-			assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'Start Next Match owns fullscreen');
+			if (mode === 'start')
+				assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'Start Next Match owns fullscreen');
 		}
 		const exits = stub.exits;
 		finishFullscreen();
@@ -1668,9 +1675,150 @@ async function matchLobbyScenarios() {
 		await shell.settle();
 		assert.strictEqual(scripts.length, 0, 'the canceled Rejoin cannot boot');
 		assert.strictEqual(el('lobby-modal').hidden, false);
-		assert.strictEqual(sandbox.document.fullscreenElement, startNextMatch ? viewport : null,
-			'a late Rejoin request releases fullscreen unless a newer launch owns it');
-		assert.strictEqual(stub.exits, exits + (startNextMatch ? 0 : 1));
+		assert.strictEqual(sandbox.document.fullscreenElement, mode === 'start' ? viewport : null,
+			'a late Rejoin request releases fullscreen unless a live newer launch owns it');
+		if (mode !== 'refused')
+			assert.strictEqual(stub.exits, exits + (mode === 'start' ? 0 : 1));
+	}
+	// A Start refused after the player has launched something else must not take that launch's fullscreen away.
+	{
+		const shell = await page({hostToken: 'host-secret'});
+		const {el, sockets, sandbox, stub} = shell;
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		const inner = sandbox.fetch;
+		let refuse;
+		sandbox.window.fetch = sandbox.fetch = (u, o) => (u.endsWith('/start')
+			? new Promise((resolve) => { refuse = () => resolve({ok: false, status: 422, json: async () => ({error: 'refused'}), text: async () => '{"error":"refused"}'}); })
+			: inner(u, o));
+		const starting = el('lb-start').listeners.click();
+		assert.ok(refuse, 'Start is waiting on the gateway');
+		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'Start took fullscreen');
+		await el('launch-fullscreen').listeners.click();
+		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'the newer launch holds fullscreen');
+		const exits = stub.exits;
+		refuse();
+		await starting;
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'the old refusal leaves the newer launch in fullscreen');
+		assert.strictEqual(stub.exits, exits);
+	}
+	// Three requests: canceled A enters fullscreen while C is pending; superseded B rejects first, which must not
+	// clear A's deferred release, so C's later rejection still lets go of fullscreen.
+	{
+		let releaseSettings;
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
+			beforeShell: (sandbox) => {
+				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
+			}});
+		const {el, sockets, sandbox} = shell;
+		const viewport = el('viewport');
+		const requestFullscreen = viewport.requestFullscreen;
+		let finishA;
+		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		assert.ok(finishA, 'request A is in flight');
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		let rejectB;
+		let rejectC;
+		viewport.requestFullscreen = () => new Promise((resolve, reject) => { rejectB = reject; });
+		await el('lb-start').listeners.click();
+		assert.ok(rejectB, 'request B is in flight');
+		viewport.requestFullscreen = () => new Promise((resolve, reject) => { rejectC = reject; });
+		await el('launch-fullscreen').listeners.click();
+		assert.ok(rejectC, 'request C is in flight');
+		finishA();
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'A is kept while C may still acquire fullscreen');
+		// More rejected requests than the history holds must not evict the request owing a deferred release.
+		for (let i = 0; i < 20; i++) {
+			viewport.requestFullscreen = () => Promise.reject(new Error('denied'));
+			await el('launch-fullscreen').listeners.click();
+			await shell.settle();
+		}
+		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'A is kept while B and C are pending');
+		rejectB(new Error('denied'));
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'B rejecting leaves the pending C its chance');
+		rejectC(new Error('denied'));
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, null, 'A is released once no newer request can acquire fullscreen');
+		releaseSettings(null);
+	}
+	// A canceled request whose promise is still pending must outlive the history pruning: when it enters
+	// fullscreen later, newer requests have to be able to see and release it.
+	{
+		let releaseSettings;
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
+			beforeShell: (sandbox) => {
+				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
+			}});
+		const {el, sockets, sandbox} = shell;
+		const viewport = el('viewport');
+		const requestFullscreen = viewport.requestFullscreen;
+		let finishA;
+		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		assert.ok(finishA, 'request A is in flight');
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		for (let i = 0; i < 20; i++) {
+			viewport.requestFullscreen = () => Promise.reject(new Error('denied'));
+			await el('lb-start').listeners.click();
+			await el('launch-fullscreen').listeners.click();
+			await shell.settle();
+		}
+		let rejectC;
+		viewport.requestFullscreen = () => new Promise((resolve, reject) => { rejectC = reject; });
+		await el('launch-fullscreen').listeners.click();
+		assert.ok(rejectC, 'request C is in flight');
+		finishA();
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'A is kept while C may still acquire fullscreen');
+		rejectC(new Error('denied'));
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, null, 'a pruned-while-pending A is still released when C rejects');
+		releaseSettings(null);
+	}
+	{
+		// A newer launch was granted fullscreen and the user exited it; a canceled older request that resolves
+		// afterwards must not drag the lobby back into fullscreen.
+		let releaseSettings;
+		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
+			beforeShell: (sandbox) => {
+				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
+			}});
+		const {el, sockets, sandbox} = shell;
+		const viewport = el('viewport');
+		const requestFullscreen = viewport.requestFullscreen;
+		let finishA;
+		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });
+		sockets[0].open();
+		state(shell, 'Ace', 'playing');
+		await el('lb-rejoin').listeners.click();
+		el('pw-input').value = 'secret';
+		await el('pw-form').listeners.submit({preventDefault() {}});
+		assert.ok(finishA, 'request A is in flight');
+		state(shell, 'Ace', 'postgame', {post_game: true});
+		viewport.requestFullscreen = requestFullscreen;
+		await el('lb-start').listeners.click();
+		await el('launch-fullscreen').listeners.click();
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'the newer launch was granted fullscreen');
+		sandbox.document.fullscreenElement = null;
+		shell.docListeners.fullscreenchange();
+		finishA();
+		await shell.settle();
+		assert.strictEqual(sandbox.document.fullscreenElement, null, 'a late canceled request does not re-enter fullscreen');
+		releaseSettings(null);
 	}
 }
 

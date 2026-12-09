@@ -2083,6 +2083,9 @@ void dispatch_table::disconnect_player(int playernum) const
 		Int3(); // Weird, see Rob
 		return;
 	}
+#if DXX_DEDICATED
+	dedicated_admin_participant_left(playernum);
+#endif
 
 	if (Player_joining_extras == playernum)
 		net_udp_cancel_resync();
@@ -2138,6 +2141,9 @@ static void net_udp_new_player(const UDP_sequence_addplayer_packet &their, const
 	player_info.mission.score = 0;
 	player_info.powerup_flags = {};
 	player_info.KillGoalCount = 0;
+#if DXX_DEDICATED
+	dedicated_admin_participant_joined(pnum);
+#endif
 
 	if (pnum == N_players)
 	{
@@ -3046,10 +3052,16 @@ void net_udp_send_rejoin_sync(const Network_player_added network_player_added, c
 	net_udp_send_game_info(UDP_sync_player.udp_addr, &UDP_sync_player.udp_addr, upid::sync);
 
 	if (network_player_added == Network_player_added::_0)
+	{
+#if DXX_DEDICATED
+		/* The reclaimed slot's owner resumes their match record. */
+		dedicated_admin_participant_resumed(player_num);
+#endif
 		/* A reconnecting player reuses a retained slot, so no addplayer
 		 * packet announces them.  Push the roster so other clients learn the
 		 * reclaimer's (possibly changed) callsign and reactivate the slot. */
 		net_udp_send_netgame_update();
+	}
 
 	return;
 }
@@ -8541,11 +8553,19 @@ void dedicated_udp_tally_votes(udp_packet::vote_state_packet &packet)
 			++packet.options[choice].vote_count;
 }
 
+static bool dedicated_session_complete;
+
+void dedicated_udp_session_complete()
+{
+	dedicated_session_complete = true;
+}
+
 void dedicated_udp_close()
 {
 	if (!UDP_Transport.active())
 		return;
 	net_udp_cancel_resync();
+	if (!dedicated_session_complete)
 	for (unsigned i = 1; i < N_players; ++i)
 		if (vcplayerptr(i)->connected != player_connection_status::disconnected)
 			multi::udp::dispatch->kick_player(Netgame.players[i].protocol.udp.addr, kick_player_reason::aborted);

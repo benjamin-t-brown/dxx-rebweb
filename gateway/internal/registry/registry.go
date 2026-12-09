@@ -246,6 +246,26 @@ func (r *Registry) RemoveServer(id string) {
 	r.auth.Forget(id)
 }
 
+// DetachServer unregisters a server and its polled listing like RemoveServer,
+// but keeps the room's join password and tokens: the room outlives the process
+// as a server-less lobby, and its next server takes the same id.  Unknown ids
+// are ignored.
+func (r *Registry) DetachServer(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.servers[id]; !ok {
+		return
+	}
+	delete(r.servers, id)
+	delete(r.polled, id)
+	for i, o := range r.order {
+		if o == id {
+			r.order = append(r.order[:i], r.order[i+1:]...)
+			break
+		}
+	}
+}
+
 // SetLobby lists a staging lobby: a room whose dedicated server has not been
 // started yet.  It is never polled.  Calling it again replaces the listing.
 // The id must be well formed and must not belong to a server.

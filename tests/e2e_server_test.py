@@ -419,6 +419,136 @@ def verify_bursts(http, port, udp_ports):
     print("UDP/WebSocket burst resilience and live gameplay passed", flush=True)
 
 
+def verify_single_session(game, work, binary, data, data_mode, pool, catalog, env, flags):
+    """A single_session engine serves one match, writes final.json and exits."""
+    def start(name, poison=False):
+        directory = work / f"ss-{game}-{name}"
+        directory.mkdir()
+        if poison:
+            # A directory where the result belongs makes the publish step fail.
+            (directory / "final.json").mkdir()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
+            reservation.bind((LOOPBACK, 0))
+            udp_port = reservation.getsockname()[1]
+        settings = {
+            "game_name": f"{game} {name}", "data_mode": data_mode, "mission_pool": pool,
+            "udp_port": udp_port, "max_players": 2, "state_dir": str(directory),
+            "playtime_seconds": 0, "kill_goal": 0, "single_session": True,
+        }
+        rpc = None
+        if WINDOWS:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+                reservation.bind((LOOPBACK, 0))
+                rpc = (socket.AF_INET, (LOOPBACK, reservation.getsockname()[1]))
+            settings["admin_rpc_port"] = rpc[1][1]
+        else:
+            rpc = (socket.AF_UNIX, str(directory / "rpc.sock"))
+            settings["admin_rpc_socket"] = rpc[1]
+        path = directory / "server.json"
+        path.write_text(json.dumps(settings), encoding="utf-8")
+        log = (directory / "engine.log").open("wb")
+        process = subprocess.Popen(
+            [str(binary), "-hogdir", str(data), "-add-missions-dir", str(catalog), "-server-config", str(path)],
+            cwd=directory, env=env | {f"{game.upper()}_REBIRTH_HOME": str(directory)}, creationflags=flags,
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        return directory, udp_port, rpc, process
+
+    def call(rpc, method):
+        with socket.socket(rpc[0], socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(rpc[1])
+            sock.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode() + b"\n")
+            reply = b""
+            while not reply.endswith(b"\n"):
+                chunk = sock.recv(65536)
+                require(chunk, f"RPC {method} closed without a reply")
+                reply += chunk
+        return json.loads(reply)
+
+    def pilots(udp_port, level, names, stack):
+        result = []
+        for name in names:
+            sock = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+            sock.connect((LOOPBACK, udp_port))
+            player = UDPPlayer(sock, name)
+            player.join(level)
+            result.append(player)
+        return result
+
+    def level_of(rpc):
+        return wait_for(f"{game} RPC status", lambda: call(rpc, "status").get("result", {}).get("level"))
+
+    def finish(process, keep_alive, timeout=30):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                return process.returncode
+            for player in keep_alive:
+                player.service()
+            time.sleep(0.05)
+        raise AssertionError(f"{game} single_session engine did not exit")
+
+    def result_of(directory):
+        return json.loads((directory / "final.json").read_text(encoding="utf-8"))
+
+    processes = []
+    try:
+        # One pilot drops before the match ends and the other is the last to
+        # leave.  Both must be in the result.
+        directory, udp_port, rpc, process = start("result")
+        processes.append(process)
+        with ExitStack() as stack:
+            first, second = pilots(udp_port, level_of(rpc), ["early", "late"], stack)
+            end = time.monotonic() + 9
+            while time.monotonic() < end:
+                second.service()  # the first pilot goes silent and times out
+                time.sleep(0.05)
+            code = finish(process, [])
+        require(code == 0, f"{game} single_session engine exited with {code}")
+        result = result_of(directory)
+        rows = result["players"]
+        require(len(rows) == 2 and {r["name"] for r in rows} == {"early", "late"}
+                and {r["slot"] for r in rows} == {first.slot, second.slot},
+                f"{game}: expected one row per pilot, including the early leaver: {rows}")
+        require(all(r["state"] == "disconnected" for r in rows), f"{game}: pilots must end disconnected: {rows}")
+        require(result["reason"] == "players left", f"{game}: unexpected end reason {result['reason']}")
+
+        # Match-restarting admin actions are refused; ending the level ends the session.
+        directory, udp_port, rpc, process = start("admin")
+        processes.append(process)
+        with ExitStack() as stack:
+            (pilot,) = pilots(udp_port, level_of(rpc), ["admin"], stack)
+            live = wait_for(f"{game} pilot listed", lambda: (pilot.service(), call(rpc, "players")["result"])[1])
+            require(live, f"{game}: players RPC lists nobody")
+            for method in ("restart_level",):
+                reply = call(rpc, method)
+                require("error" in reply, f"{game}: {method} must be rejected in a single session: {reply}")
+            require("error" not in call(rpc, "end_level"), f"{game}: end_level was rejected")
+            code = finish(process, [pilot])
+        require(code == 0, f"{game} end_level exit code {code}")
+        result = result_of(directory)
+        require([r["name"] for r in result["players"]] == ["admin"] and result["reason"] == "admin",
+                f"{game}: unexpected admin-ended result {result}")
+
+        # A result that cannot be published must not look like a clean exit.
+        directory, udp_port, rpc, process = start("poison", poison=True)
+        processes.append(process)
+        with ExitStack() as stack:
+            pilots(udp_port, level_of(rpc), ["solo"], stack)
+            code = finish(process, [])
+        require(code != 0, f"{game}: a failed final.json write exited cleanly")
+    except BaseException:
+        for log in work.glob(f"ss-{game}-*/engine.log"):
+            print(f"{log.parent.name} log tail:\n{log.read_text(errors='replace')[-3000:]}", flush=True)
+        raise
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    print(f"{game} single_session result, admin actions and failed-write exit passed", flush=True)
+
+
 def run(work):
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
     flags = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
@@ -542,6 +672,12 @@ def run(work):
         for game in GAMES:
             maps = http.read(f"/admin/api/servers/{game}/maps")["maps"]
             verify_admin_and_vote(http, game, udp_ports[game], maps)
+        for game, builtin in GAMES.items():
+            is_retail = game == "d2x" and bool(retail)
+            verify_single_session(
+                game, work, binaries / f"{game}-rebirth" / f"{game}-dedicated{EXE}",
+                DATA / "d1" if game == "d1x" else d2_data, "retail" if is_retail else "shareware",
+                ["minerva", "athena2"] if is_retail else [builtin], catalog, env, flags)
     except BaseException:
         for name, _, log in processes:
             print(f"{name} log tail:\n{log.read_text(errors='replace')[-5000:]}", flush=True)

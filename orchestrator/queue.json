@@ -18899,7 +18899,8 @@
       "title": "Enable Player-Created Rooms in the Docker Deploy, Sized for an 8 GB Mac Mini (max_rooms 48) with a Room Load Test",
       "description": "Enable player-created rooms (Create Game / lobbies) in the Docker deployment and size it for the production host: a Mac mini with 8 GB RAM and a multicore Apple Silicon (arm64) CPU, running Docker Desktop. The user wants far more than the code default of 8 concurrent rooms.\n\nCurrent state:\n- `config/gateway.json` (mounted by `docker-compose.yml`) has no `rooms` block, so rooms are disabled in production. Only the two static d1x/d2x servers exist.\n- Rooms are spawned by the gateway as child `d1x-dedicated`/`d2x-dedicated` processes (`gateway/internal/rooms/rooms.go`: freeUDPPort, loopback RPC/IPC ports, generated server.json in `work_dir`). But `docker/Dockerfile.gateway` ships only `dxx-gateway` + `dxx-healthcheck` on `distroless/static`, with no dedicated binaries and none of the libs they need (libphysfs, libjsoncpp, libstdc++).\n- The gateway container mounts only `./data/missions`, not the D1/D2 game data.\n- The gateway container's limits are mem 512m, cpus 1.0, pids_limit 128, with a read_only rootfs and tmpfs /tmp noexec. This is far too small for many rooms.\n- Measured on the Windows dev host: an idle dedicated server uses ~20 MB RSS and near-zero CPU, and the gateway ~25-55 MB.\n\nRequired:\n1. `docker/Dockerfile.gateway`:\n   - Also build `d1x-dedicated` and `d2x-dedicated`, reusing the same hardened scons flags as `docker/Dockerfile.dedicated`, or a shared stage.\n   - Put them in the gateway image with their runtime libs. Switch the final base to `distroless/cc` if needed.\n   - Keep the image non-root (10001) and minimal.\n   - Everything must build natively for linux/arm64 as well as amd64: no arch-specific base images, flags or downloads.\n2. `config/gateway.json`: add a `rooms` block:\n   - `enabled` true, `max_rooms` 48, `max_rooms_per_ip` 2;\n   - sensible `idle_timeout_sec`/`startup_grace_sec`;\n   - `d1x_bin`/`d2x_bin` set to the in-image paths;\n   - `d1_data_dir`/`d2_data_dir` under the mounted `/data`, with `d1_retail`/`d2_retail` matching the static servers' data;\n   - `missions_dir` `/data/missions`, and `work_dir` on a writable volume (gateway-state or a dedicated rw volume/tmpfs; the generated room configs are data, not executables).\n   Rooms must work with the read_only rootfs.\n3. `docker-compose.yml` gateway service:\n   - mount `./data:/data:ro`, not just missions;\n   - raise the limits to fit ~48 rooms on the Mac mini: about mem_limit 4g, cpus 4.0, pids_limit 2048. Count threads per dedicated process, since pids counts threads, and justify the numbers in a comment;\n   - keep the existing hardening (cap_drop ALL, no-new-privileges, read_only, non-root).\n   Make `max_rooms` and the limits easy to tune: document them in the deployment docs, with a note on Docker Desktop's VM memory setting on macOS (give it ~5-6 GB).\n4. Make the code default sane: raise `defaultMaxRooms` in `gateway/internal/rooms/rooms.go` from 8 to a larger value (e.g. 32), or document why not, and update tests. Keep `max_rooms_per_ip` default 2 and the 6/min create rate limit.\n5. Load test: add `scratch/room_load_test.py`, documented at the top of the file:\n   - It runs against a running gateway (local smoke stack or the compose stack) and creates N rooms via `POST /api/rooms`. Use distinct test client IPs via a trusted-proxy header or a test-only config so the per-IP cap/rate limit doesn't stop it, without weakening production config.\n   - It optionally puts headless or scripted clients into a few rooms, samples per-room memory and CPU (process RSS, or `docker stats` for the compose stack), then tears everything down.\n   Run it at N=8, 24 and 48 locally (Windows host or Docker Desktop on this machine), headless and silent only. Report the measured per-room idle and active memory/CPU, and a recommended `max_rooms` for an 8 GB Mac mini, in your summary and in the deployment docs.\n6. Keep the static d1x/d2x services working unchanged.\n\nAny browser or engine run must be headless and silent: headless Chromium, SDL dummy drivers, --mute-audio. Never open windows, take focus, or play audio on the interactive desktop. Start your own stack on unused ports and stop it when done. Do not touch the already-running stack in build/smoke-stack or containers you did not start. Do not push images anywhere.\n\nCONCURRENT WORK (facilitator note): the user may be editing files at the same time. Never revert or reformat changes you did not make. Reviewer: judge only this task's own changes.",
       "depends_on": [
-        "P7-14"
+        "P7-14",
+        "P7-20"
       ],
       "target_files": [
         "docker/Dockerfile.gateway",
@@ -18930,7 +18931,7 @@
       },
       "max_attempts": 3,
       "status": "pending",
-      "attempts": 0,
+      "attempts": 1,
       "blocked_reason": null,
       "history": []
     },
@@ -18938,7 +18939,7 @@
       "id": "P7-17",
       "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
       "title": "Leaving a Live Match Returns the Host to the Room Lobby in a Read-Only 'Match in Progress' Mode (Rejoin, Then Auto-Transition to Post-Game)",
-      "description": "REWRITTEN by the user on 2026-12-09. The original design (P7-14 follow-up: guess from the cached room listing whether other pilots are still playing, and cut the 10 s awaitPostGameLobby wait short) failed review on 4 attempts: the gateway refreshes listings every 5 s, so a stale listing cannot tell the departing host's own slot or an already-departed rival from a pilot who is really still playing. DO NOT use occupancy heuristics. The room STATE is the only signal.\n\nNew design: the pre-game lobby, the match-in-progress lobby and the post-game lobby are the same lobby window in three modes. When a gateway-room host's engine exits while the room is still live (state 'playing'), do not wait and do not redirect to the server browser: open the room's lobby window in MATCH-IN-PROGRESS mode. Same layout as pre-game and post-game (roster, chat, invite link). Differences: (1) the host cannot change anything about the running match: room name, rules, map/mission and every other match setting is read-only for everybody including the host, and there is no Start button; (2) a Rejoin button boots the player back into the live game through the normal join flow (retail data / callsign checks as for any live join). The window follows the room: when the room's state becomes 'postgame' (the match ended, whether the host was alone or others kept playing) the same window becomes the post-game lobby with no reload needed; if the room closes or 404s, go to the server browser with a toast. A solo abort needs no special case: the room turns post-game on its own and the window transitions.\n\nRemove awaitPostGameLobby's 10 s wait and its heuristics from shell.js/browser.js: POST_GAME_WAIT_MS deadline, POST_GAME_BUSY_POLLS, POST_GAME_SOLO_GRACE_MS, DxxBrowser.othersPlaying, DxxBrowser.hasOtherNamedPlayer and their tests. NOTE: the working tree already contains uncommitted edits from the failed attempts to shell.js, browser.js and play_shell_test.js (plus unrelated uncommitted gateway work); remove the heuristic code, do not 'git stash' or 'git checkout' anything, and leave unrelated changes alone. Non-host and no-room exits are unchanged (server browser).\n\nEvidence first: (a) check what the gateway does today for a room in state 'playing': does the lobby websocket (gateway/internal/rooms/lobby.go, rooms.go) accept a connection, what do the state events carry (is there a phase/state field?), and which client messages (settings change, start, rename, map change) are accepted. (b) If the lobby socket refuses a live room or cannot convey the 'playing' phase, make the SMALLEST gateway change: allow a read-only lobby socket for a live room and expose the phase in the state event. (c) Read-only must be ENFORCED SERVER-SIDE: settings/start/rename/map-change messages sent while the room is playing are rejected (Go test), not just disabled in the UI. Then write the failing JS test, then implement. No C++/WASM/dedicated changes. Out of scope (separate backlog item): post-game mode reporting the last match's results in lobby chat.\n\nRE-SCOPE NOTE (2026-12-09): after 5 review attempts the work is parked on git branch wip/p7-17-live-lobby (commit 4c20d7be4; also C:\\progs\\p717-wip-2026-12-09.patch). Root cause of the repeated failures: the gateway infers 'round ended' from polled status flags and the engine's ever_occupied latch never clears between rounds. P7-18 and P7-19 (per-round engine occupancy signal) land first. When this task runs, start from master plus P7-18/P7-19: `git diff master wip/p7-17-live-lobby` shows the previous UI/read-only/live-lobby work to reuse; use the per-round signal for phase, and do NOT add a 'returning' flag or other new round-end inference to the reaper.\n\nUPDATE: the WIP branch was merged into master as commit 7bdc39fee (P7-14 plus this task's live-lobby work, one continuous baseline); there is no separate branch any more. When this task runs after P7-19, only fix what the reviewers flagged (phase inference races, Rejoin password prompt lifecycle, initial Start/Cancel visibility) using the per-round signal from P7-19.\n\nP7-18 and P7-19 are now committed on master. P7-19 added a per-round `round_occupied` flag in the dedicated status (reset at round start, also set on retained-slot rejoin) and the gateway reaper uses it; P7-18 added roundGen stale-sample discard, detach-under-lock expiry and the bounded next-round grace. Read both commits first. Resolve the live-lobby phase (playing/postgame/gone) for a returning host from this signal, remove the 'returning' workaround and any other round-end inference this task added to the reaper, and fix the remaining reviewer findings: Rejoin password prompt must be tied to the live lobby phase (cleared on post-game/room close, dismissal closes only the prompt, late auth response ignored); Start/Cancel must be hidden in the initial markup until the first state frame; toast container must stay inside the fullscreen target; host-token endpoint must not 409/404 while the phase is being resolved.",
+      "description": "SUPERSEDED by P7-20's process-exit lifecycle (single_session engine, gateway endSession). Do not run. REWRITTEN by the user on 2026-12-09. The original design (P7-14 follow-up: guess from the cached room listing whether other pilots are still playing, and cut the 10 s awaitPostGameLobby wait short) failed review on 4 attempts: the gateway refreshes listings every 5 s, so a stale listing cannot tell the departing host's own slot or an already-departed rival from a pilot who is really still playing. DO NOT use occupancy heuristics. The room STATE is the only signal.\n\nNew design: the pre-game lobby, the match-in-progress lobby and the post-game lobby are the same lobby window in three modes. When a gateway-room host's engine exits while the room is still live (state 'playing'), do not wait and do not redirect to the server browser: open the room's lobby window in MATCH-IN-PROGRESS mode. Same layout as pre-game and post-game (roster, chat, invite link). Differences: (1) the host cannot change anything about the running match: room name, rules, map/mission and every other match setting is read-only for everybody including the host, and there is no Start button; (2) a Rejoin button boots the player back into the live game through the normal join flow (retail data / callsign checks as for any live join). The window follows the room: when the room's state becomes 'postgame' (the match ended, whether the host was alone or others kept playing) the same window becomes the post-game lobby with no reload needed; if the room closes or 404s, go to the server browser with a toast. A solo abort needs no special case: the room turns post-game on its own and the window transitions.\n\nRemove awaitPostGameLobby's 10 s wait and its heuristics from shell.js/browser.js: POST_GAME_WAIT_MS deadline, POST_GAME_BUSY_POLLS, POST_GAME_SOLO_GRACE_MS, DxxBrowser.othersPlaying, DxxBrowser.hasOtherNamedPlayer and their tests. NOTE: the working tree already contains uncommitted edits from the failed attempts to shell.js, browser.js and play_shell_test.js (plus unrelated uncommitted gateway work); remove the heuristic code, do not 'git stash' or 'git checkout' anything, and leave unrelated changes alone. Non-host and no-room exits are unchanged (server browser).\n\nEvidence first: (a) check what the gateway does today for a room in state 'playing': does the lobby websocket (gateway/internal/rooms/lobby.go, rooms.go) accept a connection, what do the state events carry (is there a phase/state field?), and which client messages (settings change, start, rename, map change) are accepted. (b) If the lobby socket refuses a live room or cannot convey the 'playing' phase, make the SMALLEST gateway change: allow a read-only lobby socket for a live room and expose the phase in the state event. (c) Read-only must be ENFORCED SERVER-SIDE: settings/start/rename/map-change messages sent while the room is playing are rejected (Go test), not just disabled in the UI. Then write the failing JS test, then implement. No C++/WASM/dedicated changes. Out of scope (separate backlog item): post-game mode reporting the last match's results in lobby chat.\n\nRE-SCOPE NOTE (2026-12-09): after 5 review attempts the work is parked on git branch wip/p7-17-live-lobby (commit 4c20d7be4; also C:\\progs\\p717-wip-2026-12-09.patch). Root cause of the repeated failures: the gateway infers 'round ended' from polled status flags and the engine's ever_occupied latch never clears between rounds. P7-18 and P7-19 (per-round engine occupancy signal) land first. When this task runs, start from master plus P7-18/P7-19: `git diff master wip/p7-17-live-lobby` shows the previous UI/read-only/live-lobby work to reuse; use the per-round signal for phase, and do NOT add a 'returning' flag or other new round-end inference to the reaper.\n\nUPDATE: the WIP branch was merged into master as commit 7bdc39fee (P7-14 plus this task's live-lobby work, one continuous baseline); there is no separate branch any more. When this task runs after P7-19, only fix what the reviewers flagged (phase inference races, Rejoin password prompt lifecycle, initial Start/Cancel visibility) using the per-round signal from P7-19.\n\nP7-18 and P7-19 are now committed on master. P7-19 added a per-round `round_occupied` flag in the dedicated status (reset at round start, also set on retained-slot rejoin) and the gateway reaper uses it; P7-18 added roundGen stale-sample discard, detach-under-lock expiry and the bounded next-round grace. Read both commits first. Resolve the live-lobby phase (playing/postgame/gone) for a returning host from this signal, remove the 'returning' workaround and any other round-end inference this task added to the reaper, and fix the remaining reviewer findings: Rejoin password prompt must be tied to the live lobby phase (cleared on post-game/room close, dismissal closes only the prompt, late auth response ignored); Start/Cancel must be hidden in the initial markup until the first state frame; toast container must stay inside the fullscreen target; host-token endpoint must not 409/404 while the phase is being resolved.",
       "depends_on": [
         "P7-14",
         "P7-19"
@@ -20917,6 +20918,340 @@
         }
       ],
       "total_duration_sec": 768.23
+    },
+    {
+      "id": "P7-20",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Fix the Round-2 Review Findings in the Single-Session Match Lifecycle (Process Exit = Game Over; Fresh Process Per Match)",
+      "description": "ROUND 4 - VERIFY-ONLY. The facilitator already fixed the 4 findings from the round-3 review (orchestrator/review-notes/P7-20-round3-attempt3.json) directly in the working tree: (1) the post-game lobby listing now stays until Start commits (rooms.go/lobby.go, regress_test.go); (2) shell.js fullscreen request pruning requires settled (play_join_test.js); (3) native e2e coverage added in tests/e2e_server_test.py (verify_single_session); (4) the scoreboard ledger is enabled only for single_session servers (dedicated_admin_scoreboard_enable). Do NOT redesign or rewrite. Run the verification commands, and only make a minimal change if one genuinely fails. Report anything you find rather than refactoring.\n\nIMPLEMENTATION TASK (round 3 of the single-session lifecycle work). The working tree holds UNCOMMITTED work (see the earlier description history and orchestrator/review-notes/): the dedicated engine with single_session=true serves exactly one match, writes state/final.json (final.json.tmp then rename) and exits at level end or when the last player leaves; the gateway treats process exit as game over: endSession reads final.json and turns the room into a server-less post-game lobby carrying members over, a missing/invalid result removes the room, post-game Start spawns a fresh process through spawn(). Reviewer round 2 (Sol, gpt-6.2-sol) returned REQUEST_CHANGES with 9 findings, each reproduced by a probe; the FULL text with required fixes is in orchestrator/review-notes/P7-20-round2-attempt1.json (read it first). Fix every one, test-first where a Go/JS test can express it:\n1. rooms.go reapTarget: a stale 'waiting, 0 players' sample can kill a match that started after sampling. Make startup expiry succeed only while the engine is STILL waiting for its first player (re-validate against the current engine state / a monotonic per-room 'ever occupied' or match-start fact at decision time, not only the old sample). Test: join + match start between sample and expiry.\n2. lobby.go handleLobbyWS: a clean exit during the handshake's status RPC (including an RPC error/EOF) can still give the returning host a 404. Make exit resolution and WebSocket seating one coordinated step: after a status failure re-check r.exited and resolve before refusing. Test it.\n3. rooms.go post-game Start: do not publish/acknowledge a replacement engine that already died (child stopped after waitReady, before the registry's first poll). Check readiness AND process exit at publication; on death roll back bridge+registry entries, keep the post-game lobby, return an error. Test it.\n4. rooms.go endSession: retain the child's exit outcome; require a CLEAN exit (code 0) AND a complete valid result (reason, mission, title, level, players array with required fields) before opening post-game; otherwise remove the room. Tests: reason-only JSON; nonzero exit with an otherwise valid result.\n5. dedicated.cpp scoreboard (D1X+D2X): record authoritative per-PARTICIPANT totals at join, scoring, disconnect and end-of-level, not by sampling every 100 ms. Do not merge by callsign (two pilots can share a name; key by a per-join participant id such as slot+join sequence). Do not use max() (a legal score drop 4->3 must report 3): store the LAST authoritative value per participant, captured at the events above, and make the admin scoreboard serializer report real totals after a pilot enters end_menu (not zeros). A pilot who joins and leaves between samples must still appear in final.json.\n6. dedicated.cpp restart_level: in single-session mode reject it (admin::result::fail with a clear message) instead of acknowledging a restart that never happens; keep end_level working. Update/extend unit tests in common/unittest/admin_rpc.cpp if it covers this.\n7. gateway/web/play/shell.js fullscreen: a REJECTED newer request must not keep owning fullscreen. Track rejection and cancellation per request; an older canceled request that enters fullscreen must be released when no newer request has acquired or can still acquire it. Add the rejected-newer-then-older-canceled test to play_join_test.js.\n8. write_final_result: explicitly close() the temp stream and check it before renaming; a close failure must throw (nonzero process exit, no publish).\n9. rooms.go Manager.Servers: check the current process exit state so an exited engine is not listed as running in the interval between child exit and post-game publication. Test it.\nRULES: keep dedicated.cpp/dedicated.h CRLF line endings (edit in place, never rewrite wholesale); do NOT git stash/checkout/reset/commit or touch unrelated working-tree changes; follow the AGENTS.md rules; rebuild D1X and D2X dedicated (scons command in verification_commands) and run the Go race tests and ALL Node suites; known pre-existing failure to ignore: internal/missions TestSymlinkRejected on Windows. Leave everything uncommitted.",
+      "depends_on": [
+        "P7-19"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "similar/main/admin_rpc.cpp",
+        "common/main/dedicated.h",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/internal/rooms/postgame_test.go",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_join_test.js",
+        "gateway/internal/rooms/regress_test.go",
+        "gateway/internal/registry/registry.go",
+        "common/unittest/admin_rpc.cpp",
+        "similar/main/net_udp.cpp"
+      ],
+      "acceptance_criteria": [
+        "All 9 findings in orchestrator/review-notes/P7-20-round2-attempt1.json are fixed; every Go/JS-expressible one has a test that failed before the fix.",
+        "Scoreboard totals in final.json are per participant, last-authoritative (no max, no callsign merge) and include pilots who joined and left between samples.",
+        "Gateway race tests (except the known missions symlink failure), gateway build, D1X+D2X dedicated builds and all five Node suites pass; the work stays uncommitted and unrelated changes are untouched."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+        "cd gateway && go build ./cmd/dxx-gateway",
+        "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Nine concrete, reproduced defects across Go, JS and C++; Sol re-reviews the result."
+      },
+      "max_attempts": 3,
+      "status": "blocked",
+      "attempts": 3,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T22:35:35Z",
+          "finished_at": "2026-12-09T22:42:39Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-20\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 92.62,
+            "status": "DONE",
+            "summary": "Verify-only round. I ran every verification command and none failed, so I made no code changes. The Go race tests passed for rooms, registry, webshell and cmd/dxx-gateway, and the gateway builds. All five Node suites passed. The D1X and D2X dedicated scons build reported `.` up to date, so it did not recompile in this run.",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "All four packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five suites printed ok"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "scons exit 0; targets up to date"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 330.86,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All required verification commands passed. An independent race test reproduced Start publishing and acknowledging a replacement engine that had already exited. Headless D1X and D2X probes verified scoreboard behavior, but the repository still lacks the requested native regression coverage. The review made no tracked changes.",
+            "acceptance_checks": [
+              {
+                "criterion": "Startup expiry cannot kill a match that started after the gateway sampled it.",
+                "passed": true,
+                "evidence": "TestExpiryRevalidatesTheEngineState passed and failed in a temporary overlay that restored sample-based expiry. Both engines also exited cleanly without a result when nobody joined."
+              },
+              {
+                "criterion": "A clean exit during the handshake status RPC lets the returning host enter post-game.",
+                "passed": true,
+                "evidence": "TestReturningHostSurvivesExitDuringStatusCall passed. Removing exit recovery in a temporary overlay reproduced the WebSocket 404."
+              },
+              {
+                "criterion": "Post-game Start keeps the lobby visible until commit and rejects a replacement that exits before publication.",
+                "passed": false,
+                "evidence": "The submitted tests passed, and restoring early unlisting made the listing regression fail. A separate race test blocked Start inside Registry.UnlistLobby, killed the replacement, waited for its exit channel to close, and released the registry lock. Start returned HTTP 200 and the browser listed the dead engine as playing."
+              },
+              {
+                "criterion": "Post-game requires a clean exit and a complete result.",
+                "passed": true,
+                "evidence": "The invalid-result and nonzero-exit regressions passed. Temporary overlays that accepted incomplete results or ignored the exit outcome made the corresponding tests fail."
+              },
+              {
+                "criterion": "Final scores preserve each participant's last authoritative totals, including brief joins, and admin reports end-menu totals.",
+                "passed": true,
+                "evidence": "Headless probes in both engines recorded two pilots with the same callsign in separate slots, preserved a score decrease from four kills to three, retained an immediately departing guest, and returned three kills and one death for the pilot in end_menu. Source inspection confirmed event hooks and that historical tracking is enabled only for single-session servers."
+              },
+              {
+                "criterion": "Single-session restart_level rejects the request and end_level succeeds.",
+                "passed": true,
+                "evidence": "Both headless engines rejected restart_level with the single-match message, accepted end_level, published an admin result, and exited with code zero."
+              },
+              {
+                "criterion": "Rejected newer fullscreen requests allow a canceled older request to release fullscreen.",
+                "passed": true,
+                "evidence": "The mocked-DOM suite passed. Separate temporary mutations that counted rejected requests as owners or pruned canceled requests before settlement each failed the corresponding regression."
+              },
+              {
+                "criterion": "The temporary result stream is closed and checked before rename.",
+                "passed": true,
+                "evidence": "Source inspection confirmed explicit close and stream-state checks before rename. Both headless engines exited nonzero when publication was blocked. A close-only failure was verified by inspection."
+              },
+              {
+                "criterion": "Web Admin excludes an exited engine before post-game publication.",
+                "passed": true,
+                "evidence": "TestServersSkipsAnExitedEngine passed and failed in a temporary overlay that removed the process-exit check."
+              },
+              {
+                "criterion": "The repository contains repeatable native lifecycle and scoring regressions for D1X and D2X.",
+                "passed": false,
+                "evidence": "verify_single_session runs only D1X and checks timed departures plus failed result publication. It does not assert duplicate callsigns, decreasing scores, immediate departures, end-menu totals, or the real controller's restart_level and end_level behavior. Those cases passed in temporary review probes."
+              },
+              {
+                "criterion": "The gateway race tests, gateway build, dedicated build command, and all five Node suites pass, and the work remains uncommitted.",
+                "passed": true,
+                "evidence": "All four required Go race packages, the full gateway race suite with only TestSymlinkRejected skipped, the gateway build, all five Node suites, and the headless Python end-to-end suite passed. SCons exited zero and reported both dedicated targets current without recompiling. HEAD and the index were unchanged, git diff --check passed, and both dedicated files retained CRLF."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/internal/rooms/lobby.go:864",
+                "description": "Start checks the child exit channel before Registry.UnlistLobby can block on the registry mutex. The independent test recorded the replacement's exit while Start was blocked there. Start then exposed the dead engine and returned HTTP 200.",
+                "required_fix": "Check the same child at the registry publication boundary and keep the post-game listing visible if its exit is already recorded. Roll back the replacement's bridge and registry entries, return a Start error, and add a regression that holds registry publication until the child exits."
+              },
+              {
+                "severity": "major",
+                "file": "tests/e2e_server_test.py:422",
+                "description": "The new single-session fixture runs only D1X and verifies timed departure and failed result publication. It leaves the requested scoring and real-controller regressions uncovered in the repository.",
+                "required_fix": "Run the single-session fixture against both engines and assert separate rows for identical callsigns, a score decrease from four to three, retention of a pilot who leaves immediately, authoritative end-menu totals over admin RPC, restart_level rejection, and successful end_level."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-09T22:42:39Z",
+          "finished_at": "2026-12-09T22:49:06Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-20\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 89.3,
+            "status": "DONE",
+            "summary": "Verify-only round. I ran every verification command and none failed, so I made no code changes. The Go race tests passed for rooms, registry, webshell and cmd/dxx-gateway, and the gateway builds. All five Node suites passed. The D1X and D2X dedicated scons build reported `.` up to date, so nothing recompiled in this run. I did not run tests/e2e_server_test.py (verify_single_session) or inspect its new coverage.",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "all 4 packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all five suites ok"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "exit 0; '.' up to date, no recompile"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 297.69,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The required verification commands passed, and headless probes confirmed the requested scoring and admin behavior in both dedicated engines. One fullscreen ownership defect remains, and the checked-in native tests cover only part of the required lifecycle behavior. No tracked files were changed.",
+            "acceptance_checks": [
+              {
+                "criterion": "A stale startup sample cannot expire a match after its first player joins.",
+                "passed": true,
+                "evidence": "TestExpiryRevalidatesTheEngineState passed and failed when sample-based expiry was restored in a temporary Go overlay. Both engines also exited cleanly without a result when nobody joined."
+              },
+              {
+                "criterion": "A clean exit during the status RPC seats the returning host in post-game.",
+                "passed": true,
+                "evidence": "TestReturningHostSurvivesExitDuringStatusCall passed and failed in an overlay with exit recovery disabled."
+              },
+              {
+                "criterion": "Start retains the post-game listing until commit and rolls back a dead replacement.",
+                "passed": true,
+                "evidence": "The dead-child regressions passed before and after registry registration. They failed with the readiness and exit guards disabled. TestReplacementIsNotListedUntilStartCommits failed when spawn was changed to unlist the lobby early."
+              },
+              {
+                "criterion": "Post-game requires a clean exit and a complete result, and Web Admin skips an exited engine.",
+                "passed": true,
+                "evidence": "The reason-only result, nonzero exit with a valid result, and exited-server enumeration regressions passed. Each failed in a temporary overlay that removed its guard."
+              },
+              {
+                "criterion": "D1X and D2X preserve last-authoritative totals per participant, including brief joins and end-menu scores.",
+                "passed": true,
+                "evidence": "Both headless engines wrote distinct rows for identical callsigns, preserved a score drop from four kills to three, included a pilot who disconnected immediately after joining, and returned three kills and one death over admin RPC after the scoring pilot entered end_menu. Source inspection confirmed event-driven capture and single-session-only ledger activation."
+              },
+              {
+                "criterion": "Single-session restart_level is rejected, end_level succeeds, and the temporary result stream is checked before rename.",
+                "passed": true,
+                "evidence": "Both headless engines rejected restart_level, accepted end_level, and exited zero with an admin result. Blocking the rename produced a nonzero exit in both. Source inspection confirmed explicit close and stream-state checking before rename. A close-only filesystem failure was not injected."
+              },
+              {
+                "criterion": "A canceled fullscreen request releases fullscreen when no newer request owns it or can still acquire it.",
+                "passed": false,
+                "evidence": "The submitted rejection and pruning regressions passed and caught both reverted behaviors. A separate mocked-DOM probe let Start acquire fullscreen, simulated the user exiting it, then resolved the canceled Rejoin request. The viewport remained fullscreen."
+              },
+              {
+                "criterion": "The repository contains repeatable native regressions for both dedicated engines.",
+                "passed": false,
+                "evidence": "The full Python integration suite passed, but verify_single_session runs only against D1X. It checks two distinctly named pilots timing out and a failed rename. Duplicate callsigns, decreasing totals, immediate departure, end-menu RPC totals, and single-session restart_level and end_level were exercised only by independent probes."
+              },
+              {
+                "criterion": "Required builds and suites pass, and the working tree remains uncommitted.",
+                "passed": true,
+                "evidence": "The four required Go race packages, the full gateway race suite with TestSymlinkRejected skipped, the gateway build, and all five Node suites passed. The exact SCons command exited zero and found both dedicated targets current. HEAD and tracked status were unchanged, the index diff was empty, git diff --check passed, and both dedicated files retained CRLF."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "gateway/web/play/shell.js",
+                "description": "The ownership checks at lines 1011 and 1050 treat every newer fulfilled request as live indefinitely. After the user exits a newer Start's fullscreen, a late canceled Rejoin can enter fullscreen and remain there because the earlier grant still counts as ownership.",
+                "required_fix": "Invalidate a settled grant when the viewport loses fullscreen and use current ownership in both release checks. Add a mocked-DOM regression that exits the newer fullscreen before resolving the canceled Rejoin."
+              },
+              {
+                "severity": "major",
+                "file": "tests/e2e_server_test.py",
+                "description": "The single-session fixture at line 422 hard-codes D1 data and runs only the D1X binary. Its timeout and failed-publication cases leave the required scoring and admin regressions uncovered.",
+                "required_fix": "Run the single-session fixture against both dedicated binaries with their own mission slugs. Add assertions for duplicate callsigns, a score decrease, immediate join and departure, end-menu admin totals, restart_level rejection, and successful end_level."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-09T22:49:06Z",
+          "finished_at": "2026-12-09T22:58:21Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-20\\attempt_3",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 88.9,
+            "status": "DONE",
+            "summary": "Verify-only round. I ran every required verification command and none failed, so I made no code changes. Go race tests passed for rooms, registry, webshell and cmd/dxx-gateway, and the gateway builds. All five Node suites passed. The D1X+D2X dedicated scons build reported '.' up to date, so nothing recompiled. I did not run tests/e2e_server_test.py (verify_single_session).",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "all four packages ok"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "exit 0"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all five suites ok"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "exit 0; up to date, nothing rebuilt"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 465.41,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          }
+        }
+      ],
+      "total_duration_sec": 5669.17,
+      "blocked_reason": "Failed review after 3 attempts: codex exited with code 1 and no valid JSON result."
     }
   ]
 }

@@ -13,9 +13,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -94,6 +96,17 @@ struct server_config
 	 * the next round; a retained slot may still be reclaimed by its owner.
 	 */
 	bool allow_join_in_progress = true;
+	/* The process serves exactly one match.  When the match ends (or its last
+	 * player leaves) the engine writes state_dir/final.json and exits; the
+	 * gateway treats the exit as "game over" and spawns a fresh process for
+	 * the next match.  Standalone rotating servers leave this off.
+	 */
+	bool single_session = false;
+	/* Single-session only: when no player has joined this long after the process
+	 * started, the engine exits without a result.  The engine decides this itself,
+	 * serialized with admitting a first player, so an expiry cannot cut a match that
+	 * has just begun.  0 waits forever. */
+	unsigned startup_grace_seconds = 0;
 	/* Gateway identities whose owners the host admitted before the round
 	 * started.  They may complete a first join after the first player spawned.
 	 */
@@ -220,6 +233,8 @@ server_config read_config(const std::string &path)
 	config.prune_disconnected_players = bool_value("prune_disconnected_players", config.visibility_public);
 	config.reconnect_grace_seconds = unsigned_value("reconnect_grace_seconds", config.reconnect_grace_seconds, 0, 600);
 	config.allow_join_in_progress = bool_value("allow_join_in_progress", config.allow_join_in_progress);
+	config.single_session = bool_value("single_session", config.single_session);
+	config.startup_grace_seconds = unsigned_value("startup_grace_sec", config.startup_grace_seconds, 0, 86400);
 	if (root.isMember("join_roster"))
 	{
 		/* Gateway identities the host admitted before the match started.  Each
@@ -1113,6 +1128,10 @@ public:
 
 	admin::result switch_map(const std::string &slug, const int level, const std::optional<std::string> &mode) override
 	{
+		/* A single-session process ends with its match, so a switch acknowledged here
+		 * would be lost with the process.  Refuse it; the next match is chosen in the lobby. */
+		if (config.single_session)
+			return admin::result::fail("this room serves a single match; choose the next map from the lobby");
 		const auto index = find_level(slug, level);
 		if (!index)
 			return admin::result::fail("no level " + std::to_string(level) + " in mission " + slug);
@@ -1137,6 +1156,8 @@ public:
 
 	admin::result queue_next_map(const std::string &slug, const int level) override
 	{
+		if (config.single_session)
+			return admin::result::fail("this room serves a single match; choose the next map from the lobby");
 		const auto index = find_level(slug, level);
 		if (!index)
 			return admin::result::fail("no level " + std::to_string(level) + " in mission " + slug);
@@ -1168,6 +1189,11 @@ public:
 
 	admin::result restart_level() override
 	{
+		/* A single-session process ends with its match and a restart is a separate
+		 * Start from the lobby, so acknowledging one here would promise a restart
+		 * that never happens.  end_level still works. */
+		if (config.single_session)
+			return admin::result::fail("this room serves a single match; restart it from the lobby");
 		forced = force_request{current};
 		pending_mode.reset();
 		return admin::result::success();
@@ -1346,12 +1372,55 @@ private:
 	}
 };
 
+/* Records how a single-session match ended: the scoreboard, the map played and
+ * the reason.  The file is renamed into place so a reader never sees a
+ * partial write. */
+void write_final_result(const server_config &config, const rotation_level &level, const std::string &scoreboard, const char *reason)
+{
+	/* Any failure throws: the process then exits non-zero and the gateway knows no
+	 * result was published instead of reading a stale or missing one. */
+	Json::Value root(Json::objectValue);
+	root["reason"] = reason;
+	root["mission"] = level.slug;
+	root["title"] = level.title;
+	root["level"] = static_cast<int>(level.level);
+	Json::Value players;
+	Json::CharReaderBuilder reader;
+	std::string errors;
+	std::istringstream input(scoreboard);
+	if (!Json::parseFromStream(reader, input, &players, &errors) || !players.isArray())
+		players = Json::Value(Json::arrayValue);
+	root["players"] = players;
+	const std::filesystem::path dir = config.state_dir.empty() ? std::filesystem::path{"."} : std::filesystem::path{config.state_dir};
+	const auto final_path = dir / "final.json";
+	const auto temp_path = dir / "final.json.tmp";
+	{
+		std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+		Json::StreamWriterBuilder writer;
+		out << Json::writeString(writer, root) << "\n";
+		out.flush();
+		/* A failure may only surface when the file is closed. */
+		out.close();
+		if (!out)
+			throw std::runtime_error("cannot write " + temp_path.string());
+	}
+	std::error_code ec;
+	std::filesystem::rename(temp_path, final_path, ec);
+	if (ec)
+	{
+		std::error_code ignored;
+		std::filesystem::remove(temp_path, ignored);
+		throw std::runtime_error("cannot publish " + final_path.string() + ": " + ec.message());
+	}
+}
+
 void run_matches(server_config &config, const std::vector<rotation_level> &rotation, const std::size_t start_index, const admin_socket &admin, match_controller &control)
 {
 	auto state = dedicated_match_state::loading_mission;
 	std::size_t current = 0;
 	std::size_t next = start_index;
 	auto last_frame = clock::now();
+	const auto session_start = last_frame;
 	auto last_announcement = last_frame;
 	auto intermission_end = last_frame;
 	auto last_vote_update = last_frame;
@@ -1390,6 +1459,9 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 	{
 		if (state == dedicated_match_state::loading_mission)
 		{
+			/* Each match is scored from scratch; a rotating server must not carry
+			 * the previous round's participants forward. */
+			dedicated_admin_scoreboard_reset();
 			/* A previous round normally finished at its end reason or when its
 			 * last player left.  Finish anything still open before replacing
 			 * the level geometry. */
@@ -1450,6 +1522,14 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			admin_action = admin_command::next;
 		const bool was_intermission = state == dedicated_match_state::intermission;
 		const auto playing_count = dedicated_udp_match_player_count();
+		if (config.single_session && config.startup_grace_seconds && state == dedicated_match_state::waiting_for_players
+			&& !playing_count && !dedicated_udp_match_ever_occupied() && !dedicated_udp_join_in_progress()
+			&& now - session_start > std::chrono::seconds(config.startup_grace_seconds))
+		{
+			/* Nobody ever joined: no match was played, so no result is written. */
+			std::puts("Session over (nobody joined)");
+			break;
+		}
 
 		if (state != dedicated_match_state::intermission && now - last_announcement >= 500ms)
 		{
@@ -1496,6 +1576,15 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		}
 		if (admin_action == admin_command::next && state != dedicated_match_state::intermission)
 			end_reason = "admin";
+		if (end_reason && config.single_session)
+		{
+			write_final_result(config, rotation[current], dedicated_admin_scoreboard_json(), end_reason);
+			multi::udp::dispatch->send_endlevel_packet();
+			dedicated_udp_session_complete();
+			finish_replay(end_reason);
+			std::printf("Session over (%s)\n", end_reason);
+			break;
+		}
 		if (end_reason)
 		{
 			finish_replay(end_reason);
@@ -1580,8 +1669,19 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				multi::udp::dispatch->send_endlevel_packet();
 			}
 		}
-		else if (state == dedicated_match_state::playing && !playing_count)
+		else if (state == dedicated_match_state::playing && !playing_count
+			/* An accepted join still streaming its objects or waiting for sync is
+			 * about to become a player; ending now would drop it. */
+			&& !(config.single_session && dedicated_udp_join_in_progress()))
 		{
+			if (config.single_session)
+			{
+				write_final_result(config, rotation[current], dedicated_admin_scoreboard_json(), "players left");
+				dedicated_udp_session_complete();
+				finish_replay("players left");
+				std::puts("Session over (players left)");
+				break;
+			}
 			/* The last player left.  The round is over for recording purposes,
 			 * even though the server waits for the next player to join. */
 			finish_replay("players left");
@@ -1688,6 +1788,8 @@ int run_dedicated_server(char *base_hog)
 		admin_settings.password = config.admin_password;
 		admin_settings.state_dir = config.state_dir;
 		dedicated_admin_start(admin_settings, control);
+		if (config.single_session)
+			dedicated_admin_scoreboard_enable();
 		struct admin_cleanup
 		{
 			~admin_cleanup() { dedicated_admin_stop(); }

@@ -1,0 +1,89 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "summary": "The required builds and test suites passed. Independent probes reproduced startup expiry deleting an active match, Start acknowledging a dead replacement, and canceled fullscreen staying active. The review also found an unsynchronized handshake read and missing native scoring event hooks.",
+  "acceptance_checks": [
+    {
+      "criterion": "Startup expiry is serialized with the first pilot joining.",
+      "passed": false,
+      "evidence": "Both engines exited cleanly without a result after an empty startup grace. The submitted Go test covers a stale first response. An independent probe advanced the engine to playing after the second response was sampled, and the gateway still deleted the room."
+    },
+    {
+      "criterion": "A clean exit during the status RPC resolves before seating the returning host.",
+      "passed": false,
+      "evidence": "The submitted regression and a deterministic EOF probe delivered postgame as the first WebSocket state. Both failed with the handshake fix removed in a temporary overlay. Source inspection found that the failed-status path reads the replaceable exit channel outside Manager.mu."
+    },
+    {
+      "criterion": "Post-game Start rolls back a replacement that dies before publication.",
+      "passed": false,
+      "evidence": "The submitted pre-publication regression passed. A separate Windows probe blocked registry publication and confirmed the child had exited before releasing it. Start returned HTTP 200."
+    },
+    {
+      "criterion": "Post-game requires a clean exit and a complete result.",
+      "passed": true,
+      "evidence": "The Go regressions discarded a reason-only result and a complete result followed by exit status 3. The decoder checks the match fields and requires a player name, kills, and deaths in each row."
+    },
+    {
+      "criterion": "Final scores reflect the last authoritative totals for each participant.",
+      "passed": false,
+      "evidence": "Headless D1X and D2X each preserved two identical callsigns as distinct rows, reported a score drop from four to three, retained an immediately departing guest, and reported nonzero end-menu totals over admin RPC. D2X capture and orb scoring still lack event hooks. Retained-slot activation is inferred by observation."
+    },
+    {
+      "criterion": "Single-session restart_level is rejected and end_level still works.",
+      "passed": true,
+      "evidence": "Both headless engines refused restart_level with the single-match message, accepted end_level, wrote final.json, and exited successfully. The admin RPC unit binary also passed all 11 cases."
+    },
+    {
+      "criterion": "Rejected fullscreen requests cannot keep a canceled request in fullscreen.",
+      "passed": false,
+      "evidence": "The isolated rejected-newer case failed against HEAD and passed on the working tree. Extending the working-tree test with additional rejected requests reproduced a fullscreen leak when the deferred release was evicted."
+    },
+    {
+      "criterion": "The temporary result stream is closed and checked before rename.",
+      "passed": true,
+      "evidence": "The source explicitly closes and checks the stream before rename and propagates errors to EXIT_FAILURE. Both headless engines exited nonzero when publication was blocked. A close-only failure was verified by inspection."
+    },
+    {
+      "criterion": "Web Admin excludes an exited engine before post-game publication.",
+      "passed": true,
+      "evidence": "TestServersSkipsAnExitedEngine passed. Manager.Servers checks the child exit channel before returning the endpoint."
+    },
+    {
+      "criterion": "Required builds and suites pass, and the working tree stays uncommitted.",
+      "passed": true,
+      "evidence": "The gateway build, all required Go race packages, and all five Node suites passed. The full gateway race suite passed with only TestSymlinkRejected skipped. The exact SCons command exited 0 and found both dedicated targets current. HEAD was unchanged, the staged diff was empty, git diff --check passed, and both dedicated source files retained CRLF. The review made no tracked edits."
+    }
+  ],
+  "issues": [
+    {
+      "severity": "major",
+      "file": "gateway/internal/rooms/rooms.go",
+      "description": "At lines 1508\u20131527, the gateway can delete a room based on a stale second waiting response. Manager.mu protects the room map, while the engine can admit a pilot independently. The probe joined a pilot before the delayed response reached the reaper and reproduced deletion of the active room.",
+      "required_fix": "Make destructive startup expiry depend on an engine decision serialized with first-player admission. Add a regression where the join occurs after the final status sample is taken and before gateway teardown."
+    },
+    {
+      "severity": "major",
+      "file": "gateway/internal/rooms/lobby.go",
+      "description": "At line 727, the failed-status path reads r.exited outside Manager.mu. After reapTarget releases reapMu, another goroutine can resolve the old match and Start can replace the channel. The handshake can race with that write and wait on the wrong child.",
+      "required_fix": "Capture the RPC endpoint and exit channel together under Manager.mu and bind the failed-status wait to that child. Recheck the current room phase before seating. Cover a failed status call concurrent with exit resolution and a new Start."
+    },
+    {
+      "severity": "major",
+      "file": "gateway/internal/rooms/rooms.go",
+      "description": "The last exit check precedes the potentially blocking Registry.UnlistLobby call. The Start handler then sends the starting event and HTTP success without another exit check. The Windows probe confirmed the replacement had exited while registry publication was blocked, and Start still returned 200.",
+      "required_fix": "Revalidate the same child at the point where Start commits the live room and announces it. If the child has exited, roll back registry and bridge entries and retain the post-game lobby. Add the blocked-publication case to the regression suite."
+    },
+    {
+      "severity": "major",
+      "file": "similar/main/multi.cpp",
+      "description": "The ledger hook covers multi_compute_kill, but D2X capture-flag and orb scoring also mutate net_kills_total. Those scoring events depend on later observation. A retained slot's participant record likewise resumes through observation instead of at successful resync.",
+      "required_fix": "Capture totals immediately at every authoritative scoring mutation and explicitly resume the participant record when the retained slot finishes joining. Add regression coverage for D2X objective scoring and retained-slot rejoin."
+    },
+    {
+      "severity": "major",
+      "file": "gateway/web/play/shell.js",
+      "description": "The 16-entry request history can evict a canceled request that still owns a deferred fullscreen release. In the mocked-DOM probe, later rejected requests pushed out that entry, and the viewport stayed fullscreen after the last pending request rejected.",
+      "required_fix": "Retain pending requests and deferred releases until they resolve, and prune entries whose ownership and cleanup are settled. Add a test that exceeds the current history limit while release is deferred."
+    }
+  ],
+  "blocked_reason": null
+}

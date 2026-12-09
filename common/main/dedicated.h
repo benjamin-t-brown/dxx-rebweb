@@ -43,6 +43,9 @@ void dedicated_level_ready();
 bool dedicated_udp_open(uint16_t port, int admin_fd, std::string_view gateway_socket = {}, uint16_t gateway_port = 0);
 void dedicated_udp_wait(int milliseconds);
 void dedicated_udp_close();
+/* The single match is over and its result is published.  The following close
+ * skips the "game aborted" dump so clients are not told the game never started. */
+void dedicated_udp_session_complete();
 void dedicated_udp_reset_level();
 void dedicated_udp_pump();
 /* Public always-active servers prune stale disconnected slots after
@@ -126,6 +129,22 @@ struct dedicated_admin_settings
 void dedicated_admin_start(const dedicated_admin_settings &, ::dcx::admin::match_control &);
 void dedicated_admin_poll();
 void dedicated_admin_stop();
+/* The match scoreboard serialized as a JSON array: one row per participant (one
+ * join of one slot), holding the last authoritative totals, including pilots who
+ * have since left. */
+std::string dedicated_admin_scoreboard_json();
+/* net_udp.cpp reports a pilot joining, and a pilot leaving before their slot is cleared. */
+void dedicated_admin_participant_joined(unsigned pnum);
+void dedicated_admin_participant_left(unsigned pnum);
+/* A retained slot's owner finished reconnecting: their record resumes. */
+void dedicated_admin_participant_resumed(unsigned pnum);
+/* multi.cpp reports that a kill has just changed the pilots' totals. */
+void dedicated_admin_scores_changed();
+/* Forget every participant: a new match starts. */
+void dedicated_admin_scoreboard_reset();
+/* Start recording participants.  Only single-session servers call this; on any
+ * other server the ledger stays empty. */
+void dedicated_admin_scoreboard_enable();
 /* True if the sender's address is banned; the packet must be dropped. */
 bool dedicated_admin_ingress_banned(const ::dcx::_sockaddr &);
 bool dedicated_admin_is_muted(unsigned pnum);

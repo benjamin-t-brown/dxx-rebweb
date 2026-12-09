@@ -654,7 +654,7 @@ func TestLobbyUnjoinedLobbyReapedAfterGrace(t *testing.T) {
 	if roomGone(h, resp.ID) {
 		t.Fatal("unjoined lobby reaped inside its startup grace")
 	}
-	h.m.reapOnce(time.Now().Add(2 * time.Second))
+	h.m.reapOnce(time.Now().Add(h.m.grace + time.Second))
 	if !roomGone(h, resp.ID) {
 		t.Fatal("unjoined lobby not reaped after its startup grace")
 	}
