@@ -1,7 +1,8 @@
-﻿package rooms
+package rooms
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,6 +220,235 @@ func TestLiveMatchLobbyEndsWithItsRoom(t *testing.T) {
 	}
 	if _, _, err := dialLobby(t, srv, "nosuchroom", "Ace", "", ""); err == nil {
 		t.Fatal("lobby socket accepted for an unknown room")
+	}
+}
+
+// openPostGameLobby finishes round one and seats a newcomer in the post-game
+// lobby.  The engine's ever_occupied latch from round one is set, as it stays
+// for the life of the process.
+func openPostGameLobby(t *testing.T, h *harness, srv *httptest.Server, id string) *lobbyConn {
+	t.Helper()
+	finishMatch(t, h, id)
+	fakeWrite(t, h, id, "ever_occupied", "true")
+	lc, _, err := dialLobby(t, srv, id, "Newbie", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc.waitState("post-game lobby", func(ev map[string]any) bool {
+		value, _ := ev["post_game"].(bool)
+		return value
+	})
+	return lc
+}
+
+// startNextRound has the host start the next round from the post-game lobby.
+func startNextRound(t *testing.T, srv *httptest.Server, lc *lobbyConn, hostToken, id string) {
+	t.Helper()
+	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+id+"/start", hostToken, ""); code != 200 {
+		t.Fatalf("post-game start: %d %s", code, raw)
+	}
+	lc.next("starting")
+}
+
+func roomExists(h *harness, id string) bool {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	_, ok := h.m.rooms[id]
+	return ok
+}
+
+func roomInPostGame(h *harness, id string) bool {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	r := h.m.rooms[id]
+	return r != nil && r.lobby != nil && r.lobby.postGame
+}
+
+// requireEndsAfterGrace checks a next round that nobody joined: once its
+// startup grace has run out it leaves play (the post-game lobby opens for the
+// round that ran and went empty) and the post-game grace then reaps the room.
+func requireEndsAfterGrace(t *testing.T, h *harness, id string) {
+	t.Helper()
+	h.m.reapOnce(time.Now().Add(time.Minute))
+	if !roomInPostGame(h, id) {
+		t.Fatal("next round nobody joined did not leave play once its grace ran out")
+	}
+	h.m.reapOnce(time.Now().Add(3 * time.Minute))
+	if roomExists(h, id) {
+		t.Fatal("next-round room nobody connected to was kept past the grace")
+	}
+}
+
+// Right after a post-game Start the server still counts the previous round's
+// slots.  They must not end the next round's startup grace: once they leave
+// before any lobby member has connected, the room is still inside its grace.
+func TestPostGameNextRoundIgnoresPreviousRoundSlots(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.35", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := openPostGameLobby(t, h, srv, resp.ID)
+	startNextRound(t, srv, lc, resp.HostToken, resp.ID)
+	// Still the previous round's intermission with a slot that has not gone.
+	fakeWrite(t, h, resp.ID, "players", "1\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "intermission")
+	h.m.reapOnce(time.Now())
+	// The engine resets the level and still counts that slot while waiting.
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	// The slot leaves before any lobby member has connected.
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) {
+		t.Fatal("previous round's slots ended the next round's startup grace")
+	}
+	if roomInPostGame(h, resp.ID) {
+		t.Fatal("previous round's slots re-opened a post-game lobby inside the grace")
+	}
+	requireEndsAfterGrace(t, h, resp.ID)
+}
+
+// The members connect to the new round: it is then judged like any round, and
+// ends in the post-game lobby when they leave.
+func TestPostGameNextRoundNotReapedWhileMembersConnect(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.33", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := openPostGameLobby(t, h, srv, resp.ID)
+	startNextRound(t, srv, lc, resp.HostToken, resp.ID)
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) {
+		t.Fatal("next-round room was reaped before its members connected")
+	}
+	fakeWrite(t, h, resp.ID, "players", "1\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "playing")
+	h.m.reapOnce(time.Now())
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "intermission")
+	h.m.reapOnce(time.Now())
+	if !roomInPostGame(h, resp.ID) {
+		t.Fatal("next round that was played and emptied did not open a post-game lobby")
+	}
+}
+
+// A next round nobody connects to is not kept forever.
+func TestPostGameNextRoundNobodyConnects(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.34", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := openPostGameLobby(t, h, srv, resp.ID)
+	startNextRound(t, srv, lc, resp.HostToken, resp.ID)
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, resp.ID) || roomInPostGame(h, resp.ID) {
+		t.Fatal("next-round room did not stay in startup inside its grace")
+	}
+	requireEndsAfterGrace(t, h, resp.ID)
+}
+
+// A reap poll that sampled the previous round before the host's Start must not
+// apply that sample to the next round once it finally completes.
+func TestPostGameNextRoundDiscardsInFlightPreviousRoundPoll(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.36", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.ID
+	lc := openPostGameLobby(t, h, srv, id)
+	// The poll samples the previous round as live with players, then is held
+	// before it can deliver the answer.
+	fakeWrite(t, h, id, "players", "2\n")
+	fakeWrite(t, h, id, "fake_state", "playing")
+	fakeWrite(t, h, id, "stall_status", "")
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		h.m.reapOnce(time.Now())
+	}()
+	time.Sleep(300 * time.Millisecond)
+	// Meanwhile the host starts the next round and the old players leave.
+	startNextRound(t, srv, lc, resp.HostToken, id)
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	if err := os.Remove(filepath.Join(h.work, id, "stall_status")); err != nil {
+		t.Fatal(err)
+	}
+	<-polled
+	// Nobody joins the new round: it is still in startup, not a re-opened
+	// post-game lobby.
+	h.m.reapOnce(time.Now())
+	if !roomExists(h, id) {
+		t.Fatal("next-round room was reaped inside its grace")
+	}
+	if roomInPostGame(h, id) {
+		t.Fatal("the previous round's in-flight poll re-opened a post-game lobby")
+	}
+	requireEndsAfterGrace(t, h, id)
+}
+
+// A poll that is deciding about the empty post-game lobby while a member joins
+// and the host starts the next round must not delete the restarted room.
+func TestPostGameStaleExpiryCannotUndoStart(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 30})
+	resp, err := h.m.Create(t.Context(), "198.51.100.37", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resp.ID
+	finishMatch(t, h, id)
+	fakeWrite(t, h, id, "ever_occupied", "true")
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "stall_status", "")
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		// Far enough ahead that the empty post-game lobby counts as expired.
+		h.m.reapOnce(time.Now().Add(time.Minute))
+	}()
+	time.Sleep(300 * time.Millisecond)
+	lc, _, err := dialLobby(t, srv, id, "Newbie", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc.waitState("post-game lobby", func(ev map[string]any) bool {
+		value, _ := ev["post_game"].(bool)
+		return value
+	})
+	startNextRound(t, srv, lc, resp.HostToken, id)
+	if err := os.Remove(filepath.Join(h.work, id, "stall_status")); err != nil {
+		t.Fatal(err)
+	}
+	<-polled
+	if !roomExists(h, id) {
+		t.Fatal("a stale expiry decision deleted the room after a successful Start")
+	}
+	requireEndsAfterGrace(t, h, id)
+}
+
+// An expired room is detached when the verdict is made: nobody can be seated
+// in, or start, a room that is about to be torn down.
+func TestReapedRoomIsDetachedBeforeTeardown(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4, StartupGraceSec: 1})
+	resp, err := h.m.Create(t.Context(), "198.51.100.38", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishMatch(t, h, resp.ID)
+	h.m.reapOnce(time.Now().Add(time.Minute))
+	if roomExists(h, resp.ID) {
+		t.Fatal("abandoned post-game lobby was not reaped")
+	}
+	if _, _, err := dialLobby(t, srv, resp.ID, "Late", "", ""); err == nil {
+		t.Fatal("a reaped room still accepted a lobby socket")
 	}
 }
 

@@ -101,13 +101,6 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(line, &req)
-	if req.Method == "status" {
-		if _, err := os.Stat(filepath.Join(dir, "stall_status")); err == nil {
-			// Simulate a sibling room whose RPC is unhealthy. The caller's
-			// per-room deadline should not delay other rooms' cleanup.
-			time.Sleep(5 * time.Second)
-		}
-	}
 	players := 0
 	if b, err := os.ReadFile(filepath.Join(dir, "players")); err == nil {
 		players, _ = strconv.Atoi(strings.TrimSpace(string(b)))
@@ -186,6 +179,19 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		body, _ := json.Marshal(map[string]any{"callsign": req.Params.Callsign, "text": req.Params.Text})
 		_ = os.WriteFile(filepath.Join(dir, "lobby_say.json"), body, 0o600)
 		res = `{"ok":true}`
+	}
+	if req.Method == "status" {
+		// Simulate a sibling room whose RPC is unhealthy, or a status call that
+		// has sampled the server but not yet delivered the answer.  The caller's
+		// per-room deadline should not delay other rooms' cleanup.  The sample
+		// above is already taken; the answer is held until the file is removed.
+		stall := filepath.Join(dir, "stall_status")
+		for i := 0; i < 250; i++ {
+			if _, err := os.Stat(stall); err != nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 	_, _ = c.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":` + res + "}\n"))
 }

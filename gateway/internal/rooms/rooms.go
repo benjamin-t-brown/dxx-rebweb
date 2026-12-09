@@ -341,6 +341,17 @@ type room struct {
 	// players joined and left between polls is told apart by occupancy this round
 	// or by the startup grace running out, and ends in the post-game lobby.
 	laterRound bool
+	// roundStarting is true from a post-game Start until the next round shows a
+	// player in play or its startup grace runs out.  The server still counts the
+	// previous round's slots right after switch_map (through intermission and
+	// the level reset), so occupancy seen in that window is not evidence that a
+	// member of the new round connected and must not end the startup grace.
+	roundStarting bool
+	// roundGen counts the next rounds started from the post-game lobby.  A reap
+	// poll captures it before it asks the server for status and drops its sample
+	// if a Start bumped it meanwhile: that sample describes the previous round.
+	// It is guarded by Manager.mu.
+	roundGen int
 }
 
 // Manager owns the spawned rooms.
@@ -1428,6 +1439,7 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, returning bool) {
 	m.mu.Lock()
 	staging := r.lobby != nil && !r.lobby.postGame && !r.lobby.live
+	gen := r.roundGen
 	m.mu.Unlock()
 	if staging {
 		m.reapLobby(now, r)
@@ -1446,14 +1458,23 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 	// A live match's scoreboard is captured now: after the round ends the
 	// engine may already have zeroed the per-player totals.
 	if st.State == "playing" && st.Players > 0 {
-		m.captureScoreboard(r, ep, st)
+		m.captureScoreboard(r, ep, st, gen)
 	}
 	m.mu.Lock()
-	if m.rooms[r.id] != r {
+	if m.rooms[r.id] != r || r.roundGen != gen {
+		// Gone, or the host started the next round while this poll was in
+		// flight: the sample describes the previous round and changes nothing.
 		m.mu.Unlock()
 		return
 	}
-	if st.Players > 0 {
+	// The next round's startup grace ends when the round is seen playing with
+	// players, or when the grace runs out and the usual rules take over.
+	if r.roundStarting && (now.Sub(r.started) > m.grace || st.State == "playing" && st.Players > 0) {
+		r.roundStarting = false
+	}
+	if r.roundStarting {
+		// Previous-round slots and the stale latch count for nothing yet.
+	} else if st.Players > 0 {
 		r.occupied = true
 	} else if st.EverOccupied && !r.occupied && !r.laterRound {
 		// The engine latches successful joins so a player who joins and
@@ -1482,14 +1503,20 @@ func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, ret
 			expired = st.Players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
 		}
 	}
+	if expired {
+		// The verdict is committed under the lock that made it: a join or a
+		// post-game Start landing afterwards finds the room gone instead of
+		// being undone by this stale decision.
+		delete(m.rooms, r.id)
+	}
 	m.mu.Unlock()
 	if openPost {
-		m.openPostGame(now, r, st)
+		m.openPostGame(now, r, st, gen)
 		return
 	}
 	if expired {
 		log.Printf("rooms: reaping empty room %s", r.id)
-		m.remove(r)
+		m.teardown(r)
 		return
 	}
 	if post {
@@ -1534,7 +1561,7 @@ type roomStatus struct {
 
 // captureScoreboard records the live match's scoreboard for the post-game
 // summary.  A failure leaves the previous capture in place.
-func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatus) {
+func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatus, gen int) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var list []struct {
@@ -1557,7 +1584,7 @@ func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatu
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.rooms[r.id] != r {
+	if m.rooms[r.id] != r || r.roundGen != gen {
 		return
 	}
 	r.lastScores = scores
@@ -1567,9 +1594,9 @@ func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatu
 // openPostGame turns a finished match into a persistent lobby on the same
 // room.  The dedicated server stays up: the host's next Start calls its
 // switch_map and admits the waiting players to the new round.
-func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus) {
+func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus, gen int) {
 	m.mu.Lock()
-	if m.rooms[r.id] != r || r.lobby != nil && !r.lobby.live || !(r.occupied || r.laterRound) {
+	if m.rooms[r.id] != r || r.roundGen != gen || r.lobby != nil && !r.lobby.live || !(r.occupied || r.laterRound) {
 		m.mu.Unlock()
 		return
 	}
@@ -1609,6 +1636,7 @@ func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus) {
 	r.v = v
 	r.lobby = lb
 	r.started = now
+	r.roundStarting = false
 	m.syncLobbyLocked(r)
 	if len(waiting) > 0 {
 		m.broadcastStateLocked(r) // the open window becomes the post-game lobby

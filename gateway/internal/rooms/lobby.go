@@ -534,11 +534,16 @@ func (m *Manager) dropLobby(r *room) {
 // grace.  A lobby that someone joined ends when its last member leaves.
 func (m *Manager) reapLobby(now time.Time, r *room) {
 	m.mu.Lock()
-	expired := r.lobby != nil && !r.lobby.starting && len(r.lobby.members) == 0 && now.Sub(r.started) > m.grace
+	expired := m.rooms[r.id] == r && r.lobby != nil && !r.lobby.starting && len(r.lobby.members) == 0 && now.Sub(r.started) > m.grace
+	if expired {
+		// Detached under the lock that made the decision, so a member joining
+		// afterwards cannot be seated in a room that is about to be torn down.
+		delete(m.rooms, r.id)
+	}
 	m.mu.Unlock()
 	if expired {
 		log.Printf("rooms: reaping unjoined lobby %s", r.id)
-		m.remove(r)
+		m.teardown(r)
 	}
 }
 
@@ -910,6 +915,8 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 		// clears, so this round cannot be judged by that latch.
 		r.freshRound = false
 		r.laterRound = true
+		r.roundStarting = true
+		r.roundGen++
 		r.occupied = false
 		wsURL := m.wsURL(r.id)
 		for _, mem := range lb.members {

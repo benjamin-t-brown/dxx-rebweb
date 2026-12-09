@@ -19971,8 +19971,8 @@
         "rationale": "Room lifecycle/reaper races; needs evidence-first diagnosis and care not to regress P7-14's freshRound logic."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
       "history": [
         {
@@ -20391,9 +20391,83 @@
           "timestamp": "2026-12-09T16:53:52Z",
           "note": "Baseline is now master 7bdc39fee which INCLUDES P7-14 (freshRound = P7-14 first-round abort handling, postGameGrace 20 s minimum) and the P7-17 live-lobby work. Earlier attempts ran without P7-14 and reinvented freshRound: ignore that. Keep P7-14 semantics and its tests green. Apply the structural fixes found in review: (1) per-room roundGen incremented at post-game Start; reapTarget captures it BEFORE the status RPC and captureScoreboard and discards the whole sample if it changed; (2) an expired decision must detach the room under the same lock that made it (teardown outside the lock) so a Start in the gap cannot be undone; openPostGame refuses if roundGen advanced; (3) the next round after post-game Start gets a bounded startup grace that carried-over occupancy cannot end (ends on playing with Players>0 or after m.grace). A prior diff of this idea is at C:\\progs\\p718-on-wrong-baseline.patch (reference only; do not apply blindly). Add the Go tests for in-flight stale sample and stale expiry. Gateway only.",
           "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T16:54:22Z",
+          "finished_at": "2026-12-09T17:01:56Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-18\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 203.63,
+            "status": "DONE",
+            "summary": "Gateway-only fix on top of the P7-14/P7-17 baseline. The existing freshRound and laterRound semantics, postGameGrace and the P7-14 tests are untouched. (1) rooms.go: new room.roundGen counter, guarded by Manager.mu, and new room.roundStarting flag. handleLobbyStart's post-game branch in lobby.go sets roundStarting=true and increments roundGen next to laterRound. (2) reapResolve captures roundGen under the first lock, before the status RPC and captureScoreboard. After re-taking the lock it discards the whole sample (no occupied, wasLive, roundStarting or openPost changes, no expiry, no post-game open) if the room is gone or roundGen changed. captureScoreboard and openPostGame also take the generation and refuse a stale one. (3) Bounded next-round startup grace: while roundStarting, neither previous-round occupancy (intermission or waiting slots) nor the engine latch sets r.occupied. The grace ends when the engine reports state=playing with Players>0, or after m.grace from r.started, and the normal rules then apply. openPostGame clears the flag. (4) An expired verdict now detaches the room (delete(m.rooms, id)) under the same lock that made it, and only teardown runs outside the lock. reapLobby in lobby.go uses the same pattern, so a Start or join in the gap cannot be undone by a stale decision. (5) Tests: the rooms_test.go status stub now samples the server first, then holds the answer while stall_status exists (up to about 5s), so the previous slow-sibling test behaviour is kept. New postgame_test.go tests: TestPostGameNextRoundIgnoresPreviousRoundSlots (carried-over intermission and waiting slots, then departure, must not end the grace), TestPostGameNextRoundNotReapedWhileMembersConnect, TestPostGameNextRoundNobodyConnects, TestPostGameNextRoundDiscardsInFlightPreviousRoundPoll, TestPostGameStaleExpiryCannotUndoStart and TestReapedRoomIsDetachedBeforeTeardown. Against the original rooms.go and lobby.go, IgnoresPreviousRoundSlots and DiscardsInFlightPreviousRoundPoll fail with \"re-opened a post-game lobby inside the grace\". The unlock-gap window in StaleExpiryCannotUndoStart cannot be hooked deterministically without changing production code; that test covers the in-flight stale sample overlap with a join and Start. Design note: a next round nobody joins follows P7-14: after the startup grace the room opens an empty post-game lobby, which postGameGrace then reaps. The tests check this end to end. Go race tests and the gateway build pass. No C++, WASM or web client files changed.",
+            "files_changed": [
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/rooms_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages pass, including internal/rooms (about 13.7s) and the web package."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Built with -o to a temp path to avoid leaving a binary in the repo; exit 0."
+              },
+              {
+                "command": "git diff --name-only -- similar common contrib d1x-rebirth d2x-rebirth SConstruct",
+                "passed": true,
+                "notes": "Empty output: no C++ or build files touched."
+              },
+              {
+                "command": "go test -count=1 -run 'PostGame|Reaped' ./internal/rooms (with original rooms.go/lobby.go temporarily restored)",
+                "passed": true,
+                "notes": "The new regression tests TestPostGameNextRoundIgnoresPreviousRoundSlots and TestPostGameNextRoundDiscardsInFlightPreviousRoundPoll fail on the old code and pass with the fix; the fix was restored afterwards."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 250.11,
+            "verdict": "APPROVE",
+            "summary": "The gateway preserves the next round during its startup grace, discards stale status samples, and detaches expired rooms before teardown. Independent Go probes verified the startup and teardown behavior for both D1X and D2X room configurations.",
+            "acceptance_checks": [
+              {
+                "criterion": "A Go regression test shows that a post-game Start survives the first empty reap poll and fails on the old behavior.",
+                "passed": true,
+                "evidence": "TestPostGameNextRoundNotReapedWhileMembersConnect passed with the patch and failed at the first empty poll against 2b9dc5154, which contains the original occupancy-latch behavior. Against the immediate baseline, a separate probe reproduced first-empty-poll removal after a carried-over slot for both D1X and D2X. Both cases passed with the patch."
+              },
+              {
+                "criterion": "Unused next rounds are eventually reaped, and existing hostless, never-live, abandoned, and P7-14 behavior is preserved.",
+                "passed": true,
+                "evidence": "TestPostGameNextRoundNobodyConnects confirmed that the unused round survives startup grace and is removed after the existing post-game grace. The hostless, never-live, unjoined-lobby, abandoned-lobby, and P7-14 regression tests passed. A synchronized probe confirmed that late lobby joins are rejected after the expiry decision and before teardown for both game configurations."
+              },
+              {
+                "criterion": "Product changes are confined to gateway Go, and the gateway race suite and build pass.",
+                "passed": true,
+                "evidence": "All packages passed `go test -race -count=1 ./...`, the new room tests passed ten runs under the race detector, and `go build` succeeded with a temporary output path. The engine, WASM, dedicated, and web client diffs were empty. The only other tracked change was orchestrator queue metadata."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
         }
       ],
-      "total_duration_sec": 1367.29
+      "total_duration_sec": 1821.26
     },
     {
       "id": "P7-19",
