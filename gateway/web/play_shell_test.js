@@ -1831,6 +1831,7 @@ function makeIdbfs() {
 	};
 }
 
+const bodyClasses = new Set();
 // ---- DOM stub ----
 class El {
 	constructor(id) {
@@ -1913,13 +1914,17 @@ const docListeners = {};
 const doc = {
 	title: '', getElementById: el, createElement: (t) => Object.assign(new El('new-' + Math.random()), {tag: t}),
 	querySelectorAll: (sel) => (lists[sel] ? lists[sel] : queryAll(allRoots(), sel)), addEventListener: (n, f) => { docListeners[n] = f; },
-	body: Object.assign(el('body'), {classList: {add: (c) => calls.push('body+' + c), remove() {}, toggle() {}}}),
+	body: Object.assign(el('body'), {classList: {add: (c) => { bodyClasses.add(c); calls.push('body+' + c); }, remove: (c) => { bodyClasses.delete(c); }, toggle() {}, contains: (c) => bodyClasses.has(c)}}),
 };
+// The tab's session store: a booted room's host token lives here.
+const sessionMap = new Map();
 const sandbox = {
 	document: doc, console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
 		reload: () => calls.push('reload'), assign: (u) => calls.push('assign:' + u)},
 	localStorage: {getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => storeMap.set(k, String(v))},
+	sessionStorage: {getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null), setItem: (k, v) => sessionMap.set(k, String(v)),
+		removeItem: (k) => sessionMap.delete(k)},
 	crypto: require('crypto').webcrypto, indexedDB: undefined,
 	fetch: async (u) => {
 		if (u.startsWith('/shareware/'))
@@ -3784,6 +3789,272 @@ setImmediate(async () => {
 	sandbox.window.dxxReload();
 	assert.ok(calls.includes('assign:/play/'), 'dxxReload strips a lone autostart');
 	sandbox.location.search = '?game=d2';
+
+	// A gateway room's engine exit.  A host lands in the room's lobby window at once: in match-in-progress mode while the
+	// room is live (read-only, with a Rejoin button), turning into the post-game lobby when the room's state says so.  A
+	// non-host, a vanished room and a host with no room go to the server browser.  Timers run on a fake clock.
+	{
+		const M = sandbox.Module;
+		const realSetTimeout = sandbox.setTimeout, realClearTimeout = sandbox.clearTimeout;
+		const realFetch = sandbox.fetch, realIdb = sandbox.indexedDB, realFlush = M.dxxFlushFS;
+		const turn = () => new Promise((r) => setImmediate(r));
+		const WINDOW_MS = 10000;
+		let now = 0, seq = 0;
+		const timers = new Map();
+		sandbox.setTimeout = (fn, ms) => { const id = ++seq; timers.set(id, {fn, due: now + (ms || 0), id}); return id; };
+		sandbox.clearTimeout = (id) => { timers.delete(id); };
+		// Runs every timer due within ms, earliest first and in the order they were set.
+		const advance = async (ms) => {
+			const until = now + ms;
+			for (;;) {
+				let next = null;
+				for (const t of timers.values())
+					if (t.due <= until && (!next || t.due < next.due || (t.due === next.due && t.id < next.id)))
+						next = t;
+				if (!next)
+					break;
+				timers.delete(next.id);
+				now = next.due;
+				next.fn();
+				await turn();
+			}
+			now = until;
+		};
+		// Each room check takes the next scripted answer: a room state, 404, a network error, or a stall the test
+		// answers by hand.
+		const polls = [], stalls = [];
+		let pollCount = 0;
+		sandbox.indexedDB = undefined;
+		sandbox.fetch = async (u, init) => {
+			if (!u.startsWith('/api/servers/'))
+				return realFetch(u, init);
+			pollCount++;
+			const answer = polls.length > 1 ? polls.shift() : polls[0];
+			if (answer === 'error')
+				throw new Error('offline');
+			if (answer === 404)
+				return {ok: false, status: 404};
+			if (answer === 'stall')
+				return new Promise((resolve) => stalls.push(resolve));
+			return {ok: true, status: 200, json: async () => (typeof answer === 'object' ? Object.assign({id: 's'}, answer) : {id: 's', state: answer})};
+		};
+		const hostKey = 'dxx.hostToken.s';
+		const reset = () => { calls.length = 0; polls.length = 0; stalls.length = 0; pollCount = 0; };
+		// Lobby sockets: each records what the page sends.  enterLobby opens a lobby window for room id with the
+		// listing fields given; lobbyState tells that socket who the host is, as the gateway roster does.
+		const sockets = [], hostCalls = [];
+		const realWebSocket = sandbox.WebSocket;
+		sandbox.WebSocket = class { constructor(u) { this.url = u; this.sent = []; sockets.push(this); } send(m) { this.sent.push(JSON.parse(m)); } close() {} };
+		const me = () => storeMap.get('dxx.callsign');
+		const enterLobby = async (id, extra) => {
+			sandbox.DxxShell.joinServer(Object.assign({id: id, name: 'Lobby', game: 'd2x', online: true, state: 'lobby', ws_url: '/ws/lobby/' + id,
+				players: 1, max_players: 8, player_list: []}, extra));
+			for (let i = 0; i < 4; i++)
+				await turn();
+			return sockets[sockets.length - 1];
+		};
+		const lobbyState = (ws, host) => ws.onmessage({data: JSON.stringify({type: 'state', name: 'Lobby', game: 'd2x', mode: 'anarchy', level: 1,
+			kill_goal: 0, time_limit: 0, max_players: 8, host: host, players: [{slot: 0, name: me(), host: host === me()}]})});
+		const startLobbyMatch = async (ws) => {
+			ws.onmessage({data: JSON.stringify({type: 'starting', ws_url: '/ws/game/x', token: 'tok'})});
+			for (let i = 0; i < 4; i++)
+				await turn();
+		};
+		// The lobby seats this browser as host, so the room it starts is a confirmed host's.
+		const bootAsHost = async (id) => {
+			const ws = await enterLobby(id);
+			lobbyState(ws, me());
+			await startLobbyMatch(ws);
+		};
+		try {
+			// A lobby state event as the gateway sends it for a room in the given phase.
+			const phaseState = (ws, host, phase, extra) => ws.onmessage({data: JSON.stringify(Object.assign({type: 'state', name: 'Match', game: 'd2x', mode: 'anarchy',
+				level: 1, kill_goal: 0, time_limit: 0, max_players: 8, host: host, state: phase,
+				players: [{slot: 1, name: me(), host: host === me()}, {slot: 2, name: 'Rival', host: false}]}, extra || {}))});
+			const kickButtons = () => el('lb-roster').children.filter((li) => li.children.some((c) => c.className === 'lb-kick')).length;
+			const liveListing = {state: 'playing', players: 2, name: 'Match', ws_url: '/ws/game/s', player_list: [{slot: 1, name: 'Rival'}]};
+			const settle = async () => { for (let i = 0; i < 6; i++) await turn(); };
+			const toastTexts = () => el('launch-toasts').children.map((c) => c.textContent).join('|');
+			sessionMap.set(hostKey, 'host-secret');
+			await bootAsHost('s');
+			// Host leaves while the room is live: the engine's files flush, pointer lock and fullscreen are released, and the page
+			// reloads into the room's lobby link (view=lobby).  No wait, no polling, no server browser: the fresh page opens the
+			// lobby window (see play_join_test.js), so the next engine boots in a fresh JavaScript context.
+			sessionMap.set(hostKey, 'host-secret');
+			let flushed = 0;
+			M.dxxFlushFS = (cb) => { flushed++; cb(); };
+			M.dxxGameplayActive = true;
+			doc.pointerLockElement = {};
+			doc.exitPointerLock = () => calls.push('unlock');
+			doc.fullscreenElement = {};
+			doc.exitFullscreen = () => { calls.push('unfullscreen'); return Promise.resolve(); };
+			reset();
+			sockets.length = 0;
+			polls.push(liveListing);
+			M.onExit(0);
+			doc.pointerLockElement = null;
+			doc.fullscreenElement = null;
+			assert.strictEqual(M.dxxGameplayActive, false, 'the host exit clears the gameplay guard');
+			assert.strictEqual(M.dxxAllowUnload, true, 'the host exit allows unload');
+			assert.strictEqual(flushed, 1, 'the host exit flushes the engine files');
+			const toLobby = ['unlock', 'unfullscreen', 'assign:/?lobby=s&view=lobby'];
+			assert.deepStrictEqual(calls, toLobby, 'the host exit releases pointer lock and fullscreen, then opens the lobby link of the room');
+			await settle();
+			await advance(30000);
+			assert.deepStrictEqual(calls, toLobby, 'a live room neither waits, polls nor goes to the server browser');
+			assert.strictEqual(pollCount, 0, 'nothing is polled');
+			assert.strictEqual(sockets.length, 0, 'the lobby window belongs to the fresh page');
+
+
+			// A pending Start from the pre-game window does not leave Start Next Match disabled after the transition.
+			{
+				const realCall = sandbox.DxxBrowser.lobbyHostCall;
+				sandbox.DxxBrowser.lobbyHostCall = async () => ({ok: true, status: 200, body: {}});
+				sockets.length = 0;
+				const pre = await enterLobby('s');
+				phaseState(pre, me(), 'lobby');
+				el('lb-start').listeners.click();
+				await settle();
+				assert.strictEqual(el('lb-start').disabled, true, 'Start is pending until the match boots');
+				phaseState(pre, me(), 'postgame', {post_game: true});
+				assert.strictEqual(el('lb-start').disabled, false, 'Start Next Match is enabled after the phase change');
+				sandbox.DxxBrowser.lobbyHostCall = realCall;
+			}
+
+			// Non-host: the server browser at once, with no wait and no polling.
+			sessionMap.delete(hostKey);
+			reset();
+			const queued = timers.size;
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['reload'], 'a non-host exit reloads to the server browser immediately');
+			assert.strictEqual(timers.size, queued, 'a non-host exit waits for nothing');
+			assert.strictEqual(pollCount, 0, 'a non-host exit does not poll the room');
+			assert.strictEqual(M.dxxAllowUnload, true, 'a non-host exit still allows unload');
+
+			// A guest who came in through an invite link leaves for the server browser without the invite, or the same link
+			// would put them straight back into the room.
+			sessionMap.delete(hostKey);
+			sandbox.location.search = '?game=d2&lobby=s';
+			reset();
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['assign:/play/?game=d2'], 'a guest exit drops the invite');
+			sandbox.location.search = '?game=d2&room=s';
+			reset();
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['assign:/play/?game=d2'], 'the older room= invite is dropped too');
+			sandbox.location.search = '?game=d2';
+
+			// A host promoted in the lobby holds the room's token, so the exit from the room's game opens the match lobby too.
+			try {
+				const ws = await enterLobby('L');
+				ws.onmessage({data: JSON.stringify({type: 'host_token', token: 'promo'})});
+				assert.strictEqual(sessionMap.get('dxx.hostToken.L'), 'promo', 'a promoted host keeps the room host token');
+				lobbyState(ws, me());
+				await startLobbyMatch(ws);
+				reset();
+				M.onExit(0);
+				await settle();
+				assert.deepStrictEqual(calls, ['assign:/?lobby=L&view=lobby'], 'a promoted host is sent to the match lobby');
+			} finally {
+				sessionMap.delete('dxx.hostToken.L');
+			}
+
+
+			// A former host: the gateway rejects their stale token when they rejoin as a guest.  The token is
+			// forgotten, and the exit from the match they then start goes to the server browser at once.
+			sessionMap.set('dxx.hostToken.F', 'stale-token');
+			let ws = await enterLobby('F');
+			ws.onopen();
+			assert.deepStrictEqual(ws.sent, [{type: 'auth', host_token: 'stale-token'}], 'the rejoin offers the stored host token');
+			lobbyState(ws, 'Someone Else');
+			ws.onmessage({data: JSON.stringify({type: 'error', code: 'bad_host_token', message: 'that is not the host token for this lobby'})});
+			assert.ok(!sessionMap.has('dxx.hostToken.F'), 'a rejected host token is forgotten');
+			await startLobbyMatch(ws);
+			reset();
+			let queuedFormer = timers.size;
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['reload'], 'a former host exits to the server browser at once');
+			assert.strictEqual(timers.size, queuedFormer, 'a former host waits for nothing');
+			assert.strictEqual(pollCount, 0, 'a former host does not poll the room');
+
+			// A stored token alone is not ownership: no confirmation from the lobby, no host wait.
+			sessionMap.set('dxx.hostToken.G', 'unconfirmed');
+			ws = await enterLobby('G');
+			lobbyState(ws, 'Someone Else');
+			await startLobbyMatch(ws);
+			reset();
+			queuedFormer = timers.size;
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['reload'], 'a token the lobby never confirmed does not hold the exit');
+			assert.strictEqual(pollCount, 0);
+			assert.strictEqual(timers.size, queuedFormer);
+			sessionMap.delete('dxx.hostToken.G');
+
+			// A returning host enters a password-protected post-game lobby with the host token, not the password.
+			const roomPath = '/api/rooms/P/host-token';
+			const pwModal = el('password-modal');
+			const protectedRoom = {id: 'P', state: 'postgame', password_required: true};
+			const hostTokenAnswer = {value: {ok: true, status: 200, body: {token: 'join-tok'}}};
+			sandbox.fetch = ((inner) => async (u, init) => {
+				if (u === roomPath) {
+					hostCalls.push({u: u, token: init.headers['X-Host-Token'], method: init.method});
+					return {ok: hostTokenAnswer.value.ok, status: hostTokenAnswer.value.status, json: async () => hostTokenAnswer.value.body};
+				}
+				return inner(u, init);
+			})(sandbox.fetch);
+			sessionMap.set('dxx.hostToken.P', 'host-secret');
+			pwModal.hidden = true;
+			sockets.length = 0;
+			ws = await enterLobby('P', protectedRoom);
+			assert.deepStrictEqual(hostCalls, [{u: roomPath, token: 'host-secret', method: 'POST'}], 'the host trades its token for a join token');
+			assert.strictEqual(pwModal.hidden, true, 'the returning host is not asked for the password');
+			assert.ok(ws && /[?&]token=join-tok/.test(ws.url), 'the lobby socket carries the host-issued join token: ' + (ws && ws.url));
+			ws.onopen();
+			assert.deepStrictEqual(ws.sent, [{type: 'auth', host_token: 'host-secret'}], 'the socket claims the host role');
+
+			// The gateway refuses the stored token (stale): it is discarded and the password prompt takes over.
+			hostCalls.length = 0;
+			sockets.length = 0;
+			hostTokenAnswer.value = {ok: false, status: 403, body: {error: 'only the lobby host can do that'}};
+			await enterLobby('P', protectedRoom);
+			assert.strictEqual(hostCalls.length, 1);
+			assert.ok(!sessionMap.has('dxx.hostToken.P'), 'a refused host token is discarded');
+			assert.strictEqual(pwModal.hidden, false, 'a refused host token falls back to the password prompt');
+			assert.strictEqual(sockets.length, 0, 'no lobby socket opens before the password');
+
+			// A guest with no host token is asked for the password and never offers a host token.
+			pwModal.hidden = true;
+			hostCalls.length = 0;
+			await enterLobby('P', protectedRoom);
+			assert.strictEqual(hostCalls.length, 0, 'a guest does not call the host-token endpoint');
+			assert.strictEqual(pwModal.hidden, false, 'a guest is asked for the password');
+			pwModal.hidden = true;
+
+			// A host with no gateway room (no boot room) gets the server browser at once.
+			sessionMap.set(hostKey, 'host-secret');
+			sandbox.DxxShell.start(false, '');
+			reset();
+			const queuedNoRoom = timers.size;
+			M.onExit(0);
+			assert.deepStrictEqual(calls, ['reload'], 'an exit with no gateway room reloads to the server browser at once');
+			assert.strictEqual(timers.size, queuedNoRoom, 'an exit with no gateway room waits for nothing');
+			assert.strictEqual(pollCount, 0, 'an exit with no gateway room does not poll');
+		} finally {
+			sandbox.DxxShell.closeModals();
+			sandbox.WebSocket = realWebSocket;
+			sandbox.setTimeout = realSetTimeout;
+			sandbox.clearTimeout = realClearTimeout;
+			sandbox.fetch = realFetch;
+			sandbox.indexedDB = realIdb;
+			sandbox.location.search = '?game=d2';
+			sessionMap.clear();
+			M.dxxFlushFS = realFlush;
+			M.dxxGameplayActive = false;
+			doc.pointerLockElement = null;
+			doc.fullscreenElement = null;
+			calls.length = 0;
+		}
+	}
 
 	// Top-bar tab filters the server table; no Game column.
 	sandbox.DxxShell.setGame('d1');

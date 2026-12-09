@@ -676,8 +676,14 @@ func TestJoinAndDepartureBetweenReaperPollsEndsStartupGrace(t *testing.T) {
 	}
 	now := time.Now()
 	h.m.reapOnce(now)
-	if _, ok := h.m.rooms[resp.ID]; ok {
-		t.Fatal("room stayed registered under startup grace after a completed join")
+	// A directly started room (no lobby) whose host joined and left between polls is a
+	// finished round: it ends startup grace by opening its post-game lobby, not by being lost.
+	h.m.mu.Lock()
+	r := h.m.rooms[resp.ID]
+	post := r != nil && r.lobby != nil && r.lobby.postGame
+	h.m.mu.Unlock()
+	if !post {
+		t.Fatal("a directly started room whose host joined and left between polls did not open its post-game lobby")
 	}
 }
 
@@ -714,6 +720,128 @@ func TestCreatesRateLimitedPerIP(t *testing.T) {
 	}
 	_, err := h.m.Create(t.Context(), "198.51.100.6", bad)
 	requireStatus(t, err, http.StatusTooManyRequests)
+}
+
+// startLobbyHostedRound seats a lone host in a lobby and starts its round, so the
+// room is live with the lobby already cleared, as after a real host Start.
+func startLobbyHostedRound(t *testing.T, h *harness, srv *httptest.Server) string {
+	t.Helper()
+	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	host.next("starting")
+	return resp.ID
+}
+
+// requirePostGame fails unless the room is kept as a post-game lobby.
+func requirePostGame(t *testing.T, h *harness, id string) {
+	t.Helper()
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	r := h.m.rooms[id]
+	if r == nil || r.lobby == nil || !r.lobby.postGame {
+		t.Fatal("ended match did not open a post-game lobby")
+	}
+}
+
+// A lobby-hosted match that the reaper saw live, then ended with nobody left,
+// opens the post-game lobby.
+func TestLobbyMatchAbortedAfterPlayOpensPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	id := startLobbyHostedRound(t, h, srv)
+	fakeWrite(t, h, id, "players", "1\n")
+	fakeWrite(t, h, id, "fake_state", "playing")
+	h.m.reapOnce(time.Now())
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	fakeWrite(t, h, id, "ever_occupied", "true")
+	h.m.reapOnce(time.Now())
+	requirePostGame(t, h, id)
+}
+
+// A host who starts and aborts between two reaper polls is never seen live by
+// the reaper.  The engine still latched the join, so the room is occupied and
+// must still open the post-game lobby rather than being reaped.
+func TestLobbyMatchAbortedBetweenPollsOpensPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	id := startLobbyHostedRound(t, h, srv)
+	fakeWrite(t, h, id, "players", "0\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	fakeWrite(t, h, id, "ever_occupied", "true")
+	h.m.reapOnce(time.Now())
+	requirePostGame(t, h, id)
+}
+
+// A round whose first player is still syncing into the server is not finished:
+// the player shows in the count, so the latch set by that join proves nothing.
+func TestLobbyMatchStillSyncingDoesNotOpenPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	id := startLobbyHostedRound(t, h, srv)
+	fakeWrite(t, h, id, "players", "1\n")
+	fakeWrite(t, h, id, "fake_state", "waiting_for_players")
+	fakeWrite(t, h, id, "ever_occupied", "true")
+	h.m.reapOnce(time.Now())
+	h.m.mu.Lock()
+	r := h.m.rooms[id]
+	reopened := r != nil && r.lobby != nil
+	h.m.mu.Unlock()
+	if reopened {
+		t.Fatal("a round whose first player is still syncing was taken for a finished match")
+	}
+	if r == nil {
+		t.Fatal("a round whose first player is still syncing was reaped")
+	}
+}
+
+// The server keeps its ever-occupied latch across rounds, so a next round started
+// from a post-game lobby must not be judged by it: its players may still be connecting.
+func TestNextRoundNotJudgedByEarlierRoundsLatch(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	finishMatch(t, h, resp.ID)
+	requirePostGame(t, h, resp.ID)
+	lc, _, err := dialLobby(t, srv, resp.ID, "Newbie", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc.waitState("post-game lobby", func(ev map[string]any) bool { return hasPlayer(ev, "Newbie") })
+	h.m.mu.Lock()
+	r := h.m.rooms[resp.ID]
+	h.m.mu.Unlock()
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("next round start: %d %s", status, raw)
+	}
+	// The round-one join is still latched by the server.
+	fakeWrite(t, h, resp.ID, "ever_occupied", "true")
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now())
+	h.m.mu.Lock()
+	reopened := r.lobby != nil
+	h.m.mu.Unlock()
+	if reopened {
+		t.Fatal("a next round whose players are still connecting re-opened a post-game lobby")
+	}
+}
+
+// A room with no lobby that was never live is still reaped once its players
+// leave: the post-game rule does not apply to it.
+func TestHostlessRoomNeverLiveStillReaped(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 60, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.40", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now().Add(2 * time.Minute))
+	if _, ok := h.m.rooms[resp.ID]; ok {
+		t.Fatal("hostless room that was never live was not reaped")
+	}
 }
 
 func TestEmptyRoomReapedAfterStartupGrace(t *testing.T) {
@@ -1290,4 +1418,50 @@ func TestOptionsCarryMissionPacks(t *testing.T) {
 	if len(opts["d1"].Missions) != 1 || opts["d1"].Missions[0].Pack != "default" {
 		t.Fatalf("D1 options lost their packs: %+v", opts["d1"].Missions)
 	}
+}
+
+// A solo host who joins and quits a later round between reaper polls leaves the
+// stale round-one latch as the only trace.  Once the startup grace has passed
+// the room still opens its post-game lobby instead of being reaped.
+func TestLaterRoundAbortedBetweenPollsOpensPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	finishMatch(t, h, resp.ID)
+	requirePostGame(t, h, resp.ID)
+	lc, _, err := dialLobby(t, srv, resp.ID, "Newbie", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc.waitState("post-game lobby", func(ev map[string]any) bool { return hasPlayer(ev, "Newbie") })
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("next round start: %d %s", status, raw)
+	}
+	fakeWrite(t, h, resp.ID, "ever_occupied", "true")
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	h.m.reapOnce(time.Now().Add(time.Hour))
+	requirePostGame(t, h, resp.ID)
+}
+
+// A solo round that ended before either poller saw it play: the host's lobby
+// handshake arrives before the next reap and must reach the post-game lobby,
+// not a 404 that the reap would contradict.
+func TestReturningHostHandshakeBeforeReapReachesPostGame(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	fakeWrite(t, h, resp.ID, "ever_occupied", "true")
+	fakeWrite(t, h, resp.ID, "players", "0\n")
+	fakeWrite(t, h, resp.ID, "fake_state", "waiting_for_players")
+	lc, _, err := dialLobby(t, srv, resp.ID, "Hostie", "", resp.HostToken)
+	if err != nil {
+		t.Fatalf("returning host's handshake before the reap: %v", err)
+	}
+	lc.waitState("post-game lobby", func(ev map[string]any) bool { return ev["state"] == "postgame" })
+	requirePostGame(t, h, resp.ID)
 }

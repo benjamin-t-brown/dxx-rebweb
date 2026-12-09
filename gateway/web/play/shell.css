@@ -367,6 +367,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* View Level: a roomy window over the lobby for the interactive map preview. */
 .lv-box { width: min(1100px, 100%); }
 #level-modal { z-index: 46; }
+/* A protected Rejoin asks for its password over the open match lobby. */
+#password-modal { z-index: 44; }
 #level-modal .map-preview-canvas { max-height: 65vh; }
 .lb-info { position: relative; flex: 0 0 auto; padding: 0 0 8px; border-bottom: 1px solid #555; }
 /* The host's Edit Game button sits below all the game info; its window stacks above the lobby. */
@@ -448,6 +450,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .vote-bar { grid-area: b; display: block; height: 6px; background: #222; margin-top: 3px; }
 .vote-fill { display: block; height: 100%; background: linear-gradient(to right, #d44a00, #ffaa18); transition: width 0.3s; }
 #toasts { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 14; display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
+/* Launcher notices (lobby, room closed) sit above the launcher and its modals; in-game ones stay in #viewport. */
+#launch-toasts { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
 .toast { background: rgba(0, 0, 0, 0.8); border: 1px solid #666; color: #eee; padding: 5px 12px; }
 .toast.sev1 { border-color: #db4; } .toast.sev2 { border-color: #f66; color: #fcc; }
 #mission-overlay { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 13; min-width: 260px; background: rgba(0, 0, 0, 0.75); border: 1px solid #555; padding: 6px 12px; text-align: center; color: #ddd; pointer-events: none; }

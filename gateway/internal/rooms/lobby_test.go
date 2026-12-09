@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -695,5 +696,80 @@ func TestLobbyCapacityNameAndCallsignRules(t *testing.T) {
 	}
 	if _, r, err := dialLobby(t, srv, "room-nope", "Pilot", "", ""); err == nil || r.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown lobby: %v", err)
+	}
+}
+
+// A host re-entering over and over is rate limited per room, and that does not
+// use up token issuance for another protected room.
+func TestLobbyHostTokenRateLimitedPerRoom(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	req := lobbyRequest()
+	req.Password = "sesame"
+	a := createLobby(t, h, req)
+	req.Name = "Other room"
+	b := createLobby(t, h, req)
+	pathA := "/api/rooms/" + a.ID + "/host-token"
+	for i := 0; i < hostTokensPerMinute; i++ {
+		if status, _, _ := api(t, srv, "POST", pathA, a.HostToken, ""); status != http.StatusOK {
+			t.Fatalf("exchange %d: %d", i, status)
+		}
+	}
+	if status, _, _ := api(t, srv, "POST", pathA, a.HostToken, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("exchange over the budget: %d", status)
+	}
+	status, body, _ := api(t, srv, "POST", "/api/rooms/"+b.ID+"/host-token", b.HostToken, "")
+	if tok, _ := body["token"].(string); status != http.StatusOK || tok == "" {
+		t.Fatalf("another room's host was limited by the first: %d %v", status, body)
+	}
+}
+
+// A returning host enters a protected lobby with the host token instead of the
+// password.  Guests, and a wrong, absent or stale host token, still need it.
+func TestLobbyHostTokenReplacesPassword(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	req := lobbyRequest()
+	req.Password = "sesame"
+	resp := createLobby(t, h, req)
+	path := "/api/rooms/" + resp.ID + "/host-token"
+	for name, tok := range map[string]string{"absent": "", "wrong": "not-the-token"} {
+		if status, body, _ := api(t, srv, "POST", path, tok, ""); status != http.StatusForbidden || body["token"] != nil {
+			t.Fatalf("%s host token: %d %v", name, status, body)
+		}
+	}
+	if status, _, _ := api(t, srv, "POST", "/api/servers/"+resp.ID+"/auth", resp.HostToken, `{"password":"nope"}`); status != http.StatusUnauthorized {
+		t.Fatalf("the guest auth endpoint must keep checking the password: %d", status)
+	}
+	status, body, _ := api(t, srv, "POST", path, resp.HostToken, "")
+	tok, _ := body["token"].(string)
+	if status != http.StatusOK || tok == "" {
+		t.Fatalf("host token: %d %v", status, body)
+	}
+	host, _, err := dialLobby(t, srv, resp.ID, "Hostie", tok, "")
+	if err != nil {
+		t.Fatalf("join with the host-issued token: %v", err)
+	}
+	host.send(`{"type":"auth","host_token":"` + resp.HostToken + `"}`)
+	host.waitState("host claimed", func(ev map[string]any) bool { return ev["host"] == "Hostie" })
+	if _, r, err := dialLobby(t, srv, resp.ID, "Replay", tok, ""); err == nil || r.StatusCode != http.StatusForbidden {
+		t.Fatalf("the host-issued token was reusable: %v", err)
+	}
+	// A rotated (stale) token is refused.
+	m := h.m
+	m.mu.Lock()
+	m.rooms[resp.ID].hostDigest = sha256.Sum256([]byte("rotated-host-token"))
+	m.mu.Unlock()
+	if status, _, _ := api(t, srv, "POST", path, resp.HostToken, ""); status != http.StatusForbidden {
+		t.Fatalf("stale host token: %d", status)
+	}
+	// A socket that claims the host role with the stale token is told so, with a code the client acts on.
+	_, authBody, _ := api(t, srv, "POST", "/api/servers/"+resp.ID+"/auth", "", `{"password":"sesame"}`)
+	guestTok, _ := authBody["token"].(string)
+	late, _, err := dialLobby(t, srv, resp.ID, "Former", guestTok, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.send(`{"type":"auth","host_token":"` + resp.HostToken + `"}`)
+	if ev := late.next("error"); ev["code"] != "bad_host_token" {
+		t.Fatalf("stale claim: %v", ev)
 	}
 }

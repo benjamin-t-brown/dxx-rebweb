@@ -57,6 +57,11 @@ type lobby struct {
 	// round instead of spawning a new one.
 	postGame bool
 	summary  *matchSummary
+	// live marks the read-only lobby of a running match.  Its members are
+	// pilots who left the game window; nothing about the match can be changed
+	// from it, and it becomes the post-game lobby when the match ends.  It is
+	// never listed: the polled live server is the room's listing.
+	live bool
 }
 
 // matchSummary is the post-game banner: the map that was played and the final
@@ -131,6 +136,9 @@ type lobbyState struct {
 	// once the match is live.
 	AllowJoinInProgress bool   `json:"allow_join_in_progress"`
 	InviteURL           string `json:"invite_url,omitempty"`
+	// State is the room's phase: "lobby" before the match, "playing" while it
+	// runs (the lobby is read-only) and "postgame" once it has ended.
+	State string `json:"state"`
 	// PostGame is true for the persistent lobby that replaces a finished
 	// match, and Summary is its final scoreboard.
 	PostGame bool          `json:"post_game,omitempty"`
@@ -149,6 +157,65 @@ type lobbyPlayer struct {
 func (r *room) hostMatches(tok string) bool {
 	d := sha256.Sum256([]byte(tok))
 	return tok != "" && subtle.ConstantTimeCompare(d[:], r.hostDigest[:]) == 1
+}
+
+// phase names the room's phase as the lobby state event reports it.
+func (lb *lobby) phase() string {
+	switch {
+	case lb.live:
+		return "playing"
+	case lb.postGame:
+		return "postgame"
+	}
+	return "lobby"
+}
+
+var errMatchLive = &Error{http.StatusConflict, "the match is in progress; its settings cannot be changed"}
+
+// liveLobbyLocked returns the room's lobby, opening the read-only lobby of a
+// running match when the room has none.  nil means there is no lobby to join:
+// the room is unknown, has no server yet, or its server has exited.  m.mu must
+// be held.
+func (m *Manager) liveLobbyLocked(r *room) *lobby {
+	if r == nil {
+		return nil
+	}
+	if r.lobby == nil && m.matchRunningLocked(r) {
+		r.lobby = &lobby{req: r.req, v: r.v, protected: m.deps.Auth.Required(r.id), live: true}
+	}
+	return r.lobby
+}
+
+// matchRunningLocked reports whether the room's match is under way: its server
+// runs and has reached play, as seen by the reaper or the registry's polled
+// state.  A server that is still waiting_for_players has no match to rejoin,
+// so process liveness alone never makes a room "playing".  m.mu must be held.
+func (m *Manager) matchRunningLocked(r *room) bool {
+	if !r.serverUp() {
+		return false
+	}
+	if r.wasLive {
+		return true
+	}
+	if m.deps.Registry != nil {
+		if s, ok := m.deps.Registry.Get(r.id); ok {
+			return s.Online && (s.State == "playing" || s.State == "intermission")
+		}
+	}
+	return false
+}
+
+// serverUp reports whether the room has a running dedicated server.
+func (r *room) serverUp() bool {
+	if r.rpc == "" {
+		return false
+	}
+	select {
+	case <-r.exited:
+		return false
+	default:
+		return true
+	}
 }
 
 func (lb *lobby) indexOf(mem *member) int {
@@ -236,6 +303,9 @@ func (m *Manager) openLobby(r *room, req Request, v validated, hostTok string) (
 // syncLobbyLocked publishes the lobby to the server browser.  m.mu must be held.
 func (m *Manager) syncLobbyLocked(r *room) {
 	lb := r.lobby
+	if lb.live {
+		return // the live server's own polled listing stands
+	}
 	g := m.games[r.game]
 	players := make([]registry.Player, 0, len(lb.members))
 	for i, mem := range lb.members {
@@ -268,7 +338,7 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
 		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress,
-		PostGame: lb.postGame, Summary: lb.summary}
+		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary}
 	// Every lobby offers an invite link, listed or not.  Unlisted rooms depend
 	// on it, and a post-game room keeps the same link across rounds.
 	st.InviteURL = m.inviteURL(r.id)
@@ -307,12 +377,18 @@ func (m *Manager) seatedLocked(id string, mem *member) *room {
 // hostLobbyLocked finds the lobby named in the path for its host, who must send
 // the current X-Host-Token.  m.mu must be held.
 func (m *Manager) hostLobbyLocked(req *http.Request) (*room, error) {
+	if r := m.rooms[req.PathValue("id")]; r != nil && r.lobby == nil {
+		return nil, &Error{http.StatusConflict, "that game has already started"}
+	}
+	return m.hostRoomLocked(req)
+}
+
+// hostRoomLocked finds the room named in the path for its host, whether or not
+// it has a lobby at the moment.  m.mu must be held.
+func (m *Manager) hostRoomLocked(req *http.Request) (*room, error) {
 	r := m.rooms[req.PathValue("id")]
 	if r == nil {
 		return nil, &Error{http.StatusNotFound, "no such room"}
-	}
-	if r.lobby == nil {
-		return nil, &Error{http.StatusConflict, "that game has already started"}
 	}
 	if !r.hostMatches(req.Header.Get("X-Host-Token")) {
 		return nil, &Error{http.StatusForbidden, "only the lobby host can do that"}
@@ -325,10 +401,10 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.rooms[id]
-	if r == nil || r.lobby == nil {
+	lb := m.liveLobbyLocked(r)
+	if lb == nil {
 		return &Error{http.StatusNotFound, "no such lobby"}
 	}
-	lb := r.lobby
 	if lb.starting {
 		return &Error{http.StatusConflict, "the game is starting"}
 	}
@@ -402,6 +478,17 @@ func (m *Manager) leaveLobby(id string, mem *member) {
 	lb := r.lobby
 	wasHost := mem.host
 	lb.remove(mem)
+	if lb.live {
+		// Leaving the live lobby (to rejoin the match) hands nothing on: the host
+		// token stays with its owner.  The last one out removes the lobby.
+		if len(lb.members) == 0 {
+			r.lobby = nil
+		} else {
+			m.broadcastStateLocked(r)
+		}
+		m.mu.Unlock()
+		return
+	}
 	if len(lb.members) == 0 {
 		if lb.postGame {
 			// The persistent lobby keeps the room alive: reapOnce removes it
@@ -489,7 +576,12 @@ func (m *Manager) lobbyMessage(id string, mem *member, data []byte) {
 		defer m.mu.Unlock()
 		if r := m.seatedLocked(id, mem); r != nil {
 			if err := m.claimHostLocked(r, mem, msg.HostToken); err != nil {
-				m.sendLocked(mem, errorFrame(err.Error()))
+				f := map[string]any{"type": "error", "message": err.Error()}
+				var e *Error
+				if errors.As(err, &e) && e.Status == http.StatusForbidden {
+					f["code"] = "bad_host_token" // the client drops its stale host token
+				}
+				m.sendLocked(mem, eventFrame(false, f))
 			}
 		}
 	default:
@@ -654,6 +746,36 @@ func validCallsign(s string) bool {
 	return len(s) >= callsignMin && len(s) <= callsignMax && printable(s)
 }
 
+// resolveLobbyRoom reports whether the room's lobby can be entered, and whether
+// the room is public.  A returning player may arrive before either poller saw a
+// short round play or end, so the room's phase is resolved first: a round that
+// ran is offered as the post-game lobby instead of a 404 (or a host-token 409)
+// the next reap would contradict.  A server that never saw a player stays closed
+// to the lobby.  Shared by the lobby socket and the host-token exchange.
+func (m *Manager) resolveLobbyRoom(id string) (r *room, open, public bool) {
+	check := func() {
+		r = m.rooms[id]
+		open = r != nil && (r.lobby != nil && !r.lobby.starting || r.lobby == nil && m.matchRunningLocked(r))
+		public = r == nil || !r.unlisted
+	}
+	m.mu.Lock()
+	check()
+	var rpc rpcclient.Endpoint
+	resolve := !open && r != nil && r.lobby == nil && r.serverUp() && (r.freshRound || r.laterRound)
+	if resolve {
+		rpc = r.rpc
+	}
+	target := r
+	m.mu.Unlock()
+	if resolve {
+		m.reapResolve(m.deps.Now(), target, rpc, true)
+		m.mu.Lock()
+		check()
+		m.mu.Unlock()
+	}
+	return r, open, public
+}
+
 // handleLobbyWS serves GET /ws/lobby/{id}?callsign=...&token=...  The token is
 // required when the lobby has a password, and is spent here.  X-Host-Token
 // makes the connection the host, as the first-message form does.
@@ -679,11 +801,7 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	addr, _ := netip.ParseAddr(m.deps.ClientIP(req))
-	m.mu.Lock()
-	r := m.rooms[id]
-	open := r != nil && r.lobby != nil && !r.lobby.starting
-	public := r == nil || !r.unlisted
-	m.mu.Unlock()
+	_, open, public := m.resolveLobbyRoom(id)
 	if !open {
 		http.Error(w, "no such lobby, or the game has started", http.StatusNotFound)
 		return
@@ -743,6 +861,10 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	}
 	lb := r.lobby
 	switch {
+	case lb.live:
+		m.mu.Unlock()
+		writeError(w, errMatchLive)
+		return
 	case lb.starting:
 		m.mu.Unlock()
 		writeError(w, &Error{http.StatusConflict, "the game is already starting"})
@@ -784,6 +906,11 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 		r.lobby = nil
 		r.started = m.deps.Now()
 		r.wasLive = false
+		// The server stays up across rounds and its ever-occupied latch never
+		// clears, so this round cannot be judged by that latch.
+		r.freshRound = false
+		r.laterRound = true
+		r.occupied = false
 		wsURL := m.wsURL(r.id)
 		for _, mem := range lb.members {
 			m.rememberRosterLocked(r, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
@@ -828,6 +955,7 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	// have its new server reaped as empty.
 	r.started = m.deps.Now()
 	r.wasLive = false
+	r.freshRound = !r.occupied
 	wsURL := m.wsURL(r.id)
 	for _, mem := range lb.members {
 		// Every waiting player is now part of the match, even when
@@ -904,6 +1032,9 @@ func (m *Manager) handleLobbyPatch(w http.ResponseWriter, req *http.Request) {
 
 func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	lb := r.lobby
+	if lb.live {
+		return errMatchLive
+	}
 	if lb.starting {
 		return &Error{http.StatusConflict, "the game is starting"}
 	}
@@ -994,6 +1125,9 @@ func (m *Manager) handleLobbyKick(w http.ResponseWriter, req *http.Request) {
 // kickLocked removes the named member and reports whether the lobby is now empty.
 func (m *Manager) kickLocked(r *room, name string) (bool, error) {
 	lb := r.lobby
+	if lb.live {
+		return false, errMatchLive // removing a pilot must not end the running match
+	}
 	if lb.starting {
 		return false, &Error{http.StatusConflict, "the game is starting"}
 	}
@@ -1020,7 +1154,9 @@ func (m *Manager) kickLocked(r *room, name string) (bool, error) {
 func (m *Manager) handleLobbyClose(w http.ResponseWriter, req *http.Request) {
 	m.mu.Lock()
 	r, err := m.hostLobbyLocked(req)
-	if err == nil && r.lobby.starting {
+	if err == nil && r.lobby.live {
+		err = errMatchLive // closing would end the running match for everyone
+	} else if err == nil && r.lobby.starting {
 		err = &Error{http.StatusConflict, "the game is starting"}
 	}
 	m.mu.Unlock()
@@ -1030,6 +1166,42 @@ func (m *Manager) handleLobbyClose(w http.ResponseWriter, req *http.Request) {
 	}
 	m.remove(r)
 	writeJSON(w, map[string]bool{"closed": true})
+}
+
+// handleHostJoinToken serves POST /api/rooms/{id}/host-token.  The current
+// X-Host-Token stands in for the join password: it returns a single-use lobby
+// token so a returning host can re-enter a protected lobby without retyping it.
+// Guests still go through /api/servers/{id}/auth.  An unprotected lobby needs no
+// token, so the reply carries an empty one.
+func (m *Manager) handleHostJoinToken(w http.ResponseWriter, req *http.Request) {
+	m.mu.Lock()
+	r, err := m.hostRoomLocked(req)
+	m.mu.Unlock()
+	if err == nil {
+		// Same phase resolution as the lobby socket, so a host returning before the next reap gets a token.
+		_, open, _ := m.resolveLobbyRoom(r.id)
+		m.mu.Lock()
+		if !open && r.lobby == nil {
+			err = &Error{http.StatusConflict, "that game has already started"}
+		}
+		m.mu.Unlock()
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	tok := ""
+	if m.deps.Auth.Required(r.id) {
+		if !m.hostJoin.Allow(r.id) {
+			writeError(w, errHostTx)
+			return
+		}
+		if tok, err = m.deps.Auth.Issue(r.id); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	writeJSON(w, map[string]string{"token": tok})
 }
 
 // decodeBody reads a small JSON request body that must hold only known fields.

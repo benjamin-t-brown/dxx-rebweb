@@ -194,6 +194,7 @@ var (
 	errFull   = &Error{http.StatusServiceUnavailable, "all rooms are in use, try again later"}
 	errPerIP  = &Error{http.StatusTooManyRequests, "you already have the maximum number of rooms"}
 	errRate   = &Error{http.StatusTooManyRequests, "too many rooms requested, wait a minute"}
+	errHostTx = &Error{http.StatusTooManyRequests, "too many host re-entries for this room, wait a minute"}
 	errStart  = &Error{http.StatusServiceUnavailable, "the room failed to start"}
 	errBanned = &Error{http.StatusForbidden, "this address or session is banned from the gateway"}
 	errLogin  = &Error{http.StatusForbidden, "this room requires a verified login; sign in with Discord first"}
@@ -207,24 +208,33 @@ func invalid(format string, args ...any) *Error {
 }
 
 const (
-	defaultMaxRooms  = 8
-	defaultMaxPerIP  = 2
-	defaultGrace     = 60 * time.Second
-	defaultReady     = 8 * time.Second
-	defaultReap      = 1 * time.Second
+	defaultMaxRooms = 8
+	defaultMaxPerIP = 2
+	defaultGrace    = 60 * time.Second
+	defaultReady    = 8 * time.Second
+	defaultReap     = 1 * time.Second
+	// minPostGameGrace outlasts the host's re-seat: the browser waits at most
+	// 1.5 s to flush after the engine exits plus 10 s of polling, so it has
+	// navigated by about 11.5 s.  The lobby opens at the reap tick that follows
+	// the disconnect, so its clock starts at the exit or just after; 20 s leaves
+	// about 8 s of margin, however short the startup grace is set.
+	minPostGameGrace = 20 * time.Second
 	createsPerMinute = 6
-	engineNameMax    = 24 // the engine's NETGAME_NAME_LEN minus its terminator
-	minPlayers       = 2
-	maxPlayers       = 8
-	maxKillGoal      = 100
-	maxTimeLimitMin  = 60
-	maxPasswordLen   = joinauth.MaxPasswordLen
-	minNameLen       = 2
-	maxNameLen       = 32
-	maxRequestBytes  = 4 << 10
-	statusTimeout    = 2 * time.Second
-	stopTimeout      = 3 * time.Second
-	logTailBytes     = 8 << 10
+	// hostTokensPerMinute bounds host-token exchanges per room, so one host cannot
+	// drain the gateway-wide pool of outstanding join tokens.
+	hostTokensPerMinute = 6
+	engineNameMax       = 24 // the engine's NETGAME_NAME_LEN minus its terminator
+	minPlayers          = 2
+	maxPlayers          = 8
+	maxKillGoal         = 100
+	maxTimeLimitMin     = 60
+	maxPasswordLen      = joinauth.MaxPasswordLen
+	minNameLen          = 2
+	maxNameLen          = 32
+	maxRequestBytes     = 4 << 10
+	statusTimeout       = 2 * time.Second
+	stopTimeout         = 3 * time.Second
+	logTailBytes        = 8 << 10
 	// defaultMaxReplays and defaultMaxReplayMB mirror the dedicated server's
 	// recorder defaults (similar/main/dedicated.cpp).  A room inherits them
 	// when the gateway replay library does not specify its own retention.
@@ -320,6 +330,17 @@ type room struct {
 	// whose intermission was shorter than the reap tick still opens its
 	// post-game lobby on the next state.
 	wasLive bool
+	// freshRound is true when the host started this round into a server that no
+	// player had joined before.  Only then does the engine's ever-occupied latch
+	// (which never clears) show that this round had a player: a round that ends
+	// with the latch set and nobody left opens its post-game lobby even if the
+	// reaper never saw it in play.
+	freshRound bool
+	// laterRound marks a round started on the already-running server from the
+	// post-game lobby.  The ever-occupied latch is stale then, so a round whose
+	// players joined and left between polls is told apart by occupancy this round
+	// or by the startup grace running out, and ends in the post-game lobby.
+	laterRound bool
 }
 
 // Manager owns the spawned rooms.
@@ -333,6 +354,7 @@ type Manager struct {
 	grace time.Duration
 
 	limiter  *joinauth.Limiter
+	hostJoin *joinauth.Limiter // host-token exchanges, keyed by room id
 	missions map[string]*missions.Mission
 
 	mu     sync.Mutex
@@ -374,6 +396,7 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 		reap:         pick(deps.ReapEvery, defaultReap),
 		grace:        seconds(cfg.StartupGraceSec, defaultGrace),
 		limiter:      joinauth.NewLimiter(createsPerMinute, time.Minute, deps.Now),
+		hostJoin:     joinauth.NewLimiter(hostTokensPerMinute, time.Minute, deps.Now),
 		missions:     map[string]*missions.Mission{},
 		rooms:        map[string]*room{},
 		staticRoster: map[string]map[string]time.Time{},
@@ -429,6 +452,15 @@ func pick(d, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+// postGameGrace is how long an empty post-game lobby is kept for its host to
+// come back: never less than minPostGameGrace, whatever the startup grace is.
+func (m *Manager) postGameGrace() time.Duration {
+	if m.grace < minPostGameGrace {
+		return minPostGameGrace
+	}
+	return m.grace
+}
+
 func seconds(n int, fallback time.Duration) time.Duration {
 	if n > 0 {
 		return time.Duration(n) * time.Second
@@ -481,6 +513,7 @@ func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rooms/{id}/start", m.handleLobbyStart)
 	mux.HandleFunc("POST /api/rooms/{id}/kick", m.handleLobbyKick)
 	mux.HandleFunc("POST /api/rooms/{id}/close", m.handleLobbyClose)
+	mux.HandleFunc("POST /api/rooms/{id}/host-token", m.handleHostJoinToken)
 	mux.HandleFunc("GET /ws/lobby/{id}", m.handleLobbyWS)
 	mux.HandleFunc("GET /api/servers/{id}/join-check", m.handleJoinCheck)
 }
@@ -515,7 +548,7 @@ func (m *Manager) Servers() []Server {
 	defer m.mu.Unlock()
 	out := make([]Server, 0, len(m.rooms))
 	for _, r := range m.rooms {
-		if r.lobby != nil && !r.lobby.postGame {
+		if r.lobby != nil && !r.lobby.postGame && !r.lobby.live {
 			continue // no server yet, so nothing to administer
 		}
 		out = append(out, Server{ID: r.id, Name: r.name, Game: m.games[r.game].key, RPC: r.rpc})
@@ -654,7 +687,7 @@ func (m *Manager) AdmitJoin(id string, who Requester) error {
 		}
 		return errJoinInProgress
 	}
-	if r.lobby != nil {
+	if r.lobby != nil && !r.lobby.live {
 		return nil
 	}
 	live, allow := m.liveState(r.id, r.allowJoinInProgress)
@@ -788,6 +821,10 @@ func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request)
 	}
 	m.mu.Lock()
 	ok := !m.closed && m.rooms[r.id] == r
+	if ok {
+		// A directly started room is a fresh first round, like one started from a lobby.
+		r.freshRound = true
+	}
 	m.mu.Unlock()
 	if !ok {
 		m.remove(r)
@@ -1381,8 +1418,16 @@ func (m *Manager) reapOnce(now time.Time) {
 }
 
 func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
+	m.reapResolve(now, r, ep, false)
+}
+
+// reapResolve is one reaper look at a room.  returning marks a look made for a
+// player coming back to the lobby: a later round with no players that is not in
+// play has ended even if no poll ever saw it play, since the returning player
+// is the one who just left it.
+func (m *Manager) reapResolve(now time.Time, r *room, ep rpcclient.Endpoint, returning bool) {
 	m.mu.Lock()
-	staging := r.lobby != nil && !r.lobby.postGame
+	staging := r.lobby != nil && !r.lobby.postGame && !r.lobby.live
 	m.mu.Unlock()
 	if staging {
 		m.reapLobby(now, r)
@@ -1410,7 +1455,7 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 	}
 	if st.Players > 0 {
 		r.occupied = true
-	} else if st.EverOccupied && !r.occupied {
+	} else if st.EverOccupied && !r.occupied && !r.laterRound {
 		// The engine latches successful joins so a player who joins and
 		// leaves between gateway polls still ends startup grace.
 		r.occupied = true
@@ -1422,12 +1467,18 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) {
 	// A match that has finished keeps its lobby instead of the room being torn
 	// down: newcomers may join and the host may start the next round.  A room
 	// whose players simply left mid-round is still reaped.
-	openPost := !post && r.occupied && r.lobby == nil && r.wasLive && st.State != "playing"
+	// A fresh round that ended with the latch set and nobody left is a match
+	// that ran, even if the reaper never saw it in play.  The players still
+	// syncing into the round show up in st.Players, so they never match this.
+	abortedRound := r.freshRound && st.EverOccupied && st.Players == 0
+	endedLater := r.laterRound && st.Players == 0 && (r.occupied || returning || now.Sub(r.started) > m.grace)
+	openPost := !post && (r.lobby == nil || r.lobby.live) && st.State != "playing" &&
+		((r.occupied && (r.wasLive || abortedRound)) || endedLater)
 	expired := false
 	if !openPost {
 		if post {
-			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.grace
-		} else if r.lobby == nil {
+			expired = len(r.lobby.members) == 0 && st.Players == 0 && now.Sub(r.started) > m.postGameGrace()
+		} else if r.lobby == nil || r.lobby.live {
 			expired = st.Players == 0 && (r.occupied || now.Sub(r.started) > m.grace)
 		}
 	}
@@ -1518,9 +1569,15 @@ func (m *Manager) captureScoreboard(r *room, ep rpcclient.Endpoint, st roomStatu
 // switch_map and admits the waiting players to the new round.
 func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus) {
 	m.mu.Lock()
-	if m.rooms[r.id] != r || r.lobby != nil || !r.occupied {
+	if m.rooms[r.id] != r || r.lobby != nil && !r.lobby.live || !(r.occupied || r.laterRound) {
 		m.mu.Unlock()
 		return
+	}
+	// Pilots waiting in the live lobby carry over into the post-game lobby.
+	var waiting []*member
+	var hostName string
+	if r.lobby != nil {
+		waiting, hostName = r.lobby.members, r.lobby.hostName
 	}
 	req := r.req
 	mission, title, played := st.Mission, st.Title, st.Level
@@ -1547,11 +1604,15 @@ func (m *Manager) openPostGame(now time.Time, r *room, st roomStatus) {
 	req.Level = &played
 	v := r.v
 	v.mission, v.level = mission, played
-	lb := &lobby{req: req, v: v, protected: m.deps.Auth.Required(r.id), postGame: true, summary: summary}
+	lb := &lobby{req: req, v: v, protected: m.deps.Auth.Required(r.id), postGame: true, summary: summary,
+		members: waiting, hostName: hostName, everJoined: len(waiting) > 0}
 	r.v = v
 	r.lobby = lb
 	r.started = now
 	m.syncLobbyLocked(r)
+	if len(waiting) > 0 {
+		m.broadcastStateLocked(r) // the open window becomes the post-game lobby
+	}
 	m.mu.Unlock()
 	log.Printf("rooms: %s entered post-game lobby", r.id)
 	// Seed the chat cursor so only chat sent after the lobby opened is bridged.
