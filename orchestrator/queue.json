@@ -18976,9 +18976,9 @@
         "rationale": "Same lobby window in a third mode, driven by room state rather than occupancy guesses; keep the change small and the read-only rule enforced server-side."
       },
       "max_attempts": 2,
-      "status": "blocked",
+      "status": "done",
       "attempts": 2,
-      "blocked_reason": "Failed review after 2 attempts: All requested Node suites and Go race tests passed, and the gateway built. Independent headless probes found three regressions: an occupied intermission unlocks host settings while a rival keeps playing, a missed latch reset can stall the post-game transition, and a canceled Rejoin can enter fullscreen after Start Next Match fails. No tracked files were edited during review.",
+      "blocked_reason": null,
       "history": [
         {
           "attempt": 1,
@@ -20183,6 +20183,11 @@
             "blocked_reason": null,
             "error": null
           }
+        },
+        {
+          "event": "facilitator_superseded",
+          "timestamp": "2026-12-10T00:01:42Z",
+          "note": "Superseded by P7-20 (commit a4d98c9b1, single-session lifecycle). Opus review on 2026-12-09 approved P7-20 and confirmed the P7-17 goals (host leaving a live match lands in the room lobby, which transitions to post-game) hold."
         }
       ],
       "total_duration_sec": 6652.41
@@ -20923,7 +20928,7 @@
       "id": "P7-20",
       "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
       "title": "Fix the Round-2 Review Findings in the Single-Session Match Lifecycle (Process Exit = Game Over; Fresh Process Per Match)",
-      "description": "ROUND 4 - VERIFY-ONLY. The facilitator already fixed the 4 findings from the round-3 review (orchestrator/review-notes/P7-20-round3-attempt3.json) directly in the working tree: (1) the post-game lobby listing now stays until Start commits (rooms.go/lobby.go, regress_test.go); (2) shell.js fullscreen request pruning requires settled (play_join_test.js); (3) native e2e coverage added in tests/e2e_server_test.py (verify_single_session); (4) the scoreboard ledger is enabled only for single_session servers (dedicated_admin_scoreboard_enable). Do NOT redesign or rewrite. Run the verification commands, and only make a minimal change if one genuinely fails. Report anything you find rather than refactoring.\n\nIMPLEMENTATION TASK (round 3 of the single-session lifecycle work). The working tree holds UNCOMMITTED work (see the earlier description history and orchestrator/review-notes/): the dedicated engine with single_session=true serves exactly one match, writes state/final.json (final.json.tmp then rename) and exits at level end or when the last player leaves; the gateway treats process exit as game over: endSession reads final.json and turns the room into a server-less post-game lobby carrying members over, a missing/invalid result removes the room, post-game Start spawns a fresh process through spawn(). Reviewer round 2 (Sol, gpt-6.2-sol) returned REQUEST_CHANGES with 9 findings, each reproduced by a probe; the FULL text with required fixes is in orchestrator/review-notes/P7-20-round2-attempt1.json (read it first). Fix every one, test-first where a Go/JS test can express it:\n1. rooms.go reapTarget: a stale 'waiting, 0 players' sample can kill a match that started after sampling. Make startup expiry succeed only while the engine is STILL waiting for its first player (re-validate against the current engine state / a monotonic per-room 'ever occupied' or match-start fact at decision time, not only the old sample). Test: join + match start between sample and expiry.\n2. lobby.go handleLobbyWS: a clean exit during the handshake's status RPC (including an RPC error/EOF) can still give the returning host a 404. Make exit resolution and WebSocket seating one coordinated step: after a status failure re-check r.exited and resolve before refusing. Test it.\n3. rooms.go post-game Start: do not publish/acknowledge a replacement engine that already died (child stopped after waitReady, before the registry's first poll). Check readiness AND process exit at publication; on death roll back bridge+registry entries, keep the post-game lobby, return an error. Test it.\n4. rooms.go endSession: retain the child's exit outcome; require a CLEAN exit (code 0) AND a complete valid result (reason, mission, title, level, players array with required fields) before opening post-game; otherwise remove the room. Tests: reason-only JSON; nonzero exit with an otherwise valid result.\n5. dedicated.cpp scoreboard (D1X+D2X): record authoritative per-PARTICIPANT totals at join, scoring, disconnect and end-of-level, not by sampling every 100 ms. Do not merge by callsign (two pilots can share a name; key by a per-join participant id such as slot+join sequence). Do not use max() (a legal score drop 4->3 must report 3): store the LAST authoritative value per participant, captured at the events above, and make the admin scoreboard serializer report real totals after a pilot enters end_menu (not zeros). A pilot who joins and leaves between samples must still appear in final.json.\n6. dedicated.cpp restart_level: in single-session mode reject it (admin::result::fail with a clear message) instead of acknowledging a restart that never happens; keep end_level working. Update/extend unit tests in common/unittest/admin_rpc.cpp if it covers this.\n7. gateway/web/play/shell.js fullscreen: a REJECTED newer request must not keep owning fullscreen. Track rejection and cancellation per request; an older canceled request that enters fullscreen must be released when no newer request has acquired or can still acquire it. Add the rejected-newer-then-older-canceled test to play_join_test.js.\n8. write_final_result: explicitly close() the temp stream and check it before renaming; a close failure must throw (nonzero process exit, no publish).\n9. rooms.go Manager.Servers: check the current process exit state so an exited engine is not listed as running in the interval between child exit and post-game publication. Test it.\nRULES: keep dedicated.cpp/dedicated.h CRLF line endings (edit in place, never rewrite wholesale); do NOT git stash/checkout/reset/commit or touch unrelated working-tree changes; follow the AGENTS.md rules; rebuild D1X and D2X dedicated (scons command in verification_commands) and run the Go race tests and ALL Node suites; known pre-existing failure to ignore: internal/missions TestSymlinkRejected on Windows. Leave everything uncommitted.",
+      "description": "CONTEXT BUDGET (MANDATORY - the previous Opus review died from autocompact thrash): the full commit diff is ~140 KB and gateway/web/play/shell.js is ~152 KB, similar/main/dedicated.cpp ~69 KB, rooms.go ~58 KB. NEVER run a bare `git show a4d98c9b1` or Read any of those files whole. Start with `git show --stat a4d98c9b1`, then review ONE file at a time (`git show a4d98c9b1 -- <path> | head -400`, paging with sed -n if needed) and use rg -n + Read with offset/limit around the relevant hunks. Pipe every test/build command through `2>&1 | tail -40` (never `go test -v` unfiltered). Do not read orchestrator/queue.json. Verify the review-notes findings one at a time and keep notes short.\n\nROUND 5 - VERIFY-ONLY ON macOS. The round-3/round-4 fixes are COMMITTED as a4d98c9b1 ('Single-session match lifecycle: process exit = game over (P7-17/19/20)'); the previous Sol review never ran (codex usage limit). Review target: `git show a4d98c9b1` (excluding orchestrator/). Do NOT redesign or rewrite. Implementor: run the verification commands on this Mac and only make a minimal fix if one genuinely fails; report anything else rather than refactoring. Reviewer: independently verify that every finding in orchestrator/review-notes/P7-20-round2-attempt1.json and P7-20-round3-attempt3.json is fixed in a4d98c9b1 and that the P7-17 acceptance goals (host leaving a live match lands in the room lobby; lobby transitions to post-game when the match ends) still hold under the single-session design. ENVIRONMENT: macOS (darwin x86_64), native Apple clang dedicated build (no mingw CHOST). Go is at ~/sdk/go/bin and scons at ~/.venvs/scons/bin (both on PATH). CXXFLAGS_unchecked=-Wno-error=unneeded-internal-declaration works around a pre-existing clang-only -Werror on powerup_grab_cheat_all in similar/main/game.cpp, which is out of scope here; do not edit game.cpp for it. shareware-data/ IS now present; the facilitator already ran `python3 -I tests/e2e_server_test.py` and it passed twice in a row (including d1x/d2x single_session result, admin actions and failed-write exit). Re-running it is optional (~2 min, `2>&1 | tail -20`); an isolated 'udp_open_socket bind failed' + d1x exit -11 is a known pre-existing port-reservation race tracked separately, not a P7-20 defect. Any fix stays uncommitted; keep dedicated.cpp/dedicated.h CRLF.\n\n--- PRIOR HISTORY ---\nROUND 4 - VERIFY-ONLY. The facilitator already fixed the 4 findings from the round-3 review (orchestrator/review-notes/P7-20-round3-attempt3.json) directly in the working tree: (1) the post-game lobby listing now stays until Start commits (rooms.go/lobby.go, regress_test.go); (2) shell.js fullscreen request pruning requires settled (play_join_test.js); (3) native e2e coverage added in tests/e2e_server_test.py (verify_single_session); (4) the scoreboard ledger is enabled only for single_session servers (dedicated_admin_scoreboard_enable). Do NOT redesign or rewrite. Run the verification commands, and only make a minimal change if one genuinely fails. Report anything you find rather than refactoring.\n\nIMPLEMENTATION TASK (round 3 of the single-session lifecycle work). The working tree holds UNCOMMITTED work (see the earlier description history and orchestrator/review-notes/): the dedicated engine with single_session=true serves exactly one match, writes state/final.json (final.json.tmp then rename) and exits at level end or when the last player leaves; the gateway treats process exit as game over: endSession reads final.json and turns the room into a server-less post-game lobby carrying members over, a missing/invalid result removes the room, post-game Start spawns a fresh process through spawn(). Reviewer round 2 (Sol, gpt-6.2-sol) returned REQUEST_CHANGES with 9 findings, each reproduced by a probe; the FULL text with required fixes is in orchestrator/review-notes/P7-20-round2-attempt1.json (read it first). Fix every one, test-first where a Go/JS test can express it:\n1. rooms.go reapTarget: a stale 'waiting, 0 players' sample can kill a match that started after sampling. Make startup expiry succeed only while the engine is STILL waiting for its first player (re-validate against the current engine state / a monotonic per-room 'ever occupied' or match-start fact at decision time, not only the old sample). Test: join + match start between sample and expiry.\n2. lobby.go handleLobbyWS: a clean exit during the handshake's status RPC (including an RPC error/EOF) can still give the returning host a 404. Make exit resolution and WebSocket seating one coordinated step: after a status failure re-check r.exited and resolve before refusing. Test it.\n3. rooms.go post-game Start: do not publish/acknowledge a replacement engine that already died (child stopped after waitReady, before the registry's first poll). Check readiness AND process exit at publication; on death roll back bridge+registry entries, keep the post-game lobby, return an error. Test it.\n4. rooms.go endSession: retain the child's exit outcome; require a CLEAN exit (code 0) AND a complete valid result (reason, mission, title, level, players array with required fields) before opening post-game; otherwise remove the room. Tests: reason-only JSON; nonzero exit with an otherwise valid result.\n5. dedicated.cpp scoreboard (D1X+D2X): record authoritative per-PARTICIPANT totals at join, scoring, disconnect and end-of-level, not by sampling every 100 ms. Do not merge by callsign (two pilots can share a name; key by a per-join participant id such as slot+join sequence). Do not use max() (a legal score drop 4->3 must report 3): store the LAST authoritative value per participant, captured at the events above, and make the admin scoreboard serializer report real totals after a pilot enters end_menu (not zeros). A pilot who joins and leaves between samples must still appear in final.json.\n6. dedicated.cpp restart_level: in single-session mode reject it (admin::result::fail with a clear message) instead of acknowledging a restart that never happens; keep end_level working. Update/extend unit tests in common/unittest/admin_rpc.cpp if it covers this.\n7. gateway/web/play/shell.js fullscreen: a REJECTED newer request must not keep owning fullscreen. Track rejection and cancellation per request; an older canceled request that enters fullscreen must be released when no newer request has acquired or can still acquire it. Add the rejected-newer-then-older-canceled test to play_join_test.js.\n8. write_final_result: explicitly close() the temp stream and check it before renaming; a close failure must throw (nonzero process exit, no publish).\n9. rooms.go Manager.Servers: check the current process exit state so an exited engine is not listed as running in the interval between child exit and post-game publication. Test it.\nRULES: keep dedicated.cpp/dedicated.h CRLF line endings (edit in place, never rewrite wholesale); do NOT git stash/checkout/reset/commit or touch unrelated working-tree changes; follow the AGENTS.md rules; rebuild D1X and D2X dedicated (scons command in verification_commands) and run the Go race tests and ALL Node suites; known pre-existing failure to ignore: internal/missions TestSymlinkRejected on Windows. Leave everything uncommitted.",
       "depends_on": [
         "P7-19"
       ],
@@ -20943,24 +20948,24 @@
         "similar/main/net_udp.cpp"
       ],
       "acceptance_criteria": [
-        "All 9 findings in orchestrator/review-notes/P7-20-round2-attempt1.json are fixed; every Go/JS-expressible one has a test that failed before the fix.",
-        "Scoreboard totals in final.json are per participant, last-authoritative (no max, no callsign merge) and include pilots who joined and left between samples.",
-        "Gateway race tests (except the known missions symlink failure), gateway build, D1X+D2X dedicated builds and all five Node suites pass; the work stays uncommitted and unrelated changes are untouched."
+        "Every finding in orchestrator/review-notes/P7-20-round2-attempt1.json and P7-20-round3-attempt3.json is fixed in a4d98c9b1, with Go/JS regression tests where expressible.",
+        "Scoreboard totals in final.json are per participant, last-authoritative (no max, no callsign merge), include pilots who joined and left between samples, and the ledger is enabled only for single_session servers.",
+        "Gateway race tests, gateway build, D1X+D2X dedicated macOS builds and all five Node suites pass; any fix is minimal and uncommitted."
       ],
       "verification_commands": [
         "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
-        "cd gateway && go build ./cmd/dxx-gateway",
+        "cd gateway && go build -o /dev/null ./cmd/dxx-gateway",
         "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
-        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated"
+        "scons -j8 dedicated=1 lto=0 builddir=build-dedicated CXXFLAGS_unchecked=-Wno-error=unneeded-internal-declaration"
       ],
       "model_recommendations": {
         "implementor": "competent",
         "reviewer": "smart",
         "rationale": "Nine concrete, reproduced defects across Go, JS and C++; Sol re-reviews the result."
       },
-      "max_attempts": 3,
-      "status": "blocked",
-      "attempts": 3,
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 1,
       "history": [
         {
           "attempt": 1,
@@ -21248,10 +21253,399 @@
             "blocked_reason": null,
             "error": "codex exited with code 1 and no valid JSON result."
           }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-09T23:28:49Z",
+          "note": "Work committed as a4d98c9b1; prior review failed on codex usage limit. Re-queued verify-only on macOS with Claude Opus reviewer.",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T23:39:12Z",
+          "finished_at": "2026-12-09T23:43:29Z",
+          "log_dir": "/Users/benjaminbrown/dxx-rebweb/orchestrator/runs/P7-20/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 100.26,
+            "status": "DONE",
+            "summary": "Verify-only on macOS. All checks passed, so I made no code changes. I did not run tests/e2e_server_test.py because shareware-data/ is absent. The scons build reported '.' up to date, so nothing recompiled in this run.",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "all 4 packages ok"
+              },
+              {
+                "command": "cd gateway && go build -o /dev/null ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "build ok"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all 5 suites ok"
+              },
+              {
+                "command": "scons -j8 dedicated=1 lto=0 builddir=build-dedicated CXXFLAGS_unchecked=-Wno-error=unneeded-internal-declaration",
+                "passed": true,
+                "notes": "rc=0, '.' up to date (no recompile)"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 157.19,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "claude exited with code 1 and no valid JSON result."
+          }
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T23:46:31Z",
+          "finished_at": "2026-12-09T23:52:21Z",
+          "log_dir": "/Users/benjaminbrown/dxx-rebweb/orchestrator/runs/P7-20/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 194.55,
+            "status": "DONE",
+            "summary": "Verify-only on macOS. All checks passed, so I made no code changes. Go race tests passed for rooms, registry, webshell and cmd/dxx-gateway. The gateway builds. All five Node suites passed. The D1X and D2X dedicated scons build compiled and linked, finishing with \"scons: done building targets\". I did not re-run tests/e2e_server_test.py (optional; the facilitator ran it twice and it passed).",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "all 4 packages ok"
+              },
+              {
+                "command": "cd gateway && go build -o /dev/null ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "no output"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all suites ok"
+              },
+              {
+                "command": "scons -j8 dedicated=1 lto=0 builddir=build-dedicated CXXFLAGS_unchecked=-Wno-error=unneeded-internal-declaration",
+                "passed": true,
+                "notes": "built and linked D1X and D2X, scons done"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 155.12,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "claude exited with code 1 and no valid JSON result."
+          }
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-09T23:54:38Z",
+          "finished_at": "2026-12-10T00:01:03Z",
+          "log_dir": "/Users/benjaminbrown/dxx-rebweb/orchestrator/runs/P7-20/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 92.11,
+            "status": "DONE",
+            "summary": "Verify-only on macOS. All checks passed. I made no code changes. I did not re-run tests/e2e_server_test.py, which is optional and which the facilitator already ran twice.",
+            "files_changed": [],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "all 4 packages ok"
+              },
+              {
+                "command": "cd gateway && go build -o /dev/null ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "ok"
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "all five suites ok"
+              },
+              {
+                "command": "scons -j8 dedicated=1 lto=0 builddir=build-dedicated CXXFLAGS_unchecked=-Wno-error=unneeded-internal-declaration",
+                "passed": true,
+                "notes": "'.' is up to date, so nothing recompiled in this run"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 293.42,
+            "verdict": "APPROVE",
+            "summary": "Independent verify-only review of a4d98c9b1 on macOS. All 13 findings from P7-20-round2-attempt1.json (9) and P7-20-round3-attempt3.json (4) are fixed, with Go, Node and native e2e regressions. Go race tests (rooms, registry, webshell, cmd), the gateway build, all five Node suites and the scons D1X+D2X dedicated build pass. I re-ran tests/e2e_server_test.py headlessly and it passed, including d1x/d2x single_session result, admin actions and failed-write exit. The P7-17 goals still hold under the single-session design. No source edits were made; the working tree holds only orchestrator changes. Note: dedicated.cpp/dedicated.h are stored as LF in git (text=auto) both before and after the commit, so the CRLF rule is moot on macOS.",
+            "acceptance_checks": [
+              {
+                "criterion": "Every finding in P7-20-round2-attempt1.json and P7-20-round3-attempt3.json is fixed in a4d98c9b1, with Go/JS regression tests where expressible",
+                "passed": true,
+                "evidence": "R2-1: reapTarget (rooms.go:1455-1514) no longer kills on a status sample; startup expiry lives in the engine loop (dedicated.cpp, waiting_for_players && !playing_count && !ever_occupied && !join_in_progress) and is serialized with admitting players. Tests: TestExpiryRevalidatesTheEngineState, TestStaleWaitingSampleCannotDeleteFinishedMatch, TestExpiryWaitsForTheEnginesOwnGrace. R2-2: handleLobbyWS (lobby.go:719-749) calls resolveExit before and after the status RPC and retries joinLobby on errEngineExited/404. Tests: TestReturningHostSurvivesExitDuringStatusCall, TestHandshakeNeverSeatsAnExitedEngine. R2-3: spawn re-checks status and r.exited at publication with Detach/Bridge rollback (rooms.go:1247-1272); handleLobbyStart re-checks r.exited under lock before and after UnlistLobby (lobby.go:853-876); a failed post-game Start keeps the lobby. Tests: TestPostGameStartRefusesAnEngineThatAlreadyDied, ...DiedAfterPublication, TestStartRollsBackWhenTheEngineExitsAtPublication. R2-4: endSession requires exitRes.err==nil and finalResult.complete() (reason, mission, title, level>=1, players with name/kills/deaths). Tests: TestUnusableResultRemovesTheRoom (reason-only cases), TestNonzeroExitWithValidResultRemovesTheRoom. R2-5: match_ledger in admin_rpc.cpp, see the next criterion. R2-6: restart_level, switch_map and queue_next_map return admin::result::fail in single_session; the e2e checks restart_level. R2-7/R3-2: shell.js per-request canceled/rejected/settled/granted/deferred tracking; pruning requires settled; play_join_test.js has rejected-newer/older-canceled and pruned-while-pending cases (pass). R2-8: write_final_result calls out.close() and checks the stream before rename, throwing on failure; the e2e poisoned final.json dir yields nonzero exit. R2-9: Manager.Servers filters on serverUp() (checks r.exited); TestServersSkipsAnExitedEngine. R3-1: spawn leaves the lobby listing until handleLobbyStart commits; TestReplacementIsNotListedUntilStartCommits. R3-3: verify_single_session in tests/e2e_server_test.py for d1x+d2x. R3-4: dedicated_admin_scoreboard_enable is called only when config.single_session."
+              },
+              {
+                "criterion": "Scoreboard totals in final.json are per participant, last-authoritative (no max, no callsign merge), include pilots who joined and left between samples, and the ledger is enabled only for single_session servers",
+                "passed": true,
+                "evidence": "match_ledger keeps one record per join of a slot, in join order (not keyed by name), and assigns kills/deaths from net_kills_total/net_killed_total with no max(). Captured at net_udp_new_player (after the totals reset), at each multi_compute_kill / capture / orb bonus via dedicated_admin_scores_changed, at disconnect_player (left(slot,true) before the slot is cleared), on rejoin-resume, at each poll and at json(). Departed records stay with state 'disconnected'. Admin serializer reports real totals for end_menu. enable() is gated by config.single_session in run_dedicated_server; reset() runs at each loading_mission."
+              },
+              {
+                "criterion": "Gateway race tests, gateway build, D1X+D2X dedicated macOS builds and all five Node suites pass; any fix is minimal and uncommitted",
+                "passed": true,
+                "evidence": "go test -race: rooms ok 56.7s, registry ok, webshell ok, cmd/dxx-gateway ok; go build rc=0. The Node chain from repo root rc=0 (zip, play, play_shell, play_join, render ok). scons rc=0, '.' up to date; build-dedicated/d1x-rebirth/d1x-dedicated and d2x-rebirth/d2x-dedicated exist (16:49). e2e_server_test.py rc=0. git status shows only orchestrator files modified; no source fixes were made."
+              },
+              {
+                "criterion": "P7-17 goals: host leaving a live match lands in the room lobby; lobby transitions to post-game when the match ends",
+                "passed": true,
+                "evidence": "endSession moves read-only lobby members into a postGame lobby and broadcasts state (rooms.go:1673-1729). handleLobbyWS resolveExit puts a returning host in post-game. Covered by TestLiveMatchLobbyIsReadOnlyThenBecomesPostGame, TestPostGameLobbyRetainedAndRestartable, TestReturningHostWaitsForExitResolution and TestPostGameLobbyAfterSecondGame (all pass under -race)."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
         }
       ],
-      "total_duration_sec": 5669.17,
-      "blocked_reason": "Failed review after 3 attempts: codex exited with code 1 and no valid JSON result."
+      "total_duration_sec": 6054.86,
+      "blocked_reason": null
+    },
+    {
+      "id": "P7-21",
+      "phase": "Phase 7: Web Client & Lobby Polish, Map Preview, Automap, Spectate & Replays",
+      "title": "Dedicated Server Exits Cleanly on UDP Bind Failure (No Headless Messagebox Segfault), Dual-Stack E2E Port Reservation & Clang -Werror Fix (D1X & D2X)",
+      "description": "Found by the facilitator while verifying P7-20 on macOS (x86_64, Apple clang).\n1. CRASH: in a native e2e run, d1x-dedicated printed 'udp_open_socket: socket creation or bind failed (port 62857)' and then died with SIGSEGV (exit -11) instead of exiting cleanly. Root cause (likely): similar/main/net_udp.cpp udp_open_socket() calls nm_messagebox(...) on the failure path even in DXX_DEDICATED builds, which have no UI/menu system. Fix: in DXX_DEDICATED builds skip the messagebox (log only) so dedicated_udp_open() returns false and the process exits nonzero with a clear message. Audit other nm_messagebox calls reachable from the dedicated startup/network path for the same problem. Prove it: start the dedicated binary on a UDP port already held by another socket and confirm a clean nonzero exit, no signal.\n2. TEST RACE: tests/e2e_server_test.py reserve(socket.SOCK_DGRAM) binds only IPv4 127.0.0.1 and closes it before launch, but the engine binds dual-stack (make_udp_transport .dual_stack=true, .require_dual_stack=DXX_DEDICATED), so the chosen port can be busy on [::]. Make UDP reservation pick a port that is free for a dual-stack bind (e.g. reserve on '::' with IPV6_V6ONLY=0 where available, falling back to IPv4), and keep Windows behavior unchanged.\n3. CLANG BUILD: on Apple clang the dedicated build fails with similar/main/game.cpp:2510 'function powerup_grab_cheat_all is not needed and will not be emitted [-Werror,-Wunneeded-internal-declaration]' (GCC/mingw does not warn). Fix minimally (e.g. compile it out under DXX_DEDICATED where it is unused, or the appropriate attribute) without changing behavior in non-dedicated builds, so the plain scons dedicated command builds on macOS without CXXFLAGS_unchecked.\nRULES: minimal, surgical changes; keep CRLF files CRLF; do not commit; follow AGENTS.md. ENVIRONMENT: macOS; Go at ~/sdk/go/bin, scons at ~/.venvs/scons/bin; shareware-data/ is present. Pipe test/build output through tail; do not read whole large files (net_udp.cpp, game.cpp) - use rg + ranged reads.",
+      "depends_on": [
+        "P7-20"
+      ],
+      "target_files": [
+        "similar/main/net_udp.cpp",
+        "similar/main/game.cpp",
+        "tests/e2e_server_test.py"
+      ],
+      "acceptance_criteria": [
+        "A D1X or D2X dedicated server whose UDP port is already taken exits nonzero with a logged error and no crash/signal; no nm_messagebox is reached from the dedicated network startup path.",
+        "tests/e2e_server_test.py reserves UDP ports that are free for the engine's dual-stack bind; Windows behavior is unchanged.",
+        "`scons -j8 dedicated=1 lto=0 builddir=build-dedicated` builds D1X and D2X on macOS clang without CXXFLAGS_unchecked, and non-dedicated behavior of powerup_grab_cheat_all is unchanged.",
+        "The e2e suite passes on macOS and the gateway Go/Node suites are unaffected."
+      ],
+      "verification_commands": [
+        "scons -j8 dedicated=1 lto=0 builddir=build-dedicated 2>&1 | tail -20",
+        "python3 -I tests/e2e_server_test.py 2>&1 | tail -20",
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ 2>&1 | tail -10"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Three small, well-localized fixes with a concrete root cause; smart reviewer checks the dedicated-path audit and cross-platform test change."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 2,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T00:01:57Z",
+          "finished_at": "2026-12-10T00:14:55Z",
+          "log_dir": "/Users/benjaminbrown/dxx-rebweb/orchestrator/runs/P7-21/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 412.01,
+            "status": "DONE",
+            "summary": "1) net_udp.cpp: udp_open_socket skips nm_messagebox under DXX_DEDICATED (log only). Proof: d1x-dedicated with UDP port held on [::] exits code 1 with \"Cannot start UDP listener on port 47321\", no signal. 2) e2e_server_test.py: UDP reserve() binds [::] with IPV6_V6ONLY=0 on non-Windows (falls back to IPv4, Windows unchanged); added import sys. 3) Clang -Werror: game.cpp powerup_grab_cheat_all forward decl marked [[maybe_unused]]. piggy.cpp read_sndfile(int,const char*) also hit -Wunneeded-internal-declaration for d2x dedicated, so I marked it [[maybe_unused]] too. Both builds pass without CXXFLAGS_unchecked, and non-dedicated behavior is unchanged. I did not audit the other nm_messagebox calls on the dedicated path beyond udp_open_socket; the headless messagebox stub is in common/arch/headless/messagebox.cpp, so I left them.",
+            "files_changed": [
+              "similar/main/net_udp.cpp",
+              "similar/main/game.cpp",
+              "similar/main/piggy.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 dedicated=1 lto=0 builddir=build-dedicated 2>&1 | tail -20",
+                "passed": true,
+                "notes": "D1X and D2X dedicated build on Apple clang"
+              },
+              {
+                "command": "python3 -I tests/e2e_server_test.py 2>&1 | tail -20",
+                "passed": true,
+                "notes": "all e2e stages passed (d1x and d2x)"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ 2>&1 | tail -10",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "d1x-dedicated with UDP port 47321 held on [::]",
+                "passed": true,
+                "notes": "exit 1, clean error, no signal"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 365.87,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The build fix, the crash fix and the test suites all pass, but one UDP reservation in tests/e2e_server_test.py was not fixed. verify_single_session still reserves its UDP port IPv4-only (127.0.0.1) and closes the socket before launch, so the dual-stack bind race in spec item 2 is still there for the single_session stage. Everything else checks out. udp_open_socket now skips nm_messagebox under DXX_DEDICATED. With a [::] dual-stack socket holding the port, d1x-dedicated and d2x-dedicated both exit with rc=1 and log 'udp_open_socket: socket creation or bind failed' and 'Dedicated server: Cannot start UDP listener', with no signal. A clean rebuild in a fresh builddir passes Apple clang for D1X and D2X without CXXFLAGS_unchecked. The [[maybe_unused]] attributes do not change behavior. The e2e suite passed with exit code 0, and the Go rooms/registry tests passed under -race. Line endings were left as they were.",
+            "acceptance_checks": [
+              {
+                "criterion": "A D1X or D2X dedicated server whose UDP port is already taken exits nonzero with a logged error and no crash/signal; no nm_messagebox is reached from the dedicated network startup path.",
+                "passed": true,
+                "evidence": "Held the port on [::] with IPV6_V6ONLY=0 and launched both binaries with shareware data. d1x rc=1 and d2x rc=1, each logging 'udp_open_socket: socket creation or bind failed (port 53863)' and 'Dedicated server: Cannot start UDP listener on port 53863'. No signal. The diff wraps the nm_messagebox at net_udp.cpp:1158 in #if !DXX_DEDICATED. Only remaining messagebox on the dedicated path: the Windows-only Winsock init failure at net_udp.cpp:1924 (minor)."
+              },
+              {
+                "criterion": "tests/e2e_server_test.py reserves UDP ports that are free for the engine's dual-stack bind; Windows behavior is unchanged.",
+                "passed": false,
+                "evidence": "reserve() at lines 586-598 now binds [::] with V6ONLY=0 on non-Windows and falls back to IPv4, and Windows still takes the old path. But verify_single_session start() at lines 431-433 still does socket(AF_INET, SOCK_DGRAM).bind((LOOPBACK, 0)) and closes it before the engine binds dual-stack, so the same race is still possible in the single_session stage."
+              },
+              {
+                "criterion": "`scons -j8 dedicated=1 lto=0 builddir=build-dedicated` builds D1X and D2X on macOS clang without CXXFLAGS_unchecked, and non-dedicated behavior of powerup_grab_cheat_all is unchanged.",
+                "passed": true,
+                "evidence": "The command printed 'done building targets'. A from-scratch build in a separate builddir with the same flags compiled every object and linked d1x-dedicated and d2x-dedicated with no errors. CXXFLAGS_unchecked was not set. The only change is [[maybe_unused]] on the forward declaration (game.cpp:169) and on read_sndfile(int,const char*) (piggy.cpp:1266), which is attribute-only, so behavior is unchanged."
+              },
+              {
+                "criterion": "The e2e suite passes on macOS and the gateway Go/Node suites are unaffected.",
+                "passed": true,
+                "evidence": "python3 -I tests/e2e_server_test.py exited 0 and every stage passed: catalogs, bursts, admin and vote for d1x and d2x, and single_session for d1x and d2x. go test -race: rooms ok (56.1s), registry ok (1.6s). No gateway files changed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "tests/e2e_server_test.py",
+                "description": "verify_single_session's start() (lines ~431-433) still reserves the engine UDP port with an IPv4-only socket on 127.0.0.1 and closes it before launch. The engine binds dual-stack with require_dual_stack under DXX_DEDICATED, so the port can be busy on [::] and the single_session stage can still hit the bind-failure race from spec item 2.",
+                "required_fix": "Pick that UDP port with the same dual-stack logic as reserve(): on non-Windows with socket.has_ipv6, bind AF_INET6 '::' port 0 with IPV6_V6ONLY=0, falling back to AF_INET LOOPBACK. Keep Windows unchanged. Best done by moving the logic into a shared module-level helper used by both run() and verify_single_session."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/net_udp.cpp",
+                "description": "Spec item 1 asked for an audit of other nm_messagebox calls on the dedicated startup path, and the implementor reported that none was done. net_udp_init(), called from dedicated_udp_open, still calls nm_messagebox_str('Cannot init Winsock!') under _WIN32, and that is reachable in a Windows dedicated build.",
+                "required_fix": "Guard the Winsock-failure nm_messagebox_str in net_udp_init with #if !DXX_DEDICATED (keep a con_printf log), or confirm in the report that dedicated builds handle nm_messagebox without a UI."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-10T00:14:55Z",
+          "finished_at": "2026-12-10T00:23:27Z",
+          "log_dir": "/Users/benjaminbrown/dxx-rebweb/orchestrator/runs/P7-21/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 168.05,
+            "status": "DONE",
+            "summary": "Addressed both reviewer findings. (1) tests/e2e_server_test.py: added a module-level free_udp_port() helper, and verify_single_session now uses it. It binds [::] with IPV6_V6ONLY=0 on non-Windows and falls back to IPv4. Windows still uses the IPv4-only path. (2) net_udp.cpp: net_udp_init's Winsock-failure nm_messagebox_str is now compiled out under DXX_DEDICATED and replaced by a con_printf. This path is Windows-only, so it was not built or run on macOS. The earlier udp_open_socket messagebox skip, the [[maybe_unused]] clang fixes in game.cpp and piggy.cpp, and the reserve() dual-stack change from attempt 1 are unchanged. Verification: the dedicated scons build of D1X and D2X completed. The e2e suite passed, including both single_session stages. The Go rooms and registry tests passed under -race.",
+            "files_changed": [
+              "similar/main/net_udp.cpp",
+              "similar/main/game.cpp",
+              "similar/main/piggy.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 dedicated=1 lto=0 builddir=build-dedicated 2>&1 | tail -20",
+                "passed": true,
+                "notes": "D1X and D2X dedicated built; scons: done building targets"
+              },
+              {
+                "command": "python3 -I tests/e2e_server_test.py 2>&1 | tail -20",
+                "passed": true,
+                "notes": "All stages passed, including d1x and d2x single_session"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ 2>&1 | tail -10",
+                "passed": true,
+                "notes": "both packages ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 343.98,
+            "verdict": "APPROVE",
+            "summary": "All four acceptance criteria pass, and I ran every check myself. The changes are small and only compile out code paths in dedicated builds. Both games behave the same: D1X and D2X dedicated servers now exit with code 1 and a clear log line, with no crash, when their UDP port is taken. The e2e test now reserves UDP ports on [::] with IPv6 dual-stack on non-Windows, falls back to IPv4, and leaves Windows on the IPv4 path. Apple clang 21 builds both games under -Werror=unused after I deleted and recompiled the changed objects for each game. The e2e suite and the gateway Go race tests pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "A D1X or D2X dedicated server whose UDP port is already taken exits nonzero with a logged error and no crash/signal; no nm_messagebox is reached from the dedicated network startup path.",
+                "passed": true,
+                "evidence": "My own harness held a port on [::] with V6ONLY=0. d1x-dedicated and d2x-dedicated both exited with rc=1, logging 'udp_open_socket: socket creation or bind failed (port N)' and then 'Dedicated server: Cannot start UDP listener on port N'. With 127.0.0.1 held, d1x also exited with rc=1 and no signal. With only IPv4 0.0.0.0 held, the server did not exit: it bound and ran normally, which is expected. In the dedicated path, dedicated_udp_open calls net_udp_init and udp_open_socket. The messagebox in udp_open_socket and the Winsock-failure messagebox in net_udp_init are now under #if !DXX_DEDICATED and log through con_printf instead. Nothing else in that path reaches a messagebox: dedicated_udp_open does not call udp_dns_filladdr, and the gateway failure branch only calls con_printf."
+              },
+              {
+                "criterion": "tests/e2e_server_test.py reserves UDP ports that are free for the engine's dual-stack bind; Windows behavior is unchanged.",
+                "passed": true,
+                "evidence": "Both reserve(SOCK_DGRAM) and the new free_udp_port() bind ('::', 0) with IPV6_V6ONLY=0 when sys.platform != 'win32' and socket.has_ipv6. If that raises OSError they fall back to binding IPv4 on LOOPBACK. On win32 they take the original IPv4 path."
+              },
+              {
+                "criterion": "`scons -j8 dedicated=1 lto=0 builddir=build-dedicated` builds D1X and D2X on macOS clang without CXXFLAGS_unchecked, and non-dedicated behavior of powerup_grab_cheat_all is unchanged.",
+                "passed": true,
+                "evidence": "I deleted the game, net_udp and piggy objects for both games under build-dedicated/similar/main and reran the plain scons command. All six recompiled with -Werror=unused on Apple clang 21.0.0, and scons ended with 'done building targets'. The game.cpp change only adds [[maybe_unused]] to the static forward declaration, so non-dedicated behavior is the same. The piggy.cpp read_sndfile change is the same attribute-only fix."
+              },
+              {
+                "criterion": "The e2e suite passes on macOS and the gateway Go/Node suites are unaffected.",
+                "passed": true,
+                "evidence": "python3 -I tests/e2e_server_test.py passed every stage in 73s: catalogs and downloads, bursts, admin and vote tests for d1x and d2x, and single_session for d1x and d2x. go test -race showed 'ok' for rooms (56s) and registry (1.7s). No gateway files changed."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1290.3
     }
   ]
 }

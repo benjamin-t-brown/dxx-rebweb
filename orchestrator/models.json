@@ -56,7 +56,7 @@
       "implementor_permission_mode": "auto",
       "reviewer_permission_mode": "auto",
       "reviewer_extra_args": ["--tools", "Read,Glob,Grep,Bash"],
-      "extra_args": []
+      "extra_args": ["--strict-mcp-config", "--disable-slash-commands"]
     },
     "codex": {
       "executable": "codex",
