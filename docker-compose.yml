@@ -60,16 +60,26 @@ services:
     environment:
       DXX_ADMIN_PASSWORD_HASH: ${DXX_ADMIN_PASSWORD_HASH:-}
       DXX_ADMIN_API_TOKEN: ${DXX_ADMIN_API_TOKEN:-}
-    mem_limit: 512m
-    cpus: 1.0
-    pids_limit: 128
+    # Sized for rooms.max_rooms (config/gateway.json) = 48 on an 8 GB Mac mini
+    # (Docker Desktop VM memory ~5-6 GB).  Each room is a d?x-dedicated child
+    # process.  Measured with scratch/room_load_test.py: ~9 MB per idle room in
+    # container accounting (48 rooms = 433 MB), ~19 MB private RSS; mem_limit
+    # 4g leaves >5x headroom for busy matches.  pids_limit counts threads: 48
+    # rooms measured 105 pids (~2 per room); 2048 allows ~40 per room plus the
+    # gateway's goroutine threads.  cpus 4.0 caps use at four cores; 48 idle
+    # rooms used ~5% of one.  Tune with max_rooms; see docker/DEPLOY.md.
+    mem_limit: 4g
+    cpus: 4.0
+    pids_limit: 2048
     ports:
       - "8443:8443/udp"
     networks: [edge]
     # Populate ./data/missions with scratch/sync_custom_missions.py; both the
     # dedicated servers and the gateway catalog recurse into its pack folders.
+    # All of ./data is mounted read-only: rooms read d1/ and d2/ retail data
+    # from it; their generated configs live in gateway-state (/var/lib/dxx/rooms).
     volumes:
-      - ./data/missions:/data/missions:ro
+      - ./data:/data:ro
       - ./config/gateway.json:/etc/dxx/gateway.json:ro
       - gateway-state:/var/lib/dxx
       - sockets:/run/dxx:ro

@@ -6,6 +6,8 @@
 *.pyc
 /build
 /build-dedicated
+/build-native
+/orchestrator/queue.json.bak*
 /build-wasm
 /build-tests
 /build-tests-memdebug

@@ -1257,3 +1257,10 @@ func TestOptionsCarryMissionPacks(t *testing.T) {
 		t.Fatalf("D1 options lost their packs: %+v", opts["d1"].Missions)
 	}
 }
+
+func TestDefaultLimits(t *testing.T) {
+	h := newHarness(t, Config{}, nil)
+	if h.m.cfg.MaxRooms != 32 || h.m.cfg.MaxRoomsPerIP != 2 {
+		t.Fatalf("defaults = %d rooms, %d per IP; want 32, 2", h.m.cfg.MaxRooms, h.m.cfg.MaxRoomsPerIP)
+	}
+}

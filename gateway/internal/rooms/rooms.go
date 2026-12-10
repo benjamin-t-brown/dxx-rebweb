@@ -208,7 +208,7 @@ func invalid(format string, args ...any) *Error {
 }
 
 const (
-	defaultMaxRooms = 8
+	defaultMaxRooms = 32
 	defaultMaxPerIP = 2
 	defaultGrace    = 60 * time.Second
 	defaultReady    = 8 * time.Second
