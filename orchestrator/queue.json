@@ -772,6 +772,153 @@
       ],
       "total_duration_sec": 44.71,
       "blocked_reason": null
+    },
+    {
+      "id": "L-06",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Server-List SSE: Stop Pushing a Full Snapshot Every Poll Because of Gateway ping_ms Jitter",
+      "description": "PRODUCTION FINDING (2026-12-10, live dxx.revirtualis.com at 394cbbc30): with both static servers idle and nothing changing, GET /api/servers/stream pushes a full `servers` snapshot (~950 bytes) to every open page every ~5 s, which is every registry poll. Diffing consecutive pushes showed that the only changed field, apart from the ignored updated_at/uptime_sec, is the top-level Server.PingMS (`ping_ms`, the gateway->server RPC round trip set in gateway/internal/registry/registry.go:447 `out.PingMS = int(time.Since(start) / time.Millisecond)`). It jitters between about 1 and 35 ms on every poll (observed 35 -> 1 -> 17). That defeats sameListing() in gateway/internal/registry/stream.go:96-102, so L-02's 'pushes only real changes' goal is not met in production.\nFIX: in sameListing, ignore the top-level PingMS the same way UpdatedAt and UptimeSec are ignored: zero it on both copies before reflect.DeepEqual, and extend the existing comment to say that gateway->server ping jitter must not trigger a push on its own. Payloads keep carrying the current ping_ms, because the JSON API still exposes it. After L-07 the web shell no longer displays it, so a value that is up to one change stale is fine. Do NOT change player_list[].ping_ms handling (registry.go:65), handleServers, poll cadence, coalesce or heartbeat. The ?id= path also uses sameListing and gets the same benefit.\nTEST: in gateway/internal/registry/stream_test.go add a focused test (follow TestStreamSnapshotsAndChanges's helpers: short coalesce, nextFrame, quietStream). After the initial snapshot, (a) a change that only moves PingMS produces no frame (quietStream), and (b) a real change such as players or state still produces a frame, and that frame carries the latest ping_ms. A table test on sameListing is also acceptable if it covers both cases. Touch only stream.go and stream_test.go. Do not commit.",
+      "depends_on": [
+        "L-05"
+      ],
+      "target_files": [
+        "gateway/internal/registry/stream.go",
+        "gateway/internal/registry/stream_test.go"
+      ],
+      "acceptance_criteria": [
+        "sameListing ignores top-level PingMS, as it does UpdatedAt and UptimeSec, so ping jitter alone never sends an SSE frame; every other field change is still detected.",
+        "Payloads still carry ping_ms; player_list ping handling, handleServers, coalesce and heartbeat are unchanged.",
+        "A new registry test proves that a PingMS-only change sends no frame and that a real listing change does; go test -race for ./internal/registry passes."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/registry/"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "One-line comparison change plus one test; exact location given. User choice (2026-12-10): Sonnet medium implements, Sonnet high reviews."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T19:33:40Z",
+          "finished_at": "2026-12-10T19:34:26Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-06\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 27.78,
+            "status": "DONE",
+            "summary": "sameListing in stream.go now zeroes top-level PingMS on both copies before reflect.DeepEqual, as it already does for UpdatedAt and UptimeSec. The comment now says gateway->server ping jitter must not trigger a push on its own. Payloads still carry ping_ms. I did not touch player_list ping handling, handleServers, coalesce or heartbeat. I added TestStreamIgnoresPingJitter to stream_test.go. After the initial snapshot, three PingMS-only polls produce no frame (quietStream). A change to players plus ping_ms then produces a frame carrying players:2 and the latest ping_ms:9. go test -race passes for ./internal/registry.",
+            "files_changed": [
+              "gateway/internal/registry/stream.go",
+              "gateway/internal/registry/stream_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/registry/",
+                "passed": true,
+                "notes": "ok github.com/dxx-rebirth/dxx-gateway/internal/registry 3.287s"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 13.22,
+            "verdict": "APPROVE",
+            "summary": "The diff is minimal and matches the spec. sameListing now also zeroes top-level PingMS on both copies before reflect.DeepEqual, and the comment is extended. Only stream.go and stream_test.go changed, apart from the orchestrator queue file. The new test TestStreamIgnoresPingJitter covers both required cases, and the orchestrator ran go test -race with a pass. I did not run the tests myself, per the light-review rules.",
+            "acceptance_checks": [
+              {
+                "criterion": "sameListing ignores top-level PingMS like UpdatedAt and UptimeSec; all other field changes still detected",
+                "passed": true,
+                "evidence": "stream.go adds `a.PingMS, b.PingMS = 0, 0` next to the UpdatedAt and UptimeSec zeroing, before reflect.DeepEqual. All other fields are still compared. The comment now says ping jitter must not trigger a push on its own."
+              },
+              {
+                "criterion": "Payloads still carry ping_ms; player_list ping handling, handleServers, coalesce and heartbeat unchanged",
+                "passed": true,
+                "evidence": "The diff touches only the sameListing body and its comment. The zeroing is applied to local value copies, so stored and serialized servers keep their PingMS. The test asserts the frame contains `\"ping_ms\":9`. Nothing else in stream.go or registry.go was modified."
+              },
+              {
+                "criterion": "New registry test proves PingMS-only change sends no frame and a real change does; go test -race passes",
+                "passed": true,
+                "evidence": "TestStreamIgnoresPingJitter takes the initial snapshot, stores three PingMS-only polls (1, 17, 3), and calls quietStream for 3 coalesce periods. It then stores a change to players=2 and ping_ms=9 and expects a frame containing `\"players\":2` and `\"ping_ms\":9`. The orchestrator's verification of `go test -race -count=1 ./internal/registry/` passed."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 4.58,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-06\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/registry/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 4.58,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t3.287s"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 45.99,
+      "blocked_reason": null
+    },
+    {
+      "id": "L-07",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Remove the Misleading RTT Column and /api/ping Probe From the Web Server Browser",
+      "description": "USER DECISION (2026-12-10): the server-list 'RTT' is not the game's latency, so remove it entirely. It measured one HTTPS GET /api/ping through Cloudflare once a minute and added the gateway->server status RPC time (ping_ms) on top, showing 90-130 ms for a server on the user's LAN. The real game RTT is already shown in game by #transport-hud through Module.dxxOnTransport ('<transport> · RTT x ms · Jitter y ms'). That display stays exactly as it is.\nREMOVE from gateway/web/play/shell.js: `let rtt = null;` (~line 70); rttClass (~659); the RTT <td> block in renderServers (~738-746); the ' - gateway RTT ' suffix on #server-status (~785, so it reads just 'N of M servers shown'); rttTimer, rttRequest, nextRttAt and probeRtt() (~795-822); the rtt cleanup in syncServerBrowser (~829-832); and the probeRtt() call (~843). Update the 'Request budget' comment above (~787-791) so it no longer mentions a ping. Change the server-table details/roster row `td.colSpan = 6` (~773) to 5. Do NOT touch the replays table's colSpan = 6 (~3430).\ngateway/web/play/browser.js: delete measureRtt and formatRtt and their entries in the exported api object (~326-327), and update the header comment (lines 2-3) so it no longer mentions RTT or /api/ping.\ngateway/web/play/index.html (~79-81): remove the <col class=\"col-rtt\"> and the <th class=\"col-rtt rtt\">RTT</th>.\ngateway/web/play/shell.css (~340-366): remove the col-rtt width rule, the col-rtt alignment rule and the .rtt-good/.rtt-ok/.rtt-bad colours. Give the freed 13% to name and map so the widths still total 100%, e.g. name 32% and map 31%, keeping mode 13%, players 10% and join 14%. Update the layout comment so it no longer mentions the RTT column.\nTESTS: gateway/web/play_shell_test.js. Drop the RTT colgroup/header/CSS assertions (~44-50), keeping a colgroup-order assertion for name, mode, map, players and join. Drop the formatRtt asserts (~1602-1608). Change the row helpers and details-row checks from 6 columns to 5 (~2053-2055 `children.length === 6`/`children[5]` -> 5/`children[4]`, ~2680, ~2690 colSpan 6 -> 5 and its message). Leave the #transport-hud test (~3773-3777) unchanged. gateway/web/play_join_test.js: rowFor/joinButton (~189-191) become 5 cells with join at children[4], and the comment drops RTT. In listingStreamScenarios (~2091-2120), replace the requests('/api/ping') counts with assertions that /api/ping is never requested, keeping every stream and visibility assertion. The /api/ping mock reply (~117) can stay or go. gateway/web/play_test.js (~233-252): remove the measureRtt cases and 'RTT' from the comment.\nAdd an assertion somewhere in the shell tests that the rendered server row has no RTT cell and that the page never fetches /api/ping.\nOUT OF SCOPE: keep the gateway's GET /api/ping endpoint and the ping_ms API field (Go side; L-06 handles stream dedup). Do not change the transport HUD. grep -rn -i 'rtt' gateway/web/play should afterwards only hit the transport HUD code. Do not commit.",
+      "depends_on": [
+        "L-05"
+      ],
+      "target_files": [
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js",
+        "gateway/web/play_test.js"
+      ],
+      "acceptance_criteria": [
+        "The multiplayer server table has five columns (Server, Mode, Map, Players, Join) with no RTT header or cell; widths total 100% and the details/roster row spans 5.",
+        "The web shell never requests /api/ping; the probe timer, measureRtt and formatRtt are gone, and #server-status reads 'N of M servers shown' with no gateway RTT suffix.",
+        "The in-game #transport-hud RTT/Jitter display and its test are unchanged; the replays table is untouched.",
+        "play_shell_test.js, play_join_test.js and play_test.js all pass, with assertions that no RTT cell is rendered and that no /api/ping request is made."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js",
+        "node gateway/web/play_join_test.js",
+        "node gateway/web/play_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Mechanical removal across JS/HTML/CSS and three test files with exact line references. User choice (2026-12-10): Sonnet medium implements, Sonnet high reviews."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "history": [],
+      "total_duration_sec": 0,
+      "blocked_reason": null
     }
   ]
 }

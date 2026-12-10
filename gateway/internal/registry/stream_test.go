@@ -159,6 +159,35 @@ func TestStreamSnapshotsAndChanges(t *testing.T) {
 	}
 }
 
+func TestStreamIgnoresPingJitter(t *testing.T) {
+	now := time.Unix(100, 0)
+	r := New(Options{Servers: []ServerConfig{{ID: "arena"}}, Now: func() time.Time { return now }})
+	r.streams.coalesce = 100 * time.Millisecond
+	entry := r.servers["arena"]
+	initial := Server{ID: "arena", Name: "Arena", Online: true, UpdatedAt: now, PingMS: 35}
+	r.storePoll(entry, &initial)
+	s := streamServer(t, r)
+	res, _ := streamRequest(t, s, "/api/servers/stream", "")
+	frames := streamFrames(t, res)
+	streamData(t, nextFrame(t, frames), "servers")
+
+	for _, ping := range []int{1, 17, 3} {
+		jitter := initial
+		jitter.PingMS = ping
+		r.storePoll(entry, &jitter)
+	}
+	quietStream(t, frames, 3*r.streams.coalesce)
+
+	change := initial
+	change.PingMS = 9
+	change.Players = 2
+	r.storePoll(entry, &change)
+	got := streamData(t, nextFrame(t, frames), "servers")
+	if !strings.Contains(got, `"players":2`) || !strings.Contains(got, `"ping_ms":9`) {
+		t.Fatalf("real change frame lacks latest players/ping_ms: %s", got)
+	}
+}
+
 func TestStreamRoomVisibility(t *testing.T) {
 	r := New(Options{Servers: []ServerConfig{{ID: "arena"}}})
 	r.streams.coalesce = 20 * time.Millisecond

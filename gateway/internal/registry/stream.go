@@ -95,9 +95,12 @@ func (r *Registry) serverSnapshot() serversSnapshot {
 
 func sameListing(a, b Server) bool {
 	// Poll timestamps and elapsed uptime advance even when the listing is
-	// unchanged. Still include both fields in the payload sent to clients.
+	// unchanged, and the gateway->server ping jitters on every poll, so none
+	// of them may trigger a push on their own. Still include all three fields
+	// in the payload sent to clients.
 	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
 	a.UptimeSec, b.UptimeSec = 0, 0
+	a.PingMS, b.PingMS = 0, 0
 	return reflect.DeepEqual(a, b)
 }
 
