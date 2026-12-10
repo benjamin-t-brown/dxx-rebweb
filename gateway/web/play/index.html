@@ -11,6 +11,16 @@
 <body>
 <div id="viewport">
 	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+	<div id="boot-overlay" hidden role="status" aria-live="polite">
+		<svg id="boot-missile" viewBox="0 0 64 64" width="96" height="96" aria-hidden="true">
+			<path class="flame" d="M26 46 L32 62 L38 46 Z"/>
+			<path class="fin" d="M26 36 L16 50 L26 46 Z M38 36 L48 50 L38 46 Z"/>
+			<rect class="body" x="26" y="18" width="12" height="30" rx="2"/>
+			<path class="nose" d="M26 18 Q32 2 38 18 Z"/>
+			<circle class="window" cx="32" cy="28" r="2.5"/>
+		</svg>
+		<div id="boot-status">Loading…</div>
+	</div>
 	<div id="transport-hud" hidden title="Round-trip time and smoothed variation in round-trip time"></div>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
 	<div id="vote" hidden></div>

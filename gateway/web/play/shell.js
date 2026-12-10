@@ -952,6 +952,22 @@
 		$('mission-fill').style.width = pct + '%';
 	}
 
+	// The "Loading..." overlay covers the black canvas from Join/Start until the
+	// engine reports gameplay, a fatal error, or exit.
+	function setBootStatus(text) {
+		const o = $('boot-overlay');
+		if (!o)
+			return;
+		$('boot-status').textContent = text;
+		o.hidden = false;
+	}
+
+	function hideBootOverlay() {
+		const o = $('boot-overlay');
+		if (o)
+			o.hidden = true;
+	}
+
 	function boot(opts) {
 		if (booted || importing)
 			return;
@@ -961,6 +977,7 @@
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		closeModals();
+		setBootStatus('Loading…');
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
 			.concat(DxxShareware.engineArgs(game, cachedSizes));
 		// Joining a server goes straight into the match: no intro screens or
@@ -997,16 +1014,17 @@
 			arguments: args,
 			print: append,
 			printErr: append,
-			onAbort: function (what) { window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
-			onExit: function (code) { append('exited with status ' + code); onEngineExit(); },
+			onAbort: function (what) { hideBootOverlay(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
+			onExit: function (code) { hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
 			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.
 			dxxDataFiles: [],
 			dxxOnDataProgress: function (p) { append('data ' + p.path + ' ' + p.received + '/' + p.total); },
-			dxxOnDataError: function (e) { window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
+			dxxOnDataError: function (e) { hideBootOverlay(); window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
 			dxxOnPointerLockChange: function (locked) { pointerLocked = !!locked; document.body.classList.toggle('pointer-locked', !!locked); updateHint(); },
 			dxxOnFocusChange: function (wanted) { captureWanted = !!wanted; updateHint(); },
 			dxxOnVoteState: function (s) { vote.update(s); },
 			dxxOnServerNotice: function (severity, text) { toast(severity, text); },
+			dxxOnStartHeld: function () { if (!gameplayActive) setBootStatus('Waiting for other pilots…'); },
 			dxxOnTransport: function (info) {
 				transportHUD.hidden = !info;
 				transportHUD.textContent = info ? info.transport + ' · RTT ' + ms(info.rtt) + ' · Jitter ' + ms(info.jitter) : '';
@@ -1018,14 +1036,28 @@
 				canvas.focus();
 				watchBootRoom();
 				if (opts.join) {
+					if (!gameplayActive)
+						setBootStatus('Connecting…');
 					if (!Module.dxxWebConnectServer(opts.join, pilotName(), opts.joinName))
 						toast(2, 'Could not join: invalid server address');
 				}
 			}],
 		};
+		// The engine flips this flag (pre.js dxxSetGameplayActive); the overlay follows it.
+		let gameplayActive = false;
+		Object.defineProperty(window.Module, 'dxxGameplayActive', {
+			enumerable: true, configurable: true,
+			get: function () { return gameplayActive; },
+			set: function (v) {
+				gameplayActive = !!v;
+				if (gameplayActive)
+					hideBootOverlay();
+			},
+		});
 		const script = document.createElement('script');
 		script.src = (webConfig.game_base || '/game') + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js';
 		script.onerror = function () {
+			hideBootOverlay();
 			window.dxxFatal = 'cannot load ' + script.src;
 			append(window.dxxFatal);
 			booted = false;
@@ -3791,7 +3823,7 @@
 	ensureProfile();
 	setupSettings();
 	canvas.addEventListener('click', function () { canvas.focus(); });
-	window.addEventListener('error', function (e) { window.dxxFatal = e.message; });
+	window.addEventListener('error', function (e) { window.dxxFatal = e.message; hideBootOverlay(); });
 
 	window.DxxShell = {pilotName: pilotName, setGame: setGame, start: start, joinServer: joinServer, refreshData: refreshData,
 		loadZipFile: loadZipFile, loadZipUrl: loadZipUrl, loadInviteZipFile: loadInviteZipFile, clearGame: clearGame, openDataModal: openDataModal,

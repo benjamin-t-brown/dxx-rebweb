@@ -3772,6 +3772,42 @@ setImmediate(async () => {
 	assert.strictEqual(transportHUD.textContent, 'WSS · RTT — · Jitter —');
 	M.dxxOnTransport(null);
 	assert.strictEqual(transportHUD.hidden, true);
+	// Boot overlay: Loading, Connecting, Waiting for pilots, hidden at gameplay and on fatal.
+	{
+		const overlay = el('boot-overlay'), status = el('boot-status');
+		assert.strictEqual(overlay.hidden, false, 'the overlay shows once a join starts');
+		assert.strictEqual(status.text, 'Connecting…', 'postRun opened the transport');
+		M.dxxOnStartHeld();
+		assert.strictEqual(status.text, 'Waiting for other pilots…');
+		assert.strictEqual(overlay.hidden, false);
+		M.dxxGameplayActive = true;
+		assert.strictEqual(overlay.hidden, true, 'gameplay hides the overlay');
+		M.dxxOnStartHeld();
+		assert.strictEqual(overlay.hidden, true, 'a late start hold does not bring it back');
+		M.dxxGameplayActive = false;
+		overlay.hidden = false;
+		M.onAbort('boom');
+		assert.strictEqual(overlay.hidden, true, 'a fatal abort uncovers the error');
+		overlay.hidden = false;
+		M.dxxOnDataError(new Error('x'));
+		assert.strictEqual(overlay.hidden, true, 'a data error uncovers the error');
+		// A second boot in the same tab (after a failed engine load) shows it again.
+		scripts[0].onerror();
+		assert.strictEqual(overlay.hidden, true, 'a load error hides it');
+		sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
+		assert.strictEqual(scripts.length, 2);
+		assert.strictEqual(overlay.hidden, false, 'the next match shows it again');
+		assert.strictEqual(status.text, 'Loading…');
+		sandbox.Module.dxxGameplayActive = true;
+		assert.strictEqual(overlay.hidden, true);
+		sandbox.Module.dxxGameplayActive = false;
+		assert.ok(/id="boot-overlay"[\s\S]*<svg[\s\S]*id="boot-status"/.test(html), 'overlay holds an SVG missile and the status');
+		assert.ok(/#boot-missile\s*\{[^}]*animation:[^}]*boot-spin/.test(css), 'the missile spins');
+		assert.ok(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*boot-pulse/.test(css), 'reduced motion pulses instead');
+		assert.ok(/#boot-overlay\s*\{[^}]*pointer-events:\s*none/.test(css), 'the overlay never takes the pointer');
+		M.dxxGameplayActive = false;
+		sandbox.Module = M;
+	}
 	// Engine exit reloads back to the server browser; abort must not.
 	M.dxxGameplayActive = true;
 	let flushes = 0;

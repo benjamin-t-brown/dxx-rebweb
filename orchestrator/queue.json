@@ -1685,10 +1685,128 @@
         "rationale": "UI overlay plus a tiny emscripten callback. User preference (2026-12-10): Sonnet medium implements, Sonnet high reviews."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
-      "total_duration_sec": 0,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T21:37:14Z",
+          "finished_at": "2026-12-10T21:40:42Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-10\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 134.89,
+            "status": "DONE",
+            "summary": "Added a boot overlay (#boot-overlay) inside #viewport with an original inline-SVG missile and a status line. It shows 'Loading…' from boot(), then 'Connecting…' in postRun when joining a server, then 'Waiting for other pilots…' when the engine calls the new Module.dxxOnStartHeld. shell.js defines a getter/setter on Module.dxxGameplayActive, so the overlay hides as soon as pre.js (or leaveEngine) sets it true. It also hides on onAbort, onExit, dxxOnDataError, script load error and window 'error', so the existing error UI is never covered. The overlay has pointer-events:none. The CSS spins the missile with a keyframe animation and swaps to an opacity pulse under prefers-reduced-motion; there are no polling loops. net_udp.cpp gains an EM_JS dxx_web_start_held() hook, called from the upid::start_hold handler under #ifdef __EMSCRIPTEN__ and only on the false→true transition. pre.js needed no change, because Module.dxxOn* callbacks are set directly by the shell. play_shell_test.js now covers the SVG and reduced-motion CSS rules, the Loading, Connecting and Waiting phases, hide on gameplay and on abort or data error, and reappearing for a second boot in the same tab. That second boot is driven by a failed script load, since boot() is one-shot per page. Wasm and dedicated builds succeeded; the three node suites pass.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js",
+              "similar/main/net_udp.cpp"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "d1x and d2x wasm built, net_udp.cpp compiled cleanly"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "dedicated build completed unchanged"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/pre_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok, play_join_test.js ok, pre_test ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 44.71,
+            "verdict": "APPROVE",
+            "summary": "The change meets every acceptance criterion. It adds a #boot-overlay inside #viewport with an original inline-SVG missile, a CSS spin, and an opacity pulse under reduced motion. The status text follows the phases: 'Loading…' in boot(), 'Connecting…' in postRun, and 'Waiting for other pilots…' from the new dxxOnStartHeld callback. A getter/setter on Module.dxxGameplayActive hides the overlay when pre.js, leaveEngine or onExit sets it. It also hides on abort, exit, data error, script load error and window 'error'. The new EM_JS hook dxx_web_start_held sits inside the `#ifdef __EMSCRIPTEN__` block that starts at net_udp.cpp:3926, and its call site is also guarded. Native and dedicated builds are therefore unchanged, and the orchestrator reports both the wasm and dedicated builds and all three node suites passed. I read the diff and did not re-run anything. Two minor gaps remain, listed under issues.",
+            "acceptance_checks": [
+              {
+                "criterion": "From Join/Start until gameplay, the canvas area shows a centred status ('Loading…' / 'Connecting…' / 'Waiting for other pilots…') with an original SVG missile rotating via CSS; reduced-motion users get a pulse instead.",
+                "passed": true,
+                "evidence": "index.html adds #boot-overlay with an inline SVG missile (body, nose, fins, flame) and #boot-status. shell.css sets #boot-overlay as an absolutely positioned flex column centred over the canvas, and #boot-missile uses the boot-spin keyframe. A prefers-reduced-motion: reduce rule swaps it for boot-pulse. Colours come from the existing var(--accent-teal), plus a max-width: 480px font-size rule for phones. shell.js calls setBootStatus('Loading…') in boot() and setBootStatus('Connecting…') in postRun when joining. dxxOnStartHeld sets 'Waiting for other pilots…'."
+              },
+              {
+                "criterion": "The engine notifies the page when the server holds the start (emscripten build only); native and dedicated builds compile unchanged.",
+                "passed": true,
+                "evidence": "net_udp.cpp:3960 defines EM_JS dxx_web_start_held, which calls Module.dxxOnStartHeld if it exists. It is inside the `#ifdef __EMSCRIPTEN__` block that begins at line 3926. The call in the upid::start_hold handler is wrapped in `#ifdef __EMSCRIPTEN__` and fires only on the false→true transition of UDP_client_start_held. The dedicated build passed in the orchestrator verification."
+              },
+              {
+                "criterion": "The overlay hides as soon as Module.dxxGameplayActive is true, never covers fatal/exit error messages, never blocks pointer lock, and reappears for each new match in the same tab.",
+                "passed": true,
+                "evidence": "shell.js defines an accessor on window.Module.dxxGameplayActive whose setter hides the overlay when the value becomes true. pre.js:894 and 1113 and leaveEngine all assign through it. hideBootOverlay is called from onAbort, onExit, dxxOnDataError, script.onerror and the window 'error' handler. The overlay has pointer-events: none, and its z-index of 10 is below the toasts (14) and mission-overlay (13). Engine exit reloads the page, so a new match is a fresh boot() that shows the overlay again. The test covers a second boot after a script load error."
+              },
+              {
+                "criterion": "play_shell_test.js (and pre_test.js if touched) cover show, phase-text, hide and reappear; all web suites and the wasm build pass.",
+                "passed": true,
+                "evidence": "The play_shell_test.js diff asserts the Connecting, Waiting, hide-on-gameplay, hide-on-abort, hide-on-data-error, load-error and reappear-on-second-boot cases. It also checks the SVG, spin, reduced-motion and pointer-events CSS. pre.js is untouched, so pre_test.js needs no change. The orchestrator log shows the wasm build, the dedicated build and all three node suites passing."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/shell.js",
+                "description": "The 'Loading…' phase assertion only covers the second boot (after a failed script load). The first boot's 'Loading…' text is overwritten by 'Connecting…' before the assertions run, so that path is not asserted directly. There is also no test for a hide on the window 'error' event.",
+                "required_fix": "Optional: assert the status text right after the first boot() and add a window 'error' event hide assertion."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/shell.css",
+                "description": "The overlay background is opaque black, so any engine-drawn menu or prompt shown before gameplay (for example an in-engine password or mission screen) is hidden behind it until gameplay becomes active.",
+                "required_fix": "None required by the spec. Consider hiding the overlay on engine-menu states if such prompts exist."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 27.87,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-10\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 2.38,
+                "tail": "DXX-Archive.3: checking whether compiler accepts option -Wredundant-decls...(cached) yes\nDXX-Archive.3: checking whether to build runtime tests...no\nDXX-Archive.3: CHOST: None\nDXX-Archive.3: CXX: 'C:/progs/emsdk/upstream/emscripten/em++.bat'\nDXX-Archive.3: CPPDEFINES: [('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0)]\nDXX-Archive.3: CPPPATH: ['C:/progs/dxx-rebirth-dedicated/build-wasm/adlmidi-install/include', 'C:/progs/dxx-rebirth-dedicated/build-wasm/physfs-install/include', 'common/include', 'common/main', '.', 'build-wasm/']\nDXX-Archive.3: CPPFLAGS: []\nDXX-Archive.3: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-include', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wno-braced-scalar-init', ('-fvisibility=hidden',), ('-Wsuggest-override',), ('-Wold-style-cast',), ('-Wredundant-decls',)]\nDXX-Archive.3: LIBS: ['ADLMIDI', 'png', 'physfs', 'SDL2']\nDXX-Archive.3: LINKFLAGS: ['-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-sDISABLE_EXCEPTION_CATCHING=0', '-Wno-limited-postlink-optimizations', '-sMIN_WEBGL_VERSION=1', '-sMAX_WEBGL_VERSION=1', '-sALLOW_MEMORY_GROWTH=1', '-sASYNCIFY', '-sASYNCIFY_STACK_SIZE=262144', '-sSTACK_SIZE=1048576', '-lidbfs.js', '-sFORCE_FILESYSTEM=1', '-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap', '--pre-js', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js', '--js-library', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js']\nDXX-Archive.3: $CCACHE_PREFIX: None\nDXX-Archive.3: $DISTCC_HOSTS: None\nD1X-Rebirth.1: compiling on 'win32'/None for 'emscripten' into build-wasm/ with prefix list ('d1x', '')\nD1X-Rebirth.1: default sharepath is None\nD1X-Rebirth.1: CHOST: None\nD1X-Rebirth.1: CXX: 'C:/progs/emsdk/upstream/emscripten/em++.bat'\nD1X-Rebirth.1: CPPDEFINES: deque([('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 0), ('NDEBUG',), ('RELEASE',), ('DXX_BUILD_DESCENT', 1), ('__STDC_FORMAT_MACROS',)])\nD1X-Rebirth.1: CPPPATH: ['C:/progs/dxx-rebirth-dedicated/build-wasm/adlmidi-install/include', 'C:/progs/dxx-rebirth-dedicated/build-wasm/physfs-install/include', 'common/include', 'common/main', '.', 'build-wasm/', 'd1x-rebirth/main']\nD1X-Rebirth.1: CPPFLAGS: []\nD1X-Rebirth.1: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-include', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wno-unused-lambda-capture', '-Wno-gnu-string-literal-operator-template', '-Wno-braced-scalar-init', '-fvisibility=hidden', '-Wsuggest-override', '-Wold-style-cast', '-Wredundant-decls']\nD1X-Rebirth.1: LIBS: ['ADLMIDI', 'png', 'physfs', 'SDL2', 'm']\nD1X-Rebirth.1: LINKFLAGS: ['-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-sDISABLE_EXCEPTION_CATCHING=0', '-Wno-limited-postlink-optimizations', '-sMIN_WEBGL_VERSION=1', '-sMAX_WEBGL_VERSION=1', '-sALLOW_MEMORY_GROWTH=1', '-sASYNCIFY', '-sASYNCIFY_STACK_SIZE=262144', '-sSTACK_SIZE=1048576', '-lidbfs.js', '-sFORCE_FILESYSTEM=1', '-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap', '--pre-js', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js', '--js-library', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js']\nD1X-Rebirth.1: $CCACHE_PREFIX: None\nD1X-Rebirth.1: $DISTCC_HOSTS: None\nD2X-Rebirth.2: compiling on 'win32'/None for 'emscripten' into build-wasm/ with prefix list ('d2x', '')\nD2X-Rebirth.2: default sharepath is None\nD2X-Rebirth.2: CHOST: None\nD2X-Rebirth.2: CXX: 'C:/progs/emsdk/upstream/emscripten/em++.bat'\nD2X-Rebirth.2: CPPDEFINES: deque([('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 0), ('NDEBUG',), ('RELEASE',), ('DXX_BUILD_DESCENT', 2), ('__STDC_FORMAT_MACROS',)])\nD2X-Rebirth.2: CPPPATH: ['C:/progs/dxx-rebirth-dedicated/build-wasm/adlmidi-install/include', 'C:/progs/dxx-rebirth-dedicated/build-wasm/physfs-install/include', 'common/include', 'common/main', '.', 'build-wasm/', 'd2x-rebirth/main']\nD2X-Rebirth.2: CPPFLAGS: []\nD2X-Rebirth.2: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-include', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wno-unused-lambda-capture', '-Wno-gnu-string-literal-operator-template', '-Wno-braced-scalar-init', '-fvisibility=hidden', '-Wsuggest-override', '-Wold-style-cast', '-Wredundant-decls']\nD2X-Rebirth.2: LIBS: ['ADLMIDI', 'png', 'physfs', 'SDL2', 'm']\nD2X-Rebirth.2: LINKFLAGS: ['-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-sDISABLE_EXCEPTION_CATCHING=0', '-Wno-limited-postlink-optimizations', '-sMIN_WEBGL_VERSION=1', '-sMAX_WEBGL_VERSION=1', '-sALLOW_MEMORY_GROWTH=1', '-sASYNCIFY', '-sASYNCIFY_STACK_SIZE=262144', '-sSTACK_SIZE=1048576', '-lidbfs.js', '-sFORCE_FILESYSTEM=1', '-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap', '--pre-js', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js', '--js-library', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js']\nD2X-Rebirth.2: $CCACHE_PREFIX: None\nD2X-Rebirth.2: $DISTCC_HOSTS: None\nscons: done reading SConscript files.\nscons: Building targets ...\nscons: `.' is up to date.\nscons: done building targets."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 1.08,
+                "tail": "DXX-Archive.3: $CCACHE_PREFIX: None\nDXX-Archive.3: $DISTCC_HOSTS: None\nD1X-Rebirth.1: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d1x', '')\nD1X-Rebirth.1: default sharepath is None\nD1X-Rebirth.1: CHOST: 'x86_64-w64-mingw32'\nD1X-Rebirth.1: CXX: 'x86_64-w64-mingw32-g++'\nD1X-Rebirth.1: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 1), ('__STDC_FORMAT_MACROS',)])\nD1X-Rebirth.1: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd1x-rebirth/main']\nD1X-Rebirth.1: CPPFLAGS: []\nD1X-Rebirth.1: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD1X-Rebirth.1: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD1X-Rebirth.1: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD1X-Rebirth.1: RC: 'windres'\nD1X-Rebirth.1: RCFLAGS: []\nD1X-Rebirth.1: $CCACHE_PREFIX: None\nD1X-Rebirth.1: $DISTCC_HOSTS: None\nD2X-Rebirth.2: dedicated=1: forcing opengl=False\nD2X-Rebirth.2: dedicated=1: forcing sdlimage=False\nD2X-Rebirth.2: dedicated=1: forcing sdlmixer=False\nD2X-Rebirth.2: dedicated=1: forcing screenshot='none'\nD2X-Rebirth.2: dedicated=1: forcing max_joysticks=0\nD2X-Rebirth.2: dedicated=1: forcing windows_minidump=False\nD2X-Rebirth.2: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d2x', '')\nD2X-Rebirth.2: default sharepath is None\nD2X-Rebirth.2: CHOST: 'x86_64-w64-mingw32'\nD2X-Rebirth.2: CXX: 'x86_64-w64-mingw32-g++'\nD2X-Rebirth.2: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 2), ('__STDC_FORMAT_MACROS',)])\nD2X-Rebirth.2: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd2x-rebirth/main']\nD2X-Rebirth.2: CPPFLAGS: []\nD2X-Rebirth.2: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD2X-Rebirth.2: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD2X-Rebirth.2: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD2X-Rebirth.2: RC: 'windres'\nD2X-Rebirth.2: RCFLAGS: []\nD2X-Rebirth.2: $CCACHE_PREFIX: None\nD2X-Rebirth.2: $DISTCC_HOSTS: None\nscons: done reading SConscript files.\nscons: Building targets ...\nscons: `.' is up to date.\nscons: done building targets."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/pre_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 24.41,
+                "tail": "exited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\npre_test ok\nLoading game data failed: Error: Retail game data is already installed, so the demo files were not written.\n    at dxxFetchMissingData (pre.js:278:9)\n    at runNextTicks (node:internal/process/task_queues:64:5)\n    at process.processImmediate (node:internal/timers:472:9)\nLoading game data failed: Error: Retail game data is already installed, so the demo files were not written.\n    at dxxFetchMissingData (pre.js:278:9)\n    at runNextTicks (node:internal/process/task_queues:64:5)\n    at process.processImmediate (node:internal/timers:472:9)\nLoading game data failed: Error: Retail game data is already installed, so the demo files were not written.\n    at dxxFetchMissingData (pre.js:278:9)\n    at runNextTicks (node:internal/process/task_queues:64:5)\n    at process.processImmediate (node:internal/timers:472:9)\nLoading game data failed: Error: Retail game data is already installed, so the demo files were not written.\n    at dxxFetchMissingData (pre.js:278:9)\n    at runNextTicks (node:internal/process/task_queues:64:5)\n    at process.processImmediate (node:internal/timers:472:9)"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 207.97,
       "blocked_reason": null,
       "review": "full"
     }

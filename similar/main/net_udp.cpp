@@ -3957,6 +3957,11 @@ EM_JS(void, dxx_web_server_notice, (int severity, const char *text), {
 		Module.dxxOnServerNotice(severity, UTF8ToString(text));
 });
 
+EM_JS(void, dxx_web_start_held, (), {
+	if (Module.dxxOnStartHeld)
+		Module.dxxOnStartHeld();
+});
+
 extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_vote_cast(const int option_index)
 {
 	if (option_index >= 0 && option_index < 255)
@@ -4772,7 +4777,13 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 			break;
 		case upid::start_hold:
 			if (length == 1 && Network_status == network_state::waiting && net_udp_sender_is_host(sender_addr))
+			{
+#ifdef __EMSCRIPTEN__
+				if (!UDP_client_start_held)
+					dxx_web_start_held();
+#endif
 				UDP_client_start_held = true;
+			}
 			break;
 		case upid::quit_joining:
 			if (!multi_i_am_master() || length != 1)
