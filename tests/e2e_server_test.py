@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sys
 import select
 import socket
 import struct
@@ -419,6 +420,21 @@ def verify_bursts(http, port, udp_ports):
     print("UDP/WebSocket burst resilience and live gameplay passed", flush=True)
 
 
+def free_udp_port():
+    """Pick a UDP port free for the engine's dual-stack bind (IPv4-only on Windows)."""
+    if sys.platform != "win32" and socket.has_ipv6:
+        try:
+            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                sock.bind(("::", 0))
+                return sock.getsockname()[1]
+        except OSError:
+            pass
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind((LOOPBACK, 0))
+        return sock.getsockname()[1]
+
+
 def verify_single_session(game, work, binary, data, data_mode, pool, catalog, env, flags):
     """A single_session engine serves one match, writes final.json and exits."""
     def start(name, poison=False):
@@ -427,9 +443,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
         if poison:
             # A directory where the result belongs makes the publish step fail.
             (directory / "final.json").mkdir()
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
-            reservation.bind((LOOPBACK, 0))
-            udp_port = reservation.getsockname()[1]
+        udp_port = free_udp_port()
         settings = {
             "game_name": f"{game} {name}", "data_mode": data_mode, "mission_pool": pool,
             "udp_port": udp_port, "max_players": 2, "state_dir": str(directory),
@@ -583,6 +597,15 @@ def run(work):
     try:
         with ExitStack() as reservations:
             def reserve(kind=socket.SOCK_STREAM):
+                if kind == socket.SOCK_DGRAM and sys.platform != "win32" and socket.has_ipv6:
+                    # The engine binds UDP dual-stack, so reserve on [::] too.
+                    try:
+                        sock = reservations.enter_context(socket.socket(socket.AF_INET6, kind))
+                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                        sock.bind(("::", 0))
+                        return sock.getsockname()[1], sock
+                    except OSError:
+                        pass
                 sock = reservations.enter_context(socket.socket(socket.AF_INET, kind))
                 sock.bind((LOOPBACK, 0))
                 return sock.getsockname()[1], sock

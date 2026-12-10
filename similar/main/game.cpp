@@ -166,7 +166,7 @@ namespace {
 
 static window_event_result GameProcessFrame(const d_level_shared_robot_info_state &);
 static bool FireLaser(player_info &, const control_info &Controls);
-static void powerup_grab_cheat_all();
+[[maybe_unused]] static void powerup_grab_cheat_all();
 
 }
 

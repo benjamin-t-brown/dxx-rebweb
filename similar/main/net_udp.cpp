@@ -1154,7 +1154,9 @@ static int udp_open_socket(const transport_slot slot, int port)
 	if (!transport->open(static_cast<uint16_t>(port)))
 	{
 		con_printf(CON_URGENT,"udp_open_socket: socket creation or bind failed (port %i)", port);
+#if !DXX_DEDICATED
 		nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "Port: %i\nCould not open socket.", port);
+#endif
 		return -1;
 	}
 	UDP_Transport.install(slot, std::move(transport));
@@ -1919,7 +1921,11 @@ void net_udp_init()
 	wVersionRequested = MAKEWORD(2, 2);
 	WSACleanup();
 	if (WSAStartup( wVersionRequested, &wsaData))
+#if DXX_DEDICATED
+		con_printf(CON_URGENT, "Cannot init Winsock!");
+#else
 		nm_messagebox_str(menu_title{TXT_ERROR}, nm_messagebox_tie(TXT_OK), menu_subtitle{"Cannot init Winsock!"}); // no break here... game will fail at socket creation anyways...
+#endif
 }
 #endif
 

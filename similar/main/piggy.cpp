@@ -1263,7 +1263,7 @@ int read_hamfile(d_level_shared_robot_info_state &LevelSharedRobotInfoState)
 	return 1;
 }
 
-static void read_sndfile(const int required, const char *const filename)
+[[maybe_unused]] static void read_sndfile(const int required, const char *const filename)
 {
 	int snd_id,snd_version;
 
