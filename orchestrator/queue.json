@@ -684,6 +684,94 @@
       "blocked_reason": null,
       "total_duration_sec": 524.34,
       "review": "full"
+    },
+    {
+      "id": "L-05",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Footer Wording: 'dxx.revirtualis.com provided via the Revirtualis Network'",
+      "description": "USER REQUEST (2026-12-10): in the web shell footer, change the sentence 'DXX-Rebirth provided via the Revirtualis Network.' to 'dxx.revirtualis.com provided via the Revirtualis Network.'. Text change only.\nWHERE: gateway/web/play/index.html line 95 (#footer-note): replace the words `DXX-Rebirth provided via the` right before the Revirtualis Network link with `dxx.revirtualis.com provided via the`. Keep the link, its href https://revirtualis.net, target and rel, and leave the earlier 'like DXX-Rebirth.' in the GPL sentence unchanged. 'dxx.revirtualis.com' is plain text, not a link.\nUpdate the exact-text assertion in gateway/web/play_shell_test.js line 57 to the new sentence: 'This site is free software licensed under the GNU GPL v3, like DXX-Rebirth. Source code. dxx.revirtualis.com provided via the Revirtualis Network.'\nTouch only these two files. Do not commit.",
+      "depends_on": [
+        "L-04"
+      ],
+      "target_files": [
+        "gateway/web/play/index.html",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "The footer reads '... Source code. dxx.revirtualis.com provided via the Revirtualis Network.' with the Revirtualis Network link unchanged; nothing else in the footer changes.",
+        "play_shell_test.js asserts the new sentence and passes."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "fast",
+        "reviewer": "fast",
+        "rationale": "One-phrase copy change; quick lane."
+      },
+      "review": "none",
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T07:15:23Z",
+          "finished_at": "2026-12-10T07:16:08Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-05\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "fast",
+            "exit_code": 0,
+            "duration_sec": 31.58,
+            "status": "DONE",
+            "summary": "Updated the footer to read “dxx.revirtualis.com provided via the Revirtualis Network.” The domain is plain text, and the Revirtualis Network link and GPL wording are unchanged. The updated exact-text assertion passed.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Both the shell and join tests passed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "orchestrator",
+            "model": "-",
+            "tier": "-",
+            "exit_code": 0,
+            "duration_sec": 0.0,
+            "verdict": "APPROVE",
+            "summary": "Quick lane: orchestrator checks passed and every change is inside target_files; no LLM review.",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 12.93,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-05\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 12.93,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 44.71,
+      "blocked_reason": null
     }
   ]
 }

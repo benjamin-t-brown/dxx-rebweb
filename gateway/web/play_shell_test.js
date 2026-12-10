@@ -54,7 +54,7 @@ assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server ta
 assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*max-width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
 assert.ok(!/#server-table\s*\{[^}]*min-width/.test(css) && !/#servers\s*\{[^}]*overflow-x:\s*auto/.test(css) && /#server-table\s*\{[^}]*table-layout:\s*fixed/.test(css), 'the server table fits its container and never scrolls horizontally');
 const footer = html.slice(at('id="footer-note"') + 'id="footer-note">'.length, at('</footer>'));
-assert.strictEqual(footer.replace(/<[^>]+>/g, ''), 'This site is free software licensed under the GNU GPL v3, like DXX-Rebirth. Source code. DXX-Rebirth provided via the Revirtualis Network.');
+assert.strictEqual(footer.replace(/<[^>]+>/g, ''), 'This site is free software licensed under the GNU GPL v3, like DXX-Rebirth. Source code. dxx.revirtualis.com provided via the Revirtualis Network.');
 for (const [label, url] of [
   ['GNU GPL v3', 'https://www.gnu.org/licenses/gpl-3.0.html'],
   ['Source code', 'https://github.com/benjamin-t-brown/dxx-rebweb'],
