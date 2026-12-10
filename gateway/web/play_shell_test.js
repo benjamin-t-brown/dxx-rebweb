@@ -46,15 +46,13 @@ assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class=
 assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
 const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
 assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
-assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*5\.5rem/.test(css), 'the RTT column reserves its width');
+assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*13%/.test(css), 'the RTT column reserves its width');
 assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
-assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*13rem/.test(css), 'the name column reserves a readable width');
-assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*10rem/.test(css), 'the Join column has a fixed width');
+assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*26%/.test(css), 'the name column takes a percentage share');
+assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*14%/.test(css), 'the Join column has a fixed width');
 assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server table has no spectator column');
-assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
-assert.ok(/#server-table\s*\{[^}]*min-width:\s*54.5rem/.test(css) && /#servers\s*\{[^}]*overflow-x:\s*auto/.test(css), 'narrow screens scroll the table instead of collapsing the name');
-assert.ok(/@media \(max-width: 640px\)\s*\{[^}]*#server-table\s*\{[^}]*min-width:\s*51.5rem/.test(css), 'the narrow table has its own scroll width');
-assert.ok(/@media \(max-width: 640px\)\s*\{[\s\S]*?#server-table col\.col-name[^{]*\{[^}]*width:\s*11rem/.test(css), 'the narrow table keeps a fixed name width');
+assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*max-width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
+assert.ok(!/#server-table\s*\{[^}]*min-width/.test(css) && !/#servers\s*\{[^}]*overflow-x:\s*auto/.test(css) && /#server-table\s*\{[^}]*table-layout:\s*fixed/.test(css), 'the server table fits its container and never scrolls horizontally');
 const footer = html.slice(at('id="footer-note"'), at('id="settings-modal"'));
 assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
 assert.ok(!/id="footer-note"[^>]*data-bitmap/.test(html) && /#footer-note\s*\{[^}]*color:\s*#888/.test(css), 'footer text matches the server-status label color');
@@ -64,7 +62,7 @@ assert.ok(/<h2><img id="sp-title" alt="Singleplayer Descent 1"><\/h2>\s*<img id=
 assert.ok(spPage.includes('backtick') && spPage.includes('F11') && spPage.includes('Ctrl+W') && spPage.includes('Alt+F1-F11') && spPage.includes('Esc'), 'Singleplayer page note');
 assert.ok(/data-mode="singleplayer"[^>]*>Singleplayer</.test(topbar) && /data-mode="multiplayer"[^>]*>Multiplayer</.test(topbar), 'Singleplayer / Multiplayer tabs in the top bar');
 assert.ok(topbar.indexOf('id="game-tabs"') < topbar.indexOf('id="mode-tabs"') && !topbar.slice(0, topbar.indexOf('</header>')).includes('id="callsign-field"'), 'game tabs left, mode tabs right, callsign no longer in the top bar');
-assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*<button type="button" id="btn-replays"[^>]*>Replays<\/button>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'Replays and About follow the mode tabs, split by a vertical rule');
+assert.ok(/data-mode="multiplayer"[^>]*>Multiplayer<\/button>\s*<\/div>\s*<span class="topbar-sep"[^>]*><\/span>\s*(?:<!--[\s\S]*?-->\s*)?<button type="button" id="btn-replays"[^>]*\bhidden\b[^>]*>Replays<\/button>\s*<button type="button" id="btn-about"[^>]*>About<\/button>/.test(topbar), 'Replays (hidden for now) and About follow the mode tabs, split by a vertical rule');
 assert.ok(html.indexOf('id="create-section"') < html.indexOf('id="callsign-row"') && html.indexOf('id="callsign-row"') < html.indexOf('<h2>Server Browser</h2>') && html.indexOf('id="callsign-field"') > html.indexOf('id="callsign-row"'), 'Callsign has its own row below the settings row and above the Server Browser');
 assert.ok(/#callsign-row\s*\{[^}]*border-bottom:\s*1px solid #555/.test(css), 'the callsign row has the same divider as the settings row');
 // Create Game: a full-width Server Name header, settings down the left column, Mission Select down the right and the
@@ -94,7 +92,7 @@ assert.ok(/\.mission-filter\s*\{[^}]*display:\s*flex/.test(css), 'Mission Pack a
 assert.ok(/\.about-box\s*\{[^}]*width:\s*min\(520px/.test(css) && /class="about-icon" src="\/assets\/dxx-web\.png"/.test(html), 'About is 520px wide and headed by the app icon');
 assert.ok(html.indexOf('id="title-bar"') < html.indexOf('id="topbar"') && html.includes('DXX-RebWeb - Browser-based classic Descent!') && /id="title-bar">\s*<img class="title-icon" src="\/assets\/dxx-web\.png"/.test(html), 'a title bar with the icon and tagline sits above the top bar');
 assert.ok(/#title-bar\s*\{[^}]*justify-content:\s*center/.test(css), 'the title bar content is centered');
-assert.ok(/body\.sp-page #title-bar\s*\{[^}]*display:\s*none/.test(css), 'the title bar belongs to the server browser, not the Singleplayer page');
+assert.ok(!/sp-page #title-bar/.test(css), 'the title bar shows on both the Multiplayer and Singleplayer pages');
 const ivHtml = html.slice(at('id="invite-modal"'), at('id="callsign-modal"'));
 for (const id of ['iv-callsign', 'iv-callsign-msg', 'iv-data-status', 'iv-data-dropzone', 'iv-data-file', 'iv-data-url', 'iv-data-url-load', 'iv-data-bar', 'iv-data-detail', 'iv-join', 'iv-cancel'])
 	assert.ok(ivHtml.includes('id="' + id + '"'), 'Join Lobby has #' + id);
@@ -244,7 +242,7 @@ const ruleFor = (selector) => {
 	assert.ok(chunk, 'CSS rule for ' + selector);
 	return chunk.split('{')[1];
 };
-assert.ok(/html,\s*body\s*\{[^}]*font:\s*16px[^;]*'NotoSans',\s*sans-serif/.test(css), 'html, body use Noto Sans 16px');
+assert.ok(/html,\s*body\s*\{[^}]*font:\s*20px[^;]*'NotoSans',\s*sans-serif/.test(css), 'html, body use Noto Sans 20px');
 assert.ok(!/\b13px\b/.test(css), 'no legacy 13px UI font left');
 const setBox = ruleFor('.set-box');
 for (const decl of ['width: min(1240px, 100%)', 'height: min(620px, 90vh)', 'display: flex', 'flex-direction: column', 'overflow: hidden'])
@@ -312,7 +310,7 @@ assert.ok(/id="lobby-modal" class="modal" hidden/.test(html), 'the Game Lobby wi
 const lobbyHtml = html.slice(at('id="lobby-modal"'), at('<script src="/missions.js">'));
 for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'Game Lobby has #' + id);
-assert.ok(/<h2 data-bitmap="3">Game Lobby<\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
+assert.ok(/<h2 data-bitmap="3">Game Lobby - <span id="lb-name"><\/span><\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
 for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Mission:', 'Rules:'])
 	assert.ok(lobbyHtml.includes(label), 'Game Lobby shows ' + label);
 assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #launch so the Descent label styles apply');
@@ -327,18 +325,20 @@ assert.ok(/\.cg-check input\s*\{[^}]*display:\s*inline-block/.test(css), 'the wa
 // ---- the lobby layout: game info on top, players (1/5) beside the chat (4/5), then the buttons ----
 assert.ok(lobbyHtml.indexOf('class="lb-info"') < lobbyHtml.indexOf('class="lb-columns"') && lobbyHtml.indexOf('class="lb-columns"') < lobbyHtml.indexOf('class="modal-actions lb-actions"'), 'Lobby: game info, then the two columns, then the buttons');
 assert.ok(lobbyHtml.indexOf('id="lb-roster"') < lobbyHtml.indexOf('id="lb-chat-log"'), 'Lobby: players on the left, chat on the right');
-assert.ok(/id="lb-edit"[^>]*hidden/.test(lobbyHtml) && lobbyHtml.indexOf('id="lb-wait"') < lobbyHtml.indexOf('id="lb-edit"') && lobbyHtml.indexOf('id="lb-edit"') < lobbyHtml.indexOf('class="lb-columns"') && /#create-modal\.editing\s*\{[^}]*z-index/.test(css), 'Lobby: a host-only Edit Game button sits below all the game info and its window stacks above the lobby');
+assert.ok(/id="lb-edit"[^>]*hidden/.test(lobbyHtml) && lobbyHtml.indexOf('id="lb-invite-row"') < lobbyHtml.indexOf('id="lb-edit"') && lobbyHtml.indexOf('id="lb-edit"') < lobbyHtml.indexOf('id="lb-edit-sep"') && lobbyHtml.indexOf('id="lb-edit-sep"') < lobbyHtml.indexOf('id="lb-game"') && /#create-modal\.editing\s*\{[^}]*z-index/.test(css), 'Lobby: a host-only Edit Game button sits above the game info with a separator below it, and its window stacks above the lobby');
 assert.ok(lobbyHtml.indexOf('id="lb-name"') < lobbyHtml.indexOf('id="lb-invite-row"') && lobbyHtml.indexOf('id="lb-invite-row"') < lobbyHtml.indexOf('id="lb-game"'), 'Lobby: the invite link sits at the top, right below the lobby name');
 assert.ok(/\.lb-columns\s*\{[^}]*grid-template-columns:\s*1fr 4fr/.test(css) && /\.lb-box\s*\{[^}]*width:\s*min\(1600px, 100%\)/.test(css), 'Lobby is as wide as Create Game with 1/5 and 4/5 columns');
-for (const gone of ['lb-host-controls', 'lb-mission', 'lb-pack', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time', 'lb-players', 'lb-joinprogress', 'lb-map-canvas', 'lb-data'])
+for (const gone of ['lb-host-controls', 'lb-mission', 'lb-pack', 'lb-level', 'lb-mode-select', 'lb-kills', 'lb-time', 'lb-players', 'lb-joinprogress', 'lb-data'])
 	assert.ok(!lobbyHtml.includes('id="' + gone), 'the Lobby has no #' + gone + ': no game option edits and no Game Data section');
+assert.ok(lobbyHtml.includes('id="lb-map-canvas"') && /\.lb-map-canvas\s*\{[^}]*width:\s*300px;[^}]*height:\s*200px/.test(css) && lobbyHtml.indexOf('id="lb-map"') < lobbyHtml.indexOf('id="lb-view-level"') && lobbyHtml.indexOf('id="lb-view-level"') < lobbyHtml.indexOf('id="lb-map-canvas"'), 'Lobby: the right column holds the mission, View Level and a 300x200 map preview');
+assert.ok(/\.lb-map-canvas\s*\{[^}]*pointer-events:\s*none/.test(css) && /kind === 'lb'\)\s*elements\.still = true/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.js'), 'utf8')), 'Lobby: the map preview is a still image, not interactive');
 
 // ---- persistent post-game lobby and invite links ----
 for (const id of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body', 'lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'post-game lobby has #' + id);
 assert.ok(/id="lb-score-body"/.test(lobbyHtml) && /<th>Kills<\/th><th>Deaths<\/th>/.test(lobbyHtml), 'the post-game summary carries a kills/deaths scoreboard');
 assert.ok(!lobbyHtml.includes('lb-copy-invite') && !lobbyHtml.includes('Copy Invite Link'), 'the lobby has no Copy Invite Link button');
-assert.ok(/Mission: <span id="lb-map"><\/span>\s*<button type="button" id="lb-view-level"[^>]*>View Level<\/button>/.test(lobbyHtml), 'View Level sits next to the Mission');
+assert.ok(/Mission: <span id="lb-map"><\/span><\/p>\s*<button type="button" id="lb-view-level"[^>]*>View Level<\/button>/.test(lobbyHtml), 'View Level sits right below the Mission');
 assert.ok(/function openLevelView\(/.test(js) && !/copyLobbyInvite/.test(js), 'View Level opens the level viewer modal');
 assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary and chat badges have styles');
 assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
@@ -2651,7 +2651,7 @@ async function mapShellChecks() {
 	assert.ok(html.indexOf('/map_preview.js') > html.indexOf('/map_parser.js') && html.indexOf('/map_preview.js') < html.indexOf('/shell.js'),
 		'map_preview.js loads after the parser and before shell.js');
 	assert.ok(/DxxMapPreview\.create\(/.test(js) && /DxxMapParser\.createLevelLoader\(/.test(js), 'the shell wires both modules');
-	assert.ok(!/refreshLobbyPreview/.test(js), 'the Lobby no longer carries a map preview');
+	assert.ok(/refreshLobbyPreview\(/.test(js) && /lb: \{canvas: 'lb-map-canvas'\}/.test(js), 'the Lobby carries a thumbnail map preview');
 	assert.ok(/serverPreview\(s, td\)/.test(js), 'the Server Browser details drawer shows a preview');
 	assert.ok(/refreshCreatePreview\(\)/.test(js), 'the Create Game form drives the preview');
 	assert.ok(/\.map-preview-canvas\s*\{[^}]*aspect-ratio/.test(css) && /\.map-preview-legend-item\[data-key="players"\]\s*\{[^}]*--map-dot/.test(css),

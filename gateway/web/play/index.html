@@ -39,7 +39,8 @@
 				<button type="button" role="tab" data-mode="multiplayer" class="mode-tab">Multiplayer</button>
 			</div>
 			<span class="topbar-sep" aria-hidden="true"></span>
-			<button type="button" id="btn-replays" class="about-link">Replays</button>
+			<!-- Match Replays is not a finished feature: its entry point stays hidden for now (remove the hidden attribute to bring it back). -->
+			<button type="button" id="btn-replays" class="about-link" hidden>Replays</button>
 			<button type="button" id="btn-about" class="about-link">About</button>
 		</div>
 	</header>
@@ -320,7 +321,7 @@
 	<div id="lobby-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Game Lobby">
 		<div class="modal-box lb-box">
 			<button type="button" class="modal-close" data-close="lobby-modal" aria-label="Leave lobby">&times;</button>
-			<h2 data-bitmap="3">Game Lobby</h2>
+			<h2 data-bitmap="3">Game Lobby - <span id="lb-name"></span></h2>
 			<div id="lb-summary" class="lb-summary" hidden aria-live="polite">
 				<h3 id="lb-summary-title"></h3>
 				<p id="lb-summary-winner" class="lb-summary-winner"></p>
@@ -330,14 +331,20 @@
 				</table>
 			</div>
 			<section class="lb-info" aria-label="Game information">
-				<p class="lb-line lb-title"><strong id="lb-name"></strong></p>
+				<div class="lb-info-main">
 				<div id="lb-invite-row" class="lb-invite" hidden>Invite link: <a id="lb-invite" href="#" target="_blank" rel="noopener"></a></div>
+				<button type="button" id="lb-edit" data-bitmap="2" hidden>Edit Game</button>
+				<hr id="lb-edit-sep" class="lb-sep" hidden>
 				<p class="lb-line">Game: <span id="lb-game"></span></p>
 				<p class="lb-line">Mode: <span id="lb-mode"></span></p>
-				<p class="lb-line">Mission: <span id="lb-map"></span> <button type="button" id="lb-view-level" data-bitmap="2">View Level</button></p>
 				<p class="lb-line">Rules: <span id="lb-rules"></span></p>
 				<p id="lb-wait" class="lb-wait">Waiting for host to start...</p>
-				<button type="button" id="lb-edit" data-bitmap="2" hidden>Edit Game</button>
+				</div>
+				<div class="lb-info-map">
+					<p class="lb-line">Mission: <span id="lb-map"></span></p>
+					<button type="button" id="lb-view-level" data-bitmap="2">View Level</button>
+					<canvas id="lb-map-canvas" class="lb-map-canvas" width="300" height="200" aria-label="Map preview"></canvas>
+				</div>
 			</section>
 			<div class="lb-columns">
 				<section class="lb-people" aria-label="Players">

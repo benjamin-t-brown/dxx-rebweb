@@ -862,7 +862,7 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-leave').hidden, true, 'the host has no Leave button');
 		assert.strictEqual(el('lb-wait').hidden, true, 'the host is not told to wait');
 		assert.strictEqual(el('lb-count').textContent, '1/4');
-		assert.ok(el('lb-roster').children[0].textContent.includes('Ace (host) (you)'), 'roster marks the host and you');
+		assert.ok(el('lb-roster').children[0].textContent.includes('Ace (host) [you]'), 'roster marks the host and you');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'the host has no Kick button for themself');
 		// Create Game carries the interactive map preview; with no retail data installed it explains why instead of failing.
 		assert.ok(el('cg-map-canvas'), 'Create Game has a map preview canvas');
@@ -958,7 +958,7 @@ async function lobbyScenarios() {
 		const {el, ws} = shell;
 		ws.receive(lobbyState({players: [{slot: 1, name: 'Ace', host: true}, {slot: 2, name: 'Bo', host: false}]}));
 		const bo = el('lb-roster').children[1];
-		assert.ok(bo.textContent.includes('Bo') && bo.children.length === 1 && bo.children[0].textContent === 'Kick', 'the host gets a Kick button per other player');
+		assert.ok(bo.textContent.includes('Bo') && bo.children.length === 1 && bo.children[0].textContent === 'X', 'the host gets an X (kick) button per other player');
 		const seen = [];
 		shell.replies.lobby = (url, opts, body) => { seen.push({url, token: opts.headers['X-Host-Token'], body}); return {status: 200, body: {kicked: true}}; };
 		bo.children[0].listeners.click();
@@ -993,7 +993,7 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-leave').hidden, false, 'a guest has Leave Lobby');
 		assert.strictEqual(el('lb-wait').hidden, false, 'a guest waits for the host');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'a guest sees no Kick buttons');
-		assert.ok(el('lb-roster').children[1].textContent.includes('Ace (you)'));
+		assert.ok(el('lb-roster').children[1].textContent.includes('Ace [you]'));
 		assert.ok(el('lb-map').textContent.includes('Built-in Campaign'), 'the guest reads the map');
 
 		el('lb-chat-input').value = '  hi there  ';

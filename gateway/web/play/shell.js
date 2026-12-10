@@ -311,8 +311,36 @@
 	const launch = $('launch');
 	const base = '';
 	// The Singleplayer / Multiplayer tabs swap the launcher and the server browser.  /singleplayer
-	// (served by the gateway as this same shell) opens on the launcher.
-	let mode = /\/singleplayer\/?$/.test(location.pathname) ? 'singleplayer' : 'multiplayer';
+	// (served by the gateway as this same shell) opens on the launcher; so does ?mode=singleplayer.  ?game=d1|d2 picks the game.
+	const queryMode = query.get('mode');
+	let mode = /\/singleplayer\/?$/.test(location.pathname) || queryMode === 'singleplayer' ? 'singleplayer' : 'multiplayer';
+	// The address follows the tabs (?game=d1|d2&mode=singleplayer|multiplayer), so reloading or sharing it keeps them.
+	// Other parameters (an invite, say) are left alone.
+	function modeSearch(m) {
+		const q = new URLSearchParams(location.search);
+		q.set('game', game);
+		q.set('mode', m);
+		return '?' + q.toString();
+	}
+
+	// A tab click is a history entry, so Back and Forward step through the tabs.
+	function syncTabUrl() {
+		if (typeof history === 'undefined' || !history.pushState)
+			return;
+		const url = (mode === 'singleplayer' ? '/singleplayer' : '/') + modeSearch(mode);
+		if (url !== location.pathname + location.search)
+			history.pushState(null, '', url);
+	}
+
+	// Back/Forward land on an address written by syncTabUrl: show the tabs it names.
+	function applyTabUrl() {
+		const q = new URLSearchParams(location.search);
+		setMode(/\/singleplayer\/?$/.test(location.pathname) || q.get('mode') === 'singleplayer' ? 'singleplayer' : 'multiplayer');
+		const g = q.get('game');
+		if ((g === 'd1' || g === 'd2') && g !== game && !booted)
+			setGame(g);
+	}
+
 	function setMode(m, fromTab) {
 		mode = m;
 		if (m === 'singleplayer')
@@ -321,8 +349,8 @@
 			document.body.classList.remove('sp-page');
 		for (const tab of document.querySelectorAll('.mode-tab'))
 			tab.setAttribute('aria-selected', tab.dataset.mode === m ? 'true' : 'false');
-		if (fromTab && typeof history !== 'undefined' && history.replaceState)
-			history.replaceState(null, '', (m === 'singleplayer' ? '/singleplayer' : '/') + location.search);
+		if (fromTab)
+			syncTabUrl();
 	}
 
 	function append(text) {
@@ -1452,6 +1480,7 @@
 	const STATIC_PREVIEW_IDS = {
 		cg: {canvas: 'cg-map-canvas', status: 'cg-map-status', legend: 'cg-map-legend',
 			reset: 'cg-map-reset', legendToggle: 'cg-map-legend-toggle', title: 'cg-map-title'},
+		lb: {canvas: 'lb-map-canvas'},
 		lv: {canvas: 'lv-map-canvas', status: 'lv-map-status', legend: 'lv-map-legend',
 			reset: 'lv-map-reset', legendToggle: 'lv-map-legend-toggle', title: 'lv-map-title'},
 	};
@@ -1522,6 +1551,11 @@
 		const elements = {};
 		for (const key of Object.keys(ids))
 			elements[key] = $(ids[key]);
+		// The lobby thumbnail renders at exactly 300x200 buffer pixels, whatever the display's pixel ratio.
+		if (kind === 'lb')
+			elements.devicePixelRatio = 1;
+		if (kind === 'lb')
+			elements.still = true;
 		return attachPreview(kind, elements);
 	}
 
@@ -1537,10 +1571,12 @@
 		const level = Math.max(1, Number(request.level) || 1);
 		const key = [request.game, request.mission || '', level].join('|');
 		const current = previewRequests.get(kind);
-		const token = (previewTokens.get(kind) || 0) + 1;
-		previewTokens.set(kind, token);
+		// The same level is already loading or shown: leave the in-flight request's token alone, or its result
+		// would be dropped as stale and the preview would stay on "Loading" forever.
 		if (current && current.key === key)
 			return;
+		const token = (previewTokens.get(kind) || 0) + 1;
+		previewTokens.set(kind, token);
 		previewRequests.set(kind, {key: key, token: token});
 		const title = request.title || request.mission || 'the built-in campaign';
 		const loader = mapLoader();
@@ -1568,6 +1604,8 @@
 		previewRequests.clear();
 		if (previewControllers.has('cg'))
 			refreshCreatePreview();
+		if (lobbyView && lobbyView.state && previewControllers.has('lb'))
+			refreshLobbyPreview(lobbyView.state);
 		if (levelViewOpen && lobbyView && lobbyView.state)
 			refreshLevelView(lobbyView.state);
 	}
@@ -1591,6 +1629,12 @@
 	// The lobby's View Level window: the interactive map preview of the lobby's current mission and level.  It opens over
 	// the lobby, so its X, Esc and Okay close only it.
 	let levelViewOpen = false;
+
+	function refreshLobbyPreview(st) {
+		staticPreview('lb');
+		refreshPreview('lb', {game: DxxBrowser.gameKey(st.game) || game, mission: st.mission || '',
+			level: Number(st.level) || 1, title: st.mission_title || st.mission || 'Built-in Campaign'});
+	}
 
 	function refreshLevelView(st) {
 		staticPreview('lv');
@@ -2053,11 +2097,16 @@
 			return;
 		}
 		if (ev.type === 'state') {
+			// The first state is the roster the member walked into, not arrivals.
+			if (lobby.seen)
+				playRosterSounds(lobby, lobby.state, ev);
 			lobby.seen = true;
 			lobby.state = ev;
 			renderLobby();
-		} else if (ev.type === 'chat')
+		} else if (ev.type === 'chat') {
 			appendChat(ev.from + ': ' + ev.text, ev.badge);
+			playLobbySound('chat1');
+		}
 		else if (ev.type === 'host_token') {
 			lobby.hostToken = ev.token;
 			// A promoted host keeps the room's host token like the creator does, so an
@@ -2187,9 +2236,11 @@
 		const playing = st.state === 'playing';
 		renderRoster(st, lobby, host && !playing);
 		$('lb-wait').hidden = host && !playing;
+		refreshLobbyPreview(st);
 		if (levelViewOpen)
 			refreshLevelView(st);
 		$('lb-edit').hidden = !host || playing;
+		$('lb-edit-sep').hidden = $('lb-edit').hidden;
 		$('lb-start').hidden = !host || playing;
 		$('lb-cancel').hidden = !host || playing;
 		$('lb-leave').hidden = host && !playing;
@@ -2230,12 +2281,14 @@
 		roster.textContent = '';
 		for (const p of st.players) {
 			const item = document.createElement('li');
-			item.textContent = p.name + (p.host ? ' (host)' : '') + (p.name === lobby.callsign ? ' (you)' : '');
+			item.textContent = p.name + (p.host ? ' (host)' : '') + (p.name === lobby.callsign ? ' [you]' : '');
 			if (host && p.name !== lobby.callsign) {
 				const kick = document.createElement('button');
 				kick.type = 'button';
 				kick.className = 'lb-kick';
-				kick.textContent = 'Kick';
+				kick.textContent = 'X';
+				kick.title = 'Kick ' + p.name;
+				kick.setAttribute('aria-label', 'Kick ' + p.name);
 				kick.addEventListener('click', function () { hostAction('POST', '/kick', {callsign: p.name}); });
 				item.appendChild(kick);
 			}
@@ -2295,6 +2348,41 @@
 		}
 		lobby.ws.send(JSON.stringify({type: 'chat', text: text}));
 		input.value = '';
+	}
+
+	// Lobby sound cues: chat lines, joins and leaves play only while the lobby window is up and the engine is not
+	// running, so nothing sounds over the game itself.
+	const LOBBY_SOUNDS = {chat1: null, join1: null, leave1: null};
+
+	function playLobbySound(name) {
+		if (booted || !lobbyView || $('lobby-modal').hidden)
+			return;
+		try {
+			if (!LOBBY_SOUNDS[name])
+				LOBBY_SOUNDS[name] = new Audio('/assets/sounds/' + name + '.wav');
+			const sound = LOBBY_SOUNDS[name];
+			sound.volume = 0.5;
+			sound.currentTime = 0;
+			const played = sound.play();
+			if (played && played.catch)
+				played.catch(function () { /* autoplay blocked or no audio device: stay silent */ });
+		} catch (e) { /* no audio support */ }
+	}
+
+	function playRosterSounds(lobby, before, after) {
+		const was = new Set(before.players.map(function (p) { return p.name; }));
+		const now = new Set(after.players.map(function (p) { return p.name; }));
+		let joined = false, left = false;
+		for (const name of now)
+			if (!was.has(name) && name !== lobby.callsign)
+				joined = true;
+		for (const name of was)
+			if (!now.has(name) && name !== lobby.callsign)
+				left = true;
+		if (joined)
+			playLobbySound('join1');
+		if (left)
+			playLobbySound('leave1');
 	}
 
 	function appendChat(line, badge) {
@@ -3492,7 +3580,7 @@
 		replayPlayer.seek(Number($('replay-seek').value));
 	});
 	for (const tab of document.querySelectorAll('.game-tab'))
-		tab.addEventListener('click', function () { if (!booted) setGame(tab.dataset.game); });
+		tab.addEventListener('click', function () { if (!booted) { setGame(tab.dataset.game); syncTabUrl(); } });
 	$('data-open').addEventListener('click', function () { openDataModal(''); });
 	$('data-dropzone').addEventListener('click', openFileChooser);
 	$('data-dropzone').addEventListener('keydown', function (e) {
@@ -3586,6 +3674,7 @@
 	for (const tab of document.querySelectorAll('.mode-tab'))
 		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
 	setMode(mode);
+	window.addEventListener('popstate', applyTabUrl);
 	$('launch-fullscreen').addEventListener('click', function () { start(true, ''); });
 	$('launch-windowed').addEventListener('click', function () { start(false, ''); });
 	for (const btn of document.querySelectorAll('.modal-close'))

@@ -141,6 +141,8 @@
 		const title = opts.title || null;
 		const doc = opts.document || (typeof document !== 'undefined' ? document : null);
 		const keepView = !!opts.keepView;
+		// A still image: the view is never changed by the mouse, wheel or keyboard.
+		const still = !!opts.still;
 		const view = Object.assign({}, DEFAULT_VIEW, opts.view || {});
 		const state = {
 			level: null,
@@ -863,7 +865,7 @@
 
 		observeSize();
 
-		if (canvas && typeof canvas.addEventListener === 'function') {
+		if (canvas && !still && typeof canvas.addEventListener === 'function') {
 			canvas.addEventListener('mousedown', onMouseDown);
 			canvas.addEventListener('mousemove', onMouseMove);
 			canvas.addEventListener('mouseup', onMouseUp);
