@@ -282,6 +282,51 @@ BOOST_AUTO_TEST_CASE(start_hold_departed_seat_stops_blocking)
 	BOOST_TEST(hold.ready(53));
 }
 
+BOOST_AUTO_TEST_CASE(start_hold_releases_by_deadline_when_nobody_arrives)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 1>{{11}}, 8);
+	BOOST_TEST(!hold.ready(1000));	// Not accepting joins yet.
+	hold.start(100);
+	hold.start(105);	// Later starts never move the deadline.
+	BOOST_TEST(!hold.ready(107));
+	BOOST_TEST(hold.ready(108));
+	BOOST_TEST(hold.expected() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_any_request_starts_the_clock_once)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 2>{{11, 22}}, 8);
+	hold.start(100);
+	hold.arrive(hold.find(11, 0), 104);
+	BOOST_TEST(!hold.ready(107));
+	BOOST_TEST(hold.ready(108));
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_releases_immediately_when_all_present)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 2>{{11, 22}}, 8);
+	hold.start(100);
+	hold.arrive(hold.find(11, 0), 101);
+	BOOST_TEST(!hold.ready(101));
+	hold.arrive(hold.find(0, 22), 102);
+	BOOST_TEST(hold.ready(102));
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_unrostered_requester_is_admitted_after_release)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 1>{{11}}, 8);
+	BOOST_TEST(hold.find(99, 98) == dedicated_start_hold::absent);
+	hold.start(100);
+	BOOST_TEST(hold.active());	// The stranger is told to wait.
+	BOOST_TEST(hold.ready(108));
+	hold.release();
+	BOOST_TEST(!hold.active());	// Normal admission rules apply from here.
+}
+
 BOOST_AUTO_TEST_CASE(start_hold_requires_a_roster_and_positive_duration)
 {
 	dedicated_start_hold hold;

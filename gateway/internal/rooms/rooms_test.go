@@ -1281,7 +1281,7 @@ func TestStartHoldConfig(t *testing.T) {
 		seconds *int
 		want    int
 	}{
-		{"default", nil, 20},
+		{"default", nil, 8},
 		{"disabled", new(0), 0},
 		{"maximum", new(60), 60},
 	} {
@@ -1381,5 +1381,40 @@ func TestNextMatchUsesCurrentLobbyHoldRoster(t *testing.T) {
 	session, _ := bridge.Identity("returning-pilot", "")
 	if cfg.StartHoldSeconds != 9 || len(cfg.StartHoldRoster) != 1 || cfg.StartHoldRoster[0] != fmt.Sprintf("%x", session) {
 		t.Fatalf("next round duration=%d seats=%v", cfg.StartHoldSeconds, cfg.StartHoldRoster)
+	}
+}
+
+// The engine admits a rostered pilot when the identity or the account the
+// bridge reports for their game socket equals a start_hold_roster entry.
+func TestStartHoldSeatMatchesBridgeIdentity(t *testing.T) {
+	for _, tt := range []struct{ name, session, account string }{
+		{"anonymous", "anon-session", ""},
+		{"logged-in", "signed-session", "verified-account"},
+		{"account-only", "", "verified-account"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, Config{}, nil)
+			resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.8", Session: tt.session, Account: tt.account}, sampleRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(h.m.rooms[resp.ID].dir, "server.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Seats []string `json:"start_hold_roster"`
+			}
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			session, account := bridge.Identity(tt.session, tt.account)
+			if len(cfg.Seats) != 1 {
+				t.Fatalf("seats = %v, want one", cfg.Seats)
+			}
+			if got := cfg.Seats[0]; got != fmt.Sprintf("%x", session) && got != fmt.Sprintf("%x", account) {
+				t.Fatalf("seat %s matches neither bridge session %x nor account %x", got, session, account)
+			}
+		})
 	}
 }

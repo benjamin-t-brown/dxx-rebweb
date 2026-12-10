@@ -8,7 +8,8 @@
 namespace dcx {
 
 // A never-seen pilot is expected. A pilot who reached the gate and left
-// stops blocking it. Retries and reconnects never move the first deadline.
+// stops blocking it. The deadline is fixed by start() or the first arrival,
+// whichever comes first; retries and reconnects never move it.
 class dedicated_start_hold
 {
 	enum class arrival { expected, held, departed };
@@ -27,6 +28,9 @@ public:
 	static constexpr std::size_t absent = static_cast<std::size_t>(-1);
 	bool active() const { return duration && !roster.empty(); }
 	unsigned expected() const;
+	// Starts the bound clock. The server tick calls it as soon as it accepts
+	// joins, so the hold ends within one duration whether or not anyone arrives.
+	void start(std::int64_t now) { if (active() && !deadline) deadline = now + duration; }
 	void arrive(std::size_t index, std::int64_t now);
 	void depart(std::size_t index) { roster[index].state = arrival::departed; }
 	bool ready(std::int64_t now) const;
@@ -63,8 +67,7 @@ inline unsigned dedicated_start_hold::expected() const
 inline void dedicated_start_hold::arrive(const std::size_t index, const std::int64_t now)
 {
 	roster[index].state = arrival::held;
-	if (!deadline)
-		deadline = now + duration;
+	start(now);
 }
 
 inline bool dedicated_start_hold::ready(const std::int64_t now) const

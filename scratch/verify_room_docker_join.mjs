@@ -31,6 +31,8 @@ const CHROME_BIN = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/App
 	'/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find(p => fs.existsSync(p));
 if (!CHROME_BIN) { console.error('No Chrome found (set CHROME_PATH)'); process.exit(2); }
 const D2 = process.env.DXX_D2_RETAIL || 'C:\\Games\\d2x-rebirth';
+// A started match must never stall: Join click to live gameplay is bounded.
+const MAX_JOIN_MS = 15_000;
 const NAME = `dxx-p715-${process.pid}`;
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', ...opts });
@@ -212,9 +214,14 @@ async function main() {
 			await ev(`DxxShell.closeModals(); localStorage.setItem('dxx.callsign', 'Room${i + 1}'); document.getElementById('s-callsign').value = 'Room${i + 1}'; true`);
 			const sel = `[...document.querySelectorAll('#server-body tr.server')].find(r => r.dataset.serverId === '${room.id}' || r.querySelector('[data-server-id="${room.id}"]'))?.querySelector('button.join')`;
 			await waitUntil(() => ev(`(() => { const b = ${sel}; return !!b && !b.disabled; })()`), 30_000, 200, 'Join button for ' + room.id);
-			await ev(`(${sel}).click(); true`);
+			const joinClickedAt = Date.now();
+				await ev(`(${sel}).click(); true`);
 			await waitUntil(async () => { if (await ev('window.dxxFatal || null')) throw new Error('fatal: ' + await ev('window.dxxFatal')); return ev('!!(window.Module && Module.dxxGameplayActive)'); }, 120_000, 250, `room ${room.id} gameplay`);
-			const roster = await waitUntil(async () => { const s = (await httpJson(origin + '/api/servers')).servers.find(x => x.id === room.id); return s && s.players === 1 ? s : null; }, 20_000, 250, `${room.id} players == 1`);
+			const joinToGameplayMs = Date.now() - joinClickedAt;
+				console.log(`client ${i + 1} join-to-gameplay: ${(joinToGameplayMs / 1000).toFixed(1)} s (limit ${MAX_JOIN_MS / 1000} s)`);
+				(report.joinToGameplayMs ||= []).push(joinToGameplayMs);
+				if (joinToGameplayMs > MAX_JOIN_MS) throw new Error(`client ${i + 1} took ${joinToGameplayMs} ms from Join click to gameplay (limit ${MAX_JOIN_MS} ms)`);
+				const roster = await waitUntil(async () => { const s = (await httpJson(origin + '/api/servers')).servers.find(x => x.id === room.id); return s && s.players === 1 ? s : null; }, 20_000, 250, `${room.id} players == 1`);
 			console.log(`client ${i + 1} in gameplay; ${room.id} players=${roster.players}`);
 			clients.push({ cdp, ev, room });
 		}

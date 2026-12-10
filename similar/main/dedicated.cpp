@@ -108,7 +108,7 @@ struct server_config
 	 * serialized with admitting a first player, so an expiry cannot cut a match that
 	 * has just begun.  0 waits forever. */
 	unsigned startup_grace_seconds = 0;
-	unsigned start_hold_seconds = 20;
+	unsigned start_hold_seconds = 8;
 	/* Gateway identities whose owners the host admitted before the round
 	 * started.  They may complete a first join after the first player spawned.
 	 */

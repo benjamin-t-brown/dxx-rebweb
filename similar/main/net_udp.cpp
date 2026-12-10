@@ -2317,6 +2317,7 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 #if DXX_DEDICATED
 	if (UDP_start_hold.active())
 	{
+		UDP_start_hold.start(timer_query());
 		// A valid, rate-limited request also keeps the gateway connection alive.
 		// Unrostered peers retry after release under the normal live-join rule.
 		const auto index = UDP_start_hold.find(requester.session, requester.account);
@@ -3183,6 +3184,7 @@ static void net_udp_tick_start_hold(const fix64 now)
 {
 	if (!UDP_start_hold.active())
 		return;
+	UDP_start_hold.start(now);
 	if (!UDP_start_snapshot)
 	{
 		net_udp_remove_held_start_join([&](const auto &join) { return now - join.last_request > UDP_TIMEOUT; });

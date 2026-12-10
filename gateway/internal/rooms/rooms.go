@@ -47,7 +47,7 @@ type Config struct {
 	MaxRoomsPerIP    int    `json:"max_rooms_per_ip"`
 	IdleTimeoutSec   int    `json:"idle_timeout_sec"`
 	StartupGraceSec  int    `json:"startup_grace_sec"`
-	StartHoldSeconds *int   `json:"start_hold_seconds"` // nil defaults to 20, zero disables
+	StartHoldSeconds *int   `json:"start_hold_seconds"` // nil defaults to 8, zero disables
 	D1XBin           string `json:"d1x_bin"`
 	D2XBin           string `json:"d2x_bin"`
 	D1DataDir        string `json:"d1_data_dir"`
@@ -390,7 +390,7 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 		cfg.MaxRoomsPerIP = defaultMaxPerIP
 	}
 	if cfg.StartHoldSeconds == nil {
-		seconds := 20
+		seconds := 8
 		cfg.StartHoldSeconds = &seconds
 	} else if *cfg.StartHoldSeconds < 0 || *cfg.StartHoldSeconds > 60 {
 		return nil, errors.New("rooms: start_hold_seconds must be between 0 and 60")
