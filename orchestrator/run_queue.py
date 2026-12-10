@@ -233,10 +233,14 @@ def resolve_model(
     tier: str,
     smart_override: str | None = None,
     competent_override: str | None = None,
+    role_override: str | None = None,
 ) -> ResolvedModel:
+    """role_override (--implementor-model / --reviewer-model) wins for every tier; the
+    tier overrides only touch their own tier."""
     runner_norm = normalize_runner_name(runner_choice)
-    if tier not in ("smart", "competent"):
-        raise ValueError(f"Unknown model tier '{tier}'; expected 'smart' or 'competent'.")
+    known = set(models_cfg.get("tiers", {})) or {"smart", "competent"}
+    if tier not in known:
+        raise ValueError(f"Unknown model tier '{tier}'; expected one of {sorted(known)}.")
 
     if runner_norm == "mixed":
         mixed = models_cfg.get("mixed_defaults", {}).get(tier)
@@ -252,7 +256,9 @@ def resolve_model(
         tier_cfg = runner_cfg["tiers"][tier]
         model = tier_cfg["model"]
 
-    if tier == "smart" and smart_override:
+    if role_override:
+        model = role_override
+    elif tier == "smart" and smart_override:
         model = smart_override
     elif tier == "competent" and competent_override:
         model = competent_override
@@ -1291,15 +1297,17 @@ def run_single_task(
         models_cfg,
         impl_runner,
         impl_tier,
-        impl_model_override or smart_override,
-        impl_model_override or competent_override,
+        smart_override,
+        competent_override,
+        role_override=impl_model_override,
     )
     rev_model = resolve_model(
         models_cfg,
         rev_runner,
         rev_tier,
-        rev_model_override or smart_override,
-        rev_model_override or competent_override,
+        smart_override,
+        competent_override,
+        role_override=rev_model_override,
     )
 
     max_attempts = int(task.get("max_attempts", queue_data.get("defaults", {}).get("max_attempts", 3)))
@@ -1711,15 +1719,17 @@ def cmd_next(args: argparse.Namespace) -> int:
         models_cfg,
         impl_runner,
         task["model_recommendations"]["implementor"],
-        args.implementor_model or args.smart_model,
-        args.implementor_model or args.competent_model,
+        args.smart_model,
+        args.competent_model,
+        role_override=args.implementor_model,
     )
     rev_model = resolve_model(
         models_cfg,
         rev_runner,
         task["model_recommendations"]["reviewer"],
-        args.reviewer_model or args.smart_model,
-        args.reviewer_model or args.competent_model,
+        args.smart_model,
+        args.competent_model,
+        role_override=args.reviewer_model,
     )
     impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
     rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)

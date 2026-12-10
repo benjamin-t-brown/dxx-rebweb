@@ -589,6 +589,15 @@ class TestFastPath(unittest.TestCase):
         self.assertIn("LIGHT REVIEW", prompts[1])
         self.assertEqual(task["history"][0]["reviewer"]["review_mode"], "light")
 
+    def test_fast_tier_resolves_and_role_override_wins(self) -> None:
+        fast = rq.resolve_model(self.models_cfg, "claude", "fast")
+        self.assertEqual(fast.effort, self.models_cfg["runners"]["claude"]["tiers"]["fast"]["effort"])
+        self.assertEqual(rq.resolve_model(self.models_cfg, "claude", "fast", competent_override="x").model, fast.model)
+        self.assertEqual(rq.resolve_model(self.models_cfg, "claude", "fast", role_override="opus").model, "opus")
+        self.assertEqual(rq.resolve_model(self.models_cfg, "claude", "smart", "s", "c", role_override="opus").model, "opus")
+        with self.assertRaises(ValueError):
+            rq.resolve_model(self.models_cfg, "claude", "turbo")
+
     def test_scope_and_review_mode_validation(self) -> None:
         self.assertEqual(rq.outside_scope({"a/b.js", "docs/x.md", "c.go"}, ["a/", "c.go"]), ["docs/x.md"])
         queue = make_sample_queue()
