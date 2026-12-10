@@ -1,6 +1,6 @@
 /*
- * Web Server Browser logic: server streams and fallback, RTT measurement with
- * GET /api/ping, and search/filter.  Rendering lives in shell.js.
+ * Web Server Browser logic: server streams and fallback, and search/filter.
+ * Rendering lives in shell.js.
  */
 (function (root) {
 	'use strict';
@@ -40,29 +40,6 @@
 
 	function modes(servers) {
 		return Array.from(new Set(servers.map(function (s) { return s.mode; }).filter(Boolean))).sort();
-	}
-
-	/*
-	 * Median round trip in ms of `samples` GET /api/ping requests; null if
-	 * they all fail.  deps: {fetch, now}.
-	 */
-	async function measureRtt(deps, base, samples) {
-		const times = [];
-		for (let i = 0; i < (samples || 3); ++i) {
-			const t0 = deps.now();
-			try {
-				const r = await deps.fetch((base || '') + '/api/ping', {cache: 'no-store'});
-				if (!r.ok)
-					continue;
-				await r.json();
-				times.push(deps.now() - t0);
-			} catch (e) {
-			}
-		}
-		if (!times.length)
-			return null;
-		times.sort(function (a, b) { return a - b; });
-		return Math.round(times[times.length >> 1]);
 	}
 
 	// List and room watches share retry and teardown behavior. EventSource
@@ -132,18 +109,6 @@
 			if (request)
 				request.abort();
 		};
-	}
-
-	/*
-	 * The text of the server table's RTT cell.  A missing measurement reads "--"
-	 * rather than a blank cell so the reserved-width column keeps its shape; the
-	 * digits are the only thing that changes, and the cell uses tabular figures.
-	 */
-	function formatRtt(ms) {
-		if (ms === null || ms === undefined || ms === '')
-			return '--';
-		const n = Number(ms);
-		return Number.isFinite(n) && n >= 0 ? Math.round(n) + ' ms' : '--';
 	}
 
 	// Absolute ws:// or wss:// URL for dxx_web_connect_server.  A join token, when
@@ -323,8 +288,8 @@
 		return {ok: r.ok, status: r.status, body: reply || {}};
 	}
 
-	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
-		watchListing: watchListing, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
+	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes,
+		watchListing: watchListing, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
 		isLobby: isLobby, isPostGame: isPostGame, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
 		inviteUrl: inviteUrl, inviteRoomId: inviteRoomId, chatLabel: chatLabel,
 		lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};

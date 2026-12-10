@@ -914,10 +914,124 @@
       },
       "review": "light",
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
-      "total_duration_sec": 0,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T19:34:27Z",
+          "finished_at": "2026-12-10T19:36:58Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-07\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 112.53,
+            "status": "DONE",
+            "summary": "Removed the RTT column and /api/ping probe from the web server browser. shell.js: dropped rtt state, rttClass, the RTT cell, the ' - gateway RTT' status suffix, the probe timer/probeRtt and its cleanup and call; updated the request-budget comment; roster colSpan is now 5 and the replays table is untouched. browser.js: deleted measureRtt and formatRtt, their exports and the header mention. index.html: removed the col-rtt <col> and <th>. shell.css: removed the RTT rules and colours, name is now 32% and map 31%, and the layout comment was updated. Tests: the shell test now expects 5 columns, 5-cell rows, colSpan 5 and an exact 'N of M servers shown' status, and asserts the table markup and CSS carry no RTT and that formatRtt/measureRtt are undefined. play_join_test.js row helpers use 5 cells with Join at children[4]. The listing-stream scenarios now assert /api/ping is requested 0 times and the server row has no RTT cell or rtt class. play_test.js dropped the measureRtt cases. The #transport-hud code and test are unchanged. grep for 'rtt' in gateway/web/play now hits only the transport HUD line, NotoSans.ttf (binary) and an unrelated 'origstarttrack' in settings.js.",
+            "files_changed": [
+              "gateway/web/play/shell.js",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_shell_test.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "play_join_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "play_test.js ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 13.48,
+            "verdict": "APPROVE",
+            "summary": "The diff removes the RTT column and the /api/ping probe as specified. The orchestrator's three verification commands passed, and I did not re-run them. In gateway/web/play, the only remaining 'rtt' hits are the transport HUD line and an unrelated 'origstarttrack' in settings.js. shell.js has no other /api/ping reference. The replays table's colSpan = 6 (shell.js:3384) is untouched. The server-list ping_ms field and the Go-side /api/ping endpoint are unchanged. The #transport-hud code and its test are unchanged.",
+            "acceptance_checks": [
+              {
+                "criterion": "The multiplayer server table has five columns (Server, Mode, Map, Players, Join) with no RTT header or cell; widths total 100% and the details/roster row spans 5.",
+                "passed": true,
+                "evidence": "index.html drops col-rtt from the colgroup and the RTT <th>. shell.js drops the RTT <td> and sets the roster colSpan to 5. shell.css widths are name 32, mode 13, map 31, players 10, join 14, which total 100. The RTT CSS rules and colours are removed."
+              },
+              {
+                "criterion": "The web shell never requests /api/ping; the probe timer, measureRtt and formatRtt are gone, and #server-status reads 'N of M servers shown' with no gateway RTT suffix.",
+                "passed": true,
+                "evidence": "grep finds no 'api/ping', probeRtt or rttTimer in gateway/web/play. The diff removes rttTimer, rttRequest, nextRttAt, probeRtt, their cleanup in syncServerBrowser, and the status suffix. measureRtt and formatRtt and their exports are removed from browser.js."
+              },
+              {
+                "criterion": "The in-game #transport-hud RTT/Jitter display and its test are unchanged; the replays table is untouched.",
+                "passed": true,
+                "evidence": "The diff does not touch the transport HUD line (shell.js:1012). The replays table's colSpan = 6 is still at shell.js:3384."
+              },
+              {
+                "criterion": "play_shell_test.js, play_join_test.js and play_test.js all pass, with assertions that no RTT cell is rendered and that no /api/ping request is made.",
+                "passed": true,
+                "evidence": "The orchestrator verification log shows all three tests passing. play_join_test.js asserts requests('/api/ping') === 0 at every point and that the server row has 5 cells with no rtt class. play_shell_test.js asserts the table markup and CSS carry no RTT and that formatRtt and measureRtt are undefined. play_test.js asserts both are undefined."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/shell.js",
+                "description": "A stray double blank line remains where rttClass was removed, just under the '/* ---- server browser ---- */' header.",
+                "required_fix": "Optionally collapse it to one blank line."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 24.55,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-07\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 12.88,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 11.47,
+                "tail": "cannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok"
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.2,
+                "tail": "play_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 150.96,
       "blocked_reason": null
     }
   ]

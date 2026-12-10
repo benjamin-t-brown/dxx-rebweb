@@ -186,9 +186,9 @@ function fakeSocketClass(sockets) {
 	};
 }
 
-// Cells: name, mode, map, players, RTT, Join.  There is no spectator column.
-const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
-const joinButton = (shell, name) => rowFor(shell, name).children[5].children[0];
+// Cells: name, mode, map, players, Join.  There is no spectator column.
+const rowFor = (shell, name) => shell.el('server-body').children.find((tr) => tr.children.length === 5 && tr.children[0].text === name);
+const joinButton = (shell, name) => rowFor(shell, name).children[4].children[0];
 const hasLock = (td) => td.children.some((c) => c.classes.has('lock'));
 
 const ROOMS = {
@@ -2087,8 +2087,10 @@ async function listingStreamScenarios() {
 	const first = streams[0];
 	assert.strictEqual(first.url, '/api/servers/stream');
 	assert.ok(rowFor(shell, 'Open Arena'), 'a stream snapshot renders the list');
+	assert.strictEqual(rowFor(shell, 'Open Arena').children.length, 5, 'the server row has no RTT cell');
+	assert.ok(!rowFor(shell, 'Open Arena').children.some((td) => /rtt/.test(td.className || '')), 'no cell carries an rtt class');
 	assert.strictEqual(requests('/api/servers'), 0);
-	assert.strictEqual(requests('/api/ping'), 1);
+	assert.strictEqual(requests('/api/ping'), 0, 'the page never probes /api/ping');
 	const arena = Object.assign({}, servers[0], {name: 'Updated Arena'});
 	first.emit('servers', {servers: [arena]});
 	assert.ok(rowFor(shell, 'Updated Arena'), 'an updated snapshot replaces the old list');
@@ -2098,7 +2100,7 @@ async function listingStreamScenarios() {
 	docListeners.visibilitychange();
 	assert.strictEqual(first.readyState, 2, 'hiding the tab closes the stream');
 	await clock.tick(120000);
-	assert.strictEqual(requests('/api/ping'), 1);
+	assert.strictEqual(requests('/api/ping'), 0, 'the page never probes /api/ping');
 	assert.strictEqual(requests('/api/servers'), 0);
 	sandbox.document.hidden = false;
 	docListeners.visibilitychange();
@@ -2106,18 +2108,16 @@ async function listingStreamScenarios() {
 	const resumed = streams[1];
 	assert.strictEqual(resumed.url, '/api/servers/stream');
 	assert.ok(rowFor(shell, 'Open Arena'), 'visibility resumes with a fresh snapshot');
-	assert.strictEqual(requests('/api/ping'), 2);
-	await clock.tick(59999);
-	assert.strictEqual(requests('/api/ping'), 2);
-	await clock.tick(1);
-	assert.strictEqual(requests('/api/ping'), 3);
+	assert.strictEqual(requests('/api/ping'), 0, 'the page never probes /api/ping');
+	await clock.tick(60000);
+	assert.strictEqual(requests('/api/ping'), 0, 'the page never probes /api/ping');
 
 	joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
 	await shell.settle();
 	assert.strictEqual(scripts.length, 1);
 	assert.strictEqual(resumed.readyState, 2, 'engine boot closes the list stream');
 	await clock.tick(120000);
-	assert.strictEqual(requests('/api/ping'), 3);
+	assert.strictEqual(requests('/api/ping'), 0, 'the page never probes /api/ping');
 	assert.strictEqual(requests('/api/servers'), 0);
 	scripts[0].onerror();
 	await shell.settle();

@@ -230,7 +230,7 @@ function el(tag) {
 		assert.strictEqual(await Shareware.clearGameData(none.indexedDB, 'd2'), 0);
 		assert.strictEqual(await Shareware.clearAllGameData(none.indexedDB), 0);
 	}
-	// Server browser filters, RTT, join URL.
+	// Server browser filters, join URL.
 	{
 		const servers = [
 			{id: 'a', name: 'D1 FFA', game: 'd1x', mode: 'Anarchy', mission: 'descent', players: 2, max_players: 8, player_list: [{name: 'Zed'}]},
@@ -246,10 +246,8 @@ function el(tag) {
 		assert.strictEqual(ids({text: 'zed'}), 'a');
 		assert.strictEqual(ids({text: 'adak', game: 'd2'}), 'b');
 		assert.deepStrictEqual(Browser.modes(servers), ['Anarchy', 'CTF']);
-		const times = [0, 10, 100, 130, 200, 250];
-		const rtt = await Browser.measureRtt({fetch: async () => ({ok: true, json: async () => ({pong: true})}), now: () => times.shift()}, '', 3);
-		assert.strictEqual(rtt, 30); // samples 10, 30, 50 -> median 30
-		assert.strictEqual(await Browser.measureRtt({fetch: async () => { throw new Error('x'); }, now: () => 0}, '', 2), null);
+		assert.strictEqual(Browser.measureRtt, undefined);
+		assert.strictEqual(Browser.formatRtt, undefined);
 		assert.strictEqual(Browser.joinUrl({ws_url: '/ws/game/d1'}, {protocol: 'https:', host: 'h'}), 'wss://h/ws/game/d1');
 		assert.strictEqual(Browser.joinUrl({ws_url: 'wss://x/y'}, {protocol: 'http:', host: 'h'}), 'wss://x/y');
 		// Spectating is parked: no spectate helpers are exported, and a join never carries spectate=1.

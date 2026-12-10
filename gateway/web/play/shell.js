@@ -67,7 +67,6 @@
 	const DATA_EPOCH_KEY = 'dxx.dataEpoch';
 	let appliedEpoch = null;
 	let servers = [];
-	let rtt = null;
 	let booted = false;
 	let installing = false;
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
@@ -656,7 +655,6 @@
 
 	/* ---- server browser ---- */
 
-	function rttClass(ms) { return ms < 60 ? 'rtt-good' : ms < 150 ? 'rtt-ok' : 'rtt-bad'; }
 
 	// Padlock drawn in CSS (.lock) beside the name of a password-protected server.
 	function lockIcon() {
@@ -735,15 +733,6 @@
 					td.appendChild(lockIcon());
 				tr.appendChild(td);
 			});
-			const rttCell = document.createElement('td');
-			rttCell.className = 'col-rtt rtt';
-			if (rtt !== null) {
-				const total = rtt + (s.ping_ms || 0);
-				rttCell.textContent = DxxBrowser.formatRtt(total);
-				rttCell.classList.add(rttClass(total));
-			} else
-				rttCell.textContent = DxxBrowser.formatRtt(null);
-			tr.appendChild(rttCell);
 			const joinCell = document.createElement('td');
 			joinCell.className = 'col-join';
 			const join = document.createElement('button');
@@ -770,7 +759,7 @@
 				const rr = document.createElement('tr');
 				rr.className = 'roster';
 				const td = document.createElement('td');
-				td.colSpan = 6;
+				td.colSpan = 5;
 				const roster = (s.player_list || []).map(function (p) {
 					return p.name + (p.team ? ' [' + p.team + ']' : '') + ' ' + p.kills + '/' + p.deaths;
 				});
@@ -781,55 +770,21 @@
 				serverPreview(s, td);
 			}
 		}
-		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown'
-			+ (rtt !== null ? ' - gateway RTT ' + rtt + ' ms' : '');
+		$('server-status').textContent = list.length + ' of ' + gameServers.length + ' servers shown';
 	}
 
 	// Request budget (apart from user actions and reconnects): one stream per
-	// visible server browser and one ping at startup, then at most one/minute.
-	// If streaming fails, list reads run at most twice/minute while visible.
+	// visible server browser.  If streaming fails, list reads run at most twice/minute while visible.
 	// In-game players only open a stream for their gateway room, with up to
 	// four room reads/minute as a visible-tab fallback. Hidden tabs do no polling.
 	let stopServerWatch = null;
 	let serverBrowserReady = false;
-	let rttTimer;
-	let rttRequest;
-	let nextRttAt = 0;
-
-	async function probeRtt() {
-		if (!stopServerWatch || document.hidden || booted)
-			return;
-		const delay = nextRttAt - performance.now();
-		if (delay > 0) {
-			rttTimer = setTimeout(probeRtt, delay);
-			return;
-		}
-		nextRttAt = performance.now() + 60000;
-		// Keep a request identity even in browsers without AbortController.
-		const request = window.AbortController ? new window.AbortController() : {};
-		rttRequest = request;
-		const deps = {
-			fetch: function (url, options) { return window.fetch(url, Object.assign(options, {signal: request.signal})); },
-			now: function () { return performance.now(); },
-		};
-		const measured = await DxxBrowser.measureRtt(deps, base, 1);
-		if (rttRequest !== request)
-			return;
-		rttRequest = null;
-		rtt = measured;
-		renderServers();
-		rttTimer = setTimeout(probeRtt, Math.max(0, nextRttAt - performance.now()));
-	}
 
 	function syncServerBrowser() {
 		if (!serverBrowserReady || mode !== 'multiplayer' || document.hidden || booted) {
 			if (stopServerWatch)
 				stopServerWatch();
 			stopServerWatch = null;
-			clearTimeout(rttTimer);
-			if (rttRequest && rttRequest.abort)
-				rttRequest.abort();
-			rttRequest = null;
 			return;
 		}
 		if (stopServerWatch)
@@ -840,7 +795,6 @@
 		}, function (e) {
 			$('server-status').textContent = 'Server list unavailable: ' + (e && e.message || e);
 		});
-		probeRtt();
 	}
 	document.addEventListener('visibilitychange', syncServerBrowser);
 

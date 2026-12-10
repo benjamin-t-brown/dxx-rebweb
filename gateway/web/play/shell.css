@@ -338,15 +338,13 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #f-text { flex: 1 1 180px; }
 .fs-join { color: #aaa; display: flex; align-items: center; gap: 4px; }
 /* Fixed layout with percentage columns: the table always fits its container and never scrolls sideways.  Name, mode and
-   map wrap (or break long words) instead of ellipsising; the RTT column is wide enough for "1024 ms" and uses tabular
-   figures, so a ping that grows from 1 to 4 digits never shifts the columns beside it.  On narrow screens the text
+   map wrap (or break long words) instead of ellipsising.  On narrow screens the text
    shrinks rather than the table growing. */
 #server-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 26%; }
+#server-table col.col-name, #server-table th.col-name, #server-table td.col-name { width: 32%; }
 #server-table col.col-mode, #server-table th.col-mode, #server-table td.col-mode { width: 13%; }
-#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 24%; }
+#server-table col.col-map, #server-table th.col-map, #server-table td.col-map { width: 31%; }
 #server-table col.col-players, #server-table th.col-players, #server-table td.col-players { width: 10%; }
-#server-table col.col-rtt, #server-table th.col-rtt, #server-table td.col-rtt { width: 13%; }
 #server-table col.col-join, #server-table th.col-join, #server-table td.col-join { width: 14%; }
 /* Join sits at the left of its cell and fills it up to a cap, so every row lines up; the cell never clips its button. */
 #server-table td.col-join { white-space: nowrap; text-align: left; overflow: visible; text-overflow: clip; }
@@ -359,11 +357,9 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-table th { text-align: center; color: var(--accent-teal); font: normal 12px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
 #server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; white-space: normal; overflow-wrap: anywhere; }
 #server-table th.col-name, #server-table td.col-name { text-align: left; }
-#server-table th.col-rtt, #server-table td.col-rtt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #server-body tr.server { cursor: pointer; }
 #server-body tr.server:hover { background: #161616; }
 #server-body tr.roster td { color: #ffb020; padding-left: 24px; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
-.rtt-good { color: #ffb020; } .rtt-ok { color: #db4; } .rtt-bad { color: #f88; }
 #server-status { color: #888; margin-top: 6px; }
 
 /* Staging lobby: the LOBBY badge in the server table, the Create Game "wait in lobby" checkbox, and the Game Lobby window. */

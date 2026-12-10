@@ -2,7 +2,7 @@
 // layout, the separate Singleplayer launcher, the out-of-game Settings &
 // Controls modal (persistence, click-to-rebind, reset, every D1/D2 control and
 // weapon key), pilot data export/import, the wide single-row Settings tabs, the
-// fixed-width server table with its reserved RTT cell, one favicon for both games, one
+// fixed-width five-column server table, one favicon for both games, one
 // shared title, Descent bitmap labels, the Noto Sans UI face, the 2-20 character
 // callsign rule, join wiring into dxx_web_connect_server and the
 // Module.dxxWebSettings payload handed to the engine.  Nothing touches a real
@@ -40,15 +40,14 @@ for (const id of ['f-text', 'f-mode', 'f-players', 'server-body', 'join-fullscre
 	assert.ok(main.includes('id="' + id + '"'), 'server browser has #' + id);
 assert.ok(!main.includes('id="f-game"'), 'redundant Game filter removed (top-bar tabs select the game)');
 assert.ok(!/<th>Game<\/th>/.test(main), 'redundant Game column removed');
-assert.strictEqual((main.match(/<th\b/g) || []).length, 6, 'server table has 6 columns');
-// Fixed column layout: the RTT cell reserves its width and the table never re-flows as ping digits change.
-assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-rtt"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
-assert.ok(/<th class="col-rtt rtt">RTT<\/th>/.test(main), 'the RTT header carries its column classes');
+assert.strictEqual((main.match(/<th\b/g) || []).length, 5, 'server table has 5 columns');
+// Fixed column layout: the table declares one width per column and shows no RTT column.
+assert.ok(/<colgroup>[\s\S]*class="col-name"[\s\S]*class="col-mode"[\s\S]*class="col-map"[\s\S]*class="col-players"[\s\S]*class="col-join"/.test(main), 'server table declares every column width');
+assert.ok(!/rtt/i.test(main.slice(main.indexOf('<colgroup>'), main.indexOf('</thead>'))), 'the server table has no RTT column or header');
 const tableRule = css.split('}').find((r) => r.split('{')[0].split('\n').pop().trim() === '#server-table');
 assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 'server table uses a fixed layout');
-assert.ok(/#server-table col\.col-rtt[^{]*\{[^}]*width:\s*13%/.test(css), 'the RTT column reserves its width');
-assert.ok(/#server-table th\.col-rtt[^{]*\{[^}]*font-variant-numeric:\s*tabular-nums[^}]*white-space:\s*nowrap/.test(css), 'the RTT cell uses tabular numerals and never wraps');
-assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*26%/.test(css), 'the name column takes a percentage share');
+assert.ok(!/col-rtt|\.rtt-/.test(css), 'no RTT styles remain');
+assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*32%/.test(css), 'the name column takes a percentage share');
 assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*14%/.test(css), 'the Join column has a fixed width');
 assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server table has no spectator column');
 assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*max-width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
@@ -1599,13 +1598,9 @@ async function settingsModelChecks() {
 	assert.ok(dir && dir.timestamp instanceof Date && dir.mode === 0o040755, 'parent directory records exist');
 	assert.strictEqual(dir.contents, undefined, 'directory records carry no contents');
 
-	// browser.js: the RTT text reserves a readable value in every digit case.
 	const DxxBrowser = require('./play/browser.js');
-	assert.strictEqual(DxxBrowser.formatRtt(null), '--');
-	assert.strictEqual(DxxBrowser.formatRtt(undefined), '--');
-	assert.strictEqual(DxxBrowser.formatRtt(5), '5 ms');
-	assert.strictEqual(DxxBrowser.formatRtt(125), '125 ms');
-	assert.strictEqual(DxxBrowser.formatRtt(1024), '1024 ms');
+	assert.strictEqual(DxxBrowser.formatRtt, undefined);
+	assert.strictEqual(DxxBrowser.measureRtt, undefined);
 }
 
 // A real engine-written .plx: [D1X Options] / [D2X OPTIONS], [keyboard], and
@@ -2050,9 +2045,9 @@ const activeProfileKey = () => 'dxx.settings:' + (storeMap.get('dxx.game') || 'd
 const saved = () => JSON.parse(storeMap.get(activeProfileKey()));
 // Join button of the row for a server name in the server table.
 const joinOf = (name) => {
-	const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === name);
+	const row = el('server-body').children.find((tr) => tr.children.length === 5 && tr.children[0].text === name);
 	assert.ok(row, 'server row ' + name);
-	return row.children[5].children[0];
+	return row.children[4].children[0];
 };
 
 // ---- P7-06 fixtures: compiled level bytes and a DHF HOG around them ----
@@ -2677,7 +2672,7 @@ async function mapShellChecks() {
 	try {
 		sandbox.DxxShell.setGame('d2');
 		await settle();
-		const row = el('server-body').children.find((tr) => tr.children.length === 6 && tr.children[0].text === 'X');
+		const row = el('server-body').children.find((tr) => tr.children.length === 5 && tr.children[0].text === 'X');
 		assert.ok(row, 'the D2 server row exists');
 		row.listeners.click();
 		for (let i = 0; i < 200; i++) {
@@ -2687,7 +2682,7 @@ async function mapShellChecks() {
 		}
 		const details = el('server-body').children[1];
 		assert.ok(details && details.className === 'roster', 'expanding a server adds its details row');
-		assert.strictEqual(details.children[0].colSpan, 6, 'the details row spans the six server-table columns');
+		assert.strictEqual(details.children[0].colSpan, 5, 'the details row spans the five server-table columns');
 		const box = details.children[0].children[0];
 		assert.ok(box && /map-preview/.test(box.className), 'the details row carries the preview');
 		const previewCanvas = box.children.find((c) => c.tag === 'canvas');
@@ -4050,10 +4045,10 @@ setImmediate(async () => {
 	// Top-bar tab filters the server table; no Game column.
 	sandbox.DxxShell.setGame('d1');
 	assert.strictEqual(el('server-body').children.length, 1, 'D1 tab shows only D1 servers');
-	assert.strictEqual(el('server-body').children[0].children.length, 6, 'server row has 6 cells: no spectator column');
+	assert.strictEqual(el('server-body').children[0].children.length, 5, 'server row has 5 cells: no spectator column');
 	assert.ok(!el('server-body').children[0].children.some((td) => td.children.some((c) => /spec/i.test(c.textContent))), 'no Spectate button in the server row');
 	assert.strictEqual(el('server-body').children[0].children[0].text, 'Y');
-	assert.ok(/^1 of 1 servers shown/.test(el('server-status').text), el('server-status').text);
+	assert.ok(/^1 of 1 servers shown$/.test(el('server-status').text), el('server-status').text);
 	assert.deepStrictEqual(el('f-mode').options.slice(1).map((o) => o.value), ['Team']);
 	assertLabel(joinOf('Y'), 'Join', '2', 'Join row after the tab switch');
 	sandbox.DxxShell.setGame('d2');
