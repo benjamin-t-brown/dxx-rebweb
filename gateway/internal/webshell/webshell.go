@@ -4,6 +4,7 @@
 package webshell
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dxx-rebirth/dxx-gateway/internal/rooms"
 )
@@ -169,7 +171,11 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	}
 	if cfg.WasmDir != "" {
 		cfg_.GameBase = "/game"
-		mux.Handle("GET /game/", http.StripPrefix("/game/", noIndex(http.Dir(cfg.WasmDir))))
+		game := http.StripPrefix("/game/", noIndex(http.Dir(cfg.WasmDir)))
+		mux.HandleFunc("GET /game/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			game.ServeHTTP(w, r)
+		})
 	}
 	mux.HandleFunc("GET /api/web-config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -178,22 +184,91 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	})
 	if cfg.Assets != nil {
 		files := http.FileServerFS(cfg.Assets)
+		hashes := map[string]string{}
+		for _, name := range shellFiles {
+			data, err := fs.ReadFile(cfg.Assets, name)
+			if err != nil {
+				continue
+			}
+			sum := sha256.Sum256(data)
+			hashes[name] = hex.EncodeToString(sum[:])[:12]
+		}
+		page, err := versionedIndex(cfg.Assets, hashes)
+		if err != nil {
+			return err
+		}
+		servePage := func(w http.ResponseWriter, r *http.Request) {
+			if page == nil {
+				files.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("ETag", `"`+page.etag+`"`)
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page.body))
+		}
 		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")
-			files.ServeHTTP(w, r)
+			servePage(w, r)
 		})
 		// The Singleplayer page is the same shell; shell.js picks the view from the path.
 		for _, p := range []string{"GET /singleplayer", "GET /singleplayer/"} {
 			mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-cache")
-				http.ServeFileFS(w, r, cfg.Assets, "index.html")
+				if page == nil {
+					w.Header().Set("Cache-Control", "no-cache")
+					http.ServeFileFS(w, r, cfg.Assets, "index.html")
+					return
+				}
+				servePage(w, r)
 			})
 		}
-		for _, p := range []string{"/shell.js", "/shell.css", "/missions.js", "/zip.js", "/shareware.js", "/vote.js", "/browser.js", "/replay.js", "/settings.js", "/map_parser.js", "/map_preview.js", "/assets/"} {
-			mux.Handle("GET "+p, files)
+		// The embedded files have no modtime, so revalidation relies on a content-hash ETag.
+		for _, name := range shellFiles {
+			etag := hashes[name]
+			mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-cache")
+				if etag != "" {
+					w.Header().Set("ETag", `"`+etag+`"`)
+				}
+				files.ServeHTTP(w, r)
+			})
 		}
+		mux.Handle("GET /assets/", files)
 	}
 	return nil
+}
+
+// shellFiles are the embedded shell scripts and stylesheets index.html references.
+var shellFiles = []string{"shell.js", "shell.css", "missions.js", "zip.js", "shareware.js", "vote.js", "browser.js", "replay.js", "settings.js", "map_parser.js", "map_preview.js"}
+
+type indexPage struct {
+	body []byte
+	etag string
+}
+
+// versionedIndex returns index.html with ?v=<content hash> appended to every reference to a shell file, so
+// a changed file gets a new URL.  It returns nil when the assets have no index.html.
+func versionedIndex(assets fs.FS, hashes map[string]string) (*indexPage, error) {
+	raw, err := fs.ReadFile(assets, "index.html")
+	if err != nil {
+		return nil, nil
+	}
+	body := string(raw)
+	for _, name := range shellFiles {
+		for _, attr := range []string{"src", "href"} {
+			old := attr + `="/` + name + `"`
+			if !strings.Contains(body, old) {
+				continue
+			}
+			h, ok := hashes[name]
+			if !ok {
+				return nil, fmt.Errorf("index.html references /%s but it is missing from the assets", name)
+			}
+			body = strings.ReplaceAll(body, old, attr+`="/`+name+`?v=`+h+`"`)
+		}
+	}
+	sum := sha256.Sum256([]byte(body))
+	return &indexPage{body: []byte(body), etag: hex.EncodeToString(sum[:])[:16]}, nil
 }
 
 // localRetailHandler serves the retail .zip files that ScanLocalRetail lists, and nothing else.  The file is

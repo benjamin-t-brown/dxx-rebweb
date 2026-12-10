@@ -1033,6 +1033,150 @@
       ],
       "total_duration_sec": 150.96,
       "blocked_reason": null
+    },
+    {
+      "id": "L-08",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Deploys Reach Players Immediately: Versioned Shell Asset URLs, Revalidatable Caching for Embedded Shell and /game/ Engine Files",
+      "description": "PRODUCTION BUG (2026-12-10, after deploying 204f97031): the user still saw the removed server-list RTT values after the deploy. index.html is served `no-cache`, so the new markup arrived, but Cloudflare (cf-cache-status HIT, Age ~49 min) and browsers kept the OLD shell.js, browser.js and shell.css. The origin served the new files (`/shell.js?v=x` returned the new code). ROOT CAUSE: gateway/internal/webshell/webshell.go:192-193 serves /shell.js, /shell.css, /missions.js, /zip.js, /shareware.js, /vote.js, /browser.js, /replay.js, /settings.js, /map_parser.js, /map_preview.js and /assets/ through http.FileServerFS(cfg.Assets), an embed.FS with a zero modtime. So the responses carry no Cache-Control, no ETag and no Last-Modified. Cloudflare then applies its default static-extension caching, `Cache-Control: max-age=14400` (4 h) at the edge and in browsers, and nothing can revalidate. /game/ (webshell.go:172, the WASM engine .js/.wasm/.data from cfg.WasmDir via noIndex) also gets no Cache-Control. That risks a stale engine .js paired with a new .wasm after a deploy.\nFIX in gateway/internal/webshell/webshell.go:\n1. At Register time, when cfg.Assets != nil, compute a short content hash (sha256, first 12 hex chars) for each of the shell files listed at line 192 (not the /assets/ directory). Build the index.html bytes once: every same-origin reference to those files in index.html (`<script src=\"/shell.js\">`, `<link rel=\"stylesheet\" href=\"/shell.css\">`, etc.; see the tags at index.html:9 and ~547-556) gets `?v=<hash>` appended. Do it with a precise, anchored replacement of the exact `src=\"/name\"` / `href=\"/name\"` attribute values, and fail Register with an error if a listed file is referenced but its hash is missing. Serve these rewritten bytes for GET / and for /singleplayer and /singleplayer/ (currently http.ServeFileFS at line 189), still with `Cache-Control: no-cache`, Content-Type text/html; charset=utf-8, and an ETag of the rewritten page's hash so revalidation can return 304 (use http.ServeContent with a bytes.Reader and a zero modtime; ServeContent honours If-None-Match when the ETag header is set first).\n2. Serve each listed shell file with `Cache-Control: no-cache` and a strong `ETag: \"<hash>\"` set before delegating to the file server or ServeContent, so Cloudflare and browsers revalidate and get 304 when unchanged. The ?v= query must not affect which file is served. Leave the long-lived files under /assets/ (fonts, icons, map thumbnails) as they are, unless it is trivial to give them `Cache-Control: no-cache` + ETag too. Either choice is acceptable; say which one in the summary.\n3. Wrap the /game/ handler so every response carries `Cache-Control: no-cache`. http.Dir supplies Last-Modified from file mtimes, so revalidation still works and large .wasm/.data files return 304 when unchanged.\nKeep the existing behaviour: noIndex refusing directory listings, /api/web-config no-cache, the singleplayer route, local-retail and shareware handlers. Do not edit gateway/web/play/index.html on disk; rewriting happens at serve time, so the node shell tests, which read the file, are unaffected.\nTESTS in gateway/internal/webshell/webshell_test.go (follow TestRegister / TestSingleplayerPageServesShell for an fstest.MapFS Assets setup). Cover: (a) GET / and GET /singleplayer return HTML whose script/link tags carry ?v=<12 hex> matching each file's content hash, and the hash changes when the file content changes; (b) GET /shell.js and GET /shell.js?v=anything return the file with Cache-Control no-cache and the ETag, and a request with If-None-Match equal to that ETag returns 304; (c) /game/<file> responses carry Cache-Control no-cache and Last-Modified; (d) directory listings under /game/ are still refused. Do not commit.\nVERIFY: `cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/` plus `node gateway/web/play_shell_test.js`.",
+      "depends_on": [
+        "L-07"
+      ],
+      "target_files": [
+        "gateway/internal/webshell/webshell.go",
+        "gateway/internal/webshell/webshell_test.go"
+      ],
+      "acceptance_criteria": [
+        "The served index.html (/, /singleplayer, /singleplayer/) references every shell JS/CSS file as /name?v=<12-hex content hash>, is no-cache, has an ETag, and changes its ?v= values whenever a file's content changes. index.html on disk is unchanged.",
+        "Shell JS/CSS responses (with or without ?v=) carry Cache-Control: no-cache and a strong content-hash ETag, and return 304 on a matching If-None-Match.",
+        "Every /game/ response carries Cache-Control: no-cache with Last-Modified, and directory listings are still refused. Other handlers (/api/web-config, shareware, local-retail) behave as before.",
+        "New webshell tests cover all of the above; go test -race for ./internal/webshell and ./cmd/dxx-gateway passes, and play_shell_test.js passes."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+        "node gateway/web/play_shell_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Contained Go HTTP handler change with clear tests; user preference is Sonnet medium implements, Sonnet high reviews."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T20:07:34Z",
+          "finished_at": "2026-12-10T20:09:28Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-08\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 76.54,
+            "status": "DONE",
+            "summary": "In webshell.go, Register now hashes each shell file (sha256, first 12 hex) and builds a rewritten index.html once. The rewrite anchors on exact src=\"/name\" and href=\"/name\" values and appends ?v=<hash>. Register returns an error if index.html references a listed file that is missing from the assets. The rewritten page is served for /, /singleplayer and /singleplayer/ via http.ServeContent with Cache-Control no-cache, text/html charset=utf-8, a page-hash ETag and a zero modtime, so If-None-Match returns 304. Each shell file route (with or without ?v=) sets Cache-Control no-cache and a strong ETag of \"<hash>\" before delegating to the file server. /game/ is wrapped so every response has Cache-Control no-cache; http.Dir still supplies Last-Modified, and noIndex still refuses directory listings. I left /assets/ unchanged (long-lived, no ETag). index.html on disk is untouched. If the assets have no index.html, the old behaviour is kept. Four new tests cover the versioned index (hash changes with content, 304), the missing-file error, shell-file revalidation, and /game/ headers plus refused listings. Three existing tests matched the exact tag `<script src=\"/x.js\">` against the served page, so I loosened them to match the prefix `<script src=\"/x.js`. Go tests (-race) for ./internal/webshell and ./cmd/dxx-gateway pass, and play_shell_test.js passes. I did not rerun gofmt after the last edit with a clean `-l` check, but I ran `gofmt -w` and the tests passed afterwards.",
+            "files_changed": [
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "play_shell_test.js ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 20.44,
+            "verdict": "APPROVE",
+            "summary": "The diff meets the L-08 spec. Register hashes each shell file (sha256, first 12 hex chars) and builds the rewritten index.html once. It anchors the rewrite on exact `src=\"/name\"` and `href=\"/name\"` values. It returns an error if index.html references a listed file that has no hash. The rewritten page is served for /, /singleplayer and /singleplayer/ with no-cache, text/html charset, a page-hash ETag, and ServeContent with a zero modtime, so If-None-Match returns 304. Each shell file route sets no-cache and a strong ETag before the file server runs, and the ?v= query is ignored by routing. /game/ is wrapped to set no-cache. http.Dir still supplies Last-Modified, and noIndex still refuses directory listings. /assets/ is left unchanged, which the spec allows. index.html on disk is untouched; `git status` shows no change under gateway/web. Every tag in index.html (lines 9 and 547-556) is covered by the rewrite, and no JS file references the shell files by absolute path, so nothing is missed. I did not re-run the tests, because the orchestrator already did and both commands passed. I read the new tests: they cover versioned HTML, hash change on content change, 304 on / and on the shell JS with and without ?v=, the missing-file error, /game/ headers, and refused listings. I found only minor issues.",
+            "acceptance_checks": [
+              {
+                "criterion": "Served index.html (/, /singleplayer, /singleplayer/) references every shell JS/CSS file as /name?v=<12-hex hash>, is no-cache with an ETag, changes ?v= when content changes; index.html on disk unchanged",
+                "passed": true,
+                "evidence": "versionedIndex in webshell.go rewrites src=/href= attributes for all 11 shellFiles. servePage sets Cache-Control no-cache, the text/html charset Content-Type, and an ETag. TestIndexReferencesVersionedShellFiles checks all three paths, the hash for both file contents, the page difference between builds, and the 304 on If-None-Match. `git status` shows no change under gateway/web."
+              },
+              {
+                "criterion": "Shell JS/CSS responses (with or without ?v=) carry no-cache and a strong content-hash ETag, and return 304 on matching If-None-Match",
+                "passed": true,
+                "evidence": "The per-name handlers set no-cache and a `\"<hash>\"` ETag before files.ServeHTTP. TestShellFilesRevalidate covers /shell.js and /shell.js?v=anything for 200, headers and 304."
+              },
+              {
+                "criterion": "Every /game/ response carries no-cache with Last-Modified; directory listings still refused; other handlers unchanged",
+                "passed": true,
+                "evidence": "The /game/ wrapper sets no-cache and then calls the StripPrefix(noIndex(http.Dir)) handler. TestGameFilesRevalidatableAndUnlisted checks Cache-Control and Last-Modified on a file and 404 on /game/ and /game/d1x-rebirth/. The /api/web-config, shareware and local-retail code is untouched in the diff."
+              },
+              {
+                "criterion": "New tests cover all of the above; go test -race for webshell and cmd/dxx-gateway and play_shell_test.js pass",
+                "passed": true,
+                "evidence": "Four new tests were added. The orchestrator verification log shows both Go packages and node play_shell_test.js passing."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "Shell files missing from the assets are silently skipped when hashing, and their routes are registered with no ETag. This only matters if a file is deleted but not referenced, so it is harmless.",
+                "required_fix": "None required."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "The /game/ no-cache header is also set on 404 and error responses. This is harmless.",
+                "required_fix": "None required."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell_test.go",
+                "description": "Three existing tests were loosened from the exact tag `<script src=\"/x.js\">` to the prefix `<script src=\"/x.js`. This is necessary for the ?v= rewrite and acceptable. Separately, the new tests do not assert that /game/ 304s on If-Modified-Since.",
+                "required_fix": "Optional: add an If-Modified-Since 304 assertion for /game/."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 16.06,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-08\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.14,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.545s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.172s"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 12.92,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 113.43,
+      "blocked_reason": null
     }
   ]
 }

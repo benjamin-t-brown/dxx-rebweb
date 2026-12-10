@@ -213,8 +213,8 @@ func TestZipJSServedBeforeShareware(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	zi := strings.Index(string(page), `<script src="/zip.js">`)
-	si := strings.Index(string(page), `<script src="/shareware.js">`)
+	zi := strings.Index(string(page), `<script src="/zip.js`)
+	si := strings.Index(string(page), `<script src="/shareware.js`)
 	if zi < 0 || si < 0 || zi > si {
 		t.Fatalf("index.html must load /zip.js before /shareware.js (zip at %d, shareware at %d)", zi, si)
 	}
@@ -257,9 +257,9 @@ func TestMapPreviewScriptsServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pi := strings.Index(string(page), `<script src="/map_parser.js">`)
-	vi := strings.Index(string(page), `<script src="/map_preview.js">`)
-	si := strings.Index(string(page), `<script src="/shell.js">`)
+	pi := strings.Index(string(page), `<script src="/map_parser.js`)
+	vi := strings.Index(string(page), `<script src="/map_preview.js`)
+	si := strings.Index(string(page), `<script src="/shell.js`)
 	if pi < 0 || vi < 0 || si < 0 {
 		t.Fatalf("index.html must load /map_parser.js, /map_preview.js and /shell.js (parser %d, preview %d, shell %d)", pi, vi, si)
 	}
@@ -452,5 +452,124 @@ func TestLocalRetailMissingDirIsAnError(t *testing.T) {
 	err := Register(http.NewServeMux(), Config{LocalRetailDir: filepath.Join(t.TempDir(), "absent")})
 	if err == nil {
 		t.Fatal("expected an error for a missing local_retail_dir")
+	}
+}
+
+func cacheTestAssets(js string) fstest.MapFS {
+	return fstest.MapFS{
+		"index.html":   {Data: []byte(`<link rel="stylesheet" href="/shell.css"><img src="/assets/x.png"><script src="/shell.js"></script>`)},
+		"shell.js":     {Data: []byte(js)},
+		"shell.css":    {Data: []byte("body{}")},
+		"assets/x.png": {Data: []byte("png")},
+	}
+}
+
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func getBody(t *testing.T, url string) (*http.Response, string) {
+	t.Helper()
+	r, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return r, string(b)
+}
+
+func TestIndexReferencesVersionedShellFiles(t *testing.T) {
+	var pages []string
+	for _, js := range []string{"one", "two"} {
+		mux := http.NewServeMux()
+		if err := Register(mux, Config{Assets: cacheTestAssets(js)}); err != nil {
+			t.Fatal(err)
+		}
+		s := httptest.NewServer(mux)
+		for _, path := range []string{"/", "/singleplayer", "/singleplayer/"} {
+			r, body := getBody(t, s.URL+path)
+			if r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-cache" || r.Header.Get("ETag") == "" ||
+				!strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") {
+				t.Fatalf("%s: bad response %d %v", path, r.StatusCode, r.Header)
+			}
+			for _, want := range []string{`href="/shell.css?v=` + shortHash("body{}") + `"`, `src="/shell.js?v=` + shortHash(js) + `"`, `src="/assets/x.png"`} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("%s: missing %s in %s", path, want, body)
+				}
+			}
+			if path == "/" {
+				pages = append(pages, body)
+				r2, _ := http.NewRequest("GET", s.URL+path, nil)
+				r2.Header.Set("If-None-Match", r.Header.Get("ETag"))
+				resp, err := http.DefaultClient.Do(r2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusNotModified {
+					t.Fatalf("index revalidation got %d", resp.StatusCode)
+				}
+			}
+		}
+		s.Close()
+	}
+	if pages[0] == pages[1] {
+		t.Fatal("index did not change when shell.js changed")
+	}
+}
+
+func TestRegisterFailsOnMissingReferencedShellFile(t *testing.T) {
+	assets := fstest.MapFS{"index.html": {Data: []byte(`<script src="/vote.js"></script>`)}}
+	if err := Register(http.NewServeMux(), Config{Assets: assets}); err == nil {
+		t.Fatal("expected an error for a referenced but missing shell file")
+	}
+}
+
+func TestShellFilesRevalidate(t *testing.T) {
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: cacheTestAssets("one")}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	etag := `"` + shortHash("one") + `"`
+	for _, path := range []string{"/shell.js", "/shell.js?v=anything"} {
+		r, body := getBody(t, s.URL+path)
+		if r.StatusCode != 200 || body != "one" || r.Header.Get("Cache-Control") != "no-cache" || r.Header.Get("ETag") != etag {
+			t.Fatalf("%s: got %d %q %v", path, r.StatusCode, body, r.Header)
+		}
+		req, _ := http.NewRequest("GET", s.URL+path, nil)
+		req.Header.Set("If-None-Match", etag)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotModified {
+			t.Fatalf("%s: revalidation got %d", path, resp.StatusCode)
+		}
+	}
+}
+
+func TestGameFilesRevalidatableAndUnlisted(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "d1x-rebirth"), 0o755)
+	os.WriteFile(filepath.Join(dir, "d1x-rebirth", "d1x-rebirth.js"), []byte("js"), 0o644)
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{WasmDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	r, body := getBody(t, s.URL+"/game/d1x-rebirth/d1x-rebirth.js")
+	if r.StatusCode != 200 || body != "js" || r.Header.Get("Cache-Control") != "no-cache" || r.Header.Get("Last-Modified") == "" {
+		t.Fatalf("got %d %v", r.StatusCode, r.Header)
+	}
+	for _, p := range []string{"/game/", "/game/d1x-rebirth/"} {
+		if r, _ := getBody(t, s.URL+p); r.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s listing got %d", p, r.StatusCode)
+		}
 	}
 }
