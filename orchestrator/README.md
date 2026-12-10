@@ -13,6 +13,21 @@ Runs the structured **Implementor → Reviewer** delivery loop for `dxx-rebirth-
   - Dependent tasks wait automatically while upstream dependencies are incomplete or `blocked`.
 - **Silent Headless Verification / No Desktop Hijacking**: By default, orchestrator runs disable live desktop Computer Use tools (e.g., Codex's `unified-computer-use`, `browser`, and `node_repl` MCP server), set `SDL_AUDIODRIVER=dummy` in child environments, and instruct all runners that automated testing must be completely invisible and silent on the user's desktop (headless browser with `--mute-audio`, mocked-DOM Node harness, `SDL_VIDEODRIVER=dummy` / `SDL_AUDIODRIVER=dummy`, or CLI/unit tests only). Pass `--allow-computer-use` only when intentionally running unattended desktop automation.
 
+## Speed: Checks, Review Lanes & Narrow Verification
+Most of a task's time used to go to repeat rounds and to both agents re-running the full checks. The loop now works like this:
+- **Orchestrator-run checks.** After the implementor reports `DONE`, `run_queue.py` runs the task's `verification_commands` itself, once, in order, through Git Bash with `pipefail`, using the same MSYS2/emsdk environment as the agents. The log is in `runs/<task>/attempt_<n>/verify.log`. A failing command sends the attempt straight back to the implementor with the output tail, and **no reviewer run is spent**. The reviewer is told the checks passed and not to re-run them. Use `--no-verify` to turn this off and `--verify-timeout` to change the per-command timeout.
+- **Review lanes:** set the optional per-task `"review"` field.
+  - `"full"` (default): normal review.
+  - `"light"`: the reviewer reads the diff against the acceptance criteria and runs no builds or tests.
+  - `"none"` (quick lane): approved when the orchestrator checks pass and every new change is inside `target_files`. Otherwise it falls back to a light review.
+- **Minor findings never block.** A `REQUEST_CHANGES` whose acceptance checks all passed and whose issues are all `minor` is recorded as an approval with follow-ups (`downgraded_from`).
+- **`fast` tier:** low-effort models for trivial edits. Pair it with `"review": "none"`.
+
+Facilitator authoring rules for fast tasks:
+- Keep `verification_commands` narrow: only the suites the change can break. For example, `node gateway/web/play_shell_test.js` for a markup tweak, not `go test -race ./...` plus scons builds.
+- Don't use commands that always pass, such as `git diff --name-only`, as checks.
+- Point at exact files and lines, and keep one concern per task.
+
 ## Model Tiers (`models.json`)
 - **`smart`**: High-reasoning models (`Claude Opus 5.5`, `Google Gemini 4 Neon`) — used for netcode security, protocol v17, 6DOF predictive smoothing, WebGL shaders, WebRTC, and security reviews.
 - **`competent`**: Fast, capable models (`Claude Sonnet 5.5`, `OpenAI Sol 6.2`, `Google Gemini 4 Hydrogen`) — used for surgical fixes, build wiring, UI shells, and standard APIs.

@@ -112,9 +112,10 @@ class TestQueueOrchestrator(unittest.TestCase):
         oc_smart = rq.resolve_model(self.models_cfg, "oc", "smart")
         opencode_comp = rq.resolve_model(self.models_cfg, "opencode", "competent")
         self.assertEqual(oc_smart.runner, "opencode")
-        self.assertEqual(oc_smart.model, "opencode/big-pickle")
+        oc_tiers = self.models_cfg["runners"]["opencode"]["tiers"]
+        self.assertEqual(oc_smart.model, oc_tiers["smart"]["model"])
         self.assertEqual(opencode_comp.runner, "opencode")
-        self.assertEqual(opencode_comp.model, "opencode/big-pickle")
+        self.assertEqual(opencode_comp.model, oc_tiers["competent"]["model"])
         oc_override = rq.resolve_model(
             self.models_cfg, "opencode", "smart", smart_override="openai/gpt-6.2-sol"
         )
@@ -147,7 +148,7 @@ class TestQueueOrchestrator(unittest.TestCase):
             if runner == "opencode":
                 self.assertEqual(cmd_impl[1], "run")
                 self.assertIn("--model", cmd_impl)
-                self.assertIn("opencode/big-pickle", cmd_impl)
+                self.assertIn(resolved.model, cmd_impl)
                 self.assertIn("--format", cmd_impl)
                 self.assertIn("json", cmd_impl)
                 self.assertIn("--archived", cmd_impl)
@@ -468,6 +469,131 @@ class TestQueueOrchestrator(unittest.TestCase):
         self.assertIn("Facilitator Note", rendered)
         self.assertIn("Use ephemeral port 0", rendered)
         self.assertNotIn("Attempt None", rendered)
+
+
+def _impl_done() -> rq.AgentInvocationResult:
+    return rq.AgentInvocationResult(
+        ok=True, exit_code=0,
+        parsed={"status": "DONE", "summary": "done", "files_changed": ["foo.cpp"], "checks_run": [], "blocked_reason": None},
+        stdout="", stderr="", error=None, command=["mock"], duration_sec=0.1,
+    )
+
+
+def _review(verdict: str, issues: list[dict[str, Any]], passed: bool = True) -> rq.AgentInvocationResult:
+    return rq.AgentInvocationResult(
+        ok=True, exit_code=0,
+        parsed={"verdict": verdict, "summary": verdict, "issues": issues, "blocked_reason": None,
+                "acceptance_checks": [{"criterion": "T1 works", "passed": passed, "evidence": "e"}]},
+        stdout="", stderr="", error=None, command=["mock"], duration_sec=0.1,
+    )
+
+
+def _verifier(outcomes: list[bool]):
+    """A fake verifier that passes or fails per call, recording how often it ran."""
+    calls: list[list[str]] = []
+
+    def run(commands: list[str], repo_root: Path, attempt_dir: Path, timeout_sec: int) -> rq.VerifyResult:
+        ok = outcomes[len(calls)]
+        calls.append(commands)
+        return rq.VerifyResult(ok=ok, log_path="verify.log", duration_sec=0.1, results=[
+            {"command": commands[0], "passed": ok, "exit_code": 0 if ok else 1, "duration_sec": 0.1, "tail": "" if ok else "boom: test failed"}])
+    return run, calls
+
+
+class TestFastPath(unittest.TestCase):
+    def setUp(self) -> None:
+        self.models_cfg = rq.load_json(rq.DEFAULT_MODELS_PATH)
+
+    def _run(self, queue: dict[str, Any], executor, verifier) -> tuple[str, dict[str, Any], Path]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        tmp_path = Path(tmp.name)
+        q_path = tmp_path / "queue.json"
+        rq.atomic_write_json(q_path, queue)
+        outcome = rq.run_single_task(queue_path=q_path, models_cfg=self.models_cfg, task_id="T1", impl_runner="claude",
+                                     rev_runner="claude", repo_root=tmp_path, runs_dir=tmp_path / "runs",
+                                     executor=executor, verifier=verifier)
+        return outcome, rq.load_json(q_path)["tasks"][0], tmp_path
+
+    def test_failed_checks_skip_the_reviewer_and_feed_back_output(self) -> None:
+        roles: list[str] = []
+        prompts: list[str] = []
+
+        def executor(model, cfg, role, prompt, *args, **kwargs):
+            roles.append(role)
+            prompts.append(prompt)
+            return _impl_done() if role == "implementor" else _review("APPROVE", [])
+
+        verifier, calls = _verifier([False, True])
+        outcome, task, _ = self._run(make_sample_queue(), executor, verifier)
+        self.assertEqual(outcome, "done")
+        self.assertEqual(roles, ["implementor", "implementor", "reviewer"])
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(task["history"][0]["verification"]["ok"])
+        self.assertIsNone(task["history"][0]["reviewer"])
+        self.assertIn("boom: test failed", prompts[1])
+        self.assertIn("Do NOT re-run the verification commands", prompts[2])
+
+    def test_minor_only_request_changes_counts_as_approval(self) -> None:
+        def executor(model, cfg, role, prompt, *args, **kwargs):
+            if role == "implementor":
+                return _impl_done()
+            return _review("REQUEST_CHANGES", [{"severity": "minor", "file": "foo.cpp", "description": "nit", "required_fix": "rename"}])
+
+        verifier, _ = _verifier([True])
+        outcome, task, _ = self._run(make_sample_queue(), executor, verifier)
+        self.assertEqual(outcome, "done")
+        self.assertEqual(task["attempts"], 1)
+        self.assertEqual(task["history"][0]["reviewer"]["downgraded_from"], "REQUEST_CHANGES")
+
+    def test_major_issue_or_failed_criterion_still_blocks_approval(self) -> None:
+        for issues, passed in (([{"severity": "major", "file": "foo.cpp", "description": "bug", "required_fix": "fix"}], True),
+                               ([{"severity": "minor", "file": "foo.cpp", "description": "nit", "required_fix": "x"}], False)):
+            def executor(model, cfg, role, prompt, *args, **kwargs):
+                return _impl_done() if role == "implementor" else _review("REQUEST_CHANGES", issues, passed)
+
+            verifier, _ = _verifier([True, True, True])
+            outcome, task, _ = self._run(make_sample_queue(), executor, verifier)
+            self.assertEqual(outcome, "blocked")
+            self.assertEqual(task["attempts"], 3)
+
+    def test_quick_lane_approves_without_a_reviewer(self) -> None:
+        roles: list[str] = []
+
+        def executor(model, cfg, role, prompt, *args, **kwargs):
+            roles.append(role)
+            return _impl_done()
+
+        queue = make_sample_queue()
+        queue["tasks"][0]["review"] = "none"
+        verifier, _ = _verifier([True])
+        outcome, task, _ = self._run(queue, executor, verifier)
+        self.assertEqual(outcome, "done")
+        self.assertEqual(roles, ["implementor"])
+        self.assertEqual(task["history"][0]["reviewer"]["runner"], "orchestrator")
+
+    def test_quick_lane_falls_back_to_light_review_without_checks(self) -> None:
+        roles: list[str] = []
+        prompts: list[str] = []
+
+        def executor(model, cfg, role, prompt, *args, **kwargs):
+            roles.append(role)
+            prompts.append(prompt)
+            return _impl_done() if role == "implementor" else _review("APPROVE", [])
+
+        queue = make_sample_queue()
+        queue["tasks"][0]["review"] = "none"
+        outcome, task, _ = self._run(queue, executor, None)
+        self.assertEqual(outcome, "done")
+        self.assertEqual(roles, ["implementor", "reviewer"])
+        self.assertIn("LIGHT REVIEW", prompts[1])
+        self.assertEqual(task["history"][0]["reviewer"]["review_mode"], "light")
+
+    def test_scope_and_review_mode_validation(self) -> None:
+        self.assertEqual(rq.outside_scope({"a/b.js", "docs/x.md", "c.go"}, ["a/", "c.go"]), ["docs/x.md"])
+        queue = make_sample_queue()
+        queue["tasks"][0]["review"] = "sometimes"
+        self.assertTrue(any("invalid review mode" in e for e in rq.validate_queue(queue, self.models_cfg)))
 
 
 if __name__ == "__main__":

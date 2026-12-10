@@ -558,6 +558,14 @@ def format_previous_attempts(task: dict[str, Any]) -> str:
                 lines.append(f"  Summary: {impl['summary']}")
             if impl.get("error"):
                 lines.append(f"  Error: {impl['error']}")
+        ver = entry.get("verification") or {}
+        if ver and not ver.get("ok"):
+            for res in ver.get("results") or []:
+                if not res.get("passed"):
+                    lines.append(f"- Orchestrator check FAILED: `{res.get('command')}` (exit {res.get('exit_code')}); the reviewer was skipped. Output tail:")
+                    lines.append("```")
+                    lines.append(res.get("tail") or "(no output)")
+                    lines.append("```")
         rev = entry.get("reviewer") or {}
         if rev:
             lines.append(f"- Reviewer ({rev.get('runner')}/{rev.get('model')}): verdict={rev.get('verdict')}")
@@ -617,7 +625,7 @@ def build_implementor_prompt(
 
 ## Implementor Rules
 1. Implement the feature cleanly in the repository, staying focused on this task's scope and preserving both D1X and D2X builds unless explicitly scoped otherwise.
-2. Run the verification commands (MSYS2 UCRT64 and Emscripten `emsdk` — `EMSDK`, `EM_CONFIG`, `EMSDK_PYTHON`, `EMSDK_NODE`, `PATH` — are pre-activated in your environment; if running emsdk in a separate shell, source `emsdk_env.sh` or `emsdk_env.ps1` with `MSYSTEM` unset on Windows) and fix any compiler warnings, test failures, or regressions before finishing.
+2. Run the verification commands (MSYS2 UCRT64 and Emscripten `emsdk` — `EMSDK`, `EM_CONFIG`, `EMSDK_PYTHON`, `EMSDK_NODE`, `PATH` — are pre-activated in your environment; if running emsdk in a separate shell, source `emsdk_env.sh` or `emsdk_env.ps1` with `MSYSTEM` unset on Windows) and fix any compiler warnings, test failures, or regressions before finishing. The orchestrator re-runs every verification command after you report DONE and sends any failure straight back to you, so make sure they pass first. Keep the change as small as the task allows.
 3. Do NOT modify `orchestrator/queue.json` or commit to git (the orchestrator handles queue state and optional commits).
 4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "SILENT HEADLESS ONLY — NEVER TOUCH THE USER'S DESKTOP OR SPEAKERS: Do NOT use Computer Use, mouse/keyboard injection, visible browser/game windows, or play audio on the host. The user must never see or hear automated tests. Verify strictly via silent headless tools (headless browser with `--mute-audio`, mocked-DOM Node harness, unit tests, `d{1,2}x-dedicated`, or SDL with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`). CRITICAL on Windows: Chromium `--headless=new` still calls Win32 `SetCursorPos`/`ClipCursor` on the user's real mouse if a page executes real `requestPointerLock()` or `requestFullscreen()` — ALWAYS pass `-no-grab` and/or stub `requestPointerLock`, `exitPointerLock`, and `requestFullscreen` via `Page.addScriptToEvaluateOnNewDocument` (or test pointer-lock/fullscreen in a mocked-DOM Node harness) so OS-level pointer lock/fullscreen is NEVER invoked.")}
 5. If you encounter an unresolvable external blocker (missing required binary/credential/network asset or contradictory spec) that cannot be fixed by retrying, return `"status": "BLOCKED"` with a clear `"blocked_reason"`.
@@ -654,10 +662,24 @@ def build_reviewer_prompt(
     git_diff_stat: str,
     *,
     allow_computer_use: bool = False,
+    verify: VerifyResult | None = None,
+    review_mode: str = "full",
 ) -> str:
     criteria_md = "\n".join(f"- {c}" for c in task["acceptance_criteria"])
     cmds_md = "\n".join(f"- `{c}`" for c in task["verification_commands"])
     decisions_md = "\n".join(f"- **{k}**: {v}" for k, v in queue_data.get("locked_decisions", {}).items())
+    if verify is not None and verify.ok:
+        verify_md = "\n".join(f"- PASS `{r['command']}` ({format_duration(r['duration_sec'])})" for r in verify.results)
+        verify_md += f"\n\nThe orchestrator ran every verification command after the implementor finished and all passed (full log: `{verify.log_path}`)."
+        run_rule = ("Do NOT re-run the verification commands: they already passed (see Orchestrator Verification). Spend your time on the diff and the "
+                    "acceptance criteria. Run an extra targeted command only when you need evidence for a specific suspected defect.")
+    else:
+        verify_md = "(the orchestrator did not run the verification commands for this attempt)"
+        run_rule = ("Run the verification commands (or confirm test/build output directly; MSYS2 UCRT64 and Emscripten `emsdk` are pre-activated "
+                    "in your environment) so you have objective pass/fail evidence.")
+    if review_mode == "light":
+        run_rule = ("LIGHT REVIEW: read `git diff` and check each acceptance criterion against it. Do not run builds, tests or probes; "
+                    "the orchestrator's checks cover that.")
 
     return f"""You are the **Independent Reviewer Agent** for repository `{queue_data.get('project', 'dxx-rebirth-dedicated')}`.
 
@@ -693,13 +715,16 @@ def build_reviewer_prompt(
 {git_diff_stat or '(no diff stat)'}
 ```
 
+### Orchestrator Verification
+{verify_md}
+
 ## Reviewer Rules
 1. **DO NOT edit, fix, or modify any tracked source files.** Your role is strictly independent review and verification.
 2. Inspect the actual changed files and `git diff` directly; verify security, bounds checks, memory safety, D1X & D2X parity, and adherence to every acceptance criterion.
-3. Run the verification commands (or confirm test/build output directly; MSYS2 UCRT64 and Emscripten `emsdk` are pre-activated in your environment) so you have objective pass/fail evidence.
+3. {run_rule}
 4. {("Computer use is explicitly permitted for this run." if allow_computer_use else "SILENT HEADLESS ONLY — NEVER TOUCH THE USER'S DESKTOP OR SPEAKERS: Do NOT use Computer Use, mouse/keyboard injection, visible browser/game windows, or play audio on the host. The user must never see or hear automated tests. Verify strictly via silent headless tools (headless browser with `--mute-audio`, mocked-DOM Node harness, unit tests, `d{1,2}x-dedicated`, or SDL with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`). CRITICAL on Windows: Chromium `--headless=new` still calls Win32 `SetCursorPos`/`ClipCursor` on the user's real mouse if a page executes real `requestPointerLock()` or `requestFullscreen()` — ALWAYS pass `-no-grab` and/or stub `requestPointerLock`, `exitPointerLock`, and `requestFullscreen` via `Page.addScriptToEvaluateOnNewDocument` (or test pointer-lock/fullscreen in a mocked-DOM Node harness) so OS-level pointer lock/fullscreen is NEVER invoked.")}
-5. Return `"verdict": "APPROVE"` ONLY if every acceptance criterion is genuinely met and verification passes with zero critical/major issues.
-6. Return `"verdict": "REQUEST_CHANGES"` with concrete, actionable `issues` (file, description, required_fix) if any criterion is missed or any bug/security/build defect remains.
+5. Return `"verdict": "APPROVE"` when every acceptance criterion is met and you found no critical or major defect introduced by this change. Minor findings (style, naming, wording, optional hardening, extra tests that would be nice, edge cases outside the specification) do NOT block: list them with `"severity": "minor"` and still APPROVE. The orchestrator treats a REQUEST_CHANGES that has only minor issues as an APPROVE.
+6. Return `"verdict": "REQUEST_CHANGES"` only for an unmet acceptance criterion, a failing check, or a critical/major defect in this change (a real bug, regression, security hole, data loss or broken build), with concrete, actionable `issues` (file, description, required_fix). Severity: critical = security hole, crash, data loss or broken build; major = a bug a user would hit, a regression, or an unmet criterion; minor = everything else. Do not ask for work beyond the task's specification; note it as a minor issue instead.
 7. Return `"verdict": "BLOCKED"` ONLY if an external/environmental/spec blocker prevents completion.
 8. Your FINAL response MUST be a single valid JSON **instance** object (NOT a JSON Schema — do NOT include `$schema`, `title`, `type`, or `properties`). Output ONLY the JSON object with actual values, matching this exact structure:
 
@@ -1041,6 +1066,88 @@ def default_agent_executor(
     )
 
 
+REVIEW_MODES = ("full", "light", "none")
+
+
+@dataclasses.dataclass
+class VerifyResult:
+    ok: bool
+    results: list[dict[str, Any]]
+    log_path: str
+    duration_sec: float
+
+
+Verifier = Callable[[list[str], Path, Path, int], VerifyResult]
+
+
+def _verify_shell() -> list[str]:
+    """The shell that runs verification commands.  They are written POSIX-style
+    (`cd gateway && ...`, `| tail`), so prefer Git for Windows bash; never the WSL
+    launcher in System32.  pipefail keeps `cmd | tail` from hiding a failure."""
+    if os.name != "nt":
+        return ["bash", "-o", "pipefail", "-c"]
+    for candidate in (Path(r"C:\Program Files\Git\bin\bash.exe"), Path(r"C:\progs\msys2\usr\bin\bash.exe")):
+        if candidate.is_file():
+            return [str(candidate), "-o", "pipefail", "-c"]
+    return ["cmd.exe", "/d", "/c"]
+
+
+def default_verifier(commands: list[str], repo_root: Path, attempt_dir: Path, timeout_sec: int) -> VerifyResult:
+    """Run a task's verification commands once, in order, stopping at the first
+    failure.  The orchestrator owns this gate so a failing build or test goes
+    straight back to the implementor without spending a reviewer run."""
+    attempt_dir.mkdir(parents=True, exist_ok=True)
+    log_path = attempt_dir / "verify.log"
+    env = prepare_child_env()
+    env.setdefault("SDL_VIDEODRIVER", "dummy")
+    shell = _verify_shell()
+    results: list[dict[str, Any]] = []
+    started = dt.datetime.now(dt.timezone.utc)
+    ok = True
+    with log_path.open("w", encoding="utf-8", errors="replace") as log:
+        for cmd in commands:
+            t0 = dt.datetime.now(dt.timezone.utc)
+            print(f"  {paint('[VERIFY]', ANSI_CYAN)} {cmd}")
+            try:
+                proc = subprocess.run(shell + [cmd], cwd=str(repo_root), env=env, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=timeout_sec, check=False)
+                code, out = proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+            except subprocess.TimeoutExpired as exc:
+                code = -1
+                out = f"{exc.stdout or ''}{exc.stderr or ''}\n[orchestrator] timed out after {timeout_sec}s"
+            secs = round((dt.datetime.now(dt.timezone.utc) - t0).total_seconds(), 2)
+            log.write(f"$ {cmd}\n{out}\n[exit {code}, {secs}s]\n\n")
+            tail = "\n".join(out.strip().splitlines()[-40:])
+            results.append({"command": cmd, "passed": code == 0, "exit_code": code, "duration_sec": secs, "tail": tail})
+            print(f"    {paint('pass', ANSI_GREEN) if code == 0 else paint(f'FAIL (exit {code})', ANSI_RED)} in {format_duration(secs)}")
+            if code != 0:
+                ok = False
+                break
+    total = round((dt.datetime.now(dt.timezone.utc) - started).total_seconds(), 2)
+    return VerifyResult(ok=ok, results=results, log_path=str(log_path), duration_sec=total)
+
+
+def dirty_files(repo_root: Path) -> set[str]:
+    """Paths with uncommitted changes or untracked files (repo-relative, forward slashes)."""
+    out = git_capture(repo_root, ["status", "--porcelain", "--untracked-files=all"])
+    paths: set[str] = set()
+    for line in out.splitlines():
+        if len(line) > 3:
+            path = line[3:].strip().strip('"')
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            paths.add(path.replace("\\", "/"))
+    return paths
+
+
+def outside_scope(changed: set[str], target_files: list[str]) -> list[str]:
+    """Changed paths not covered by a target file or target directory (a target ending in '/')."""
+    targets = [t.replace("\\", "/") for t in target_files]
+    def covered(path: str) -> bool:
+        return any(path == t or (t.endswith("/") and path.startswith(t)) for t in targets)
+    return sorted(p for p in changed if not covered(p))
+
+
 def validate_queue(queue_data: dict[str, Any], models_cfg: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     tasks = queue_data.get("tasks")
@@ -1072,6 +1179,9 @@ def validate_queue(queue_data: dict[str, Any], models_cfg: dict[str, Any]) -> li
             tier = recs.get(role)
             if tier not in valid_tiers:
                 errors.append(f"{tid}: invalid {role} tier '{tier}' (valid: {sorted(valid_tiers)}).")
+        review = task.get("review", "full")
+        if review not in REVIEW_MODES:
+            errors.append(f"{tid}: invalid review mode '{review}' (valid: {list(REVIEW_MODES)}).")
 
         max_att = task.get("max_attempts", 3)
         if not isinstance(max_att, int) or max_att < 1:
@@ -1160,8 +1270,14 @@ def run_single_task(
     auto_commit: bool = False,
     allow_computer_use: bool = False,
     executor: AgentExecutor = default_agent_executor,
+    verifier: Verifier | None = default_verifier,
+    verify_timeout_sec: int = 1800,
 ) -> str:
-    """Execute a task through Implementor -> Reviewer retries (up to max_attempts).
+    """Execute a task through Implementor -> (orchestrator checks) -> Reviewer retries (up to max_attempts).
+
+    The orchestrator runs the task's verification commands itself after the implementor reports DONE; a failure
+    goes straight back to the implementor without a reviewer run.  review="none" tasks (quick lane) are approved
+    when the checks pass and every change stays inside target_files; review="light" asks for a diff-only review.
 
     Returns final task status: 'done', 'blocked', or 'dry_run'.
     """
@@ -1232,6 +1348,7 @@ def run_single_task(
             f"{task['id']} -> Implementor ({impl_model.runner}/{impl_model.model})"
         )
         print_queue_snapshot(queue_data)
+        dirty_before = dirty_files(repo_root)
         impl_prompt = build_implementor_prompt(queue_data, task, attempt_num, max_attempts, allow_computer_use=allow_computer_use)
         impl_exec_kwargs: dict[str, Any] = {"allow_computer_use": allow_computer_use} if executor is default_agent_executor else {}
         impl_res = executor(
@@ -1303,6 +1420,69 @@ def run_single_task(
         task["status"] = "in_review"
         atomic_write_json(queue_path, queue_data)
 
+        # The orchestrator runs the checks once; a failure skips the reviewer entirely.
+        verify: VerifyResult | None = None
+        commands = list(task.get("verification_commands") or [])
+        if verifier is not None and commands:
+            print(f"{paint(f'[VERIFY {attempt_num}/{max_attempts}]', ANSI_CYAN)} {task['id']} -> orchestrator runs {len(commands)} check(s)")
+            verify = verifier(commands, repo_root, attempt_dir, verify_timeout_sec)
+            attempt_record["verification"] = {
+                "ok": verify.ok,
+                "duration_sec": verify.duration_sec,
+                "log": verify.log_path,
+                "results": verify.results,
+            }
+            if not verify.ok:
+                failed = next((r for r in verify.results if not r.get("passed")), {"command": "?", "exit_code": "?"})
+                reason = f"Orchestrator verification failed: `{failed['command']}` (exit {failed['exit_code']})"
+                print(f"  {paint('[CHECKS FAILED]', ANSI_YELLOW)} {task['id']} attempt {attempt_num}/{max_attempts}: {reason}; reviewer skipped")
+                attempt_record["finished_at"] = utc_now_iso()
+                task.setdefault("history", []).append(attempt_record)
+                if attempt_num >= max_attempts:
+                    total_str = _record_task_elapsed()
+                    task["status"] = "blocked"
+                    task["blocked_reason"] = f"Verification failed after {max_attempts} attempts: {reason}"
+                    atomic_write_json(queue_path, queue_data)
+                    print(f"  {paint('[BLOCKED]', ANSI_RED)} {task['id']} (task total {total_str}): {task['blocked_reason']}")
+                    print_queue_snapshot(queue_data)
+                    return "blocked"
+                task["status"] = "pending"
+                atomic_write_json(queue_path, queue_data)
+                print_queue_snapshot(queue_data)
+                continue
+
+        review_mode = task.get("review", "full")
+        if review_mode == "none":
+            stray = outside_scope(dirty_files(repo_root) - dirty_before, task.get("target_files") or [])
+            if verify is not None and verify.ok and not stray:
+                attempt_record["reviewer"] = {
+                    "runner": "orchestrator",
+                    "model": "-",
+                    "tier": "-",
+                    "exit_code": 0,
+                    "duration_sec": 0.0,
+                    "verdict": "APPROVE",
+                    "summary": "Quick lane: orchestrator checks passed and every change is inside target_files; no LLM review.",
+                    "acceptance_checks": [],
+                    "issues": [],
+                    "blocked_reason": None,
+                    "error": None,
+                }
+                attempt_record["finished_at"] = utc_now_iso()
+                task.setdefault("history", []).append(attempt_record)
+                total_str = _record_task_elapsed()
+                task["status"] = "done"
+                task["blocked_reason"] = None
+                atomic_write_json(queue_path, queue_data)
+                print(f"  {paint('[DONE / QUICK LANE]', ANSI_GREEN)} {task['id']} on attempt {attempt_num}/{max_attempts} (task total {total_str})")
+                if auto_commit:
+                    _auto_commit_task(repo_root, task)
+                print_queue_snapshot(queue_data)
+                return "done"
+            why = f"changes outside target_files: {', '.join(stray)}" if stray else "no orchestrator checks ran"
+            print(f"  {paint('[QUICK LANE -> LIGHT REVIEW]', ANSI_YELLOW)} {task['id']}: {why}")
+            review_mode = "light"
+
         git_status_before = git_capture(repo_root, ["status", "--short"])
         git_diff_stat = git_capture(repo_root, ["diff", "--stat"])
         if not git_diff_stat:
@@ -1334,6 +1514,8 @@ def run_single_task(
             git_status_before,
             git_diff_stat,
             allow_computer_use=allow_computer_use,
+            verify=verify,
+            review_mode=review_mode,
         )
         rev_exec_kwargs: dict[str, Any] = {"allow_computer_use": allow_computer_use} if executor is default_agent_executor else {}
         rev_res = executor(
@@ -1350,6 +1532,17 @@ def run_single_task(
         )
 
         rev_parsed = rev_res.parsed or {}
+        # Minor issues never block: a REQUEST_CHANGES whose criteria all passed and whose issues are all minor
+        # is an approval with follow-ups.
+        downgraded = False
+        if rev_res.ok and rev_parsed.get("verdict") == "REQUEST_CHANGES":
+            issues = rev_parsed.get("issues") or []
+            checks = rev_parsed.get("acceptance_checks") or []
+            blocking = [i for i in issues if i.get("severity") in ("critical", "major")]
+            if (issues or checks) and not blocking and all(c.get("passed") for c in checks):
+                rev_parsed = dict(rev_parsed, verdict="APPROVE")
+                downgraded = True
+                print(f"  {paint('[MINOR ONLY]', ANSI_YELLOW)} {task['id']}: reviewer listed only minor issues; treated as APPROVE with follow-ups")
         attempt_record["reviewer"] = {
             "runner": rev_model.runner,
             "model": rev_model.model,
@@ -1362,7 +1555,10 @@ def run_single_task(
             "issues": rev_parsed.get("issues", []),
             "blocked_reason": rev_parsed.get("blocked_reason"),
             "error": rev_res.error,
+            "review_mode": review_mode,
         }
+        if downgraded:
+            attempt_record["reviewer"]["downgraded_from"] = "REQUEST_CHANGES"
         attempt_record["finished_at"] = utc_now_iso()
         task.setdefault("history", []).append(attempt_record)
 
@@ -1589,6 +1785,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             auto_commit=args.auto_commit,
             allow_computer_use=args.allow_computer_use,
+            verifier=None if args.no_verify else default_verifier,
+            verify_timeout_sec=args.verify_timeout,
         )
         executed += 1
 
@@ -1812,6 +2010,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     add_runner_args(p_run)
     p_run.add_argument("--loop", action="store_true", help="Keep running ready tasks until none remain")
     p_run.add_argument("--max-tasks", type=int, default=0, help="Max tasks to run in --loop mode (0=unlimited)")
+    p_run.add_argument("--no-verify", action="store_true",
+                       help="Skip the orchestrator's own run of the verification commands (the reviewer runs them instead)")
+    p_run.add_argument("--verify-timeout", type=int, default=1800, help="Per-command timeout in seconds for orchestrator verification")
     p_run.add_argument(
         "--continue-on-blocked",
         action="store_true",
