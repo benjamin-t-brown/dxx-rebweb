@@ -23,6 +23,7 @@
     "max_rooms_per_ip": 2,
     "idle_timeout_sec": 300,
     "startup_grace_sec": 120,
+    "start_hold_seconds": 20,
     "d1x_bin": "/usr/local/bin/d1x-dedicated",
     "d2x_bin": "/usr/local/bin/d2x-dedicated",
     "d1_data_dir": "/data/d1",

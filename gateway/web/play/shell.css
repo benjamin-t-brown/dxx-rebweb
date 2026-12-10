@@ -157,6 +157,12 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* Modals (Settings & Controls, Password, Create Game) */
 .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.82); padding: 16px; box-sizing: border-box; }
 .modal[hidden] { display: none; }
+#datalink-modal { z-index: 70; }
+.dl-box { width: min(460px, 100%); text-align: center; }
+.dl-status { margin: 0 0 12px; color: #ddd; }
+.dl-status.err { color: #f88; }
+#dl-bar { margin: 0 auto; max-width: 100%; }
+#dl-bar[hidden], #dl-continue[hidden] { display: none; }
 /* Descent-style window: the game's own menu background (assets/menu-bg.png, from Descent 2's scoresb.pcx) inside the
    game's flat, mitered bevel.  The frame is the same texture, lightened on the top and left and darkened on the right
    and bottom, which translucent per-side borders give, corner joins included. */
@@ -232,7 +238,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .cg-box label[hidden] { display: none; }
 .pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
 .pw-box p { margin: 0 0 6px; color: #ddd; }
-#launch .modal-box h2[data-bitmap] { text-transform: uppercase; letter-spacing: 0.04em; }
+#launch .modal-box h2[data-bitmap] { font-size: clamp(28px, 7vw, 56px); text-transform: uppercase; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 .modal-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 #pw-form button[type="submit"], #create-form button[type="submit"] { margin-top: 12px; }
 /* Padlock beside the name of a password-protected server. */
@@ -284,7 +290,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 
 /* Game Data modal: retail first (drop zone and pasted URL), the free shareware demo as a muted footer link. */
 .data-box { width: min(560px, 100%); }
-.data-box h3 { margin: 14px 0 4px; color: #fff; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.data-box h3 { margin: 28px 0 12px; color: #fff; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 #data-intro, #data-replace, .data-help { margin: 0 0 8px; color: #ccc; }
 #data-missing { margin: 0 0 4px; color: #f66; }
 #data-missing[hidden] { display: none; }
@@ -301,7 +307,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #iv-data-status.need { color: #f66; }
 .iv-actions { gap: 10px; }
 #launch .iv-actions button { flex: 0 0 10rem; box-sizing: border-box; width: 10rem; padding: 4px 0 4px 0.04em; text-align: center; white-space: nowrap; }
-.data-section { margin-top: 14px; padding: 12px; border: 1px solid #000; background: rgba(0, 0, 0, 0.35); box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.6), 1px 1px 0 rgba(255, 255, 255, 0.12); }
+#data-retail { margin-bottom: 12px; }
+.data-section { margin-top: 24px; padding: 12px; border: 1px solid #000; background: rgba(0, 0, 0, 0.35); box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.6), 1px 1px 0 rgba(255, 255, 255, 0.12); }
 /* The URL field spans the modal with its label centered above it; Load sits centered below. */
 .data-url { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .data-url label { align-self: stretch; display: block; color: #aaa; text-align: center; }
@@ -407,7 +414,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-kick { float: left; margin: 1px 8px 0 0; padding: 0 5px; font-size: 12px; line-height: 1.3; color: #f88; background: none; border: 1px solid #844; cursor: pointer; }
 .lb-chat-log { flex: 1 1 auto; min-height: 150px; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 14px; }
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
-.lb-chat-badge { color: #ffb020; font-weight: bold; }
+.lb-chat-time { color: #999; margin-right: 0.5em; }
+.lb-chat-badge { color: #ffb020; font-weight: bold; margin-right: 0.5em; }
 .lb-actions { gap: 10px; }
 
 /* Interactive Automap-style map preview (Create Game, Lobby, Server Browser details) */

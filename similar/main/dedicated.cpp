@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cctype>
 #include <csignal>
@@ -107,10 +108,12 @@ struct server_config
 	 * serialized with admitting a first player, so an expiry cannot cut a match that
 	 * has just begun.  0 waits forever. */
 	unsigned startup_grace_seconds = 0;
+	unsigned start_hold_seconds = 20;
 	/* Gateway identities whose owners the host admitted before the round
 	 * started.  They may complete a first join after the first player spawned.
 	 */
 	std::vector<uint64_t> join_roster;
+	std::vector<uint64_t> start_hold_roster;
 	std::string admin_socket;
 	std::string admin_rpc_socket;
 	uint16_t admin_rpc_port = 0;
@@ -235,25 +238,33 @@ server_config read_config(const std::string &path)
 	config.allow_join_in_progress = bool_value("allow_join_in_progress", config.allow_join_in_progress);
 	config.single_session = bool_value("single_session", config.single_session);
 	config.startup_grace_seconds = unsigned_value("startup_grace_sec", config.startup_grace_seconds, 0, 86400);
-	if (root.isMember("join_roster"))
-	{
-		/* Gateway identities the host admitted before the match started.  Each
-		 * is a hexadecimal 64-bit token; native deployments omit the list.
-		 */
-		const auto &roster = root["join_roster"];
+	config.start_hold_seconds = unsigned_value("start_hold_seconds", config.start_hold_seconds, 0, 60);
+	// Gateway identities are hexadecimal tokens. The hold roster can omit
+	// admission aliases and identify only the seats in the starting lobby.
+	const auto read_roster = [&](const char *key, std::vector<uint64_t> &out) {
+		if (!root.isMember(key))
+			return;
+		const auto &roster = root[key];
 		if (!roster.isArray() || roster.size() > 256)
-			throw std::runtime_error("join_roster must be an array of at most 256 identity strings");
+			throw std::runtime_error(std::string(key) + " must be an array of at most 256 identity strings");
 		for (const auto &entry : roster)
 		{
-			if (!entry.isString() || entry.asString().empty() || entry.asString().find('\0') != std::string::npos)
-				throw std::runtime_error("join_roster entries must be nonempty identity strings");
+			if (!entry.isString())
+				throw std::runtime_error(std::string(key) + " entries must be nonempty identity strings");
+			const auto identity = entry.asString();
 			char *end = nullptr;
-			const auto value = std::strtoull(entry.asString().c_str(), &end, 16);
-			if (!end || *end || !value)
-				throw std::runtime_error("join_roster entries must be hexadecimal 64-bit identities");
-			config.join_roster.push_back(static_cast<uint64_t>(value));
+			errno = 0;
+			const auto value = std::strtoull(identity.c_str(), &end, 16);
+			if (identity.empty() || identity.front() == '-' || end != identity.data() + identity.size() || errno == ERANGE || !value)
+				throw std::runtime_error(std::string(key) + " entries must be hexadecimal 64-bit identities");
+			out.push_back(static_cast<uint64_t>(value));
 		}
-	}
+	};
+	read_roster("join_roster", config.join_roster);
+	if (root.isMember("start_hold_roster"))
+		read_roster("start_hold_roster", config.start_hold_roster);
+	else
+		config.start_hold_roster = config.join_roster;
 
 	config.max_players = unsigned_value("max_players", config.max_players, 1, MAX_PLAYABLE_PLAYERS);
 	/* Spectating is parked (P7-13): the only accepted value is integer 0.
@@ -998,6 +1009,8 @@ public:
 		o.set("level", level.level);
 		o.set("players", dedicated_udp_match_player_count());
 		o.set("occupancy_players", dedicated_udp_occupancy_player_count());
+		o.set("held_players", dedicated_udp_held_players());
+		o.set("expected_players", dedicated_udp_expected_players());
 		o.set("ever_occupied", dedicated_udp_match_ever_occupied());
 		o.set("round_occupied", dedicated_udp_round_ever_occupied());
 		o.set("max_players", config.max_players);
@@ -1339,7 +1352,7 @@ private:
 	{
 		switch (match_state)
 		{
-			case dedicated_match_state::waiting_for_players: return "waiting_for_players";
+			case dedicated_match_state::waiting_for_players: return dedicated_udp_held_players() ? "starting" : "waiting_for_players";
 			case dedicated_match_state::playing: return "playing";
 			case dedicated_match_state::intermission: return "intermission";
 			default: return "loading";
@@ -1511,15 +1524,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		if (stop_requested)
 			break;
 		dedicated_udp_pump();
-		control.match_state = state;
-		dedicated_udp_set_match_live(state == dedicated_match_state::playing || state == dedicated_match_state::intermission);
-		dedicated_admin_poll();
 		const auto now = clock::now();
-		auto admin_action = admin.read_command();
-		// A switch, restart, or end-level request from the control socket or /admin chat.
-		const auto forced = control.take_forced();
-		if (forced)
-			admin_action = admin_command::next;
 		const bool was_intermission = state == dedicated_match_state::intermission;
 		const auto playing_count = dedicated_udp_match_player_count();
 		if (config.single_session && config.startup_grace_seconds && state == dedicated_match_state::waiting_for_players
@@ -1548,6 +1553,15 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			last_frame = now;
 			std::puts("Playing");
 		}
+
+		control.match_state = state;
+		dedicated_udp_set_match_live(state == dedicated_match_state::playing || state == dedicated_match_state::intermission);
+		dedicated_admin_poll();
+		auto admin_action = admin.read_command();
+		// A switch, restart, or end-level request from the control socket or /admin chat.
+		const auto forced = control.take_forced();
+		if (forced)
+			admin_action = admin_command::next;
 
 		const char *end_reason = nullptr;
 		if (state == dedicated_match_state::playing)
@@ -1713,7 +1727,8 @@ int run_dedicated_server(char *base_hog)
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
 		dedicated_udp_configure_spectators(0);
-		dedicated_udp_configure_join_roster(config.join_roster);
+		dedicated_udp_configure_join_roster(config.join_roster, config.start_hold_roster,
+		config.single_session && !config.join_roster.empty() ? config.start_hold_seconds : 0);
 		const auto base_size = descent_hog_size{PHYSFSX_fsize(base_hog)};
 		if (config.shareware != matches_shareware(base_size))
 			throw std::runtime_error("data_mode does not match the installed base HOG");

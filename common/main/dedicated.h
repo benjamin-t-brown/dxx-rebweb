@@ -68,7 +68,10 @@ unsigned dedicated_udp_max_spectators();
  * first player spawned, so join-in-progress=false does not lock them out of
  * the match they were waiting in the lobby for.
  */
-void dedicated_udp_configure_join_roster(std::span<const uint64_t> identities);
+void dedicated_udp_configure_join_roster(std::span<const uint64_t> identities,
+	std::span<const uint64_t> expected, unsigned hold_seconds);
+unsigned dedicated_udp_expected_players();
+unsigned dedicated_udp_held_players();
 /* Track whether a round is actually live (playing or intermission).  The
  * dedicated server's Network_status is playing during the waiting-for-players
  * handoff too, so it cannot be used for the join-in-progress gate.

@@ -209,6 +209,8 @@
       ["Game", s.game], ["Mode", s.mode], ["State", s.state],
       ["Mission", s.title ? s.title + " (" + s.mission + ")" : s.mission], ["Level", s.level],
       ["Players", s.players != null ? s.players + " / " + s.max_players : undefined],
+      ["Waiting for players", s.state === "starting" && s.expected_players > 0 ?
+        s.held_players + " / " + s.expected_players : undefined],
       ["Uptime", s.uptime_sec != null ? fmtUptime(s.uptime_sec) : (s.uptime != null ? fmtUptime(s.uptime) : undefined)],
     ];
     for (const [k, v] of rows) if (v !== undefined && v !== "") { info.append(el("dt", { text: k }), el("dd", { text: String(v) })); }

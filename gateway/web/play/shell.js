@@ -33,6 +33,20 @@
 		}
 	}());
 	function hostTokenKey(id) { return 'dxx.hostToken.' + id; }
+	function roomPasswordKey(id) { return 'dxx.roomPassword.' + id; }
+
+	function roomPassword(id) {
+		try { return sessionStorage.getItem(roomPasswordKey(id)); } catch (e) { return null; }
+	}
+
+	function saveRoomPassword(id, password) {
+		try {
+			if (password)
+				sessionStorage.setItem(roomPasswordKey(id), password);
+			else
+				sessionStorage.removeItem(roomPasswordKey(id));
+		} catch (e) { /* session storage is unavailable */ }
+	}
 
 	let game = query.get('game') === 'd2' || (!query.get('game') && store.getItem('dxx.game') === 'd2') ? 'd2' : 'd1';
 	let webConfig = {shareware: {}};
@@ -860,18 +874,15 @@
 		leaveEngine(function () { reloadPage(true); });
 	}
 
-	// A host of a gateway room returns to the room's lobby window (see matchLobbyUrl);
-	// anyone else goes straight to the server browser.  Host means confirmed
-	// ownership (room.host, set where the room was created or the lobby seated this
-	// member as host) and a stored token; a token alone is not proof, since a
-	// replaced host keeps a stale one until the gateway rejects it.
 	function onEngineExit() {
 		const room = bootRoom;
-		if (!room || !room.id || room.host !== true || !sessionStore.getItem(hostTokenKey(room.id))) {
+		if (!room || !room.id || !room.gatewayRoom) {
 			reloadToBrowser();
 			return;
 		}
-		// The exit ends the live watch, so a late poll cannot re-seat the host a second time.
+		// The engine exit and room poll can both observe the end of the match.
+		if (room === leavingRoom)
+			return;
 		leavingRoom = room;
 		clearInterval(roomStateTimer);
 		roomStateTimer = 0;
@@ -1151,7 +1162,7 @@
 			if (attempt) {
 				// The game now owns fullscreen. Ending the lobby just clears the prompt.
 				attempt.fullscreen = null;
-				bootRoom = {id: room.id, game: room.game, host: room.host};
+				bootRoom = {id: room.id, gatewayRoom: true};
 			} else {
 				bootRoom = room || null;
 			}
@@ -1166,17 +1177,16 @@
 	// While the engine runs in a gateway room, poll its browser entry.  When
 	// the match ends the room becomes a post-game lobby; reloading into that
 	// lobby's invite link shows the summary and keeps the player seated for the
-	// next round.  A native client or a non-room server has no id and is not
-	// polled.
+	// next round.
 	let bootRoom = null;
 	let roomStateTimer = 0;
-	// The room whose engine has just exited, if its host is waiting for the post-game lobby.
+	// The room whose engine is being left for its lobby.
 	let leavingRoom = null;
 
 	function watchBootRoom() {
 		clearInterval(roomStateTimer);
 		roomStateTimer = 0;
-		if (!bootRoom || !bootRoom.id)
+		if (!bootRoom || !bootRoom.id || !bootRoom.gatewayRoom || bootRoom === leavingRoom)
 			return;
 		roomStateTimer = setInterval(pollBootRoom, 4000);
 	}
@@ -1190,15 +1200,12 @@
 			if (!r.ok)
 				return;
 			const s = await r.json();
-			if (DxxBrowser.isPostGame(s) && bootRoom === room && room !== leavingRoom) {
-				clearInterval(roomStateTimer);
-				roomStateTimer = 0;
-				location.assign('/?lobby=' + encodeURIComponent(room.id));
-			}
+			if (DxxBrowser.isPostGame(s) && bootRoom === room && room !== leavingRoom)
+				onEngineExit();
 		} catch (e) { /* retry next tick */ }
 	}
 
-	// A host who leaves a live match lands in the room's lobby window.  The page is reloaded into the room's lobby
+	// A player who leaves a live match lands in the room's lobby window.  The page is reloaded into the room's lobby
 	// link (view=lobby opens the window even while the room is live) so the next engine boots in a fresh JavaScript
 	// context: the engine cannot be started twice in one page.  The room's state is the only signal: the lobby
 	// socket reports it ("playing" while the match runs, "postgame" once it has ended), and the window follows it
@@ -1213,19 +1220,15 @@
 		return Object.assign({}, s, {ws_url: wsUrl.indexOf('/ws/lobby/') >= 0 ? wsUrl : '/ws/lobby/' + encodeURIComponent(s.id)});
 	}
 
-	// opts.host marks a returning host (Rejoin from the match lobby), so leaving the match again lands in the
-	// room's lobby window like the first exit did. opts.rejoin tracks the attempt through launch.
-	async function joinServer(s, opts) {
-		const attempt = opts && opts.rejoin;
-		if (opts && opts.host)
-			s = Object.assign({}, s, {rejoinHost: true});
+	// attempt ties a Rejoin launch to its match lobby.
+	async function joinServer(s, attempt) {
 		if (attempt)
-			s = Object.assign({}, s, {rejoin: attempt});
+			s = Object.assign({}, s, {room: true, rejoin: attempt});
 		if (importing) {
 			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
 			return;
 		}
-		// Choosing a live server supersedes any in-flight protected-lobby host-token exchange.
+		// Choosing a live server supersedes any in-flight protected lobby exchange.
 		if (!DxxBrowser.isLobby(s))
 			lobbyOpenSeq++;
 		if (DxxBrowser.gameKey(s.game) !== game)
@@ -1278,16 +1281,13 @@
 					openPassword(s);
 					return;
 				}
-				start(launchFullscreen(), DxxBrowser.joinUrl(s, location, null), s.name, {id: s.id, game: game, host: !!s.rejoinHost, rejoin: attempt});
+				start(launchFullscreen(), DxxBrowser.joinUrl(s, location, null), s.name, {id: s.id, gatewayRoom: s.room === true, rejoin: attempt});
 			}, attempt);
 		}, attempt);
 	}
 
-	// Opens a lobby from its invite or listing.  A password-protected lobby asks for the password, except
-	// for its host: a browser holding the room's host token trades it for a join token, so the returning
-	// host is not held at a prompt while the empty room expires.  A refused token is discarded and the
-	// password prompt takes over; a network failure keeps the token and prompts too.  An answer that arrives after
-	// a newer lobby was chosen is ignored.
+	// Exchange the host token or the tab's saved password for a fresh lobby join token.
+	// Ignore answers that arrive after a newer room was chosen.
 	let lobbyOpenSeq = 0;
 	async function openLobby(s) {
 		const seq = ++lobbyOpenSeq;
@@ -1306,9 +1306,7 @@
 					return;
 				}
 				if (res.status === 404) {
-					// The room vanished between the listing and the token exchange: no password can help.
-					lobbyToast(2, 'That room has closed.');
-					try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
+					closedRoom(s.id, 'That room has closed.');
 					return;
 				}
 				if (res.status === 403)
@@ -1317,6 +1315,25 @@
 				if (seq !== lobbyOpenSeq)
 					return;
 				/* fall back to the password */
+			}
+		} else {
+			const password = roomPassword(s.id);
+			if (password) {
+				try {
+					const token = await DxxBrowser.authenticate(netDeps(), base, s.id, password);
+					if (seq === lobbyOpenSeq)
+						openLobbyWindow(s, token, '');
+					return;
+				} catch (err) {
+					if (seq !== lobbyOpenSeq)
+						return;
+					if (err.status === 404) {
+						closedRoom(s.id, 'That room has closed.');
+						return;
+					}
+					if (err.status === 401 || err.status === 403)
+						saveRoomPassword(s.id, '');
+				}
 			}
 		}
 		// The destination is the lobby even when the listing is a live match (the match-in-progress window).
@@ -1392,8 +1409,12 @@
 		$('pw-input').focus();
 	}
 
+	function canRejoinMatch(lobby) {
+		return lobby && (lobby.phase === 'starting' || lobby.phase === 'playing');
+	}
+
 	function rejoinIsCurrent(attempt) {
-		return !attempt || lobbyView === attempt.lobby && lobbyView.phase === 'playing' && lobbyView.rejoin === attempt;
+		return !attempt || lobbyView === attempt.lobby && canRejoinMatch(lobbyView) && lobbyView.rejoin === attempt;
 	}
 
 	// Leaving the playing phase or dismissing its password prompt cancels the entire attempt.
@@ -1447,6 +1468,8 @@
 			// Dismissing the prompt or a phase change during the data check cancels the pending Rejoin.
 			if (!rejoinIsCurrent(attempt) || attempt && pendingServer !== s)
 				return;
+			if (targetLobby || s.room === true)
+				saveRoomPassword(s.id, password);
 			$('pw-input').value = '';
 			if (!attempt)
 				pendingServer = null;
@@ -1456,11 +1479,22 @@
 			} else {
 				// Only an accepted password boots the game, so fullscreen waits for it: a wrong password never flashes it.
 				gestureSetup(launchFullscreen(), attempt);
-				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, game: reqGame, host: !!s.rejoinHost, rejoin: attempt});
+				bootAfterGesture(DxxBrowser.joinUrl(s, location, token), s.name, {id: s.id, gatewayRoom: s.room === true, rejoin: attempt});
 			}
 		} catch (err) {
 			if (!rejoinIsCurrent(attempt) || attempt && pendingServer !== s)
 				return;
+			if (targetLobby || s.room === true) {
+				if (err.status === 404) {
+					pendingServer = null;
+					$('pw-input').value = '';
+					$('password-modal').hidden = true;
+					closedRoom(s.id, 'That room has closed.');
+					return;
+				}
+				if (err.status === 401 || err.status === 403)
+					saveRoomPassword(s.id, '');
+			}
 			leaveFullscreen();
 			setFormError('pw-error', err && err.message || String(err));
 		} finally {
@@ -2023,7 +2057,7 @@
 					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
 				gestureSetup(launchFullscreen());
-				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name, {id: room.id, game: reqGame, host: !!room.host_token});
+				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name, {id: room.id, gatewayRoom: true});
 			}
 		} catch (err) {
 			leaveFullscreen();
@@ -2038,6 +2072,20 @@
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
 	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
 	const lobbyToast = DxxVote.createToaster(document, $('launch-toasts'));
+
+	function clearLobbyLink() {
+		try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
+	}
+
+	function closedRoom(id, message) {
+		saveRoomPassword(id, '');
+		if (lobbyView && lobbyView.id === id) {
+			endLobby(message, 2);
+			return;
+		}
+		lobbyToast(2, message);
+		clearLobbyLink();
+	}
 
 	// Opens the lobby window on a room: a listing (or create reply) with id, name and ws_url.  token is the join
 	// token for a passworded lobby; hostToken is only known to the creator, and makes this window the host's.
@@ -2084,8 +2132,12 @@
 				lobbyEvent(lobby, e.data);
 		};
 		ws.onclose = function () {
-			if (lobby === lobbyView)
+			if (lobby === lobbyView) {
+				// The browser does not expose the HTTP status of a refused handshake.
+				if (!lobby.seen)
+					saveRoomPassword(lobby.id, '');
 				endLobby(lobby.seen ? 'The lobby connection closed.' : 'Could not join the lobby.', 2);
+			}
 		};
 	}
 
@@ -2103,14 +2155,22 @@
 			lobby.seen = true;
 			lobby.state = ev;
 			renderLobby();
+		} else if (ev.type === 'chat_history') {
+			const log = $('lb-chat-log');
+			log.textContent = '';
+			for (const line of ev.messages)
+				appendChat(log, line);
+			log.scrollTop = log.scrollHeight;
 		} else if (ev.type === 'chat') {
-			appendChat(ev.from + ': ' + ev.text, ev.badge);
+			const log = $('lb-chat-log');
+			const nearBottom = log.scrollHeight - log.clientHeight - log.scrollTop <= 24;
+			appendChat(log, ev);
+			if (nearBottom)
+				log.scrollTop = log.scrollHeight;
 			playLobbySound('chat1');
-		}
-		else if (ev.type === 'host_token') {
+		} else if (ev.type === 'host_token') {
 			lobby.hostToken = ev.token;
-			// A promoted host keeps the room's host token like the creator does, so an
-			// exit from the room's game still waits for the post-game lobby.
+			// A promoted host keeps the room's host token for the return to the lobby.
 			if (ev.token)
 				sessionStore.setItem(hostTokenKey(lobby.id), ev.token);
 			renderLobby();
@@ -2121,8 +2181,11 @@
 			setFormError('lb-error', ev.message);
 		} else if (ev.type === 'starting')
 			startedLobby(lobby, ev);
-		else if (ev.type === 'kicked' || ev.type === 'closed')
+		else if (ev.type === 'kicked' || ev.type === 'closed') {
+			if (ev.type === 'closed')
+				saveRoomPassword(lobby.id, '');
 			endLobby(ev.message, 1);
+		}
 	}
 
 	// Forgets a host token the gateway rejected, so no later exit or invite relies on it.
@@ -2153,7 +2216,7 @@
 			lobbyToast(severity || 1, message);
 		// A match lobby reached by leaving the game was opened with ?lobby= in the URL; once it is left or its room
 		// is gone, that link must not reopen it on a reload.
-		try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
+		clearLobbyLink();
 	}
 
 	// Rejoin Match: the normal join flow on the room's live listing.  The lobby window stays up until the game
@@ -2162,7 +2225,7 @@
 	// Rejoin must not boot the ended match.
 	async function rejoinMatch() {
 		const lobby = lobbyView;
-		if (!lobby || lobby.phase !== 'playing')
+		if (!canRejoinMatch(lobby))
 			return;
 		cancelRejoin(lobby);
 		const attempt = {lobby: lobby};
@@ -2179,7 +2242,7 @@
 		if (!rejoinIsCurrent(attempt))
 			return;
 		if (gone) {
-			endLobby('That room has closed.', 2);
+			closedRoom(lobby.id, 'That room has closed.');
 			return;
 		}
 		if (!s) {
@@ -2189,7 +2252,7 @@
 		// The match ended meanwhile: the socket is about to turn this window into the post-game lobby.
 		if (DxxBrowser.isLobby(s))
 			return;
-		return joinServer(s, {host: lobby.isHost, rejoin: attempt});
+		return joinServer(s, attempt);
 	}
 
 	// The game started: leave the lobby and boot into the new server with this player's own join token.
@@ -2198,7 +2261,7 @@
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
-				bootAfterGesture(url, lobby.name, {id: lobby.id, game: lobby.reqGame, host: lobby.isHost});
+				bootAfterGesture(url, lobby.name, {id: lobby.id, gatewayRoom: true});
 		});
 	}
 
@@ -2211,9 +2274,11 @@
 		lobby.isHost = host;
 		// A pending Start belongs to the phase it was clicked in.
 		if (lobby.phase !== st.state) {
+			const wasJoinable = canRejoinMatch(lobby);
 			lobby.phase = st.state;
 			$('lb-start').disabled = false;
-			cancelRejoin(lobby);
+			if (!wasJoinable || !canRejoinMatch(lobby))
+				cancelRejoin(lobby);
 		}
 		$('lb-name').textContent = st.name;
 		$('lb-game').textContent = GAME_NAME[DxxBrowser.gameKey(st.game)] || st.game;
@@ -2233,21 +2298,24 @@
 		// One window, three modes: pre-game, match in progress (state "playing": read-only for everybody, the host
 		// included, with a Rejoin button) and post-game.  The gateway's state event picks the mode, so the same
 		// window turns into the post-game lobby when the match ends.
+		const starting = st.state === 'starting';
 		const playing = st.state === 'playing';
-		renderRoster(st, lobby, host && !playing);
-		$('lb-wait').hidden = host && !playing;
+		const readOnly = starting || playing;
+		renderRoster(st, lobby, host && !readOnly);
+		$('lb-wait').hidden = host && !readOnly;
 		refreshLobbyPreview(st);
 		if (levelViewOpen)
 			refreshLevelView(st);
-		$('lb-edit').hidden = !host || playing;
+		$('lb-edit').hidden = !host || readOnly;
 		$('lb-edit-sep').hidden = $('lb-edit').hidden;
-		$('lb-start').hidden = !host || playing;
-		$('lb-cancel').hidden = !host || playing;
-		$('lb-leave').hidden = host && !playing;
-		$('lb-rejoin').hidden = !playing;
+		$('lb-start').hidden = !host || readOnly;
+		$('lb-cancel').hidden = !host || readOnly;
+		$('lb-leave').hidden = host && !readOnly;
+		$('lb-rejoin').hidden = !readOnly;
 		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
 		$('lb-cancel').textContent = st.post_game ? 'End Room' : 'Cancel Lobby';
-		$('lb-wait').textContent = playing ? 'A match is in progress. Rejoin to get back into it; this window becomes the post-game lobby when it ends.' :
+		$('lb-wait').textContent = starting ? 'Waiting for players (' + (st.held_players || 0) + '/' + st.expected_players + ')...' :
+			playing ? 'A match is in progress. Rejoin to get back into it; this window becomes the post-game lobby when it ends.' :
 			st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
 	}
 
@@ -2332,8 +2400,12 @@
 	}
 
 	async function cancelLobby() {
-		if (await hostAction('POST', '/close'))
-			endLobby('');
+		const lobby = lobbyView;
+		if (await hostAction('POST', '/close')) {
+			saveRoomPassword(lobby.id, '');
+			if (lobby === lobbyView)
+				endLobby('');
+		}
 	}
 
 	function sendLobbyChat() {
@@ -2385,23 +2457,26 @@
 			playLobbySound('leave1');
 	}
 
-	function appendChat(line, badge) {
-		const log = $('lb-chat-log');
+	function appendChat(log, line) {
 		const item = document.createElement('div');
 		item.className = 'lb-chat-line';
-		if (badge) {
+		const when = new Date(line.ts);
+		const stamp = document.createElement('time');
+		stamp.className = 'lb-chat-time';
+		stamp.dateTime = when.toISOString();
+		stamp.textContent = when.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false});
+		stamp.title = when.toLocaleString();
+		item.appendChild(stamp);
+		if (line.badge) {
 			const tag = document.createElement('span');
 			tag.className = 'lb-chat-badge';
-			tag.textContent = '[' + badge + ']';
+			tag.textContent = '[' + line.badge + ']';
 			item.appendChild(tag);
-			const body = document.createElement('span');
-			body.textContent = ' ' + line;
-			item.appendChild(body);
-		} else {
-			item.textContent = line;
 		}
+		const body = document.createElement('span');
+		body.textContent = line.from + ': ' + line.text;
+		item.appendChild(body);
 		log.appendChild(item);
-		log.scrollTop = log.scrollHeight;
 	}
 
 	/* ---- modals, settings & controls ---- */
@@ -3748,8 +3823,13 @@
 		try {
 			const r = await fetch('/api/servers/' + encodeURIComponent(id), {cache: 'no-store'});
 			if (!r.ok) {
-				lobbyToast(2, 'That invite link is invalid, or the room has closed.');
-				try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
+				const message = 'That invite link is invalid, or the room has closed.';
+				if (r.status === 404)
+					closedRoom(id, message);
+				else {
+					lobbyToast(2, message);
+					clearLobbyLink();
+				}
 				return;
 			}
 			let s = await r.json();
@@ -3913,11 +3993,76 @@
 		openLobby(s);
 	}
 
-	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(function (cfg) {
+	/* ---- ?datalink=<url>: install the selected game's data zip from a link as the page opens ---- */
+
+	// Shows the loading container while the zip downloads and installs in the background.  On success the container
+	// goes away and the page is there to use; on any failure it says so and offers Continue.  Resolves either way.
+	// Drops the parameter so a reload (or a tab click's new address) does not download the zip again.
+	function dropDataLinkParam() {
+		try {
+			const q = new URLSearchParams(location.search);
+			q.delete('datalink');
+			const s = q.toString();
+			history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + location.hash);
+		} catch (e) { /* no history API */ }
+	}
+
+	async function runDataLink(url) {
+		const modal = $('datalink-modal'), status = $('dl-status');
+		const fail = function () {
+			status.textContent = 'Error, data link invalid.';
+			status.className = 'dl-status err';
+			$('dl-bar').hidden = true;
+			$('dl-continue').hidden = false;
+			$('dl-continue').focus();
+			return new Promise(function (resolve) {
+				$('dl-continue').addEventListener('click', function () { modal.hidden = true; resolve(); });
+			});
+		};
+		status.textContent = 'Loading game data...';
+		status.className = 'dl-status';
+		$('dl-fill').style.width = '0';
+		$('dl-bar').hidden = false;
+		$('dl-continue').hidden = true;
+		modal.hidden = false;
+		dropDataLinkParam();
+		if (!/^https?:\/\/\S+$/i.test(url))
+			return fail();
+		if (installing)
+			return fail();
+		setInstalling(true);
+		try {
+			await DxxShareware.installFromZipUrl({fetch: window.fetch.bind(window), indexedDB: window.indexedDB}, game, url, function (p) {
+				if (p.phase === 'download')
+					$('dl-fill').style.width = Math.round(100 * (p.total ? p.received / p.total : 0)) + '%';
+				else if (p.phase === 'extract')
+					$('dl-fill').style.width = Math.round(100 * p.index / p.count) + '%';
+				status.textContent = p.phase === 'download' ? 'Downloading game data...' : p.phase === 'extract' ? 'Unpacking game data...' : 'Saving to browser storage...';
+			});
+		} catch (e) {
+			setInstalling(false);
+			return fail();
+		}
+		setInstalling(false);
+		bumpDataEpoch();
+		await refreshData();
+		modal.hidden = true;
+	}
+
+	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(async function (cfg) {
 		webConfig = cfg;
 		setGame(game);
 		pollServers();
 		pollTimer = setInterval(pollServers, 5000);
+		const dataLink = (query.get('datalink') || '').trim();
+		if (query.has('datalink')) {
+			// Retail data for the selected game is already installed: the link is ignored, nothing is downloaded.
+			await refreshData();
+			if (dataReady)
+				dropDataLinkParam();
+			else
+				await runDataLink(dataLink);
+		}
 		const invite = DxxBrowser.inviteRoomId(query);
 		if (invite)
 			openInvite(invite);

@@ -437,7 +437,7 @@ def free_udp_port():
 
 def verify_single_session(game, work, binary, data, data_mode, pool, catalog, env, flags):
     """A single_session engine serves one match, writes final.json and exits."""
-    def start(name, poison=False):
+    def start(name, poison=False, hold=None):
         directory = work / f"ss-{game}-{name}"
         directory.mkdir()
         if poison:
@@ -458,6 +458,17 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
         else:
             rpc = (socket.AF_UNIX, str(directory / "rpc.sock"))
             settings["admin_rpc_socket"] = rpc[1]
+        ipc = None
+        if hold is not None:
+            settings.update(join_roster=["a1", "b2"], start_hold_seconds=hold, startup_grace_sec=1)
+            if WINDOWS:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+                    reservation.bind((LOOPBACK, 0))
+                    ipc = (socket.AF_INET, (LOOPBACK, reservation.getsockname()[1]))
+                settings["gateway_ipc_port"] = ipc[1][1]
+            else:
+                ipc = (socket.AF_UNIX, str(directory / "game.sock"))
+                settings["gateway_ipc_socket"] = ipc[1]
         path = directory / "server.json"
         path.write_text(json.dumps(settings), encoding="utf-8")
         log = (directory / "engine.log").open("wb")
@@ -465,7 +476,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
             [str(binary), "-hogdir", str(data), "-add-missions-dir", str(catalog), "-server-config", str(path)],
             cwd=directory, env=env | {f"{game.upper()}_REBIRTH_HOME": str(directory)}, creationflags=flags,
             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        return directory, udp_port, rpc, process
+        return directory, udp_port, rpc, process, ipc
 
     def call(rpc, method):
         with socket.socket(rpc[0], socket.SOCK_STREAM) as sock:
@@ -505,11 +516,97 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
     def result_of(directory):
         return json.loads((directory / "final.json").read_text(encoding="utf-8"))
 
+    def verify_hold(rpc, ipc, all_arrive):
+        level = level_of(rpc)
+        with socket.socket(ipc[0], socket.SOCK_STREAM) as relay:
+            relay.settimeout(3)
+            relay.connect(ipc[1])
+
+            def send(kind, session, payload=b""):
+                ip = socket.inet_aton(LOOPBACK).ljust(16, b"\0")
+                identity = {1: 0xa1, 2: 0xb2}[session]
+                relay.sendall(struct.pack("<HBBI16sHQQ", 40 + len(payload), kind, 1,
+                                          session, ip, 9000 + session, identity, 0) + payload)
+
+            def request(session):
+                callsign = (b"first" if session == 1 else b"second").ljust(21, b"\0")
+                send(1, session, b"\x08" + callsign + bytes((level, 0)))
+
+            def packet(stream):
+                length = int.from_bytes(stream.read(2), "little")
+                require(40 <= length <= 1540, f"Invalid IPC frame length {length}")
+                frame = stream.read(length)
+                require(len(frame) == length, "Incomplete IPC frame")
+                return int.from_bytes(frame[2:6], "little"), frame[40:]
+
+            def status():
+                return call(rpc, "status")["result"]
+
+            def expect_waiting(stream):
+                while True:
+                    session, payload = packet(stream)
+                    require(payload[0] not in (10, 11), "First pilot entered before the hold")
+                    if session == 1 and payload == b"\x22":
+                        return
+
+            with relay.makefile("rb") as stream:
+                send(2, 1)
+                first_requested = time.monotonic()
+                request(1)
+                expect_waiting(stream)
+                # Exceed startup grace while keeping the held transport active.
+                for _ in range(2):
+                    time.sleep(0.6)
+                    request(1)
+                    expect_waiting(stream)
+                    state = status()
+                    require((state["state"], state["players"], state["occupancy_players"],
+                             state["held_players"], state["expected_players"]) == ("starting", 0, 1, 1, 2),
+                            f"{game}: invalid held occupancy {state}")
+                    require(not state["replay_recording"], f"{game}: replay began during the hold")
+                if all_arrive:
+                    send(2, 2)
+                    request(2)
+                expected = {1, 2} if all_arrive else {1}
+                syncs = {}
+                next_retry = time.monotonic() + 1
+                if not all_arrive:
+                    time.sleep(1)
+                while syncs.keys() != expected:
+                    if time.monotonic() >= next_retry:
+                        request(1)
+                        next_retry += 1
+                    session, payload = packet(stream)
+                    if payload[0] == 10:
+                        syncs[session] = payload
+                    elif payload[0] == 34 and not all_arrive:
+                        # Allow the next retry to send another waiting response,
+                        # without requiring the peer to receive gameplay pings.
+                        time.sleep(max(0, next_retry - time.monotonic()))
+                elapsed = time.monotonic() - first_requested
+                if all_arrive:
+                    require(elapsed < 7, f"{game}: complete roster did not release early")
+                    require(syncs[1][8:] == syncs[2][8:] and syncs[1][7] != syncs[2][7],
+                            f"{game}: the two final syncs describe different match snapshots")
+                else:
+                    require(6.8 <= elapsed < 10, f"{game}: timeout released after {elapsed:.2f}s")
+                live = status()
+                require(live["state"] == "playing" and live["players"] == len(expected)
+                        and live["held_players"] == 0 and live["replay_recording"],
+                        f"{game}: invalid release {live}")
+                require("error" not in call(rpc, "end_level"), f"{game}: end held fixture failed")
+
     processes = []
     try:
+        for name, hold in (("hold-roster", 10), ("hold-timeout", 7)):
+            _, _, rpc, process, ipc = start(name, hold=hold)
+            processes.append(process)
+            verify_hold(rpc, ipc, all_arrive=name == "hold-roster")
+            require(finish(process, []) == 0, f"{game}: held fixture did not end cleanly")
+
         # One pilot drops before the match ends and the other is the last to
         # leave.  Both must be in the result.
-        directory, udp_port, rpc, process = start("result")
+        directory, udp_port, rpc, process, _ = start("result")
         processes.append(process)
         with ExitStack() as stack:
             first, second = pilots(udp_port, level_of(rpc), ["early", "late"], stack)
@@ -528,7 +625,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
         require(result["reason"] == "players left", f"{game}: unexpected end reason {result['reason']}")
 
         # Match-restarting admin actions are refused; ending the level ends the session.
-        directory, udp_port, rpc, process = start("admin")
+        directory, udp_port, rpc, process, _ = start("admin")
         processes.append(process)
         with ExitStack() as stack:
             (pilot,) = pilots(udp_port, level_of(rpc), ["admin"], stack)
@@ -545,7 +642,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
                 f"{game}: unexpected admin-ended result {result}")
 
         # A result that cannot be published must not look like a clean exit.
-        directory, udp_port, rpc, process = start("poison", poison=True)
+        directory, udp_port, rpc, process, _ = start("poison", poison=True)
         processes.append(process)
         with ExitStack() as stack:
             pilots(udp_port, level_of(rpc), ["solo"], stack)
@@ -560,7 +657,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
-    print(f"{game} single_session result, admin actions and failed-write exit passed", flush=True)
+    print(f"{game} single_session start hold, result, admin actions and failed-write exit passed", flush=True)
 
 
 def run(work):

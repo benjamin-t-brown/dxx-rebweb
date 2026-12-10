@@ -122,12 +122,14 @@
 	 */
 	async function authenticate(deps, base, id, password) {
 		const res = await postJson(deps, base, '/api/servers/' + encodeURIComponent(id) + '/auth', {password: password});
-		if (res.status === 401)
-			throw new Error('Wrong password.');
-		if (res.status === 429)
-			throw new Error('Too many attempts. Wait a minute and try again.');
-		if (!res.ok || !res.body.token)
-			throw new Error(res.body.error || 'Could not check the password (HTTP ' + res.status + ').');
+		if (!res.ok || !res.body.token) {
+			let message = res.body.error || 'Could not check the password (HTTP ' + res.status + ').';
+			if (res.status === 401)
+				message = 'Wrong password.';
+			if (res.status === 429)
+				message = 'Too many attempts. Wait a minute and try again.';
+			throw Object.assign(new Error(message), {status: res.status});
+		}
 		return res.body.token;
 	}
 

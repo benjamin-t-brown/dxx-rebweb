@@ -42,15 +42,16 @@ import (
 // their defaults.  A game is offered only when both its binary and its data
 // directory are set.
 type Config struct {
-	Enabled         bool   `json:"enabled"`
-	MaxRooms        int    `json:"max_rooms"`
-	MaxRoomsPerIP   int    `json:"max_rooms_per_ip"`
-	IdleTimeoutSec  int    `json:"idle_timeout_sec"`
-	StartupGraceSec int    `json:"startup_grace_sec"`
-	D1XBin          string `json:"d1x_bin"`
-	D2XBin          string `json:"d2x_bin"`
-	D1DataDir       string `json:"d1_data_dir"`
-	D2DataDir       string `json:"d2_data_dir"`
+	Enabled          bool   `json:"enabled"`
+	MaxRooms         int    `json:"max_rooms"`
+	MaxRoomsPerIP    int    `json:"max_rooms_per_ip"`
+	IdleTimeoutSec   int    `json:"idle_timeout_sec"`
+	StartupGraceSec  int    `json:"startup_grace_sec"`
+	StartHoldSeconds *int   `json:"start_hold_seconds"` // nil defaults to 20, zero disables
+	D1XBin           string `json:"d1x_bin"`
+	D2XBin           string `json:"d2x_bin"`
+	D1DataDir        string `json:"d1_data_dir"`
+	D2DataDir        string `json:"d2_data_dir"`
 	// D1Retail and D2Retail run the room with retail data (data_mode retail)
 	// instead of shareware.
 	D1Retail bool `json:"d1_retail"`
@@ -318,9 +319,14 @@ type room struct {
 	// yet, and again after a match finishes: the persistent post-game lobby
 	// shares the live server.  Start clears it once the next round is up.
 	lobby *lobby
+	// Chat history follows the room, while the bridge follows its current process.
+	chatHistory chatHistory
+	engineChat  *engineChat
 	// wasLive is true once the dedicated server has reported play; a lobby
 	// opened beside the running match shows "playing" only from then on.
-	wasLive bool
+	wasLive                      bool
+	heldPlayers, expectedPlayers int
+	startHoldRoster              []uint64
 	// Only one periodic reap or lobby handshake may sample this room at a time.
 	// Never acquire this lock under Manager.mu.
 	reapMu sync.Mutex
@@ -382,6 +388,12 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 	}
 	if cfg.MaxRoomsPerIP <= 0 {
 		cfg.MaxRoomsPerIP = defaultMaxPerIP
+	}
+	if cfg.StartHoldSeconds == nil {
+		seconds := 20
+		cfg.StartHoldSeconds = &seconds
+	} else if *cfg.StartHoldSeconds < 0 || *cfg.StartHoldSeconds > 60 {
+		return nil, errors.New("rooms: start_hold_seconds must be between 0 and 60")
 	}
 	m := &Manager{
 		cfg:          cfg,
@@ -998,6 +1010,17 @@ func (r *room) addJoinRoster(sid, account string) {
 	}
 }
 
+// A seat counts once even when join_roster contains both admission aliases.
+func (r *room) addStartHoldSeat(sid, account string) {
+	sessionID, accountID := bridge.Identity(sid, account)
+	if accountID != 0 {
+		sessionID = accountID
+	}
+	if sessionID != 0 {
+		r.startHoldRoster = append(r.startHoldRoster, sessionID)
+	}
+}
+
 // reserve claims a room slot for the requester.  It fails when shutting down,
 // when the server is full, or when this address already holds its share of
 // rooms.  The returned host token is the creator's key to host-only actions;
@@ -1031,6 +1054,7 @@ func (m *Manager) reserve(who Requester, req Request, v validated) (*room, strin
 		hostDigest: sha256.Sum256([]byte(hostTok)), allowJoinInProgress: v.allowJoinInProgress,
 		roster: map[string]time.Time{}, req: req, v: v}
 	r.addJoinRoster(who.Session, who.Account)
+	r.addStartHoldSeat(who.Session, who.Account)
 	/* The creator is a participant from the moment the room exists. */
 	m.rememberRosterLocked(r, who)
 	m.rooms[id] = r
@@ -1113,7 +1137,9 @@ type serverConfig struct {
 	// JoinRoster names the gateway identities the host admitted before the
 	// match.  dxx-dedicated admits those players' first connection even after
 	// the round went live.
-	JoinRoster []string `json:"join_roster,omitempty"`
+	JoinRoster       []string `json:"join_roster,omitempty"`
+	StartHoldRoster  []string `json:"start_hold_roster"`
+	StartHoldSeconds int      `json:"start_hold_seconds"`
 	// SingleSession makes the process serve one match: it writes
 	// state/final.json and exits when the match ends or its last player
 	// leaves.  The exit is the room's "game over" event.
@@ -1171,7 +1197,9 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
 		AllowJoinInProgress: v.allowJoinInProgress, SingleSession: true,
-		StartupGraceSec: int(m.grace / time.Second),
+		StartupGraceSec:  int(m.grace / time.Second),
+		StartHoldSeconds: *m.cfg.StartHoldSeconds,
+		StartHoldRoster:  []string{},
 	}
 	/* Record into the gateway's shared replay directory so the finished match
 	 * is listed and downloadable.  Without one, recording must be off: the
@@ -1193,6 +1221,9 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	m.mu.Lock()
 	for _, id := range r.joinRoster {
 		sc.JoinRoster = append(sc.JoinRoster, fmt.Sprintf("%x", id))
+	}
+	for _, id := range r.startHoldRoster {
+		sc.StartHoldRoster = append(sc.StartHoldRoster, fmt.Sprintf("%x", id))
 	}
 	m.mu.Unlock()
 	if v.mission != "" {
@@ -1218,6 +1249,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	m.mu.Lock()
 	r.dir, r.rpc, r.ipc = dir, rpcEndpoint(rpcPort), rpcEndpoint(ipcPort)
 	r.wasLive = false
+	r.heldPlayers, r.expectedPlayers = 0, 0
 	m.mu.Unlock()
 	if err := m.start(r, g.bin, args); err != nil {
 		return err
@@ -1230,7 +1262,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	}
 	cfg := registry.ServerConfig{
 		ID: r.id, Game: g.key, Name: v.name, RPC: r.rpc, IPC: r.ipc,
-		Shareware: !g.retail, JoinPassword: v.password,
+		Shareware: !g.retail, JoinPassword: v.password, Room: true,
 		Unlisted: v.unlisted, RequireLogin: v.requireLogin,
 		AllowJoinInProgress: &v.allowJoinInProgress,
 	}
@@ -1271,6 +1303,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	default:
 	}
 	r.registered = true
+	go m.pollEngineChat(r, r.engineChat)
 	/* The lobby's listing is left standing: it shadows the new server, so the
 	 * browser keeps showing the lobby until the caller has committed the server
 	 * (handleLobbyStart drops the listing under the same lock as its last exit
@@ -1328,12 +1361,15 @@ func (m *Manager) start(r *room, bin string, args []string) error {
 	}
 	exited := make(chan struct{})
 	res := &exitResult{}
+	chatCtx, cancelChat := context.WithCancel(context.Background())
+	r.engineChat = &engineChat{ctx: chatCtx, cancel: cancelChat, rpc: rpcclient.New(r.rpc)}
 	r.proc, r.logFile, r.exited, r.exitRes = cmd, logf, exited, res
 	m.mu.Unlock()
 	go func() {
 		// The outcome is published without Manager.mu, so a caller holding that lock
 		// still sees the exit the moment the process is reaped.
 		res.err = cmd.Wait()
+		cancelChat()
 		close(exited)
 	}()
 	return nil
@@ -1396,6 +1432,8 @@ func (m *Manager) remove(r *room) {
 func (m *Manager) teardown(r *room) {
 	m.dropLobby(r)
 	m.mu.Lock()
+	r.stopEngineChatLocked()
+	r.chatHistory = chatHistory{}
 	registered, proc, logf, dir, exited := r.registered, r.proc, r.logFile, r.dir, r.exited
 	m.mu.Unlock()
 	if registered {
@@ -1499,11 +1537,12 @@ func (m *Manager) reapTarget(now time.Time, r *room, ep rpcclient.Endpoint) (sta
 		return false
 	default:
 	}
-	if st.State == "playing" && !r.wasLive {
-		r.wasLive = true
-		if r.lobby != nil && r.lobby.live {
-			m.broadcastStateLocked(r)
-		}
+	holdChanged := r.heldPlayers != st.HeldPlayers || r.expectedPlayers != st.ExpectedPlayers
+	r.heldPlayers, r.expectedPlayers = st.HeldPlayers, st.ExpectedPlayers
+	started := st.State == "playing" && !r.wasLive
+	r.wasLive = r.wasLive || started
+	if (started || holdChanged) && r.lobby != nil && r.lobby.live {
+		m.broadcastStateLocked(r)
 	}
 	// The engine ends a match itself, including a startup nobody joined (its
 	// startup_grace_sec decision is serialized with admitting the first pilot in
@@ -1518,14 +1557,16 @@ func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 	defer cancel()
 	var st struct {
-		Players   int    `json:"players"`
-		Occupancy *int   `json:"occupancy_players"`
-		State     string `json:"state"`
+		Players         int    `json:"players"`
+		Occupancy       *int   `json:"occupancy_players"`
+		State           string `json:"state"`
+		HeldPlayers     int    `json:"held_players"`
+		ExpectedPlayers int    `json:"expected_players"`
 	}
 	if err := rpcclient.New(ep).Call(ctx, "status", nil, &st); err != nil {
 		return roomStatus{}, err
 	}
-	out := roomStatus{Players: st.Players, State: st.State}
+	out := roomStatus{Players: st.Players, State: st.State, HeldPlayers: st.HeldPlayers, ExpectedPlayers: st.ExpectedPlayers}
 	if st.Occupancy != nil {
 		out.Players = *st.Occupancy
 	}
@@ -1534,8 +1575,10 @@ func (m *Manager) status(ep rpcclient.Endpoint) (roomStatus, error) {
 
 // roomStatus is the subset of a dedicated server's status the reaper uses.
 type roomStatus struct {
-	Players int
-	State   string
+	Players         int
+	State           string
+	HeldPlayers     int
+	ExpectedPlayers int
 }
 
 // finalResult is state/final.json: what a single-session engine writes as its
@@ -1594,6 +1637,7 @@ func readFinal(dir string) *finalResult {
 // password.
 func (m *Manager) stopServer(r *room) {
 	m.mu.Lock()
+	r.stopEngineChatLocked()
 	registered, proc, logf, exited := r.registered, r.proc, r.logFile, r.exited
 	r.registered, r.proc, r.logFile = false, nil, nil
 	r.rpc, r.ipc = "", ""
@@ -1717,6 +1761,7 @@ func (m *Manager) endSession(now time.Time, r *room) {
 	// lookups never miss the room and the next process's registration is never
 	// mistaken for this one's.  The room keeps its join password.
 	m.syncLobbyLocked(r)
+	r.stopEngineChatLocked()
 	registered, logf := r.registered, r.logFile
 	r.registered, r.proc, r.logFile = false, nil, nil
 	r.rpc, r.ipc = "", ""

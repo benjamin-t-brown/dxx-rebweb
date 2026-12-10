@@ -172,7 +172,7 @@ func TestLiveMatchLobbyIsReadOnlyThenBecomesPostGame(t *testing.T) {
 		t.Fatalf("live lobby claims to be post-game: %v", st)
 	}
 	// The listing stays the polled live server, not a lobby override.
-	if s, ok := h.reg.Get(resp.ID); ok && (s.State == "lobby" || s.State == "postgame") {
+	if s, ok := h.reg.Get(resp.ID); !ok || !s.Room || s.State == "lobby" || s.State == "postgame" {
 		t.Fatalf("live lobby replaced the live listing: %+v", s)
 	}
 	// Nothing about the match can be changed, by the host or anyone else.
@@ -492,13 +492,11 @@ func requireUnresolvedLobby(t *testing.T, lc *lobbyConn) {
 	t.Helper()
 	// The error is ordered after any state frame queued during admission.
 	lc.send(`{"type":"start"}`)
-	select {
-	case ev := <-lc.events:
-		if ev["type"] != "error" {
-			t.Fatalf("expected a read-only refusal before any phase, got %v", ev)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("unresolved lobby did not reject Start")
+	ev := lc.waitFor("unresolved lobby Start refusal", func(ev map[string]any) bool {
+		return ev["type"] != "chat_history"
+	})
+	if ev["type"] != "error" {
+		t.Fatalf("expected a read-only refusal before any phase, got %v", ev)
 	}
 }
 

@@ -3,6 +3,7 @@
  * See COPYING.txt for license terms.
  */
 #include "dxxsconf.h"
+#include "dedicated_start_hold.h"
 #include "fwd-player.h"
 #include "net_player_rejoin.h"
 #include <array>
@@ -239,4 +240,55 @@ BOOST_AUTO_TEST_CASE(join_in_progress_policy_admits_rostered_players_only)
 	BOOST_TEST(join_in_progress_allows(false, true, true));
 	BOOST_TEST(join_in_progress_allows(false, true, false, true));
 	BOOST_TEST(!join_in_progress_allows(false, true, false, false));
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_waits_for_every_seat)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 3>{{11, 22, 22}}, 20);
+	BOOST_TEST(hold.expected() == 2u);
+	BOOST_TEST(!hold.ready(1000));
+	hold.arrive(hold.find(11, 0), 50);
+	BOOST_TEST(!hold.ready(51));
+	hold.arrive(hold.find(77, 22), 54);
+	BOOST_TEST(hold.ready(54));
+	hold.release();
+	BOOST_TEST(!hold.active());
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_deadline_survives_retries_and_reconnects)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 2>{{11, 22}}, 20);
+	const auto seat = hold.find(11, 0);
+	hold.arrive(seat, 50);
+	hold.depart(seat);
+	hold.arrive(seat, 63);
+	hold.arrive(seat, 65);
+	BOOST_TEST(!hold.ready(69));
+	BOOST_TEST(hold.ready(70));
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_departed_seat_stops_blocking)
+{
+	dedicated_start_hold hold;
+	hold.configure(std::array<uint64_t, 3>{{11, 22, 33}}, 20);
+	hold.arrive(hold.find(11, 0), 50);
+	hold.depart(hold.find(11, 0));
+	hold.arrive(hold.find(22, 0), 52);
+	BOOST_TEST(!hold.ready(52));
+	hold.arrive(hold.find(33, 0), 53);
+	BOOST_TEST(hold.expected() == 2u);
+	BOOST_TEST(hold.ready(53));
+}
+
+BOOST_AUTO_TEST_CASE(start_hold_requires_a_roster_and_positive_duration)
+{
+	dedicated_start_hold hold;
+	hold.configure({}, 20);
+	BOOST_TEST(!hold.active());
+	BOOST_TEST(!hold.ready(1000));
+	hold.configure(std::array<uint64_t, 1>{{11}}, 0);
+	BOOST_TEST(!hold.active());
+	BOOST_TEST(!hold.ready(1000));
 }

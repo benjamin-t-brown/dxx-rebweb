@@ -369,6 +369,16 @@
 		</div>
 	</div>
 
+	<!-- ?datalink=<url>: the loading container shown while the game data zip downloads in the background. -->
+	<div id="datalink-modal" class="modal" hidden role="alertdialog" aria-modal="true" aria-label="Loading game data" aria-describedby="dl-status">
+		<div class="modal-box dl-box">
+			<h2 data-bitmap="3">Game Data</h2>
+			<p id="dl-status" class="dl-status" role="status">Loading game data...</p>
+			<div id="dl-bar" class="bar"><div id="dl-fill"></div></div>
+			<div class="modal-actions"><button type="button" id="dl-continue" data-bitmap="3" hidden>Continue</button></div>
+		</div>
+	</div>
+
 	<div id="level-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Level Viewer">
 		<div class="modal-box lv-box">
 			<button type="button" class="modal-close" data-close="level-modal" aria-label="Close">&times;</button>

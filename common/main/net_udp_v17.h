@@ -80,6 +80,7 @@ enum class upid : uint8_t
 	spectate_request = 31,	// Packet from a client asking to watch without playing.
 	spectate_state,	// Packet from host reporting the spectator slot and capacity.
 	spectate_keepalive,	// Packet from a spectator proving it is still connected.
+	start_hold,		// Host response to a join request while the roster assembles.
 };
 
 inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
@@ -112,6 +113,7 @@ inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
 		case static_cast<uint8_t>(upid::spectate_request):
 		case static_cast<uint8_t>(upid::spectate_state):
 		case static_cast<uint8_t>(upid::spectate_keepalive):
+		case static_cast<uint8_t>(upid::start_hold):
 #if DXX_USE_TRACKER
 		case static_cast<uint8_t>(upid::tracker_gameinfo):
 		case static_cast<uint8_t>(upid::tracker_ack):

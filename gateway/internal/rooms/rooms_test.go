@@ -144,6 +144,11 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		}
 		st := map[string]any{"name": name, "game": "d1x", "mode": mode, "state": state,
 			"mission": mission, "title": mission, "level": 1, "players": players, "occupancy_players": occupancyPlayers, "ever_occupied": everOccupied, "round_occupied": roundOccupied, "max_players": maxPlayers}
+		for _, field := range []string{"held_players", "expected_players"} {
+			if b, err := os.ReadFile(filepath.Join(dir, field)); err == nil {
+				st[field], _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+		}
 		if configuredAllow != nil {
 			st["allow_join_in_progress"] = *configuredAllow
 		}
@@ -196,8 +201,13 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		b, _ := json.Marshal(map[string]any{"seq": feed.Seq, "messages": kept})
 		res = string(b)
 	case "lobby_say":
+		// HUD notices have their own output, separate from the pilot chat feed.
+		// Append so a second forward of the same line is visible to tests.
 		body, _ := json.Marshal(map[string]any{"callsign": req.Params.Callsign, "text": req.Params.Text})
-		_ = os.WriteFile(filepath.Join(dir, "lobby_say.json"), body, 0o600)
+		if f, err := os.OpenFile(filepath.Join(dir, "lobby_say.json"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(append(body, '\n'))
+			_ = f.Close()
+		}
 		res = `{"ok":true}`
 	}
 	if req.Method == "status" {
@@ -1262,5 +1272,114 @@ func TestDefaultLimits(t *testing.T) {
 	h := newHarness(t, Config{}, nil)
 	if h.m.cfg.MaxRooms != 32 || h.m.cfg.MaxRoomsPerIP != 2 {
 		t.Fatalf("defaults = %d rooms, %d per IP; want 32, 2", h.m.cfg.MaxRooms, h.m.cfg.MaxRoomsPerIP)
+	}
+}
+
+func TestStartHoldConfig(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		seconds *int
+		want    int
+	}{
+		{"default", nil, 20},
+		{"disabled", new(0), 0},
+		{"maximum", new(60), 60},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, Config{StartHoldSeconds: tt.seconds}, nil)
+			resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.8", Session: "signed-session", Account: "verified-account"}, sampleRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(h.m.rooms[resp.ID].dir, "server.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Seconds *int     `json:"start_hold_seconds"`
+				Roster  []string `json:"join_roster"`
+				Seats   []string `json:"start_hold_roster"`
+			}
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			_, account := bridge.Identity("signed-session", "verified-account")
+			if cfg.Seconds == nil || *cfg.Seconds != tt.want || len(cfg.Roster) != 2 ||
+				len(cfg.Seats) != 1 || cfg.Seats[0] != fmt.Sprintf("%x", account) {
+				t.Fatalf("invalid hold config: duration=%v admission=%v seats=%v", cfg.Seconds, cfg.Roster, cfg.Seats)
+			}
+		})
+	}
+	h := newHarness(t, Config{}, nil)
+	for _, seconds := range []int{-1, 61} {
+		cfg := h.m.cfg
+		cfg.StartHoldSeconds = &seconds
+		if _, err := New(cfg, h.m.deps); err == nil || !strings.Contains(err.Error(), "start_hold_seconds") {
+			t.Fatalf("hold duration %d: got %v", seconds, err)
+		}
+	}
+}
+
+func TestReaperKeepsHeldRoomStarting(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 1, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.7", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.m.rooms[resp.ID]
+	fakeWrite(t, h, r.id, "players", "0")
+	fakeWrite(t, h, r.id, "occupancy_players", "1")
+	fakeWrite(t, h, r.id, "held_players", "1")
+	fakeWrite(t, h, r.id, "expected_players", "2")
+	fakeWrite(t, h, r.id, "fake_state", "starting")
+	if h.m.reapTarget(h.m.deps.Now().Add(time.Minute), r, r.rpc) {
+		t.Fatal("reaper could not read the held engine status")
+	}
+	observed, err := h.m.status(r.rpc)
+	if err != nil || observed.Players != 1 || observed.State != "starting" {
+		t.Fatalf("invalid reaper occupancy: %+v, %v", observed, err)
+	}
+	h.reg.PollOnce(t.Context())
+	if s, ok := h.reg.Get(r.id); !ok || s.State != "starting" || s.Players != 0 {
+		t.Fatalf("invalid registry state during hold: %+v", s)
+	}
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	if h.m.rooms[r.id] != r || h.m.liveLobbyLocked(r) == nil {
+		t.Fatal("held room was removed")
+	}
+	st := h.m.lobbyStateLocked(r)
+	if st.State != "starting" || st.HeldPlayers != 1 || st.ExpectedPlayers != 2 || r.wasLive {
+		t.Fatalf("invalid lobby state during hold: %+v", st)
+	}
+}
+
+func TestNextMatchUsesCurrentLobbyHoldRoster(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{StartHoldSeconds: new(9)})
+	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: lobbyIP, Session: "previous-pilot"}, sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := openPostGameLobby(t, h, srv, resp.ID)
+	h.m.mu.Lock()
+	r := h.m.rooms[resp.ID]
+	r.lobby.members[0].sid = "returning-pilot"
+	h.m.mu.Unlock()
+	startNextRound(t, srv, guest, resp.HostToken, resp.ID)
+
+	h.m.mu.Lock()
+	path := filepath.Join(r.dir, "server.json")
+	h.m.mu.Unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg serverConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	session, _ := bridge.Identity("returning-pilot", "")
+	if cfg.StartHoldSeconds != 9 || len(cfg.StartHoldRoster) != 1 || cfg.StartHoldRoster[0] != fmt.Sprintf("%x", session) {
+		t.Fatalf("next round duration=%d seats=%v", cfg.StartHoldSeconds, cfg.StartHoldRoster)
 	}
 }

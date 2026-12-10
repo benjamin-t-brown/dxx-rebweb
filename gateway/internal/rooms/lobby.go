@@ -37,9 +37,11 @@ const (
 	chatMaxRunes      = 200
 	chatBurst         = 5 // chat messages per member within chatWindow
 	chatWindow        = 10 * time.Second
+	chatHistorySize   = 200
+	chatPollInterval  = time.Second
 	lobbyFrameMax     = 4 << 10
 	lobbyWriteTimeout = 10 * time.Second
-	memberBuffer      = 32 // frames queued for a member before it is dropped as too slow
+	memberBuffer      = 32 + 64 // normal queue plus a full engine chat feed
 )
 
 // lobby is the staging state of a room: who is waiting, and the settings the
@@ -52,9 +54,8 @@ type lobby struct {
 	members    []*member // in join order
 	everJoined bool      // someone joined, so an empty lobby ends at once
 	starting   bool      // Start was accepted; the roster is frozen
-	// postGame marks the lobby that replaces a finished match.  Its dedicated
-	// server is still running; starting it switches that server to the next
-	// round instead of spawning a new one.
+	// postGame marks the lobby that replaces a finished match. Starting the
+	// next match spawns a fresh dedicated server with this lobby's roster.
 	postGame bool
 	summary  *matchSummary
 	// live marks the read-only lobby attached to a running dedicated server.
@@ -135,9 +136,11 @@ type lobbyState struct {
 	// once the match is live.
 	AllowJoinInProgress bool   `json:"allow_join_in_progress"`
 	InviteURL           string `json:"invite_url,omitempty"`
-	// State is the room's phase: "lobby" before the match, "playing" while it
-	// runs (the lobby is read-only) and "postgame" once it has ended.
-	State string `json:"state"`
+	// State reports the room phase. The lobby is read-only while the match
+	// is starting or playing.
+	State           string `json:"state"`
+	HeldPlayers     int    `json:"held_players,omitempty"`
+	ExpectedPlayers int    `json:"expected_players,omitempty"`
 	// PostGame is true for the persistent lobby that replaces a finished
 	// match, and Summary is its final scoreboard.
 	PostGame bool          `json:"post_game,omitempty"`
@@ -319,6 +322,10 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
 		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress,
 		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary}
+	if lb.live && !r.wasLive && r.expectedPlayers > 0 {
+		st.State = "starting"
+		st.HeldPlayers, st.ExpectedPlayers = r.heldPlayers, r.expectedPlayers
+	}
 	// Every lobby offers an invite link, listed or not.  Unlisted rooms depend
 	// on it, and a post-game room keeps the same link across rounds.
 	st.InviteURL = m.inviteURL(r.id)
@@ -340,8 +347,8 @@ func (m *Manager) sendLocked(mem *member, f frame) {
 
 func (m *Manager) broadcastStateLocked(r *room) {
 	// A socket can wait in the read-only lobby before this round is resolved.
-	// Only send a playing state once the dedicated server has reported play.
-	if r.lobby.live && !r.wasLive {
+	// Send the hold or live state once the dedicated server reports it.
+	if r.lobby.live && !r.wasLive && r.expectedPlayers == 0 {
 		return
 	}
 	f := eventFrame(false, m.lobbyStateLocked(r))
@@ -427,6 +434,11 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 	lb.members = append(lb.members, mem)
 	lb.everJoined = true
 	m.broadcastStateLocked(r)
+	// Queue the snapshot under the same lock used to append and broadcast chat.
+	m.sendLocked(mem, eventFrame(false, struct {
+		Type     string     `json:"type"`
+		Messages []chatLine `json:"messages"`
+	}{"chat_history", r.chatHistory.snapshot()}))
 	m.syncLobbyLocked(r)
 	return nil
 }
@@ -608,9 +620,46 @@ func (m *Manager) notify(id string, mem *member, msg string) {
 	}
 }
 
-// chat relays a sanitized, rate-limited chat line to everyone in the lobby,
-// and, while the room is between rounds, forwards it into the live match's HUD
-// chat as "[Lobby] <callsign>: ...".
+type chatLine struct {
+	TS    int64  `json:"ts"`
+	From  string `json:"from"`
+	Text  string `json:"text"`
+	Badge string `json:"badge"`
+}
+
+// chatHistory is a room's ring of accepted chat lines, guarded by Manager.mu.
+type chatHistory struct {
+	lines []chatLine
+	next  int
+}
+
+func (h *chatHistory) snapshot() []chatLine {
+	lines := make([]chatLine, 0, len(h.lines))
+	lines = append(lines, h.lines[h.next:]...)
+	return append(lines, h.lines[:h.next]...)
+}
+
+func (m *Manager) publishChatLocked(r *room, from, text, badge string) {
+	line := chatLine{TS: m.deps.Now().UnixMilli(), From: from, Text: text, Badge: badge}
+	h := &r.chatHistory
+	if len(h.lines) < chatHistorySize {
+		h.lines = append(h.lines, line)
+	} else {
+		h.lines[h.next] = line
+		h.next = (h.next + 1) % chatHistorySize
+	}
+	if r.lobby != nil && len(r.lobby.members) > 0 {
+		f := eventFrame(false, struct {
+			Type string `json:"type"`
+			chatLine
+		}{"chat", line})
+		for _, mem := range r.lobby.members {
+			m.sendLocked(mem, f)
+		}
+	}
+}
+
+// chat publishes a rate-limited lobby line and forwards it to the running match.
 func (m *Manager) chat(id string, mem *member, text string) {
 	clean := cleanChat(text)
 	m.mu.Lock()
@@ -629,12 +678,84 @@ func (m *Manager) chat(id string, mem *member, text string) {
 		m.mu.Unlock()
 		return
 	}
-	name := mem.name
-	f := eventFrame(false, map[string]any{"type": "chat", "from": name, "text": clean})
-	for _, o := range r.lobby.members {
-		m.sendLocked(o, f)
-	}
+	name := cleanChat(mem.name)
+	m.publishChatLocked(r, name, clean, "")
+	bridge := r.engineChat
+	live := r.lobby.live && r.serverUp()
 	m.mu.Unlock()
+	if live && bridge != nil {
+		go bridge.forward(name, clean)
+	}
+}
+
+// engineChat belongs to a single dedicated server process.
+type engineChat struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	rpc    *rpcclient.Client
+}
+
+func (r *room) stopEngineChatLocked() {
+	if r.engineChat != nil {
+		r.engineChat.cancel()
+		r.engineChat = nil
+	}
+}
+
+func (b *engineChat) forward(callsign, text string) {
+	ctx, cancel := context.WithTimeout(b.ctx, statusTimeout)
+	defer cancel()
+	if err := b.rpc.Call(ctx, "lobby_say", map[string]string{"callsign": callsign, "text": text}, nil); err != nil && b.ctx.Err() == nil {
+		log.Printf("rooms: lobby chat forward: %v", err)
+	}
+}
+
+type chatFeed struct {
+	Seq      int64 `json:"seq"`
+	Messages []struct {
+		Seq  int64  `json:"seq"`
+		From string `json:"from"`
+		Text string `json:"text"`
+	} `json:"messages"`
+}
+
+func (m *Manager) pollEngineChat(r *room, bridge *engineChat) {
+	ticker := time.NewTicker(chatPollInterval)
+	defer ticker.Stop()
+	// A fresh single-session process starts with an empty pilot chat feed.
+	// Backfill from zero to capture early pilot chat. lobby_say sends a HUD
+	// notice directly and never enters the pilot-only chat_feed.
+	var since int64
+	for bridge.ctx.Err() == nil {
+		ctx, cancel := context.WithTimeout(bridge.ctx, statusTimeout)
+		var feed chatFeed
+		err := bridge.rpc.Call(ctx, "chat_feed", map[string]int64{"since": since}, &feed)
+		cancel()
+		if err == nil {
+			m.mu.Lock()
+			if m.rooms[r.id] != r || r.engineChat != bridge || bridge.ctx.Err() != nil {
+				m.mu.Unlock()
+				return
+			}
+			for _, msg := range feed.Messages {
+				if msg.Seq <= since {
+					continue
+				}
+				since = msg.Seq
+				from, text := cleanChat(msg.From), cleanChat(msg.Text)
+				if from != "" && text != "" {
+					m.publishChatLocked(r, from, text, "Game")
+				}
+			}
+			since = max(since, feed.Seq)
+			m.mu.Unlock()
+		}
+		select {
+		case <-bridge.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // writeLobby drains a member's frames onto its socket until the socket ends or
@@ -810,8 +931,10 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	}
 	/* Everyone waiting in the lobby is part of the round's roster, even if
 	 * their first game connection completes after the first player spawned. */
+	r.startHoldRoster = nil
 	for _, mem := range lb.members {
 		r.addJoinRoster(mem.sid, mem.account)
+		r.addStartHoldSeat(mem.sid, mem.account)
 	}
 	m.mu.Unlock()
 	// The server takes seconds to answer its RPC, so the spawn runs unlocked.

@@ -37,6 +37,7 @@
 #include "net_udp.h"
 #include "net_udp_game_info.h"
 #include "dedicated.h"
+#include "dedicated_start_hold.h"
 #include "net_tracker_holepunch.h"
 #include "net_udp_packet.h"
 #include "net_udp_rate_limit.h"
@@ -494,6 +495,37 @@ static std::vector<uint64_t> UDP_join_roster;
 static per_player_array<fix64> UDP_disconnected_at;
 static UDP_sequence_syncplayer_packet UDP_sync_player; // For rejoin object syncing
 static fix64 UDP_sync_deadline;
+static bool UDP_client_start_held;
+
+#if DXX_DEDICATED
+struct held_start_join
+{
+	UDP_sequence_syncplayer_packet player{};
+	std::size_t roster_index{};
+	fix64 last_request{};
+	int next_object{-1};
+	int object_mode{};
+	int object_count{};
+	bool snapshot_complete{};
+};
+
+static dedicated_start_hold UDP_start_hold;
+static std::vector<held_start_join> UDP_held_start_joins;
+static bool UDP_start_snapshot;
+static fix64 UDP_start_snapshot_next;
+static per_player_array<bool> UDP_start_sync_pending;
+static fix64 UDP_start_sync_retry;
+
+static void net_udp_remove_held_start_join(const auto &matches)
+{
+	std::erase_if(UDP_held_start_joins, [&](const held_start_join &join) {
+		if (!matches(join))
+			return false;
+		UDP_start_hold.depart(join.roster_index);
+		return true;
+	});
+}
+#endif
 /* Most recent v17 mission and vote announcements from the host. */
 static std::optional<udp_packet::change_mission_packet> UDP_pending_mission;
 static std::optional<udp_packet::vote_state_packet> UDP_vote_state;
@@ -1171,6 +1203,10 @@ static ssize_t udp_receive_packet(const transport_slot slot, const socket_data_b
 	 * instead of waiting for the normal UDP packet timeout. */
 	while (const auto closed = UDP_Transport.mux.take_disconnected_peer(slot))
 	{
+#if DXX_DEDICATED
+		if (slot == slot_gateway)
+			net_udp_remove_held_start_join([&](const auto &j) { return j.player.peer == *closed; });
+#endif
 		for (unsigned player = 0; slot == slot_gateway && player != N_players; ++player)
 			if (dedicated_gateway_player[player] == *closed && vmplayerptr(player)->connected != player_connection_status::disconnected)
 			{
@@ -2095,6 +2131,9 @@ void dispatch_table::disconnect_player(int playernum) const
 
 	if (Player_joining_extras == playernum)
 		net_udp_cancel_resync();
+#if DXX_DEDICATED
+	UDP_start_sync_pending[playernum] = false;
+#endif
 
 	if (playernum >= 0 && static_cast<unsigned>(playernum) < MAX_PLAYERS)
 		UDP_disconnected_at[playernum] = timer_query();
@@ -2275,6 +2314,38 @@ static void net_udp_welcome_player(const UDP_sequence_request_packet &their, con
 	network_player_added = Network_player_added::_0;
 
 	const auto requester = build_requester_identity(their.callsign, udp_addr, UDP_CurrentReceivePeer);
+#if DXX_DEDICATED
+	if (UDP_start_hold.active())
+	{
+		// A valid, rate-limited request also keeps the gateway connection alive.
+		// Unrostered peers retry after release under the normal live-join rule.
+		const auto index = UDP_start_hold.find(requester.session, requester.account);
+		if (index != dedicated_start_hold::absent)
+		{
+			const auto now = timer_query();
+			const auto existing = std::ranges::find(UDP_held_start_joins, index, &held_start_join::roster_index);
+			if (existing != UDP_held_start_joins.end())
+			{
+				if (existing->player.peer != UDP_CurrentReceivePeer || now - existing->last_request < F1_0 / 2)
+					return;
+				existing->last_request = now;
+			}
+			else if (!UDP_start_snapshot &&
+				UDP_held_start_joins.size() + 1 < std::min<unsigned>(Netgame.max_numplayers, multi_max_netgame_slots(Netgame)))
+			{
+				UDP_held_start_joins.push_back({
+					UDP_sequence_syncplayer_packet(0, their.rank, their.callsign, udp_addr, UDP_CurrentReceivePeer), index, now
+				});
+				UDP_start_hold.arrive(index, now);
+			}
+			else
+				return;
+		}
+		const std::array<uint8_t, 1> waiting{{underlying_value(upid::start_hold)}};
+		dxx_sendto(waiting, udp_addr);
+		return;
+	}
+#endif
 	std::array<multi_rejoin::slot, MAX_PLAYERS> slot_views{};
 	for (unsigned i = 1; i < N_players; ++i)
 		slot_views[i] = build_slot_view(i);
@@ -2673,54 +2744,34 @@ static void net_udp_cancel_resync()
 namespace dsx {
 namespace {
 
-void net_udp_send_objects(const Network_player_added network_player_added)
+// Send one paced block of a join snapshot. The caller sends final sync.
+static bool net_udp_send_object_block(const UDP_sequence_syncplayer_packet &joining,
+	int &next_object, int &object_mode, int &object_count)
 {
-	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
-	uint8_t player_num = UDP_sync_player.player_num;
-	static int obj_count = 0;
-	std::size_t loc{0};
+	const auto player_num = joining.player_num;
 	unsigned obj_count_frame = 0;
-	static fix64 last_send_time = 0;
-	
-	if (last_send_time + UDP_JOIN_SEND_INTERVAL > timer_query())
-		return;
-	last_send_time = timer_query();
-
-	// Send clear objects array trigger and send player num
-
-	Assert(Network_send_objects != 0);
-	Assert(player_num >= 0);
 	Assert(player_num < Netgame.max_numplayers);
-
-	if (Network_status == network_state::endlevel || LevelUniqueControlCenterState.Control_center_destroyed)
-	{
-		// Endlevel started before we finished sending the goods, we'll
-		// have to stop and try again after the level.
-		multi::udp::dispatch->kick_player(UDP_sync_player.udp_addr, kick_player_reason::endlevel);
-		net_udp_cancel_resync();
-		return;
-	}
 
 	std::array<uint8_t, UPID_MAX_SIZE> object_buffer{{
 		underlying_value(upid::object_data)
 	}};
-	loc = 5;
+	std::size_t loc = 5;
 
-	if (Network_send_objnum == -1)
+	if (next_object == -1)
 	{
-		obj_count = 0;
-		Network_send_object_mode = 0;
+		object_count = 0;
+		object_mode = 0;
 		PUT_INTEL_INT(&object_buffer[loc], -1);                       loc += 4;
 		object_buffer[loc] = player_num;                            loc += 1;
 		/* Placeholder for remote_objnum, not used here */          loc += 4;
-		Network_send_objnum = 0;
+		next_object = 0;
 		obj_count_frame = 1;
 	}
 	
 	objnum_t i;
-	for (i = Network_send_objnum; i <= Highest_object_index; i++)
+	for (i = next_object; i <= Highest_object_index; i++)
 	{
 		const auto &&objp = vmobjptr(i);
 		if ((objp->type != object_type::OBJ_POWERUP) && (objp->type != object_type::OBJ_PLAYER) &&
@@ -2734,16 +2785,16 @@ void net_udp_send_objects(const Network_player_added network_player_added)
 		if (objp->type == object_type::OBJ_GHOST &&
 			(!udp_packet::valid_player(objp->id, NumNetPlayerPositions) || vcplayerptr(objp->id)->objnum != i))
 			continue;
-		if ((Network_send_object_mode == 0) && ((object_owner[i] != -1) && (object_owner[i] != player_num)))
+		if ((object_mode == 0) && ((object_owner[i] != -1) && (object_owner[i] != player_num)))
 			continue;
-		if ((Network_send_object_mode == 1) && ((object_owner[i] == -1) || (object_owner[i] == player_num)))
+		if ((object_mode == 1) && ((object_owner[i] == -1) || (object_owner[i] == player_num)))
 			continue;
 
 		if ( loc + sizeof(object_rw) + 9 > UPID_MAX_SIZE-1 )
 			break; // Not enough room for another object
 
 		obj_count_frame++;
-		obj_count++;
+		object_count++;
 
 		const auto &&[owner, remote_objnum] = objnum_local_to_remote(i);
 		Assert(owner == object_owner[i]);
@@ -2758,53 +2809,68 @@ void net_udp_send_objects(const Network_player_added network_player_added)
 
 	if (obj_count_frame) // Send any objects we've buffered
 	{
-		Network_send_objnum = i;
+		next_object = i;
 		PUT_INTEL_INT(&object_buffer[1], obj_count_frame);
 
 		Assert(loc <= UPID_MAX_SIZE);
 
-		dxx_sendto(std::span(object_buffer).first(loc), UDP_sync_player.udp_addr);
+		dxx_sendto(std::span(object_buffer).first(loc), joining.udp_addr);
 	}
 
 	if (i > Highest_object_index)
 	{
-		if (Network_send_object_mode == 0)
+		if (object_mode == 0)
 		{
-			Network_send_objnum = 0;
-			Network_send_object_mode = 1; // go to next mode
+			next_object = 0;
+			object_mode = 1; // go to next mode
 		}
 		else 
 		{
-			Assert(Network_send_object_mode == 1); 
+			Assert(object_mode == 1);
 
 			// Send count so other side can make sure he got them all
 			object_buffer[0] = underlying_value(upid::object_data);
 			PUT_INTEL_INT(&object_buffer[1], 1);
 			PUT_INTEL_INT(&object_buffer[5], udp_packet::object_checksum_marker);
 			object_buffer[9] = player_num;
-			PUT_INTEL_INT(&object_buffer[10], obj_count);
-			dxx_sendto(std::span(object_buffer).first<14>(), UDP_sync_player.udp_addr);
+			PUT_INTEL_INT(&object_buffer[10], object_count);
+			dxx_sendto(std::span(object_buffer).first<14>(), joining.udp_addr);
 
-			// Send sync packet which tells the player who he is and to start!
-			net_udp_send_rejoin_sync(network_player_added, player_num);
+			return true;
+		}
+	}
+	return false;
+}
 
-			// Turn off send object mode
-			Network_send_objnum = -1;
-			Network_send_objects = 0;
-			obj_count = 0;
+void net_udp_send_objects(const Network_player_added network_player_added)
+{
+	static int object_count = 0;
+	static fix64 last_send_time = 0;
+	const auto now = timer_query();
+	if (last_send_time + UDP_JOIN_SEND_INTERVAL > now)
+		return;
+	last_send_time = now;
 
+	Assert(Network_send_objects != 0);
+	if (Network_status == network_state::endlevel || LevelUniqueObjectState.ControlCenterState.Control_center_destroyed)
+	{
+		multi::udp::dispatch->kick_player(UDP_sync_player.udp_addr, kick_player_reason::endlevel);
+		net_udp_cancel_resync();
+		return;
+	}
+	if (!net_udp_send_object_block(UDP_sync_player, Network_send_objnum, Network_send_object_mode, object_count))
+		return;
+	net_udp_send_rejoin_sync(network_player_added, UDP_sync_player.player_num);
+	Network_send_objnum = -1;
+	Network_send_objects = 0;
 #if DXX_BUILD_DESCENT == 1
-			Network_sending_extras = 4;
+	Network_sending_extras = 4;
 #elif DXX_BUILD_DESCENT == 2
-			Network_sending_extras=9; // start to send extras
-			UDP_sync_light_segment = 0;
+	Network_sending_extras = 9;
+	UDP_sync_light_segment = 0;
 #endif
-			VerifyPlayerJoined = Player_joining_extras = player_num;
-			UDP_sync_deadline = timer_query() + UDP_TIMEOUT;
-
-			return;
-		} // mode == 1;
-	} // i > Highest_object_index
+	VerifyPlayerJoined = Player_joining_extras = UDP_sync_player.player_num;
+	UDP_sync_deadline = now + UDP_TIMEOUT;
 }
 
 }
@@ -3086,7 +3152,7 @@ static game_info_request_result net_udp_check_game_info_request(const upid_rspan
 
 namespace {
 
-static void net_udp_resend_sync_due_to_packet_loss()
+static void net_udp_resend_sync_due_to_packet_loss(const _sockaddr &address)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vcobjptr = Objects.vcptr;
@@ -3109,8 +3175,66 @@ static void net_udp_resend_sync_due_to_packet_loss()
 	Netgame.level_time = get_local_player().time_level;
 	Netgame.monitor_vector = net_udp_create_monitor_vector();
 
-	net_udp_send_game_info(UDP_sync_player.udp_addr, &UDP_sync_player.udp_addr, upid::sync);
+	net_udp_send_game_info(address, &address, upid::sync);
 }
+
+#if DXX_DEDICATED
+static void net_udp_tick_start_hold(const fix64 now)
+{
+	if (!UDP_start_hold.active())
+		return;
+	if (!UDP_start_snapshot)
+	{
+		net_udp_remove_held_start_join([&](const auto &join) { return now - join.last_request > UDP_TIMEOUT; });
+		if (!UDP_start_hold.ready(now))
+			return;
+		// This is the initial level: no player slots have been admitted.
+		Assert(N_players == 1);
+		uint8_t slot = 1;
+		for (auto &join : UDP_held_start_joins)
+			join.player.player_num = slot++;
+		UDP_start_snapshot = true;
+	}
+	if (now < UDP_start_snapshot_next)
+		return;
+	UDP_start_snapshot_next = now + UDP_JOIN_SEND_INTERVAL;
+
+	bool complete = true;
+	for (auto &join : UDP_held_start_joins)
+	{
+		if (!join.snapshot_complete)
+			join.snapshot_complete = net_udp_send_object_block(join.player, join.next_object, join.object_mode, join.object_count);
+		complete &= join.snapshot_complete;
+	}
+	if (!complete)
+		return;
+
+	// Publish the whole roster before any final sync. No game simulation runs
+	// during snapshot transfer, so initial joins need no live-world extras.
+	for (const auto &join : UDP_held_start_joins)
+	{
+		const auto &p = join.player;
+		// A close during snapshot preparation can leave a reserved slot empty.
+		while (N_players < p.player_num)
+		{
+			vmplayerptr(N_players)->connected = player_connection_status::disconnected;
+			vmplayerptr(N_players)->vacated = true;
+			++N_players;
+		}
+		UDP_sync_player = p;
+		net_udp_new_player(UDP_sequence_addplayer_packet(p.rank, p.callsign, p.player_num), p.udp_addr);
+		Netgame.players[p.player_num].LastPacketTime = now;
+		UDP_start_sync_pending[p.player_num] = true;
+	}
+	for (const auto &join : UDP_held_start_joins)
+		net_udp_resend_sync_due_to_packet_loss(join.player.udp_addr);
+	UDP_sync_player = {};
+	UDP_start_sync_retry = now + F1_0;
+	UDP_held_start_joins.clear();
+	UDP_start_snapshot = false;
+	UDP_start_hold.release();
+}
+#endif
 
 static void net_udp_add_player(const UDP_sequence_request_packet &p, const struct _sockaddr &udp_addr)
 {
@@ -4601,11 +4725,25 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 		case upid::request:
 			if (!multi_i_am_master())
 				break;
-			if (const auto s = build_upid_rspan<upid::request>(buf);
-				s && net_udp_allow_request(sender_addr, udp_packet::request_kind::join))
+			if (const auto s = build_upid_rspan<upid::request>(buf))
 			{
 				const auto their = UDP_sequence_request_packet::build_from_untrusted(*s);
-				if (!udp_packet::valid_multiplayer_callsign(their.callsign))
+				const bool valid_callsign = udp_packet::valid_multiplayer_callsign(their.callsign);
+#if DXX_DEDICATED
+				// An authenticated seat has its own retry limit so a shared NAT
+				// cannot starve held players of their keepalives.
+				if (UDP_start_hold.active() && Network_status == network_state::playing &&
+					valid_callsign && their.Current_level_num == Current_level_num && !Netgame.RefusePlayers &&
+					UDP_start_hold.find(UDP_Transport.mux.identity_of(UDP_CurrentReceivePeer),
+						UDP_Transport.mux.account_of(UDP_CurrentReceivePeer)) != dedicated_start_hold::absent)
+				{
+					net_udp_welcome_player(their, sender_addr);
+					break;
+				}
+#endif
+				if (!net_udp_allow_request(sender_addr, udp_packet::request_kind::join))
+					break;
+				if (!valid_callsign)
 				{
 					net_udp_send_dump(sender_addr, kick_player_reason::invalid_callsign);
 					break;
@@ -4630,9 +4768,22 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 				}
 			}
 			break;
+		case upid::start_hold:
+			if (length == 1 && Network_status == network_state::waiting && net_udp_sender_is_host(sender_addr))
+				UDP_client_start_held = true;
+			break;
 		case upid::quit_joining:
 			if (!multi_i_am_master() || length != 1)
 				break;
+#if DXX_DEDICATED
+			net_udp_remove_held_start_join([&](const auto &j) { return j.player.peer == UDP_CurrentReceivePeer; });
+			for (unsigned i = 1; i < N_players; ++i)
+				if (UDP_start_sync_pending[i] && dedicated_gateway_player[i] == UDP_CurrentReceivePeer)
+				{
+					multi_disconnect_player(i);
+					break;
+				}
+#endif
 			if (Network_status == network_state::starting)
 				net_udp_remove_player(sender_addr);
 			else if (Network_status == network_state::playing &&
@@ -4873,7 +5024,7 @@ void net_udp_read_endlevel_packet(const std::span<const uint8_t> data, const _so
 /*
  * Polling loop waiting for sync packet to start game after having sent request
  */
-static int net_udp_sync_poll( newmenu *,const d_event &event, const unused_newmenu_userdata_t *)
+static int net_udp_sync_poll(newmenu *, const d_event &event, char *const text)
 {
 	static fix64 t1 = 0;
 	int rval{0};
@@ -4889,7 +5040,9 @@ static int net_udp_sync_poll( newmenu *,const d_event &event, const unused_newme
 	if (Network_status != network_state::waiting)	// Status changed to playing, exit the menu
 		rval = -2;
 
-	if (Network_status != network_state::menu && !Network_rejoined && (timer_query() > t1+F1_0*2))
+	if (UDP_client_start_held)
+		std::strcpy(text, "Waiting for other players...");
+	if (Network_status != network_state::menu && (!Network_rejoined || UDP_client_start_held) && (timer_query() > t1+F1_0*2))
 	{
 		// Poll time expired, re-send request
 		
@@ -6278,6 +6431,7 @@ static int net_udp_wait_for_sync(void)
 	Network_status = network_state::waiting;
 	rejoin_objects = rejoin_object_phase::waiting;
 	Network_rejoined = 0;
+	UDP_client_start_held = false;
 
 	std::array<newmenu_item, 2> m{{
 		newmenu_item::nm_item_text{text},
@@ -6294,7 +6448,7 @@ static int net_udp_wait_for_sync(void)
 	while (choice > -1)
 	{
 		timer_update();
-		choice = newmenu_do2(menu_title{nullptr}, menu_subtitle{TXT_WAIT}, m, net_udp_sync_poll, unused_newmenu_userdata);
+		choice = newmenu_do2(menu_title{nullptr}, menu_subtitle{TXT_WAIT}, m, net_udp_sync_poll, static_cast<char *>(text));
 	}
 
 	if (Network_status != network_state::playing)
@@ -6809,8 +6963,22 @@ void dispatch_table::do_protocol_frame(int force, int listen) const
 	else if (VerifyPlayerJoined != -1 && time >= last_resync_time + F1_0)
 	{
 		last_resync_time = time;
-		net_udp_resend_sync_due_to_packet_loss(); // This will resend to UDP_sync_player
+		net_udp_resend_sync_due_to_packet_loss(UDP_sync_player.udp_addr);
 	}
+#if DXX_DEDICATED
+	if (listen)
+	{
+		const auto now = timer_query();
+		net_udp_tick_start_hold(now);
+		if (now >= UDP_start_sync_retry)
+		{
+			UDP_start_sync_retry = now + F1_0;
+			for (unsigned i = 1; i < N_players; ++i)
+				if (UDP_start_sync_pending[i])
+					net_udp_resend_sync_due_to_packet_loss(Netgame.players[i].protocol.udp.addr);
+		}
+	}
+#endif
 
 	if (!DXX_DEDICATED && time >= last_endlevel_time + F1_0 && LevelUniqueControlCenterState.Control_center_destroyed)
 	{
@@ -7587,6 +7755,9 @@ void net_udp_read_pdata_packet(UDP_frame_info *pd)
 	{
 		if (tplr.connected == player_connection_status::disconnected)
 			return;
+#if DXX_DEDICATED
+		UDP_start_sync_pending[TheirPlayernum] = false;
+#endif
 		// A position update confirms the late joiner's sync.
 		if (std::cmp_equal(TheirPlayernum, VerifyPlayerJoined))
 			VerifyPlayerJoined = -1;
@@ -8371,9 +8542,21 @@ unsigned dedicated_udp_max_spectators()
 	return UDP_max_spectators;
 }
 
-void dedicated_udp_configure_join_roster(const std::span<const uint64_t> identities)
+void dedicated_udp_configure_join_roster(const std::span<const uint64_t> identities,
+	const std::span<const uint64_t> expected, const unsigned hold_seconds)
 {
 	UDP_join_roster.assign(identities.begin(), identities.end());
+	UDP_start_hold.configure(expected, fix64{hold_seconds} * F1_0);
+}
+
+unsigned dedicated_udp_expected_players()
+{
+	return UDP_start_hold.expected();
+}
+
+unsigned dedicated_udp_held_players()
+{
+	return UDP_held_start_joins.size();
 }
 
 void dedicated_udp_set_match_live(const bool live)
@@ -8475,7 +8658,7 @@ void dedicated_level_ready()
 
 bool dedicated_udp_join_in_progress()
 {
-	return Network_send_objects || VerifyPlayerJoined != -1 || Network_sending_extras;
+	return Network_send_objects || VerifyPlayerJoined != -1 || Network_sending_extras || !UDP_held_start_joins.empty();
 }
 
 unsigned dedicated_udp_match_player_count()
@@ -8485,7 +8668,7 @@ unsigned dedicated_udp_match_player_count()
 
 unsigned dedicated_udp_occupancy_player_count()
 {
-	return std::ranges::count_if(partial_const_range(Players, 1u, N_players), [](const auto status) {
+	return dedicated_udp_held_players() + std::ranges::count_if(partial_const_range(Players, 1u, N_players), [](const auto status) {
 		return status != player_connection_status::disconnected;
 	}, &player::connected);
 }

@@ -21917,11 +21917,120 @@
         "rationale": "Well-scoped client exit-path change plus a small listing flag; run with --reviewer-model opus for an Opus medium review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T05:32:02Z",
+          "finished_at": "2026-12-10T05:43:41Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-22\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 556.82,
+            "status": "DONE",
+            "summary": "Gateway room players now return to the room lobby after aborting or finishing a match. The lobby offers Rejoin while the match is live and shows the post-game summary when it ends. Static-server players still return to the server browser, and hosts retain their existing token flow. Both server APIs identify gateway rooms, including invite-only rooms. Accepted room passwords stay in tab-scoped sessionStorage and are exchanged for fresh single-use lobby tokens. A rejected password restores the prompt, and a closed room or refused socket returns the player to the browser with a toast and clears the invite link. No engine files changed and no commit was created.",
+            "files_changed": [
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/registry_test.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/registry/ ./internal/rooms/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "All four packages passed with a workspace-local Go cache."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Built to a temporary path via GOFLAGS to preserve the existing gateway executable."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five suites passed using PowerShell's equivalent fail-fast sequence."
+              },
+              {
+                "command": "node -",
+                "passed": true,
+                "notes": "The mocked-DOM mutation harness detected the original guest redirect and eight targeted regressions without changing workspace files."
+              },
+              {
+                "command": "git diff --name-only -- common similar d1x-rebirth d2x-rebirth contrib SConstruct",
+                "passed": true,
+                "notes": "No engine or build-script diffs."
+              },
+              {
+                "command": "git -c core.safecrlf=false diff --check -- gateway",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 142.56,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the P7-22 diff in registry.go, rooms.go, browser.js, shell.js and the tests, and ran every verification command myself. The registry now has a room flag. It is set on rooms the room manager spawns (through ServerConfig.Room, carried into the polled listing), on staging lobbies (SetLobby) and on post-game listings (SetPostGame). Static servers never get it. A Go test checks GET /api/servers and /api/servers/{id} for listed and unlisted rooms in all three states, and checks that the static server is not marked.\n\nIn shell.js, bootRoom.gatewayRoom is set from the listing's room flag, a lobby 'starting' event, a Rejoin, or creating a room. onEngineExit now sends every room player to matchLobbyUrl, and static servers still use reloadToBrowser. The room-state poll at match end now also calls onEngineExit, and a guard on leavingRoom means the player navigates only once.\n\nPassword rooms: the implementor kept the client-side option, storing the accepted join password under sessionStorage 'dxx.roomPassword.<id>' and trading it for a fresh token through DxxBrowser.authenticate. The stored password is dropped on a 401/403, a 404, a lobby 'closed' event, the host closing the room, or a refused lobby socket. When the password is refused the prompt returns. When the room is gone the player gets a toast in the server browser and the invite link is cleared with replaceState, so it cannot redirect back.\n\nAll Go tests (with -race), the build and the five Node suites pass. No engine files changed. Reverting shell.js and browser.js to HEAD in a temporary copy makes play_join_test.js fail on the new room-exit assertion.\n\nSmall notes, none blocking: (1) play_shell_test.js lost the assertion that a guest leaving a static server drops the invite from the URL. The code that does this, reloadPage(true), is unchanged. (2) At match end, the poll now also leaves the engine cleanly and lands on the lobby page with view=lobby, where before it jumped straight to /?lobby=<id>. The destination is the same, so this counts as acceptable host behavior.",
+            "acceptance_checks": [
+              {
+                "criterion": "A non-host player who aborts a live gateway-room match lands in that room's lobby window (read-only match-in-progress mode with Rejoin), which turns into the post-game lobby when the match ends.",
+                "passed": true,
+                "evidence": "shell.js onEngineExit sends every bootRoom with gatewayRoom set to matchLobbyUrl. In roomExitScenarios, a guest joining from a browser row and calling Module.onExit gets navigation ['assign','/?lobby=room-match&view=lobby']. The returned lobby sends no host claim, shows lb-rejoin while state is 'playing', and on 'postgame' hides Rejoin and Start."
+              },
+              {
+                "criterion": "A non-host player whose single-session match ends normally also lands in the room's lobby (post-game), not the server browser.",
+                "passed": true,
+                "evidence": "Test: a guest who entered through a lobby 'starting' event exits to '/?lobby=room-open&view=lobby'. When the room-state poll sees postgame and the engine also exits, there is a single ['assign', lobbyURL]."
+              },
+              {
+                "criterion": "Players of statically configured servers still return to the server browser; host behavior is unchanged.",
+                "passed": true,
+                "evidence": "Test: an 'Open Arena' (static) exit gives ['reload']. A hosted lobby exit goes to '/?lobby=room-l1&view=lobby' and keeps the host token. Host-token re-auth code in openLobby is unchanged, and the existing host scenarios in play_shell_test pass."
+              },
+              {
+                "criterion": "GET /api/servers and /api/servers/{id} mark gateway rooms (staging, live, post-game, including unlisted) and never static servers, covered by Go tests.",
+                "passed": true,
+                "evidence": "TestRoomMarkerInPublicListings covers the lobby, playing and postgame states for both listed and unlisted ids, plus the static 'configured' server reporting room omitted. postgame_test checks s.Room on the live listing. go test -race passed for registry, rooms, webshell and cmd/dxx-gateway."
+              },
+              {
+                "criterion": "A non-host of a password-protected room re-enters its lobby in the same tab without retyping the password; the password is kept only in tab-scoped sessionStorage (or replaced by a gateway rejoin token), and a refusal falls back to the prompt.",
+                "passed": true,
+                "evidence": "saveRoomPassword/roomPassword use only sessionStorage. Tests assert the password is in the session but not in localStorage. On re-entry the client POSTs auth once, opens a lobby socket with fresh-lobby-token, and shows no prompt. For 401 and 403 the prompt is shown and the stored key is removed."
+              },
+              {
+                "criterion": "A closed room or refused lobby socket ends in the server browser with a toast, with no redirect loop.",
+                "passed": true,
+                "evidence": "Tests: a 404 (with or without a listing) shows a 'closed' toast, does only replaceState('/'), and opens no socket. A lobby 'closed' event clears the password and does replaceState. A dropped unseen socket gives the 'Could not join the lobby' toast and only replaceState('/'). closedRoom and endLobby never call location.assign, so there is no loop."
+              },
+              {
+                "criterion": "New mocked-DOM regressions in play_join_test.js fail with the fix reverted; all listed verification commands pass; no engine/C++ files changed; nothing committed.",
+                "passed": true,
+                "evidence": "In a temporary copy with shell.js and browser.js reverted to HEAD, play_join_test fails with AssertionError 'a browser-row room guest returns to the lobby'. zip, play, play_shell, play_join and render tests all pass. go build OK. git diff on common, similar, d1x-rebirth, d2x-rebirth, contrib and SConstruct is empty. HEAD is still 19abe2b3a."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0
+      "total_duration_sec": 699.67
     },
     {
       "id": "P7-23",
@@ -21961,11 +22070,111 @@
         "rationale": "Restores known code paths plus a bounded log and UI rendering; run with --reviewer-model opus for an Opus medium review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T05:43:41Z",
+          "finished_at": "2026-12-10T05:53:03Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-23\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 402.75,
+            "status": "DONE",
+            "summary": "Restored two-way chat between room lobbies and live matches. Each room retains its latest 200 timestamped lines across engine restarts and sends them only to accepted lobby sockets. The lobby renders local timestamps and Game badges, opens at the latest line, and preserves the scroll position while users read earlier messages. Verification used fake RPC and mocked DOM tests. No engine files were changed and nothing was committed.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/regress_test.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "All four packages passed with a writable Go build cache."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway built successfully."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites passed."
+              },
+              {
+                "command": "git diff --name-only -- common similar d1x-rebirth d2x-rebirth contrib SConstruct",
+                "passed": true,
+                "notes": "No changed paths."
+              },
+              {
+                "command": "go test -count=1 ./internal/rooms -run '^TestLiveChatBridgeAcrossProcesses$'; go test -count=1 ./internal/rooms -run '^TestLobbyChatHistoryBoundAndAdmission$'; node web/play_join_test.js",
+                "passed": true,
+                "notes": "In a temporary copy, each regression failed as expected when HUD forwarding, the history cap, or browser history replacement was disabled independently."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 158.63,
+            "verdict": "APPROVE",
+            "summary": "P7-23 meets the spec. Each room now keeps a 200-line chat ring (chatHistory, guarded by Manager.mu, cleared in teardown). The lobby gets the whole ring in one chat_history frame right after seating, under the same lock that publishes live chat, so nothing is lost or repeated. While the engine is live, Manager.chat forwards the line with an async lobby_say. The m.mu lock is released before the RPC, which uses statusTimeout and only logs errors. Each engine process gets its own pollEngineChat goroutine. It starts when spawn registers the process and stops on cmd.Wait exit, endSession, stopServer and teardown. It tracks `since` per process and skips seq values it has already seen. shell.js swaps in the history and always scrolls to the bottom. On a new line it scrolls only if the reader is within 24px of the bottom. Each line shows a <time> (HH:MM, full date and time in the tooltip), then the badge, then 'from: text', all through textContent. I re-ran every verification command and all pass: Go race tests for rooms, registry, webshell and cmd, the gateway build, all five Node suites, and no engine paths changed. Unrelated work by others in the tree (registry Room flag, browser.js/index.html, tab-URL refactors) was left out of this review.",
+            "acceptance_checks": [
+              {
+                "criterion": "While a room's match is live, a lobby chat line appears once in the game HUD as '[Lobby] <callsign>: ...' and once in the lobby; an in-game chat line appears once in the lobby with a 'Game' badge.",
+                "passed": true,
+                "evidence": "lobby.go chat(): publishChatLocked broadcasts the line once, then `go bridge.forward(name, clean)` calls lobby_say only when r.lobby.live && r.serverUp(). The fake lobby_say now appends to a file, so a second forward would show. TestLiveChatBridgeAcrossProcesses checks that staging chat is not forwarded, that exactly one HUD entry exists per lobby line, and that two chat_feed samples (the second replaying seq 30) give exactly one 'Game' line each, with ts. The engine's HUD format is untouched."
+              },
+              {
+                "criterion": "The bridge runs for the whole live period of every engine process of the room (including a fresh process for the next match) and stops cleanly on exit; go test -race is clean.",
+                "passed": true,
+                "evidence": "start() creates a new engineChat context for each process and cancels it after cmd.Wait. spawn starts the poller under m.mu after registration. stopEngineChatLocked runs in endSession, stopServer and teardown. The test checks that firstBridge.ctx is cancelled after exit, that a second process starting at seq 1 is bridged, and that secondBridge is cancelled on remove. The race-detector run passed for all four packages (rooms 58.98s)."
+              },
+              {
+                "criterion": "Opening or reopening a lobby window shows the room's full (bounded) chat history in order, scrolled to the latest line; the history persists across match end and the next match and is dropped with the room.",
+                "passed": true,
+                "evidence": "joinLobby sends chat_history from r.chatHistory.snapshot(), oldest line first. TestLobbyChatHistoryBoundAndAdmission sends 207 lines and gets back exactly the last 200 in order, ahead of any live chat. The cross-process test checks that history survives post-game and the next process and is empty after remove. The DOM test checks that history replaces the log and sets scrollTop to scrollHeight."
+              },
+              {
+                "criterion": "Every chat line in the lobby window shows a timestamp; chat data is rendered with textContent only.",
+                "passed": true,
+                "evidence": "appendChat builds <time class=lb-chat-time> with an HH:MM textContent and a toLocaleString title, then the badge span, then the body span, all through textContent. There is no innerHTML. The play_join_test asserts the '14:37' stamp, the title, and that '<img onerror>' and '<Game>' come out as literal text."
+              },
+              {
+                "criterion": "History is only sent over an accepted lobby socket; no engine/C++ files changed; rate limits unchanged.",
+                "passed": true,
+                "evidence": "History is sent only inside joinLobby after seating. The test checks that a password-protected lobby without a token gets 403 and that GET /api/servers does not contain the chat text. `git diff --name-only -- common similar d1x-rebirth d2x-rebirth contrib SConstruct` lists 0 paths. chatBurst and chatWindow are unchanged, and only memberBuffer grew (32 to 96)."
+              },
+              {
+                "criterion": "New Go and mocked-DOM regressions fail with their fixes reverted; all listed verification commands pass; nothing committed.",
+                "passed": true,
+                "evidence": "All verification commands passed when I re-ran them. The new assertions depend directly on the fixes: no chat_history frame, no ts, no lobby_say, an unbounded ring, or appending instead of replacing would each fail them. The implementor reports checking those reverts in a temporary copy. HEAD is still 19abe2b3a, with no new commit."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0
+      "total_duration_sec": 561.89
     },
     {
       "id": "P7-24",
@@ -22010,11 +22219,146 @@
         "rationale": "Netcode join-handshake change in both engines plus gateway plumbing. Queued at competent to match the user's chosen run (Sol medium implements, --reviewer-model opus reviews); consider smart if it fails review."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T05:53:03Z",
+          "finished_at": "2026-12-10T06:18:45Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\P7-24\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1070.3,
+            "status": "DONE",
+            "summary": "D1X and D2X now hold rostered pilots on the join screen until everyone arrives or the configured timeout expires. The engine sends all final syncs in one tick and starts gameplay and replay recording at release. Held pilots count toward startup occupancy, and the lobby and Web Admin show the hold. Protocol 17 is unchanged. Both engines passed headless integration tests. The default dedicated executables were locked by running processes, so verification used an isolated build. No commit was made.",
+            "files_changed": [
+              "common/main/dedicated.h",
+              "common/main/dedicated_start_hold.h",
+              "common/main/net_udp_v17.h",
+              "common/unittest/net_fuzz.cpp",
+              "common/unittest/net_rejoin.cpp",
+              "config/gateway.json",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/admin/admin.js",
+              "gateway/web/play/shell.js",
+              "similar/main/dedicated.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": false,
+                "notes": "Running dedicated processes locked the default executables."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-p724",
+                "passed": true,
+                "notes": "Both targets built. Verified binaries are in build-dedicated/p724-verification."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Native and Boost checks passed with dummy SDL drivers."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Both WASM targets built."
+              },
+              {
+                "command": "python -I tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Both isolated engines passed roster release, timeout, startup occupancy, and replay timing checks."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "All four packages passed, including next-match roster coverage."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway built successfully."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five Node suites passed, run sequentially in PowerShell."
+              },
+              {
+                "command": "python -I scratch/p724-e2e-mutant.py",
+                "passed": true,
+                "notes": "Both hold fixtures rejected both pre-fix engines for admitting the first pilot early."
+              },
+              {
+                "command": "go test -count=1 -overlay ../scratch/p724-go-overlay.json -run 'TestStartHoldConfig|TestReaperKeepsHeldRoomStarting|TestNextMatchUsesCurrentLobbyHoldRoster' ./internal/rooms/",
+                "passed": true,
+                "notes": "All three regressions detected the injected configuration or lobby state fault."
+              },
+              {
+                "command": "scratch/p724-boost-mutant/fail.exe --run_test=start_hold_waits_for_every_seat",
+                "passed": true,
+                "notes": "The Boost regression detected early release when the roster check was removed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 471.0,
+            "verdict": "APPROVE",
+            "summary": "I approve P7-24. Every verification command passed when I ran it myself. I built the dedicated binaries into a separate build-review-p724 directory because the user's smoke stack is locking the build-dedicated executables. Then I ran e2e against that build with DXX_DEDICATED_DIR, and deleted the directory afterwards. Both D1X and D2X now hold rostered joins on the join screen; the change is shared code in similar/main/net_udp.cpp plus common/main/dedicated_start_hold.h. A held join gets a 1-byte start_hold reply. Once every roster seat has arrived or departed, or the fixed deadline passes, the server releases. It sends each pilot its object snapshot in timed blocks, adds every pilot to the roster, then sends all final syncs in one tick. The match switches to playing, and replay recording starts, only after that. MULTI_PROTO_VERSION is still 17; only a new upid (34) was added. Security: the deadline is set once, on the first arrival, so retries and reconnects cannot move it. The per-seat bypass of the join rate limit only applies to peers whose gateway identity is on the roster. It allows one retry per 0.5 s for each seat and replies only when an arrival or retry is accepted. The number of held entries is capped by the roster and the free slots. Held entries are removed when the transport closes, on quit_joining, or after 5 s with no request. Non-roster joins during the hold also get the waiting reply and join under the normal join-in-progress rules after release; a code comment documents this. On the gateway, start_hold_seconds defaults to 20, is validated 0–60 and is passed through. A start_hold_roster is built from the lobby members on every Start, including the post-game Start next match. Held pilots count toward occupancy, so neither startup grace nor the reaper treats the room as empty. The status RPC, the lobby state and Web Admin all report 'starting' with held/expected counts. dedicated.cpp and dedicated.h use LF endings both in HEAD and in the working tree, so no line endings changed.",
+            "acceptance_checks": [
+              {
+                "criterion": "No rostered player enters the level until every rostered player has reached the held join step or start_hold_seconds (default 20) has expired; held players are then admitted in the same server tick (D1X and D2X).",
+                "passed": true,
+                "evidence": "Code: welcome_player intercepts joins while UDP_start_hold.active(). net_udp_tick_start_hold sends paced snapshots, calls net_udp_new_player for every held join, then sends all syncs in one loop. Test: e2e 'd1x/d2x single_session start hold ... passed'. In the hold-roster fixture, no sync (10) or object (11) packet reaches the first pilot before the second arrives. Both syncs arrive with identical snapshot bytes. In the hold-timeout fixture, release came at 7 s."
+              },
+              {
+                "criterion": "Match clock, time limit, kill tracking and replay start at release; the engine reports the hold via status RPC and gateway room state.",
+                "passed": true,
+                "evidence": "In dedicated.cpp, state goes to playing and replay_begin runs only when match_player_count is above 0, which first happens at release. The status RPC returns held_players and expected_players, and state 'starting' while players are held. The e2e test asserts ('starting', 0 players, occupancy 1, held 1, expected 2) and no replay_recording during the hold, then playing with replay_recording after release. In the gateway, reapTarget stores the hold counts and lobbyStateLocked reports 'starting'; admin.js shows 'Waiting for players x / y'."
+              },
+              {
+                "criterion": "Held clients do not time out and see a waiting message; a held client that disconnects no longer blocks release; a malicious client cannot extend the hold beyond the timeout.",
+                "passed": true,
+                "evidence": "Client: after start_hold, net_udp_sync_poll keeps re-sending requests every 2 s and shows 'Waiting for other players...'. The web lobby shows 'Waiting for players (n/m)...'. A held join that departs (transport close, quit_joining, or 5 s without a request) is marked departed and stops blocking release (Boost start_hold_departed_seat_stops_blocking). The deadline is set only once (Boost start_hold_deadline_survives_retries_and_reconnects)."
+              },
+              {
+                "criterion": "Static servers and servers without join_roster behave as before; start_hold_seconds=0 disables; post-game Start next match uses the hold.",
+                "passed": true,
+                "evidence": "The hold duration is passed as 0 unless the server is single_session with a non-empty join_roster. active() requires duration>0 and a non-empty roster (Boost start_hold_requires_a_roster_and_positive_duration). The existing e2e admin and live-gameplay suites still pass. handleLobbyStart rebuilds startHoldRoster from the current lobby members, covered by TestNextMatchUsesCurrentLobbyHoldRoster."
+              },
+              {
+                "criterion": "A room whose players are all held is not reaped or treated as empty by engine startup grace or the gateway reaper.",
+                "passed": true,
+                "evidence": "dedicated_udp_join_in_progress() and the occupancy count include held joins. In e2e, startup_grace_sec=1 is exceeded during the hold without the engine exiting. TestReaperKeepsHeldRoomStarting passes."
+              },
+              {
+                "criterion": "New Boost, Go and e2e regressions fail with fixes reverted; all verification commands pass; nothing committed.",
+                "passed": true,
+                "evidence": "I ran: the dedicated scons build (exit 0, separate build dir), scons check (all Boost suites report 'No errors detected'), the emscripten build (exit 0), e2e (exit 0 for both games), the go test -race packages (all ok), go build (ok), and the 5 Node suites (exit 0). For the revert check, I disabled the gateway seat and duration plumbing with a Go overlay, and TestStartHoldConfig and TestNextMatchUsesCurrentLobbyHoldRoster then failed. The Boost and e2e assertions directly contradict the HEAD behaviour, which admitted on the first pilot. HEAD is still 19abe2b3a, so nothing was committed."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0
+      "total_duration_sec": 1541.6
     }
   ]
 }

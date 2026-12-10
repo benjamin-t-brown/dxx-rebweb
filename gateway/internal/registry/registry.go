@@ -42,6 +42,8 @@ type ServerConfig struct {
 	JoinPasswordEnv string `json:"join_password_env,omitempty"`
 	// JoinPassword sets the join password in code (rooms).  Never serialized.
 	JoinPassword string `json:"-"`
+	// Room marks a server spawned by the gateway's room manager.
+	Room bool `json:"-"`
 	// Unlisted hides the server from GET /api/servers.  It stays joinable by
 	// its id through GET /api/servers/{id} and the invite link.
 	Unlisted bool `json:"unlisted,omitempty"`
@@ -87,6 +89,7 @@ type Server struct {
 	// PasswordRequired is true when joining needs a token from POST
 	// /api/servers/{id}/auth.  The password itself is never reported.
 	PasswordRequired bool `json:"password_required"`
+	Room             bool `json:"room,omitempty"`
 	// Unlisted servers are omitted from the browser listing but remain
 	// joinable through their invite link.
 	Unlisted bool `json:"unlisted,omitempty"`
@@ -274,6 +277,7 @@ func (r *Registry) SetLobby(s Server) error {
 		return fmt.Errorf("bad lobby id %q", s.ID)
 	}
 	s.State, s.Source, s.Online = "lobby", "lobby", true
+	s.Room = true
 	s.RequireLogin = r.loginRequired(s.ID)
 	if s.PlayerList == nil {
 		s.PlayerList = []Player{}
@@ -296,6 +300,7 @@ func (r *Registry) SetPostGame(s Server) error {
 		return fmt.Errorf("bad post-game id %q", s.ID)
 	}
 	s.State, s.Source, s.Online = "postgame", "postgame", true
+	s.Room = true
 	s.RequireLogin = r.loginRequired(s.ID)
 	if s.PlayerList == nil {
 		s.PlayerList = []Player{}
@@ -417,7 +422,7 @@ func (r *Registry) wsURL(cfg ServerConfig) string {
 func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 	cfg, c := e.cfg, e.caller
 	now := r.opts.Now()
-	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}, Unlisted: cfg.Unlisted, RequireLogin: r.loginRequired(cfg.ID), AllowJoinInProgress: cfg.AllowJoinInProgress == nil || *cfg.AllowJoinInProgress}
+	out := &Server{ID: cfg.ID, Name: cfg.Name, Game: cfg.Game, Shareware: cfg.Shareware, WSURL: r.wsURL(cfg), Source: "poll", UpdatedAt: now, PlayerList: []Player{}, Room: cfg.Room, Unlisted: cfg.Unlisted, RequireLogin: r.loginRequired(cfg.ID), AllowJoinInProgress: cfg.AllowJoinInProgress == nil || *cfg.AllowJoinInProgress}
 	var st statusReply
 	start := time.Now()
 	if err := c.Call(ctx, "status", nil, &st); err != nil {

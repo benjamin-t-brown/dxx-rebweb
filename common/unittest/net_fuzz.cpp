@@ -146,7 +146,8 @@ void read_outer(const std::span<const uint8_t> packet, const bool seed)
 		case upid::dump: read_fixed<upid::dump>(packet); break;
 		case upid::addplayer: read_fixed<upid::addplayer>(packet); break;
 		case upid::request: read_fixed<upid::request>(packet); break;
-		case upid::quit_joining: break; // Opcode only.
+		case upid::quit_joining:
+		case upid::start_hold: break; // Opcode only.
 		case upid::object_data:
 		{
 			reader input(packet);

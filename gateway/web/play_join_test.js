@@ -13,6 +13,7 @@ const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
 const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const MIB = 1048576;
+const CHAT_TS = new Date(2026, 11, 9, 14, 37).getTime();
 
 // Minimal element: enough of the DOM surface shell.js touches.
 class El {
@@ -27,7 +28,7 @@ class El {
 	}
 	get className() { return [...this.classes].join(' '); }
 	set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
-	get textContent() { return this.text; }
+	get textContent() { return this.text + this.children.map((child) => child.textContent).join(''); }
 	set textContent(v) { this.text = String(v); this.children = []; }
 	addEventListener(n, f) { this.listeners[n] = f; }
 	setAttribute(k, v) { this.attrs[k] = v; }
@@ -57,13 +58,14 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	const el = (id) => els[id] || (els[id] = new El(id));
 	const net = [];
 	const scripts = [];
+	const navigation = [];
 	// Pilots have a callsign unless a test removes it.
 	const store = new Map([['dxx.callsign', 'Ace']]);
 	const stub = {fullscreen: 0, exits: 0, kbdLocks: 0, kbdUnlocks: 0};
 	const replies = {auth: () => ({status: 200, body: {token: 'tok-1'}}), rooms: () => ({status: 200, body: {}}),
 		lobby: () => ({status: 200, body: {}}), joinCheck: () => ({status: 200, body: {admitted: true}}),
 		hostToken: () => ({status: 200, body: {token: 'host-join-tok'}})};
-	// Tab-scoped storage, where the room host token lives.
+	// Tab-scoped storage for room credentials.
 	const session = new Map();
 	const hostTokenCalls = [];
 	const SERVERS = [
@@ -81,7 +83,9 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 		console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
 		addEventListener: () => {},
 		URLSearchParams, crypto: require('crypto').webcrypto, indexedDB: undefined,
-		location: {search: search || '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test', reload() {}, assign() {}},
+		location: {search: search || '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test',
+			reload() { navigation.push(['reload']); }, assign(url) { navigation.push(['assign', url]); }},
+		history: {replaceState(state, title, url) { navigation.push(['replace', url]); }},
 		localStorage: {getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v))},
 		sessionStorage: {getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)),
 			removeItem: (k) => session.delete(k)},
@@ -142,7 +146,7 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
 	// index.html checks "Wait in lobby until I click Start" by default.
 	el('cg-lobby').checked = true;
-	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, servers: SERVERS, session, hostTokenCalls, settle: async () => { await settle(); await settle(); }};
+	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, servers: SERVERS, session, hostTokenCalls, navigation, settle: async () => { await settle(); await settle(); }};
 }
 
 // A WebSocket stand-in.  The scenario opens it, sends it events and reads what the page sent; nothing real connects.
@@ -1000,9 +1004,9 @@ async function lobbyScenarios() {
 		await el('lb-chat-form').listeners.submit({preventDefault() {}});
 		assert.deepStrictEqual(ws.sent, [{type: 'chat', text: 'hi there'}], 'chat is sent trimmed, over the socket');
 		assert.strictEqual(el('lb-chat-input').value, '', 'the chat box clears');
-		ws.receive({type: 'chat', from: 'Host', text: 'welcome'});
+		ws.receive({type: 'chat', ts: CHAT_TS, from: 'Host', text: 'welcome'});
 		const lines = el('lb-chat-log').children;
-		assert.strictEqual(lines[lines.length - 1].textContent, 'Host: welcome', 'chat from the lobby appears in the log');
+		assert.strictEqual(lines[lines.length - 1].children[1].textContent, 'Host: welcome', 'chat from the lobby appears in the log');
 
 		// Leave Lobby closes the socket and the window.
 		el('lb-leave').listeners.click();
@@ -1158,13 +1162,40 @@ async function postGameInviteScenarios() {
 		assert.ok(!el('lb-copy-invite').listeners.click, 'the lobby has no Copy Invite Link button');
 
 		// In-game chat is badged; a lobby line is not.
-		ws.receive({type: 'chat', from: 'Host', text: 'gg', badge: 'In-Game'});
+		ws.receive({type: 'chat', ts: CHAT_TS, from: 'Host', text: 'gg', badge: 'Game'});
 		const log = el('lb-chat-log');
 		assert.strictEqual(log.children.length, 1, 'the bridged line reaches the lobby chat');
-		assert.strictEqual(log.children[0].children[0].textContent, '[In-Game]', 'the line is badged as in-game');
-		assert.strictEqual(log.children[0].children[1].textContent, ' Host: gg');
-		ws.receive({type: 'chat', from: 'Ace', text: 'one more?'});
-		assert.strictEqual(log.children[1].textContent, 'Ace: one more?', 'a lobby line has no badge');
+		assert.strictEqual(log.children[0].children[1].textContent, '[Game]', 'the line is badged as in-game');
+		assert.strictEqual(log.children[0].children[2].textContent, 'Host: gg');
+		ws.receive({type: 'chat', ts: CHAT_TS, from: 'Ace', text: 'one more?'});
+		assert.strictEqual(log.children[1].children[1].textContent, 'Ace: one more?', 'a lobby line has no badge');
+
+		log.scrollHeight = 600;
+		log.clientHeight = 100;
+		log.scrollTop = 0;
+		const text = '<img src=x onerror=alert(1)>';
+		ws.receive({type: 'chat_history', messages: [
+			{ts: CHAT_TS, from: '<Host>', text, badge: '<Game>'},
+			{ts: CHAT_TS + 60000, from: 'Ace', text: 'latest', badge: ''},
+		]});
+		assert.strictEqual(log.children.length, 2, 'history replaces the previous chat');
+		const [stamp, badge, body] = log.children[0].children;
+		assert.strictEqual(stamp.tag, 'time');
+		assert.strictEqual(stamp.textContent, '14:37');
+		assert.strictEqual(stamp.title, new Date(CHAT_TS).toLocaleString());
+		assert.strictEqual(badge.textContent, '[<Game>]');
+		assert.strictEqual(body.textContent, '<Host>: ' + text);
+		assert.strictEqual(body.innerHTML, undefined, 'chat is written as literal text');
+		assert.strictEqual(log.children[1].children[1].textContent, 'Ace: latest');
+		assert.strictEqual(log.scrollTop, 600, 'history always scrolls to the latest message');
+		log.scrollTop = 100;
+		ws.receive({type: 'chat', ts: CHAT_TS + 120000, from: 'Ace', text});
+		assert.strictEqual(log.children[2].children[0].textContent, '14:39');
+		assert.strictEqual(log.children[2].children[1].textContent, 'Ace: ' + text);
+		assert.strictEqual(log.scrollTop, 100, 'live chat leaves earlier messages in view');
+		log.scrollTop = 490;
+		ws.receive({type: 'chat', ts: CHAT_TS + 180000, from: 'Ace', text: 'new'});
+		assert.strictEqual(log.scrollTop, 600, 'live chat follows the bottom when nearby');
 
 		// A finished match keeps the lobby and shows its summary.
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', post_game: true,
@@ -1340,7 +1371,143 @@ async function postGameInviteScenarios() {
 	}
 }
 
-// The match-in-progress lobby: the page a host lands on after leaving a live match (/?lobby=<id>&view=lobby).  A fresh page,
+async function roomExitScenarios() {
+	const cfg = Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS});
+	const live = {id: 'room-match', name: 'Live Room', game: 'd2x', room: true, online: true, state: 'playing',
+		ws_url: '/ws/game/room-match', players: 2, max_players: 8, player_list: []};
+	const lobbyURL = '/?lobby=room-match&view=lobby';
+	const openPage = async (listing, search) => {
+		const shell = makeShell(cfg, '/', true, search);
+		if (listing) {
+			const index = shell.servers.findIndex((s) => s.id === listing.id);
+			if (index < 0)
+				shell.servers.push(listing);
+			else
+				shell.servers[index] = listing;
+		}
+		shell.el('password-modal').hidden = true;
+		shell.el('lobby-modal').hidden = true;
+		await shell.settle();
+		return shell;
+	};
+	const exitEngine = (shell) => {
+		assert.strictEqual(shell.scripts.length, 1, 'the engine started');
+		shell.sandbox.Module.onExit(0);
+		return shell.navigation.at(-1);
+	};
+
+	// A browser-row room join and a static server join have different destinations on Abort Game.
+	const guest = await openPage(live);
+	joinButton(guest, live.name).listeners.click({stopPropagation() {}});
+	await guest.settle();
+	assert.deepStrictEqual(exitEngine(guest), ['assign', lobbyURL], 'a browser-row room guest returns to the lobby');
+	const staticServer = await openPage();
+	joinButton(staticServer, 'Open Arena').listeners.click({stopPropagation() {}});
+	await staticServer.settle();
+	assert.deepStrictEqual(exitEngine(staticServer), ['reload'], 'a static-server guest returns to the browser');
+
+	const polling = await openPage(Object.assign({}, live));
+	joinButton(polling, live.name).listeners.click({stopPropagation() {}});
+	await polling.settle();
+	let poll;
+	polling.sandbox.setInterval = (fn, delay) => { if (delay === 4000) poll = fn; return 1; };
+	const module = polling.sandbox.Module;
+	module.dxxWebConnectServer = () => true;
+	module.postRun[0]();
+	polling.servers.find((s) => s.id === live.id).state = 'postgame';
+	await poll();
+	module.onExit(0);
+	assert.deepStrictEqual(polling.navigation, [['assign', lobbyURL]], 'the post-game poll and engine exit share one return');
+
+	const returned = await openPage(live, lobbyURL.slice(1));
+	const ws = returned.sockets[0];
+	ws.open();
+	assert.deepStrictEqual(ws.sent, [], 'the guest makes no host claim');
+	ws.receive(lobbyState({id: live.id, host: 'Rival', state: 'playing'}));
+	assert.strictEqual(returned.el('lb-rejoin').hidden, false);
+	ws.receive(lobbyState({id: live.id, host: 'Rival', state: 'postgame', post_game: true}));
+	assert.strictEqual(returned.el('lobby-modal').hidden, false);
+	assert.strictEqual(returned.el('lb-rejoin').hidden, true);
+	assert.strictEqual(returned.el('lb-start').hidden, true, 'the guest has no Start control after the match');
+
+	// The same engine exit at match end opens the existing post-game lobby even before the poll runs.
+	const staging = await guestLobbyShell('Lobby Open');
+	staging.ws.receive(lobbyState({id: 'room-open', host: 'Rival'}));
+	staging.ws.receive({type: 'starting', ws_url: '/ws/game/room-open'});
+	await staging.settle();
+	assert.deepStrictEqual(exitEngine(staging), ['assign', '/?lobby=room-open&view=lobby'], 'a guest who entered through a lobby returns at match end');
+	const finished = await openPage(Object.assign({}, live, {id: 'room-open', state: 'postgame', ws_url: '/ws/lobby/room-open'}), '?lobby=room-open&view=lobby');
+	finished.sockets[0].receive(lobbyState({id: 'room-open', host: 'Rival', state: 'postgame', post_game: true}));
+	assert.strictEqual(finished.el('lobby-modal').hidden, false);
+	assert.strictEqual(finished.el('lb-rejoin').hidden, true);
+
+	const host = await hostedLobbyShell();
+	host.ws.receive({type: 'starting', ws_url: '/ws/game/room-l1'});
+	await host.settle();
+	assert.deepStrictEqual(exitEngine(host), ['assign', '/?lobby=room-l1&view=lobby']);
+	assert.strictEqual(host.session.get('dxx.hostToken.room-l1'), 'host-tok');
+
+	// A successful room-password join survives navigation in the same tab. Each lobby entry uses a new join token.
+	const protectedRoom = Object.assign({}, live, {password_required: true});
+	const password = 'room-secret';
+	const passwordKey = 'dxx.roomPassword.' + live.id;
+	const playing = await openPage(protectedRoom);
+	joinButton(playing, live.name).listeners.click({stopPropagation() {}});
+	await playing.settle();
+	playing.el('pw-input').value = password;
+	await playing.el('pw-form').listeners.submit({preventDefault() {}});
+	assert.deepStrictEqual(exitEngine(playing), ['assign', lobbyURL]);
+	assert.strictEqual(playing.session.get(passwordKey), password, 'the accepted password is saved for same-tab return');
+	assert.ok(!Array.from(playing.store.values()).includes(password), 'the password is scoped to this tab');
+
+	const reenter = async (status, listing = protectedRoom) => {
+		const shell = makeShell(cfg, '/', true, lobbyURL.slice(1));
+		if (listing)
+			shell.servers.push(listing);
+		for (const [key, value] of playing.session)
+			shell.session.set(key, value);
+		shell.el('password-modal').hidden = true;
+		shell.el('lobby-modal').hidden = true;
+		shell.replies.auth = () => ({status, body: status === 200 ? {token: 'fresh-lobby-token'} : {error: 'refused'}});
+		await shell.settle();
+		return shell;
+	};
+	const cached = await reenter(200);
+	assert.strictEqual(cached.el('password-modal').hidden, true, 'a returning guest skips the password prompt');
+	assert.deepStrictEqual(cached.net.filter((req) => req.method === 'POST'), [
+		{url: '/api/servers/room-match/auth', method: 'POST', body: {password}},
+	]);
+	assert.strictEqual(cached.sockets[0].url, 'wss://play.test/ws/lobby/room-match?callsign=Ace&token=fresh-lobby-token');
+	cached.sockets[0].open();
+	assert.deepStrictEqual(cached.sockets[0].sent, []);
+
+	for (const status of [401, 403]) {
+		const refused = await reenter(status);
+		assert.strictEqual(refused.el('password-modal').hidden, false, 'the password prompt returns after HTTP ' + status);
+		assert.ok(!refused.session.has(passwordKey), 'the refused password is discarded after HTTP ' + status);
+		assert.strictEqual(refused.sockets.length, 0);
+	}
+
+	for (const listing of [null, protectedRoom]) {
+		const gone = await reenter(404, listing);
+		assert.ok(!gone.session.has(passwordKey), 'a vanished room drops its password');
+		assert.strictEqual(gone.el('password-modal').hidden, true);
+		assert.strictEqual(gone.sockets.length, 0);
+		assert.deepStrictEqual(gone.navigation, [['replace', '/']]);
+		assert.match(gone.el('launch-toasts').children[0].textContent, /closed/);
+	}
+	const closed = await reenter(200);
+	closed.sockets[0].receive({type: 'closed', message: 'The lobby was closed.'});
+	assert.ok(!closed.session.has(passwordKey));
+	assert.deepStrictEqual(closed.navigation, [['replace', '/']]);
+
+	cached.sockets[0].drop();
+	assert.strictEqual(cached.el('lobby-modal').hidden, true);
+	assert.match(cached.el('launch-toasts').children[0].textContent, /Could not join the lobby/);
+	assert.deepStrictEqual(cached.navigation, [['replace', '/']], 'a refused socket clears the invite in place');
+}
+
+// The match-in-progress lobby: the page a player lands on after leaving a live match (/?lobby=<id>&view=lobby). A fresh page,
 // so Rejoin and Start Next Match boot the next engine in a fresh JavaScript context.
 async function matchLobbyScenarios() {
 	const LIVE = {id: 'room-live', name: 'Live Match', game: 'd2x', mode: 'anarchy', state: 'playing', online: true, shareware: false,
@@ -1386,7 +1553,7 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lb-invite-row').hidden, false, 'the invite is shown');
 		assert.strictEqual(el('lb-roster').children.length, 2, 'the roster is shown');
 		assert.ok(/in progress/.test(el('lb-wait').textContent));
-		sockets[0].receive({type: 'chat', from: 'Rival', text: 'gg'});
+		sockets[0].receive({type: 'chat', ts: CHAT_TS, from: 'Rival', text: 'gg'});
 		assert.ok(/Rival: gg/.test(el('lb-chat-log').children.map((c) => c.textContent).join('|')), 'chat flows');
 
 		// Rejoin boots the live game in this fresh page through the normal join flow.
@@ -1408,6 +1575,10 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(shell.el('lb-start').hidden, true);
 		assert.strictEqual(shell.el('lb-edit').hidden, true);
 		assert.strictEqual(shell.el('lb-rejoin').hidden, false);
+		shell.el('lb-rejoin').listeners.click();
+		await shell.settle();
+		shell.sandbox.Module.onExit(0);
+		assert.deepStrictEqual(shell.navigation.at(-1), ['assign', '/?lobby=room-live&view=lobby'], 'Rejoin identifies a room even without a listing marker');
 	}
 
 	// Without view=lobby a live room's invite still joins the game directly.
@@ -1833,6 +2004,7 @@ async function run() {
 	await missionOrderScenario();
 	await missionPackScenario();
 	await postGameInviteScenarios();
+	await roomExitScenarios();
 	await matchLobbyScenarios();
 	await joinInProgressBrowserChecks();
 	await anarchyOnlyModeScenario();

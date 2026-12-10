@@ -111,6 +111,71 @@ func TestPollAndServe(t *testing.T) {
 	}
 }
 
+func TestRoomMarkerInPublicListings(t *testing.T) {
+	ep := fakeRPC(t, statusJSON, playersJSON)
+	r := New(Options{Servers: []ServerConfig{{ID: "configured", RPC: ep}}})
+	r.PollOnce(t.Context())
+	mux := http.NewServeMux()
+	r.Register(mux)
+
+	assertDetail := func(id, state string, wantRoom bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/servers/"+id, nil))
+		var listing struct {
+			State string `json:"state"`
+			Room  *bool  `json:"room"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &listing); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("GET server %s: %d %s (%v)", id, rec.Code, rec.Body, err)
+		}
+		if listing.State != state || wantRoom && (listing.Room == nil || !*listing.Room) || !wantRoom && listing.Room != nil {
+			t.Fatalf("GET server %s, want state %q and room=%t (omitted for false): %s", id, state, wantRoom, rec.Body)
+		}
+	}
+
+	for _, unlisted := range []bool{false, true} {
+		id := "visible"
+		if unlisted {
+			id = "invite-only"
+		}
+		s := Server{ID: id, Unlisted: unlisted}
+		assertListing := func(state string) {
+			t.Helper()
+			assertDetail(id, state, true)
+			found := false
+			for _, entry := range getServers(t, mux) {
+				if entry.ID == id {
+					found = true
+					if !entry.Room || entry.State != state {
+						t.Fatalf("bad room entry in server list: %+v", entry)
+					}
+				}
+				if entry.ID == "configured" && entry.Room {
+					t.Fatal("static server marked as a room")
+				}
+			}
+			if found == unlisted {
+				t.Fatalf("room %s appeared in public list: %t (unlisted=%t)", id, found, unlisted)
+			}
+		}
+		if err := r.SetLobby(s); err != nil {
+			t.Fatal(err)
+		}
+		assertListing("lobby")
+		if err := r.AddServer(ServerConfig{ID: id, RPC: ep, Room: true, Unlisted: unlisted}); err != nil {
+			t.Fatal(err)
+		}
+		r.RemoveLobby(id)
+		assertListing("playing")
+		if err := r.SetPostGame(s); err != nil {
+			t.Fatal(err)
+		}
+		assertListing("postgame")
+	}
+	assertDetail("configured", "playing", false)
+}
+
 // The dedicated server's status carries its live rules, so a server.json value
 // or a Web Admin set_rules change is reflected in GET /api/servers instead of
 // the static configuration.

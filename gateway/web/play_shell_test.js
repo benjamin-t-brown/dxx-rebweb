@@ -343,8 +343,7 @@ assert.ok(/function openLevelView\(/.test(js) && !/copyLobbyInvite/.test(js), 'V
 assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary and chat badges have styles');
 assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
 assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lobby=/.test(js), 'invite links use /?lobby=<roomId>');
-assert.ok(/DxxBrowser\.isPostGame\(s\)/.test(js) && /location\.assign\('\/\?lobby='/.test(js), 'a finished match returns the player to the persistent lobby');
-assert.ok(/ev\.badge/.test(js) && /\[In-Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'In-Game'})),
+assert.ok(/line\.badge/.test(js) && /\[Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'Game'})),
 	'bridge chat lines carry their origin badge');
 // The host cannot change a live match's map from the web client; the admin console and the post-game lobby still can.
 assert.ok(!/host-map|hx-(pack|mission|level|apply|error)|Change Map/.test(html), 'the page has no host map controls');
@@ -3794,9 +3793,7 @@ setImmediate(async () => {
 	assert.ok(calls.includes('assign:/play/'), 'dxxReload strips a lone autostart');
 	sandbox.location.search = '?game=d2';
 
-	// A gateway room's engine exit.  A host lands in the room's lobby window at once: in match-in-progress mode while the
-	// room is live (read-only, with a Rejoin button), turning into the post-game lobby when the room's state says so.  A
-	// non-host, a vanished room and a host with no room go to the server browser.  Timers run on a fake clock.
+	// A gateway room's engine exit opens its lobby window at once. Timers run on a fake clock.
 	{
 		const M = sandbox.Module;
 		const realSetTimeout = sandbox.setTimeout, realClearTimeout = sandbox.clearTimeout;
@@ -3925,28 +3922,11 @@ setImmediate(async () => {
 				sandbox.DxxBrowser.lobbyHostCall = realCall;
 			}
 
-			// Non-host: the server browser at once, with no wait and no polling.
+			// A second engine notification during navigation does not start another lobby return.
 			sessionMap.delete(hostKey);
 			reset();
-			const queued = timers.size;
 			M.onExit(0);
-			assert.deepStrictEqual(calls, ['reload'], 'a non-host exit reloads to the server browser immediately');
-			assert.strictEqual(timers.size, queued, 'a non-host exit waits for nothing');
-			assert.strictEqual(pollCount, 0, 'a non-host exit does not poll the room');
-			assert.strictEqual(M.dxxAllowUnload, true, 'a non-host exit still allows unload');
-
-			// A guest who came in through an invite link leaves for the server browser without the invite, or the same link
-			// would put them straight back into the room.
-			sessionMap.delete(hostKey);
-			sandbox.location.search = '?game=d2&lobby=s';
-			reset();
-			M.onExit(0);
-			assert.deepStrictEqual(calls, ['assign:/play/?game=d2'], 'a guest exit drops the invite');
-			sandbox.location.search = '?game=d2&room=s';
-			reset();
-			M.onExit(0);
-			assert.deepStrictEqual(calls, ['assign:/play/?game=d2'], 'the older room= invite is dropped too');
-			sandbox.location.search = '?game=d2';
+			assert.deepStrictEqual(calls, [], 'the room exit navigates only once');
 
 			// A host promoted in the lobby holds the room's token, so the exit from the room's game opens the match lobby too.
 			try {
@@ -3965,7 +3945,7 @@ setImmediate(async () => {
 
 
 			// A former host: the gateway rejects their stale token when they rejoin as a guest.  The token is
-			// forgotten, and the exit from the match they then start goes to the server browser at once.
+			// forgotten, and the exit from the match they then start returns them to the lobby as a guest.
 			sessionMap.set('dxx.hostToken.F', 'stale-token');
 			let ws = await enterLobby('F');
 			ws.onopen();
@@ -3975,23 +3955,22 @@ setImmediate(async () => {
 			assert.ok(!sessionMap.has('dxx.hostToken.F'), 'a rejected host token is forgotten');
 			await startLobbyMatch(ws);
 			reset();
-			let queuedFormer = timers.size;
+			const queuedFormer = timers.size;
 			M.onExit(0);
-			assert.deepStrictEqual(calls, ['reload'], 'a former host exits to the server browser at once');
+			assert.deepStrictEqual(calls, ['assign:/?lobby=F&view=lobby'], 'a former host exits to the match lobby at once');
 			assert.strictEqual(timers.size, queuedFormer, 'a former host waits for nothing');
 			assert.strictEqual(pollCount, 0, 'a former host does not poll the room');
 
-			// A stored token alone is not ownership: no confirmation from the lobby, no host wait.
+			// A stored token alone does not confer ownership. The guest still returns to the match lobby.
 			sessionMap.set('dxx.hostToken.G', 'unconfirmed');
 			ws = await enterLobby('G');
 			lobbyState(ws, 'Someone Else');
+			assert.strictEqual(sandbox.DxxShell.lobby().isHost, false);
 			await startLobbyMatch(ws);
 			reset();
-			queuedFormer = timers.size;
 			M.onExit(0);
-			assert.deepStrictEqual(calls, ['reload'], 'a token the lobby never confirmed does not hold the exit');
+			assert.deepStrictEqual(calls, ['assign:/?lobby=G&view=lobby'], 'the unconfirmed guest returns to the match lobby');
 			assert.strictEqual(pollCount, 0);
-			assert.strictEqual(timers.size, queuedFormer);
 			sessionMap.delete('dxx.hostToken.G');
 
 			// A returning host enters a password-protected post-game lobby with the host token, not the password.

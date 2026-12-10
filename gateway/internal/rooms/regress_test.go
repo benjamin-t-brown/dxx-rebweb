@@ -1,12 +1,194 @@
 package rooms
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{})
+	now := time.UnixMilli(1796832000123)
+	h.m.deps.Now = func() time.Time { return now }
+	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	line := func(from, text, badge string) chatLine {
+		return chatLine{TS: now.UnixMilli(), From: from, Text: text, Badge: badge}
+	}
+	lobbyChat := func(lc *lobbyConn, wireText, cleanText, from string) chatLine {
+		lc.send(fmt.Sprintf(`{"type":"chat","text":%q}`, wireText))
+		want := line(from, cleanText, "")
+		if got := readChatEvent(t, lc.next("chat")); got != want {
+			t.Fatalf("lobby chat = %+v, want %+v", got, want)
+		}
+		return want
+	}
+	history := []chatLine{lobbyChat(host, "staging", "staging", "Hostie")}
+	hudFile := filepath.Join(h.work, resp.ID, "lobby_say.json")
+	checkHUD := func(want string) {
+		t.Helper()
+		b, err := os.ReadFile(hudFile)
+		if err != nil || string(b) != want {
+			t.Fatalf("HUD forwards = %q, want %q (%v)", b, want, err)
+		}
+	}
+	startNextRound(t, srv, host, resp.HostToken, resp.ID)
+	fakeWrite(t, h, resp.ID, "fake_state", "playing")
+	if _, err := os.Stat(hudFile); !os.IsNotExist(err) {
+		t.Fatalf("staging chat forwarded to the engine: %v", err)
+	}
+	guest, _, err := dialLobby(t, srv, resp.ID, "Guest", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireChatHistory(t, guest, history)
+	history = append(history, lobbyChat(guest, "  from lobby  ", "from lobby", "Guest"))
+	waitUntilFile(t, hudFile)
+
+	// The fake forwards HUD notices separately, as the engine does. Read through
+	// two pilot samples so an echo or a replay of the first sample is observable.
+	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":30,"messages":[{"seq":30,"from":" Bolt\u0007 ","text":" in\u0007 game "}]}`)
+	history = append(history, line("Bolt", "in game", "Game"))
+	if got := readChatEvent(t, guest.next("chat")); got != history[2] {
+		t.Fatalf("bridged pilot line = %+v", got)
+	}
+	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":31,"messages":[{"seq":30,"from":"Bolt","text":"in game"},{"seq":31,"from":"Bolt","text":"last pilot line"}]}`)
+	history = append(history, line("Bolt", "last pilot line", "Game"))
+	if got := readChatEvent(t, guest.next("chat")); got != history[3] {
+		t.Fatalf("second pilot line = %+v", got)
+	}
+	const firstHUD = "{\"callsign\":\"Guest\",\"text\":\"from lobby\"}\n"
+	checkHUD(firstHUD)
+	h.m.mu.Lock()
+	r := h.m.rooms[resp.ID]
+	firstBridge := r.engineChat
+	h.m.mu.Unlock()
+	endFakeSession(t, h, resp.ID, fakeFinal)
+	if firstBridge == nil || firstBridge.ctx.Err() == nil {
+		t.Fatal("process exit did not cancel the chat poller")
+	}
+	h.m.reapOnce(now)
+	guest.waitState("post-game", func(ev map[string]any) bool { return ev["post_game"] == true })
+	history = append(history, lobbyChat(guest, "between matches", "between matches", "Guest"))
+	checkHUD(firstHUD)
+	returning, _, err := dialLobby(t, srv, resp.ID, "Returner", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireChatHistory(t, returning, history)
+
+	// The next process starts at sequence one. Its early chat is retained even
+	// before a lobby socket connects for the new match.
+	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":1,"messages":[{"seq":1,"from":"Bolt","text":"new process"}]}`)
+	startNextRound(t, srv, returning, resp.HostToken, resp.ID)
+	waitUntil(t, "new process chat to reach the room history", func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return len(r.chatHistory.lines) > len(history)
+	})
+	history = append(history, line("Bolt", "new process", "Game"))
+	newGuest, _, err := dialLobby(t, srv, resp.ID, "Guest", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireChatHistory(t, newGuest, history)
+	lobbyChat(newGuest, "round two", "round two", "Guest")
+	const secondHUD = firstHUD + "{\"callsign\":\"Guest\",\"text\":\"round two\"}\n"
+	waitUntil(t, "second process HUD forward", func() bool {
+		b, _ := os.ReadFile(hudFile)
+		return strings.Contains(string(b), "round two")
+	})
+	checkHUD(secondHUD)
+
+	h.m.mu.Lock()
+	secondBridge := r.engineChat
+	h.m.mu.Unlock()
+	h.m.remove(r)
+	newGuest.waitClosed()
+	if secondBridge.ctx.Err() == nil || len(r.chatHistory.lines) != 0 {
+		t.Fatal("room removal kept its chat poller or history")
+	}
+	if _, res, err := dialLobby(t, srv, resp.ID, "Guest", "", ""); err == nil || res == nil || res.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed lobby remained accessible: %v %v", res, err)
+	}
+}
+
+func TestLobbyChatHistoryBoundAndAdmission(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{})
+	var millis atomic.Int64
+	millis.Store(1796832000123)
+	h.m.deps.Now = func() time.Time { return time.UnixMilli(millis.Load()) }
+	req := lobbyRequest()
+	req.Password = "sesame"
+	resp, host := hostedLobby(t, h, srv, req, "Hostie")
+	const keep = 200
+	const discard = 7
+	want := make([]chatLine, 0, keep)
+	for i := range keep + discard {
+		ts := millis.Add(chatWindow.Milliseconds() + 1)
+		text := fmt.Sprintf("private line %03d", i)
+		host.send(fmt.Sprintf(`{"type":"chat","text":%q}`, text))
+		host.next("chat")
+		if i >= discard {
+			want = append(want, chatLine{TS: ts, From: "Hostie", Text: text})
+		}
+	}
+	if _, res, err := dialLobby(t, srv, resp.ID, "Guest", "", ""); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("protected history accessible without a token: %v %v", res, err)
+	}
+	if code, _, raw := api(t, srv, "GET", "/api/servers", "", ""); code != 200 || strings.Contains(raw, "private line") {
+		t.Fatalf("server listing leaked chat: %d %s", code, raw)
+	}
+	tok, err := h.auth.Issue(resp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, _, err := dialLobby(t, srv, resp.ID, "Guest", tok, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest.send(`{"type":"chat","text":"after seating"}`)
+	requireChatHistory(t, guest, want)
+	if got := readChatEvent(t, guest.next("chat")); got != (chatLine{TS: millis.Load(), From: "Guest", Text: "after seating"}) {
+		t.Fatalf("unexpected first live line: %+v", got)
+	}
+}
+
+func requireChatHistory(t *testing.T, lc *lobbyConn, want []chatLine) {
+	t.Helper()
+	ev := lc.waitFor("chat history before live chat", func(ev map[string]any) bool {
+		return ev["type"] == "chat_history" || ev["type"] == "chat"
+	})
+	if ev["type"] != "chat_history" {
+		t.Fatalf("live chat preceded the history snapshot: %v", ev)
+	}
+	raw, err := json.Marshal(ev["messages"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []chatLine
+	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("chat history mismatch (got %d lines, want %d): %v\ngot: %+v\nwant: %+v", len(got), len(want), err, got, want)
+	}
+}
+
+func readChatEvent(t *testing.T, ev map[string]any) chatLine {
+	t.Helper()
+	ts, tsOK := ev["ts"].(float64)
+	from, fromOK := ev["from"].(string)
+	text, textOK := ev["text"].(string)
+	badge, badgeOK := ev["badge"].(string)
+	if !tsOK || !fromOK || !textOK || !badgeOK {
+		t.Fatalf("incomplete chat event: %v", ev)
+	}
+	return chatLine{TS: int64(ts), From: from, Text: text, Badge: badge}
+}
 
 // A protected room keeps its password through the engine's exit, the post-game
 // lobby and the next Start.
