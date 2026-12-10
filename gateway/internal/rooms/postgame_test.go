@@ -110,14 +110,11 @@ func TestPostGameLobbyRetainedAndRestartable(t *testing.T) {
 		t.Fatal("post-game lobby carries no invite link")
 	}
 	// The host launches the next round from the kept lobby.
-	code, body, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code != 200 {
+	code, body, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted || body["countdown"] != float64(3) {
 		t.Fatalf("post-game start: %d %s", code, raw)
 	}
-	if body["ws_url"] != "wss://play.example.test/ws/game/"+resp.ID {
-		t.Fatalf("post-game start reply: %v", body)
-	}
-	if ev := lc.next("starting"); ev["ws_url"] == "" {
+	if ev := lc.next("starting"); ev["ws_url"] != "wss://play.example.test/ws/game/"+resp.ID {
 		t.Fatalf("starting event: %v", ev)
 	}
 	// The next game is a fresh process, not a switch on the finished one.
@@ -210,7 +207,7 @@ func TestLiveMatchLobbyIsReadOnlyThenBecomesPostGame(t *testing.T) {
 	lc.waitState("post-game lobby", func(ev map[string]any) bool {
 		return ev["state"] == "postgame" && ev["post_game"] == true && hasPlayer(ev, "Ace")
 	})
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); code != 200 {
+	if code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); code != http.StatusAccepted {
 		t.Fatalf("post-game start after the live lobby: %d %s", code, raw)
 	}
 }
@@ -271,7 +268,7 @@ func openPostGameLobby(t *testing.T, h *harness, srv *httptest.Server, id string
 // startNextRound has the host start the next round from the post-game lobby.
 func startNextRound(t *testing.T, srv *httptest.Server, lc *lobbyConn, hostToken, id string) {
 	t.Helper()
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+id+"/start", hostToken, ""); code != 200 {
+	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+id+"/start", hostToken, ""); code != http.StatusAccepted {
 		t.Fatalf("post-game start: %d %s", code, raw)
 	}
 	lc.next("starting")
@@ -348,8 +345,8 @@ func TestPostGameStartFailureKeepsTheLobby(t *testing.T) {
 		t.Fatal(err)
 	}
 	lc := openPostGameLobby(t, h, srv, resp.ID)
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code != http.StatusUnprocessableEntity {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("failed post-game start: %d %s", code, raw)
 	}
 	if !roomInPostGame(h, resp.ID) {
@@ -510,7 +507,7 @@ func TestProtectedHostCanReturnBeforeFirstReap(t *testing.T) {
 				req := lobbyRequest()
 				req.Game, req.Password = game, "sesame"
 				resp, _ := hostedLobby(t, h, srv, req, "Hostie")
-				if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != 200 {
+				if status, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); status != http.StatusAccepted {
 					t.Fatalf("start: %d %s", status, raw)
 				}
 				if phase == "playing" {

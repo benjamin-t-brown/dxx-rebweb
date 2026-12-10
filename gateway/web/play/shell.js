@@ -34,6 +34,16 @@
 	}());
 	function hostTokenKey(id) { return 'dxx.hostToken.' + id; }
 	function roomPasswordKey(id) { return 'dxx.roomPassword.' + id; }
+	// The lobby or room this tab was last in, so a reload can lead back to it.
+	const LAST_ROOM_KEY = 'dxx.lastRoom';
+
+	function rememberRoom(id) {
+		try { sessionStore.setItem(LAST_ROOM_KEY, id); } catch (e) { /* session storage is unavailable */ }
+	}
+
+	function forgetRoom() {
+		try { sessionStore.removeItem(LAST_ROOM_KEY); } catch (e) { /* session storage is unavailable */ }
+	}
 
 	function roomPassword(id) {
 		try { return sessionStorage.getItem(roomPasswordKey(id)); } catch (e) { return null; }
@@ -972,6 +982,7 @@
 		if (booted || importing)
 			return;
 		booted = true;
+		forgetRoom();
 		window.dxxAllowUnload = false;
 		syncServerBrowser();
 		document.body.classList.add('in-game');
@@ -2126,6 +2137,7 @@
 		const lobby = {id: room.id, name: room.name, ws_url: room.ws_url, token: token || '', hostToken: hostToken || '',
 			callsign: callsign(), reqGame: game, state: null, ws: null, seen: false, isHost: false};
 		lobbyView = lobby;
+		rememberRoom(room.id);
 		for (const id of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row', 'lb-summary'])
 			$(id).hidden = true;
 		$('lb-roster').textContent = '';
@@ -2157,6 +2169,11 @@
 				// The browser does not expose the HTTP status of a refused handshake.
 				if (!lobby.seen)
 					saveRoomPassword(lobby.id, '');
+				// A reload during the spawn window is refused ("the game is starting"): wait for the match instead.
+				if (!lobby.seen && resumeLobbyId === lobby.id) {
+					resumeLobbyId = null;
+					resumeRememberedRoom(8);
+				}
 				endLobby(lobby.seen ? 'The lobby connection closed.' : 'Could not join the lobby.', 2);
 			}
 		};
@@ -2188,7 +2205,16 @@
 			appendChat(log, ev);
 			if (nearBottom)
 				log.scrollTop = log.scrollHeight;
-			playLobbySound('chat1');
+			// A countdown line carries its own sound instead of the chat blip; history replays never sound.
+			if (ev.cue === 'countdown')
+				playLobbySound('countdown');
+			else if (ev.cue === 'go') {
+				playLobbySound('game_start');
+				// The start is committed: Cancel no longer applies while the server spawns.
+				lobby.launching = true;
+				renderLobby();
+			} else
+				playLobbySound('chat1');
 		} else if (ev.type === 'host_token') {
 			lobby.hostToken = ev.token;
 			// A promoted host keeps the room's host token for the return to the lobby.
@@ -2200,11 +2226,15 @@
 			if (ev.code === 'bad_host_token')
 				dropHostToken(lobby);
 			setFormError('lb-error', ev.message);
+			// A start that failed after the countdown leaves the lobby as it was.
+			if (lobby.launching)
+				releaseStart(lobby);
 		} else if (ev.type === 'starting')
 			startedLobby(lobby, ev);
 		else if (ev.type === 'kicked' || ev.type === 'closed') {
 			if (ev.type === 'closed')
 				saveRoomPassword(lobby.id, '');
+			forgetRoom();
 			endLobby(ev.message, 1);
 		}
 	}
@@ -2278,6 +2308,7 @@
 
 	// The game started: leave the lobby and boot into the new server with this player's own join token.
 	function startedLobby(lobby, ev) {
+		forgetRoom();
 		const url = DxxBrowser.joinUrl({ws_url: ev.ws_url}, location, ev.token);
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
@@ -2334,8 +2365,20 @@
 		$('lb-leave').hidden = host && !readOnly;
 		$('lb-rejoin').hidden = !readOnly;
 		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
+		// The gateway runs the countdown: its state tells the host (also one who just reconnected) to offer Cancel.
+		if (st.countdown && !lobby.launching) {
+			lobby.cdActive = true;
+			$('lb-start').textContent = 'Cancel Countdown';
+			$('lb-start').disabled = false;
+		} else if (lobby.launching) {
+			$('lb-start').disabled = true;
+		} else if (lobby.cdActive) {
+			// The countdown ended without a launch (cancelled by the host or by a drop): Start works again.
+			releaseStart(lobby);
+		}
 		$('lb-cancel').textContent = st.post_game ? 'End Room' : 'Cancel Lobby';
 		$('lb-wait').textContent = starting ? 'Waiting for players (' + (st.held_players || 0) + '/' + st.expected_players + ')...' :
+			st.host_away ? 'Host reconnecting…' :
 			playing ? 'A match is in progress. Rejoin to get back into it; this window becomes the post-game lobby when it ends.' :
 			st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
 	}
@@ -2404,19 +2447,44 @@
 		return null;
 	}
 
+	// The Start button is also Cancel Countdown while the gateway counts down.
 	async function startLobby() {
 		const lobby = lobbyView;
 		if (!lobby || !lobby.isHost)
 			return;
+		if (lobby.state && lobby.state.countdown && !lobby.launching) {
+			if (await hostAction('POST', '/start/cancel') && lobby === lobbyView) {
+				releaseStart(lobby);
+			}
+			return;
+		}
 		// The Start click is the gesture: fullscreen and audio are requested here.  The engine boots when the
-		// starting event arrives over the socket.
+		// starting event arrives over the socket, after the gateway's countdown.
 		const taken = gestureSetup(launchFullscreen());
 		audioSetup();
+		lobby.taken = taken;
 		$('lb-start').disabled = true;
 		const res = await hostAction('POST', '/start');
-		if (!res) {
+		if (!res && lobby === lobbyView)
+			releaseStart(lobby);
+		else if (!res)
 			leaveFullscreen(taken);
+	}
+
+	// Puts the Start button back and gives up the fullscreen gesture taken at the Start click.
+	function releaseStart(lobby) {
+		const taken = lobby.taken;
+		lobby.taken = undefined;
+		lobby.launching = false;
+		lobby.cdActive = false;
+		// No countdown runs any more, whatever the last state frame said; the next frame confirms it.
+		if (lobby.state)
+			lobby.state = Object.assign({}, lobby.state, {countdown: false});
+		if (taken !== undefined)
+			leaveFullscreen(taken);
+		if (lobby === lobbyView) {
 			$('lb-start').disabled = false;
+			renderLobby();
 		}
 	}
 
@@ -2424,6 +2492,7 @@
 		const lobby = lobbyView;
 		if (await hostAction('POST', '/close')) {
 			saveRoomPassword(lobby.id, '');
+			forgetRoom();
 			if (lobby === lobbyView)
 				endLobby('');
 		}
@@ -2445,7 +2514,7 @@
 
 	// Lobby sound cues: chat lines, joins and leaves play only while the lobby window is up and the engine is not
 	// running, so nothing sounds over the game itself.
-	const LOBBY_SOUNDS = {chat1: null, join1: null, leave1: null};
+	const LOBBY_SOUNDS = {chat1: null, join1: null, leave1: null, countdown: null, game_start: null};
 
 	function playLobbySound(name) {
 		if (booted || !lobbyView || $('lobby-modal').hidden)
@@ -2495,14 +2564,20 @@
 			item.appendChild(tag);
 		}
 		const body = document.createElement('span');
-		body.textContent = line.from + ': ' + line.text;
+		// A line with no callsign is the room speaking: the start countdown and its cancellation.
+		if (line.from) {
+			body.textContent = line.from + ': ' + line.text;
+		} else {
+			item.className = 'lb-chat-line lb-chat-system';
+			body.textContent = line.text;
+		}
 		item.appendChild(body);
 		log.appendChild(item);
 	}
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal','replays-modal', 'invite-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal','replays-modal', 'invite-modal', 'resume-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
@@ -3715,7 +3790,7 @@
 		updateModes();
 	});
 	$('create-form').addEventListener('submit', submitCreate);
-	$('lb-leave').addEventListener('click', function () { endLobby(''); });
+	$('lb-leave').addEventListener('click', function () { forgetRoom(); endLobby(''); });
 	$('lb-edit').addEventListener('click', openEditGame);
 	$('cg-cancel').addEventListener('click', dismissModal);
 	$('lb-cancel').addEventListener('click', cancelLobby);
@@ -3767,6 +3842,19 @@
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
 	$('about-ok').addEventListener('click', closeModals);
+	$('resume-join').addEventListener('click', function () {
+		const s = resumeListing;
+		resumeListing = null;
+		closeModals();
+		// This click is the fullscreen and audio gesture of the normal join path.
+		if (s)
+			joinServer(s);
+	});
+	$('resume-dismiss').addEventListener('click', function () {
+		resumeListing = null;
+		forgetRoom();
+		closeModals();
+	});
 	for (const tab of document.querySelectorAll('.mode-tab'))
 		tab.addEventListener('click', function () { setMode(tab.dataset.mode, true); });
 	setMode(mode);
@@ -3778,7 +3866,7 @@
 	// Clicking the backdrop closes a modal, except the Settings, Create Game, password and Game Data windows: only their X
 	// (or OK) closes them, so a half-filled form, an edit in progress or a running install is not lost.
 	for (const id of MODALS) {
-		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal' || id === 'invite-modal')
+		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal' || id === 'invite-modal' || id === 'resume-modal')
 			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
 	}
@@ -3875,6 +3963,52 @@
 			});
 		} catch (e) {
 			lobbyToast(2, 'Could not open that invite link.');
+		}
+	}
+
+	/* ---- reload: lead back to the room this tab was in ---- */
+
+	// The match the reloaded tab may rejoin, shown in the resume prompt.
+	let resumeListing = null;
+	// The lobby a reload reopened; if its socket is refused because the game is starting, poll for the match.
+	let resumeLobbyId = null;
+
+	// After a reload: a lobby still in staging reopens its window; a match this browser may join gets a one-click
+	// prompt (the click is the fullscreen and audio gesture, so nothing boots on its own).  Anything else falls back
+	// to the normal list without a word.
+	async function resumeRememberedRoom(polls) {
+		let id = null;
+		try { id = sessionStore.getItem(LAST_ROOM_KEY); } catch (e) { /* no storage */ }
+		if (!id || booted || lobbyView)
+			return;
+		try {
+			const r = await fetch('/api/servers/' + encodeURIComponent(id), {cache: 'no-store'});
+			if (!r.ok) {
+				forgetRoom();
+				return;
+			}
+			const s = await r.json();
+			if (DxxBrowser.isLobby(s)) {
+				if (polls) {
+					// Still staging while its game spawns: look again shortly.
+					if (polls > 1)
+						setTimeout(function () { resumeRememberedRoom(polls - 1); }, 1000);
+					return;
+				}
+				resumeLobbyId = id;
+				openInvite(id);
+				return;
+			}
+			const check = await DxxBrowser.checkJoin(netDeps(), base, id);
+			if (!check.ok || check.unchecked) {
+				forgetRoom();
+				return;
+			}
+			resumeListing = s;
+			$('resume-name').textContent = s.name || 'your match';
+			openModal('resume-modal');
+		} catch (e) {
+			forgetRoom();
 		}
 	}
 
@@ -4089,5 +4223,7 @@
 			openInvite(invite);
 		else if (query.has('autostart'))
 			start(false, '');
+		else
+			resumeRememberedRoom();
 	});
 }());

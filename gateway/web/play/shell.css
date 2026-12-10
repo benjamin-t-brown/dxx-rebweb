@@ -413,6 +413,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-chat-log { flex: 1 1 auto; min-height: 150px; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 14px; }
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
 .lb-chat-time { color: #999; margin-right: 0.5em; }
+.lb-chat-system { color: var(--accent-teal); }
 .lb-chat-badge { color: #ffb020; font-weight: bold; margin-right: 0.5em; }
 .lb-actions { gap: 10px; }
 

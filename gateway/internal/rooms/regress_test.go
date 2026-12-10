@@ -38,7 +38,18 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 			t.Fatalf("HUD forwards = %q, want %q (%v)", b, want, err)
 		}
 	}
+	// The start countdown's lines are system chat, kept in the history.
+	addCountdown := func() {
+		for i, text := range countdownLines {
+			cue := "countdown"
+			if i == len(countdownLines)-1 {
+				cue = "go"
+			}
+			history = append(history, chatLine{TS: now.UnixMilli(), Text: text, Cue: cue})
+		}
+	}
 	startNextRound(t, srv, host, resp.HostToken, resp.ID)
+	addCountdown()
 	fakeWrite(t, h, resp.ID, "fake_state", "playing")
 	if _, err := os.Stat(hudFile); !os.IsNotExist(err) {
 		t.Fatalf("staging chat forwarded to the engine: %v", err)
@@ -55,12 +66,12 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	// two pilot samples so an echo or a replay of the first sample is observable.
 	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":30,"messages":[{"seq":30,"from":" Bolt\u0007 ","text":" in\u0007 game "}]}`)
 	history = append(history, line("Bolt", "in game", "Game"))
-	if got := readChatEvent(t, guest.next("chat")); got != history[2] {
+	if got := readChatEvent(t, guest.next("chat")); got != history[len(history)-1] {
 		t.Fatalf("bridged pilot line = %+v", got)
 	}
 	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":31,"messages":[{"seq":30,"from":"Bolt","text":"in game"},{"seq":31,"from":"Bolt","text":"last pilot line"}]}`)
 	history = append(history, line("Bolt", "last pilot line", "Game"))
-	if got := readChatEvent(t, guest.next("chat")); got != history[3] {
+	if got := readChatEvent(t, guest.next("chat")); got != history[len(history)-1] {
 		t.Fatalf("second pilot line = %+v", got)
 	}
 	const firstHUD = "{\"callsign\":\"Guest\",\"text\":\"from lobby\"}\n"
@@ -87,6 +98,7 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	// before a lobby socket connects for the new match.
 	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":1,"messages":[{"seq":1,"from":"Bolt","text":"new process"}]}`)
 	startNextRound(t, srv, returning, resp.HostToken, resp.ID)
+	addCountdown()
 	waitUntil(t, "new process chat to reach the room history", func() bool {
 		h.m.mu.Lock()
 		defer h.m.mu.Unlock()
@@ -197,7 +209,7 @@ func TestPostGameKeepsTheRoomPassword(t *testing.T) {
 	req := lobbyRequest()
 	req.Password = "sesame"
 	resp, host := hostedLobby(t, h, srv, req, "Hostie")
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); code != 200 {
+	if code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", code, raw)
 	}
 	host.next("starting")
@@ -257,7 +269,7 @@ func TestRoomStaysListedAcrossHandoffs(t *testing.T) {
 func TestReturningHostWaitsForExitResolution(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); code != 200 {
+	if code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", code, raw)
 	}
 	endFakeSession(t, h, resp.ID, fakeFinal)
@@ -342,8 +354,8 @@ func TestStartRefusedWhenOldResultCannotBeCleared(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(final, "stuck"), 0o700); err != nil { // a directory cannot be removed while it has contents
 		t.Fatal(err)
 	}
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code == http.StatusOK {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("Start went ahead over an uncleared result: %s", raw)
 	}
 	if !roomInPostGame(h, resp.ID) {
@@ -403,7 +415,7 @@ func TestExpiryRevalidatesTheEngineState(t *testing.T) {
 func TestReturningHostSurvivesExitDuringStatusCall(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); code != 200 {
+	if code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", code, raw)
 	}
 	fakeWrite(t, h, resp.ID, "stall_status", "")
@@ -439,8 +451,8 @@ func TestPostGameStartRefusesAnEngineThatAlreadyDied(t *testing.T) {
 		h.m.beforePublish = nil
 		endFakeSession(t, h, resp.ID, "")
 	}
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code == http.StatusOK {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("Start acknowledged a dead engine: %s", raw)
 	}
 	if !roomInPostGame(h, resp.ID) {
@@ -515,7 +527,7 @@ func TestExpiryWaitsForTheEnginesOwnGrace(t *testing.T) {
 func TestHandshakeNeverSeatsAnExitedEngine(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	resp, _ := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); code != 200 {
+	if code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); code != http.StatusAccepted {
 		t.Fatalf("start: %d %s", code, raw)
 	}
 	endFakeSession(t, h, resp.ID, fakeFinal)
@@ -545,8 +557,8 @@ func TestPostGameStartRefusesAnEngineThatDiedAfterPublication(t *testing.T) {
 		h.m.beforeCommit = nil
 		endFakeSession(t, h, resp.ID, "")
 	}
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code == http.StatusOK {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("Start acknowledged a dead engine: %s", raw)
 	}
 	if !roomInPostGame(h, resp.ID) {
@@ -575,8 +587,8 @@ func TestReplacementIsNotListedUntilStartCommits(t *testing.T) {
 		}
 		endFakeSession(t, h, resp.ID, "")
 	}
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code == http.StatusOK {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("Start acknowledged a dead engine: %s", raw)
 	}
 	if during != "postgame" {
@@ -603,8 +615,8 @@ func TestStartRollsBackWhenTheEngineExitsAtPublication(t *testing.T) {
 			t.Error("the fake engine did not exit")
 		}
 	}
-	code, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, "")
-	if code == http.StatusOK {
+	code, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken)
+	if code != http.StatusAccepted {
 		t.Fatalf("Start acknowledged an engine that exited at publication: %s", raw)
 	}
 	if s, ok := h.reg.Get(resp.ID); !ok || s.State != "postgame" {

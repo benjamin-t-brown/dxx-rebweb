@@ -63,7 +63,25 @@ type lobby struct {
 	// It can seat returning pilots before the match phase is known. It becomes
 	// the post-game lobby when the match ends. The server keeps its live listing.
 	live bool
+	// cd is the running start countdown; nil when none runs.
+	cd *countdown
+	// hostAway is set while the host's socket is gone and its reconnect grace
+	// runs: nobody is promoted and the lobby is not removed.  graceGen tells a
+	// stale grace timer from the current one.
+	hostAway   bool
+	graceGen   int
+	graceTimer *time.Timer
+	// launchers are the identities rostered when the go line was published, so a
+	// member who reloads in the spawn window is still remembered by the match.
+	launchers []Requester
 }
+
+// countdown is the gateway-owned 3-2-1 before a start.  stop is closed to cancel it.
+type countdown struct {
+	stop chan struct{}
+}
+
+var countdownLines = [...]string{"3", "2", "1", "Prepare for Descent!"}
 
 // matchSummary is the post-game banner: the map that was played and the final
 // scoreboard.  It never carries a password or an address.
@@ -146,8 +164,12 @@ type lobbyState struct {
 	// match, and Summary is its final scoreboard.
 	PostGame bool          `json:"post_game,omitempty"`
 	Summary  *matchSummary `json:"summary,omitempty"`
-	Host     string        `json:"host"`
-	Players  []lobbyPlayer `json:"players"`
+	// Countdown is true while the start countdown runs; HostAway while the host
+	// is reconnecting.
+	Countdown bool          `json:"countdown,omitempty"`
+	HostAway  bool          `json:"host_away,omitempty"`
+	Host      string        `json:"host"`
+	Players   []lobbyPlayer `json:"players"`
 }
 
 type lobbyPlayer struct {
@@ -172,6 +194,8 @@ func (lb *lobby) phase() string {
 	}
 	return "lobby"
 }
+
+var errCountdown = &Error{http.StatusConflict, "the countdown is running"}
 
 var errMatchLive = &Error{http.StatusConflict, "the match is in progress; its settings cannot be changed"}
 
@@ -322,7 +346,8 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
 		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress,
-		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary}
+		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary,
+		Countdown: lb.cd != nil, HostAway: lb.hostAway}
 	if lb.live && !r.wasLive && r.expectedPlayers > 0 {
 		st.State = "starting"
 		st.HeldPlayers, st.ExpectedPlayers = r.heldPlayers, r.expectedPlayers
@@ -431,6 +456,7 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 		}
 		mem.host = true
 		lb.hostName = mem.name
+		m.hostBackLocked(lb)
 	}
 	lb.members = append(lb.members, mem)
 	lb.everJoined = true
@@ -459,8 +485,69 @@ func (m *Manager) claimHostLocked(r *room, mem *member, tok string) error {
 	}
 	mem.host = true
 	lb.hostName = mem.name
+	m.hostBackLocked(lb)
 	m.broadcastStateLocked(r)
 	return nil
+}
+
+// hostBackLocked ends the host's reconnect grace: the host token holder is back.
+func (m *Manager) hostBackLocked(lb *lobby) {
+	lb.hostAway = false
+	lb.graceGen++
+	if lb.graceTimer != nil {
+		lb.graceTimer.Stop()
+		lb.graceTimer = nil
+	}
+}
+
+// hostDroppedLocked starts the reconnect grace after the host's socket ended in
+// a staging or post-game lobby.  m.mu must be held.
+func (m *Manager) hostDroppedLocked(r *room, lb *lobby) {
+	lb.hostAway = true
+	lb.graceGen++
+	gen := lb.graceGen
+	lb.graceTimer = time.AfterFunc(m.hostGrace, func() { m.graceExpired(r, lb, gen) })
+}
+
+// graceExpired ends a host's grace the old way: promote the longest-present
+// member, or end the lobby when it is empty.
+func (m *Manager) graceExpired(r *room, lb *lobby, gen int) {
+	m.mu.Lock()
+	if m.rooms[r.id] != r || r.lobby != lb || !lb.hostAway || lb.graceGen != gen {
+		m.mu.Unlock()
+		return
+	}
+	lb.hostAway = false
+	lb.graceTimer = nil
+	if len(lb.members) == 0 {
+		if lb.postGame {
+			r.started = m.deps.Now()
+			m.syncLobbyLocked(r)
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Unlock()
+		m.remove(r)
+		return
+	}
+	m.promoteLocked(r)
+	m.broadcastStateLocked(r)
+	m.syncLobbyLocked(r)
+	m.mu.Unlock()
+}
+
+// cancelCountdownLocked stops a running countdown and says why in the chat.
+// It reports whether one was running.  m.mu must be held.
+func (m *Manager) cancelCountdownLocked(r *room, line string) bool {
+	lb := r.lobby
+	if lb == nil || lb.cd == nil {
+		return false
+	}
+	close(lb.cd.stop)
+	lb.cd = nil
+	m.publishChatLocked(r, "", line, "")
+	m.broadcastStateLocked(r)
+	return true
 }
 
 // promoteLocked hands the host role to the member who has been in the lobby
@@ -492,6 +579,26 @@ func (m *Manager) leaveLobby(id string, mem *member) {
 	lb := r.lobby
 	wasHost := mem.host
 	lb.remove(mem)
+	if !lb.live && !lb.starting {
+		if len(lb.members) == 0 || wasHost {
+			m.cancelCountdownLocked(r, "Countdown cancelled.")
+		}
+		if wasHost {
+			// A refresh must not cost the host the lobby or the role.
+			m.hostDroppedLocked(r, lb)
+			if len(lb.members) == 0 {
+				if lb.postGame {
+					r.started = m.deps.Now()
+					m.syncLobbyLocked(r)
+				}
+			} else {
+				m.broadcastStateLocked(r)
+				m.syncLobbyLocked(r)
+			}
+			m.mu.Unlock()
+			return
+		}
+	}
 	if lb.live {
 		// Leaving the live lobby (to rejoin the match) hands nothing on: the host
 		// token stays with its owner.  The last one out removes the lobby.
@@ -512,7 +619,7 @@ func (m *Manager) leaveLobby(id string, mem *member) {
 			m.mu.Unlock()
 			return
 		}
-		end := lb.everJoined && !lb.starting
+		end := lb.everJoined && !lb.starting && !lb.hostAway
 		m.mu.Unlock()
 		if end {
 			m.remove(r)
@@ -537,6 +644,11 @@ func (m *Manager) dropLobby(r *room) {
 		return
 	}
 	r.lobby = nil
+	if lb.cd != nil {
+		close(lb.cd.stop)
+		lb.cd = nil
+	}
+	m.hostBackLocked(lb)
 	f := eventFrame(true, map[string]any{"type": "closed", "message": "The lobby was closed."})
 	for _, mem := range lb.members {
 		m.sendLocked(mem, f)
@@ -552,7 +664,7 @@ func (m *Manager) reapLobby(now time.Time, r *room) {
 	if r.lobby != nil && r.lobby.postGame {
 		grace = m.postGameGrace()
 	}
-	expired := m.rooms[r.id] == r && r.lobby != nil && !r.lobby.starting && len(r.lobby.members) == 0 && now.Sub(r.started) > grace
+	expired := m.rooms[r.id] == r && r.lobby != nil && !r.lobby.starting && !r.lobby.hostAway && len(r.lobby.members) == 0 && now.Sub(r.started) > grace
 	if expired {
 		// Detached under the lock that made the decision, so a member joining
 		// afterwards cannot be seated in a room that is about to be torn down.
@@ -626,6 +738,8 @@ type chatLine struct {
 	From  string `json:"from"`
 	Text  string `json:"text"`
 	Badge string `json:"badge"`
+	// Cue names the sound a system line asks the client to play.
+	Cue string `json:"cue,omitempty"`
 }
 
 // chatHistory is a room's ring of accepted chat lines, guarded by Manager.mu.
@@ -641,7 +755,11 @@ func (h *chatHistory) snapshot() []chatLine {
 }
 
 func (m *Manager) publishChatLocked(r *room, from, text, badge string) {
-	line := chatLine{TS: m.deps.Now().UnixMilli(), From: from, Text: text, Badge: badge}
+	m.publishCueLocked(r, from, text, badge, "")
+}
+
+func (m *Manager) publishCueLocked(r *room, from, text, badge, cue string) {
+	line := chatLine{TS: m.deps.Now().UnixMilli(), From: from, Text: text, Badge: badge, Cue: cue}
 	h := &r.chatHistory
 	if len(h.lines) < chatHistorySize {
 		h.lines = append(h.lines, line)
@@ -896,10 +1014,11 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// handleLobbyStart: the host starts the game.  A staging lobby spawns the
+// handleLobbyStart: the host starts the game.  The gateway runs a short
+// countdown in the lobby chat, then launches: a staging lobby spawns the
 // dedicated server; a post-game lobby switches the running server to the next
 // round.  Each member is sent the game's address and its own single-use join
-// token.
+// token.  The countdown can be cancelled until its last line.
 func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	m.mu.Lock()
 	r, err := m.hostLobbyLocked(req)
@@ -918,15 +1037,72 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 		m.mu.Unlock()
 		writeError(w, &Error{http.StatusConflict, "the game is already starting"})
 		return
+	case lb.cd != nil:
+		m.mu.Unlock()
+		writeError(w, &Error{http.StatusConflict, "the countdown is already running"})
+		return
+	case lb.hostAway:
+		m.mu.Unlock()
+		writeError(w, &Error{http.StatusConflict, "the host is reconnecting"})
+		return
 	case len(lb.members) == 0:
 		m.mu.Unlock()
 		writeError(w, &Error{http.StatusConflict, "nobody is in the lobby yet"})
 		return
 	}
-	v := lb.v
+	cd := &countdown{stop: make(chan struct{})}
+	lb.cd = cd
+	step := m.cdStep
+	m.publishCueLocked(r, "", countdownLines[0], "", "countdown")
+	m.broadcastStateLocked(r)
+	m.mu.Unlock()
+	m.launches.Add(1)
+	go func() {
+		defer m.launches.Done()
+		m.runCountdown(r, lb, cd, step)
+	}()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]int{"countdown": len(countdownLines) - 1})
+}
+
+// runCountdown publishes the remaining lines one step apart and launches after
+// the last.  It is the only goroutine of its countdown.
+func (m *Manager) runCountdown(r *room, lb *lobby, cd *countdown, step time.Duration) {
+	t := time.NewTimer(step)
+	defer t.Stop()
+	for i := 1; i < len(countdownLines); i++ {
+		select {
+		case <-cd.stop:
+			return
+		case <-t.C:
+		}
+		m.mu.Lock()
+		if lb.cd != cd || m.rooms[r.id] != r || r.lobby != lb {
+			m.mu.Unlock()
+			return
+		}
+		if i < len(countdownLines)-1 {
+			m.publishCueLocked(r, "", countdownLines[i], "", "countdown")
+			m.mu.Unlock()
+			t.Reset(step)
+			continue
+		}
+		m.publishCueLocked(r, "", countdownLines[i], "", "go")
+		lb.cd = nil
+		m.freezeRosterLocked(r, lb)
+		m.mu.Unlock()
+		m.launch(r, lb)
+		return
+	}
+}
+
+// freezeRosterLocked fixes the round's roster: the members present now.  m.mu
+// must be held.
+func (m *Manager) freezeRosterLocked(r *room, lb *lobby) {
 	lb.starting = true
-	post := lb.postGame
-	if post {
+	if lb.postGame {
 		// A later match admits only the pilots who are in this lobby: guests of an
 		// earlier match who did not come back have no claim on it.
 		r.joinRoster = nil
@@ -935,34 +1111,48 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	/* Everyone waiting in the lobby is part of the round's roster, even if
 	 * their first game connection completes after the first player spawned. */
 	r.startHoldRoster = nil
+	lb.launchers = lb.launchers[:0]
 	for _, mem := range lb.members {
 		r.addJoinRoster(mem.sid, mem.account)
 		r.addStartHoldSeat(mem.sid, mem.account)
+		lb.launchers = append(lb.launchers, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
 	}
-	m.mu.Unlock()
+}
+
+// launch spawns the server for a frozen roster and sends the members their join
+// frames.  A failure is reported to the host over the lobby socket.
+func (m *Manager) launch(r *room, lb *lobby) {
+	v, post := lb.v, lb.postGame
 	// The server takes seconds to answer its RPC, so the spawn runs unlocked.
 	// Shutdown and the host's own close are the only other ways out of here.
 	fail := func(err error) {
 		log.Printf("rooms: %s (%s) failed to start: %v", r.id, v.game, err)
+		msg := errStart.Msg
+		if errors.Is(err, errIncompatible) {
+			msg = "that mission does not run with this server's game data"
+		}
+		m.mu.Lock()
+		for _, mem := range lb.members {
+			if mem.host {
+				m.sendLocked(mem, errorFrame(msg))
+			}
+		}
+		m.mu.Unlock()
 		if post {
 			// A post-game lobby outlives a failed Start: the host may try again.
 			m.stopServer(r)
 			m.mu.Lock()
 			if m.rooms[r.id] == r && r.lobby == lb {
 				lb.starting = false
+				m.broadcastStateLocked(r)
 				m.syncLobbyLocked(r)
 			}
 			m.mu.Unlock()
 		} else {
 			m.remove(r)
 		}
-		if errors.Is(err, errIncompatible) {
-			writeError(w, &Error{http.StatusUnprocessableEntity, "that mission does not run with this server's game data"})
-		} else {
-			writeError(w, errStart)
-		}
 	}
-	if err := m.spawn(context.WithoutCancel(req.Context()), r, v); err != nil {
+	if err := m.spawn(context.Background(), r, v); err != nil {
 		fail(err)
 		return
 	}
@@ -973,7 +1163,6 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	if m.rooms[r.id] != r || r.lobby == nil {
 		m.mu.Unlock()
 		m.remove(r)
-		writeError(w, errClosed)
 		return
 	}
 	select {
@@ -1006,17 +1195,18 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	// have its new server reaped as empty.
 	r.started = m.deps.Now()
 	wsURL := m.wsURL(r.id)
+	// Every rostered player is now part of the match, even when join-in-progress
+	// is off, including one who reloaded in the spawn window: their browser
+	// identity may reclaim the slot.
+	for _, who := range lb.launchers {
+		m.rememberRosterLocked(r, who)
+	}
 	for _, mem := range lb.members {
-		// Every waiting player is now part of the match, even when
-		// join-in-progress is off: their browser identity may reclaim the
-		// slot after a disconnect.
-		m.rememberRosterLocked(r, Requester{IP: mem.addr.String(), Session: mem.sid, Account: mem.account})
 		token := m.joinTokenLocked(r.id, lb, mem)
 		m.sendLocked(mem, eventFrame(true, map[string]any{"type": "starting", "ws_url": wsURL, "token": token}))
 	}
 	lb.members = nil
 	m.mu.Unlock()
-	writeJSON(w, map[string]string{"id": r.id, "ws_url": wsURL})
 }
 
 // joinTokenLocked issues a member's single-use join token for a protected
@@ -1066,6 +1256,9 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	}
 	if lb.starting {
 		return &Error{http.StatusConflict, "the game is starting"}
+	}
+	if lb.cd != nil {
+		return errCountdown
 	}
 	next := lb.req
 	if p.Mission != nil {
@@ -1160,6 +1353,9 @@ func (m *Manager) kickLocked(r *room, name string) (bool, error) {
 	if lb.starting {
 		return false, &Error{http.StatusConflict, "the game is starting"}
 	}
+	if lb.cd != nil {
+		return false, errCountdown
+	}
 	var target *member
 	for _, mem := range lb.members {
 		if mem.name == name {
@@ -1195,6 +1391,21 @@ func (m *Manager) handleLobbyClose(w http.ResponseWriter, req *http.Request) {
 	}
 	m.remove(r)
 	writeJSON(w, map[string]bool{"closed": true})
+}
+
+// handleLobbyCancel: the host cancels the running start countdown.
+func (m *Manager) handleLobbyCancel(w http.ResponseWriter, req *http.Request) {
+	m.mu.Lock()
+	r, err := m.hostLobbyLocked(req)
+	if err == nil && !m.cancelCountdownLocked(r, "Countdown cancelled by the host.") {
+		err = &Error{http.StatusConflict, "no countdown is running"}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"cancelled": true})
 }
 
 // handleHostJoinToken serves POST /api/rooms/{id}/host-token.  The current

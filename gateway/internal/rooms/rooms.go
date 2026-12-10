@@ -102,6 +102,11 @@ type Deps struct {
 	// timings (tests).  Zero keeps the defaults.
 	ReapEvery    time.Duration
 	ReadyTimeout time.Duration
+	// CountdownStep is the pause between the start countdown's lines (default
+	// 1 s); HostGrace is how long a lobby waits for its host's socket to come
+	// back before promoting someone (default 15 s).
+	CountdownStep time.Duration
+	HostGrace     time.Duration
 }
 
 // GameOptions is what a player may choose for one game.  The built-in campaign
@@ -334,13 +339,15 @@ type room struct {
 
 // Manager owns the spawned rooms.
 type Manager struct {
-	cfg   Config
-	deps  Deps
-	games map[string]game
-	modes map[string]map[string]string
-	ready time.Duration
-	reap  time.Duration
-	grace time.Duration
+	cfg       Config
+	deps      Deps
+	games     map[string]game
+	modes     map[string]map[string]string
+	ready     time.Duration
+	reap      time.Duration
+	grace     time.Duration
+	cdStep    time.Duration
+	hostGrace time.Duration
 
 	limiter  *joinauth.Limiter
 	hostJoin *joinauth.Limiter // host-token exchanges, keyed by room id
@@ -358,6 +365,10 @@ type Manager struct {
 	// beforePublish, set only by tests, runs after a new engine registers and
 	// before spawn checks that it still lives.
 	beforePublish func(*room)
+
+	// launches counts running start countdowns, which end after their launch
+	// finished or was cancelled.
+	launches sync.WaitGroup
 
 	mu     sync.Mutex
 	closed bool
@@ -402,6 +413,8 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 		modes:        modeTable,
 		ready:        pick(deps.ReadyTimeout, defaultReady),
 		reap:         pick(deps.ReapEvery, defaultReap),
+		cdStep:       pick(deps.CountdownStep, time.Second),
+		hostGrace:    pick(deps.HostGrace, 15*time.Second),
 		grace:        seconds(cfg.StartupGraceSec, defaultGrace),
 		limiter:      joinauth.NewLimiter(createsPerMinute, time.Minute, deps.Now),
 		hostJoin:     joinauth.NewLimiter(hostTokensPerMinute, time.Minute, deps.Now),
@@ -519,6 +532,7 @@ func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rooms", m.handleCreate)
 	mux.HandleFunc("PATCH /api/rooms/{id}", m.handleLobbyPatch)
 	mux.HandleFunc("POST /api/rooms/{id}/start", m.handleLobbyStart)
+	mux.HandleFunc("POST /api/rooms/{id}/start/cancel", m.handleLobbyCancel)
 	mux.HandleFunc("POST /api/rooms/{id}/kick", m.handleLobbyKick)
 	mux.HandleFunc("POST /api/rooms/{id}/close", m.handleLobbyClose)
 	mux.HandleFunc("POST /api/rooms/{id}/host-token", m.handleHostJoinToken)
@@ -1107,26 +1121,26 @@ func (m *Manager) publicURL(path string) string {
 // serverConfig is the server.json a room starts with.  Keys follow the
 // dedicated server's -server-config reader.
 type serverConfig struct {
-	GameName     string   `json:"game_name"`
-	Mode         string   `json:"mode"`
-	DataMode     string   `json:"data_mode"`
-	MaxPlayers   int      `json:"max_players"`
-	PPS          int      `json:"pps"`
-	PlaytimeSec  int      `json:"playtime_seconds"`
-	KillGoal     int      `json:"kill_goal"`
-	Intermission int      `json:"intermission_seconds"`
-	VoteSec      int      `json:"intermission_vote_sec"`
-	UDPPort      int      `json:"udp_port"`
+	GameName     string `json:"game_name"`
+	Mode         string `json:"mode"`
+	DataMode     string `json:"data_mode"`
+	MaxPlayers   int    `json:"max_players"`
+	PPS          int    `json:"pps"`
+	PlaytimeSec  int    `json:"playtime_seconds"`
+	KillGoal     int    `json:"kill_goal"`
+	Intermission int    `json:"intermission_seconds"`
+	VoteSec      int    `json:"intermission_vote_sec"`
+	UDPPort      int    `json:"udp_port"`
 	// UDPBindAddress keeps the room's native UDP socket on loopback.  Players
 	// reach a room only through the gateway's IPC link, so nothing outside the
 	// gateway process needs the UDP port.
-	UDPBindAddress string `json:"udp_bind_address"`
-	RPCPort     int      `json:"admin_rpc_port"`
-	IPCPort      int      `json:"gateway_ipc_port"`
-	AdminPass    string   `json:"admin_password"`
-	StateDir     string   `json:"state_dir"`
-	MissionPool  []string `json:"mission_pool,omitempty"`
-	StartLevel   int      `json:"start_level"`
+	UDPBindAddress string   `json:"udp_bind_address"`
+	RPCPort        int      `json:"admin_rpc_port"`
+	IPCPort        int      `json:"gateway_ipc_port"`
+	AdminPass      string   `json:"admin_password"`
+	StateDir       string   `json:"state_dir"`
+	MissionPool    []string `json:"mission_pool,omitempty"`
+	StartLevel     int      `json:"start_level"`
 	// Player-created rooms are private: they keep disconnected players as
 	// greyed-out scoreboard entries so a reconnect can reclaim the exact
 	// slot.  A standalone always-active public server leaves the engine

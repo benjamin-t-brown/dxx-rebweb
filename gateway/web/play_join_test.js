@@ -127,7 +127,7 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 			hostTokenCalls.push({url, token: opts.headers && opts.headers['X-Host-Token'], method: opts.method});
 			return reply(await replies.hostToken(url, opts));
 		}
-		if (/^\/api\/rooms\/[^/]+(\/(start|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|start\/cancel|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
@@ -844,8 +844,8 @@ const lobbyState = (over) => Object.assign({type: 'state', id: 'room-l1', name: 
 	password_required: false, host: 'Ace', players: [{slot: 1, name: 'Ace', host: true}]}, over);
 
 // Opens a lobby shell whose Create Game makes a room in the lobby; the host socket is then open and claimed.
-async function hostedLobbyShell() {
-	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+async function hostedLobbyShell(beforeShell) {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), undefined, undefined, undefined, beforeShell);
 	const {el, replies, settle: wait} = shell;
 	await wait();
 	await new Promise((r) => setTimeout(r, 20));
@@ -862,8 +862,8 @@ async function hostedLobbyShell() {
 }
 
 // A guest joins a listed lobby by its row's button.
-async function guestLobbyShell(name) {
-	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+async function guestLobbyShell(name, beforeShell) {
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), undefined, undefined, undefined, beforeShell);
 	await shell.settle();
 	await new Promise((r) => setTimeout(r, 20));
 	joinButton(shell, name).listeners.click({stopPropagation() {}});
@@ -2150,9 +2150,192 @@ async function listingStreamScenarios() {
 	assert.ok(rowFor(unsupported, 'Open Arena'));
 }
 
+// An Audio stand-in that records which sound files play.
+function audioRecorder() {
+	const played = [];
+	return {played, install: (sandbox) => {
+		sandbox.Audio = class {
+			constructor(src) { this.src = src; this.volume = 1; this.currentTime = 0; }
+			play() { played.push(this.src.replace('/assets/sounds/', '')); return Promise.resolve(); }
+		};
+	}};
+}
+
+const lineText = (el) => el('lb-chat-log').children.map((c) => c.textContent.replace(/^\d\d:\d\d/, ''));
+
+// The gateway's start countdown: system lines, their sounds, the host's Cancel Countdown button and the host-away note.
+async function countdownScenarios() {
+	// Members see countdown lines as system lines and hear countdown.wav / game_start.wav instead of chat1.wav.
+	{
+		const audio = audioRecorder();
+		const shell = await guestLobbyShell('Lobby Open', audio.install);
+		const {el, ws} = shell;
+		ws.open();
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		const say = (ev) => ws.receive(Object.assign({type: 'chat', ts: CHAT_TS, from: '', text: '', badge: ''}, ev));
+		say({text: '3', cue: 'countdown'});
+		say({text: '2', cue: 'countdown'});
+		say({text: '1', cue: 'countdown'});
+		say({text: 'Prepare for Descent!', cue: 'go'});
+		assert.deepStrictEqual(audio.played, ['countdown.wav', 'countdown.wav', 'countdown.wav', 'game_start.wav'], 'each number plays countdown.wav and the go line game_start.wav, never chat1.wav');
+		assert.deepStrictEqual(lineText(el), ['3', '2', '1', 'Prepare for Descent!'], 'system lines show no callsign');
+		assert.ok(el('lb-chat-log').children.every((c) => c.classes.has('lb-chat-system')), 'they are system lines');
+		say({text: 'Countdown cancelled by the host.'});
+		assert.deepStrictEqual(audio.played.slice(4), ['chat1.wav'], 'a system line without a cue sounds like chat');
+		assert.ok(/\.lb-chat-system\s*\{[^}]*var\(--accent-teal\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.css'), 'utf8')), 'system lines use the accent colour');
+		// History replays only render.
+		audio.played.length = 0;
+		ws.receive({type: 'chat_history', messages: [{ts: CHAT_TS, from: '', text: '3', badge: '', cue: 'countdown'}, {ts: CHAT_TS, from: '', text: 'Prepare for Descent!', badge: '', cue: 'go'},
+			{ts: CHAT_TS, from: 'Host', text: 'hi', badge: ''}]});
+		assert.deepStrictEqual(audio.played, [], 'chat_history plays nothing');
+		assert.deepStrictEqual(lineText(el), ['3', 'Prepare for Descent!', 'Host: hi']);
+		// Host reconnecting.
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: '', host_away: true, players: [{slot: 1, name: 'Ace', host: false}]}));
+		assert.strictEqual(el('lb-wait').textContent, 'Host reconnecting…');
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		assert.strictEqual(el('lb-wait').textContent, 'Waiting for host to start...');
+	}
+
+	// The host's Start button is Cancel Countdown while the gateway counts down, and Cancel releases the gesture.
+	{
+		const shell = await hostedLobbyShell();
+		const {el, ws, stub} = shell;
+		const seen = [];
+		shell.replies.lobby = (url, opts) => {
+			seen.push({url, method: opts.method, token: opts.headers['X-Host-Token']});
+			return url.endsWith('/start') ? {status: 202, body: {countdown: 3}} : {status: 200, body: {cancelled: true}};
+		};
+		el('lb-start').listeners.click();
+		assert.strictEqual(stub.fullscreen, 1, 'the Start click takes the fullscreen gesture');
+		await shell.settle();
+		assert.strictEqual(el('lb-start').disabled, true, 'Start waits for the countdown state');
+		ws.receive(lobbyState({countdown: true}));
+		assert.strictEqual(el('lb-start').textContent, 'Cancel Countdown');
+		assert.strictEqual(el('lb-start').disabled, false, 'Cancel Countdown is enabled');
+		const exits = stub.exits;
+		await el('lb-start').listeners.click();
+		await shell.settle();
+		assert.deepStrictEqual(seen.slice(1), [{url: '/api/rooms/room-l1/start/cancel', method: 'POST', token: 'host-tok'}], 'the button calls the cancel endpoint');
+		assert.ok(stub.exits > exits, 'cancel releases the fullscreen gesture');
+		assert.strictEqual(el('lb-start').textContent, 'Start Game');
+		assert.strictEqual(el('lb-start').disabled, false);
+		ws.receive(lobbyState({}));
+		assert.strictEqual(el('lb-start').textContent, 'Start Game', 'it stays Start Game after the cancelled state');
+		// A cancel by someone else (the host's own socket drop) flips it back as well.
+		el('lb-start').listeners.click();
+		await shell.settle();
+		ws.receive(lobbyState({countdown: true}));
+		assert.strictEqual(el('lb-start').textContent, 'Cancel Countdown');
+		ws.receive(lobbyState({}));
+		assert.strictEqual(el('lb-start').textContent, 'Start Game');
+		assert.strictEqual(el('lb-start').disabled, false);
+		// After the go line Cancel is gone, and a failed launch restores Start.
+		el('lb-start').listeners.click();
+		await shell.settle();
+		ws.receive(lobbyState({countdown: true}));
+		ws.receive({type: 'chat', ts: CHAT_TS, from: '', text: 'Prepare for Descent!', badge: '', cue: 'go'});
+		assert.strictEqual(el('lb-start').disabled, true, 'Start cannot be pressed after the go line');
+		ws.receive({type: 'error', message: 'the room failed to start'});
+		assert.strictEqual(el('lb-error').textContent, 'the room failed to start');
+		assert.strictEqual(el('lb-start').disabled, false, 'a failed launch restores Start');
+		assert.strictEqual(el('lb-start').textContent, 'Start Game');
+	}
+
+	// A host who arrives while a countdown runs (reconnect or promotion) sees Cancel Countdown from the state alone.
+	{
+		const shell = await hostedLobbyShell();
+		shell.ws.receive(lobbyState({countdown: true}));
+		assert.strictEqual(shell.el('lb-start').textContent, 'Cancel Countdown');
+	}
+}
+
+// After a reload the tab leads back to the room it was in.
+async function resumeScenarios() {
+	const boot = async (setup) => {
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		shell.el('resume-modal').hidden = true; // index.html ships it hidden
+		setup(shell);
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		return shell;
+	};
+	// A match the browser may join: a prominent prompt, and one click joins through the normal path.
+	{
+		const shell = await boot((sh) => sh.session.set('dxx.lastRoom', 'open'));
+		const {el, scripts, stub, session} = shell;
+		assert.strictEqual(el('resume-modal').hidden, false, 'the Join prompt shows');
+				assert.strictEqual(scripts.length, 0, 'nothing boots without a click');
+		assert.strictEqual(stub.fullscreen, 0, 'no fullscreen without a click');
+		await el('resume-join').listeners.click();
+		await shell.settle();
+		assert.strictEqual(el('resume-modal').hidden, true, 'the prompt closes');
+		assert.strictEqual(scripts.length, 1, 'the click joins the match');
+		assert.strictEqual(stub.fullscreen, 1, 'the click is the fullscreen gesture');
+		assert.strictEqual(session.has('dxx.lastRoom'), false, 'entering the match forgets the room');
+	}
+	// A refusal, a vanished room: silently the normal list.
+	{
+		const shell = await boot((sh) => { sh.session.set('dxx.lastRoom', 'open'); sh.replies.joinCheck = () => ({status: 409, body: {error: 'no'}}); });
+		assert.strictEqual(shell.el('resume-modal').hidden, true, 'a refused join shows no prompt');
+		assert.strictEqual(shell.session.has('dxx.lastRoom'), false);
+		assert.strictEqual(shell.el('launch-toasts').children.length, 0, 'and says nothing');
+	}
+	{
+		const shell = await boot((sh) => sh.session.set('dxx.lastRoom', 'gone-room'));
+		assert.strictEqual(shell.el('resume-modal').hidden, true, 'a vanished room shows no prompt');
+		assert.strictEqual(shell.session.has('dxx.lastRoom'), false);
+		assert.strictEqual(shell.scripts.length, 0);
+	}
+	// Declining forgets it.
+	{
+		const shell = await boot((sh) => sh.session.set('dxx.lastRoom', 'open'));
+		shell.el('resume-dismiss').listeners.click();
+		assert.strictEqual(shell.el('resume-modal').hidden, true);
+		assert.strictEqual(shell.session.has('dxx.lastRoom'), false);
+	}
+	// A lobby still staging reopens its window.
+	{
+		const shell = await boot((sh) => sh.session.set('dxx.lastRoom', 'room-open'));
+		assert.strictEqual(shell.el('lobby-modal').hidden, false, 'the lobby window reopens');
+		assert.strictEqual(shell.sockets.length, 1);
+		assert.ok(shell.sockets[0].url.includes('/ws/lobby/room-open'));
+		assert.strictEqual(shell.el('resume-modal').hidden, true);
+	}
+	// The remembered id follows the lobby window: a dropped socket keeps it, a deliberate exit forgets it.
+	{
+		const shell = await guestLobbyShell('Lobby Open');
+		assert.strictEqual(shell.session.get('dxx.lastRoom'), 'room-open', 'a lobby is remembered');
+		shell.ws.open();
+		shell.ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		shell.ws.drop();
+		assert.strictEqual(shell.session.get('dxx.lastRoom'), 'room-open', 'a lost connection (a reload) keeps it');
+	}
+	for (const how of ['leave', 'kicked', 'closed', 'starting', 'cancel']) {
+		const shell = how === 'cancel' ? await hostedLobbyShell() : await guestLobbyShell('Lobby Open');
+		const {el, ws, session} = shell;
+		if (how !== 'cancel') {
+			ws.open();
+			ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		}
+		assert.ok(session.get('dxx.lastRoom'), how + ': remembered while in the lobby');
+		if (how === 'leave') el('lb-leave').listeners.click();
+		else if (how === 'kicked') ws.receive({type: 'kicked', message: 'The host removed you from the lobby.'});
+		else if (how === 'closed') ws.receive({type: 'closed', message: 'The lobby was closed.'});
+		else if (how === 'starting') ws.receive({type: 'starting', ws_url: '/ws/game/room-open', token: ''});
+		else {
+			shell.replies.lobby = () => ({status: 200, body: {closed: true}});
+			el('lb-cancel').listeners.click();
+		}
+		await shell.settle();
+		assert.strictEqual(session.has('dxx.lastRoom'), false, how + ': the remembered room is cleared');
+	}
+}
+
 async function run() {
 	await listingStreamScenarios();
 	await lobbyScenarios();
+	await countdownScenarios();
+	await resumeScenarios();
 	await passwordScenarios();
 	await liveJoinCheckScenario();
 	await createScenarios();

@@ -321,6 +321,12 @@ for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for h
 	assert.ok(lobbyHtml.includes(label), 'Game Lobby shows ' + label);
 assert.ok(launchHtml.includes('id="lobby-modal"'), 'the Game Lobby sits inside #launch so the Descent label styles apply');
 assert.ok(/<button type="button" id="lb-start" data-bitmap="3" hidden>Start Game<\/button>/.test(lobbyHtml), 'Start Game uses the Descent font and starts hidden');
+for (const id of ['resume-modal', 'resume-join', 'resume-dismiss', 'resume-name'])
+	assert.ok(html.includes('id="' + id + '"'), 'the reload prompt has #' + id);
+assert.ok(/id="resume-modal"[^>]*\bhidden\b/.test(html), 'the reload prompt starts hidden');
+assert.ok(/\.lb-chat-system\s*\{[^}]*var\(--accent-teal\)/.test(css), 'countdown system lines use the accent colour');
+for (const name of ['countdown', 'game_start'])
+	assert.ok(fs.statSync(path.join(__dirname, 'play', 'assets', 'sounds', name + '.wav')).size > 1000, name + '.wav ships with the shell');
 assert.ok(/id="lb-cancel"[^>]*\bhidden\b/.test(lobbyHtml), 'Cancel Lobby also starts hidden');
 const viewportHtml = html.slice(at('<div id="viewport">'), at('<div id="launch-toasts">'));
 assert.ok(viewportHtml.indexOf('id="toasts"') > 0 && viewportHtml.indexOf('id="toasts"') < viewportHtml.indexOf('\n</div>'),

@@ -267,6 +267,7 @@ func newHarness(t *testing.T, cfg Config, mut func(*Deps)) *harness {
 		Auth: auth, Missions: testMissions,
 		PublicWSBase: "wss://play.example.test", Command: fakeCommand("serve"),
 		ReapEvery: 20 * time.Millisecond, ReadyTimeout: 5 * time.Second,
+		CountdownStep: 5 * time.Millisecond, HostGrace: 100 * time.Millisecond,
 	}
 	if mut != nil {
 		mut(&deps)
@@ -678,7 +679,7 @@ func TestCreatesRateLimitedPerIP(t *testing.T) {
 func startLobbyHostedRound(t *testing.T, h *harness, srv *httptest.Server) string {
 	t.Helper()
 	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+	if status, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); status != http.StatusAccepted {
 		t.Fatalf("start: %d %s", status, raw)
 	}
 	host.next("starting")

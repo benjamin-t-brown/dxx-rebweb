@@ -3,6 +3,7 @@ package rooms
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -164,6 +165,17 @@ func hasPlayer(ev map[string]any, name string) bool {
 }
 
 // api calls the lobby HTTP API as hostTok (empty sends no X-Host-Token).
+// startRound posts Start and, once it is accepted, waits for the countdown and the
+// launch behind it to finish.  Other statuses are returned as they came.
+func startRound(t *testing.T, h *harness, srv *httptest.Server, path, hostTok string) (int, map[string]any, string) {
+	t.Helper()
+	status, body, raw := api(t, srv, "POST", path, hostTok, "")
+	if status == http.StatusAccepted {
+		h.m.launches.Wait()
+	}
+	return status, body, raw
+}
+
 func api(t *testing.T, srv *httptest.Server, method, path, hostTok, body string) (int, map[string]any, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
@@ -576,7 +588,7 @@ func TestLobbyStartSpawnsServerAndSendsTokens(t *testing.T) {
 	if status, _, _ := api(t, srv, "POST", start, "", ""); status != http.StatusForbidden {
 		t.Fatalf("start without host token: %d", status)
 	}
-	if status, _, raw := api(t, srv, "POST", start, resp.HostToken, ""); status != http.StatusOK {
+	if status, _, raw := startRound(t, h, srv, start, resp.HostToken); status != http.StatusAccepted {
 		t.Fatalf("start: %d %s", status, raw)
 	}
 	wantURL := "wss://play.example.test/ws/game/" + resp.ID
@@ -603,7 +615,7 @@ func TestLobbyStartSpawnsServerAndSendsTokens(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.work, resp.ID, "server.json")); err != nil {
 		t.Fatalf("no dedicated server directory: %v", err)
 	}
-	if status, _, _ := api(t, srv, "POST", start, resp.HostToken, ""); status != http.StatusConflict {
+	if status, _, _ := startRound(t, h, srv, start, resp.HostToken); status != http.StatusConflict {
 		t.Fatalf("second start: %d", status)
 	}
 }
@@ -616,7 +628,7 @@ func TestLobbyStartRestartsStartupGrace(t *testing.T) {
 	h.m.mu.Lock()
 	h.m.rooms[resp.ID].started = h.m.deps.Now().Add(-time.Minute) // the lobby has stood for a long time
 	h.m.mu.Unlock()
-	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusOK {
+	if status, _, raw := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); status != http.StatusAccepted {
 		t.Fatalf("start: %d %s", status, raw)
 	}
 	host.next("starting")
@@ -629,7 +641,7 @@ func TestLobbyStartRestartsStartupGrace(t *testing.T) {
 func TestLobbyStartNeedsAPlayer(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	resp := createLobby(t, h, lobbyRequest())
-	if status, _, _ := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusConflict {
+	if status, _, _ := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); status != http.StatusConflict {
 		t.Fatalf("start with nobody in the lobby: %d", status)
 	}
 }
@@ -638,8 +650,11 @@ func TestLobbyStartFailureClosesTheLobby(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	h.m.deps.Command = fakeCommand("incompatible")
 	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
-	if status, _, _ := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/start", resp.HostToken, ""); status != http.StatusUnprocessableEntity {
+	if status, _, _ := startRound(t, h, srv, "/api/rooms/"+resp.ID+"/start", resp.HostToken); status != http.StatusAccepted {
 		t.Fatalf("incompatible start: %d", status)
+	}
+	if ev := host.next("error"); !strings.Contains(fmt.Sprint(ev["message"]), "game data") {
+		t.Fatalf("host error frame: %v", ev)
 	}
 	host.next("closed")
 	if _, ok := listed(h, resp.ID); ok || !roomGone(h, resp.ID) {
