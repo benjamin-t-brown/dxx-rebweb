@@ -598,6 +598,15 @@ class TestFastPath(unittest.TestCase):
         with self.assertRaises(ValueError):
             rq.resolve_model(self.models_cfg, "claude", "turbo")
 
+    def test_dirty_files_parses_stripped_porcelain_and_skips_queue(self) -> None:
+        porcelain = "M gateway/web/play/index.html\n M orchestrator/queue.json\n?? new dir/file.js\nR  old.js -> renamed.js"
+        original = rq.git_capture
+        rq.git_capture = lambda repo_root, args, timeout=30: porcelain
+        try:
+            self.assertEqual(rq.dirty_files(Path(".")), {"gateway/web/play/index.html", "new dir/file.js", "renamed.js"})
+        finally:
+            rq.git_capture = original
+
     def test_scope_and_review_mode_validation(self) -> None:
         self.assertEqual(rq.outside_scope({"a/b.js", "docs/x.md", "c.go"}, ["a/", "c.go"]), ["docs/x.md"])
         queue = make_sample_queue()

@@ -1138,11 +1138,19 @@ def dirty_files(repo_root: Path) -> set[str]:
     out = git_capture(repo_root, ["status", "--porcelain", "--untracked-files=all"])
     paths: set[str] = set()
     for line in out.splitlines():
-        if len(line) > 3:
-            path = line[3:].strip().strip('"')
-            if " -> " in path:
-                path = path.split(" -> ", 1)[1]
-            paths.add(path.replace("\\", "/"))
+        # git_capture strips the output, so the first line may have lost the leading space of " M path":
+        # split off the status token instead of slicing fixed columns.
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        path = parts[1].strip().strip('"')
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        path = path.replace("\\", "/")
+        # The orchestrator's own bookkeeping is not the implementor's change.
+        if path == "orchestrator/queue.json" or path.startswith("orchestrator/runs/"):
+            continue
+        paths.add(path)
     return paths
 
 
