@@ -609,11 +609,26 @@ bool wait_for(F &&f)
 
 }
 
+BOOST_AUTO_TEST_CASE(udp_bind_address_validation)
+{
+	BOOST_CHECK(valid_udp_bind_address(""));
+	BOOST_CHECK(valid_udp_bind_address("127.0.0.1"));
+	BOOST_CHECK(valid_udp_bind_address("0.0.0.0"));
+#if DXX_USE_IPv6
+	BOOST_CHECK(valid_udp_bind_address("::1"));
+#endif
+	BOOST_CHECK(!valid_udp_bind_address("localhost"));
+	BOOST_CHECK(!valid_udp_bind_address("300.1.1.1"));
+	BOOST_CHECK(!valid_udp_bind_address("127.0.0.1:80"));
+	BOOST_CHECK(!make_udp_transport({.broadcast = false, .bind_address = "not-an-ip"})->open(47312));
+}
+
 BOOST_AUTO_TEST_CASE(udp_transport_loopback_datagrams)
 {
 	constexpr uint16_t port_a = 47310, port_b = 47311;
-	const auto a = make_udp_transport({.broadcast = false, .dual_stack = true});
-	const auto b = make_udp_transport({.broadcast = false, .dual_stack = true});
+	/* Bind loopback only: a wildcard bind makes Windows Firewall prompt. */
+	const auto a = make_udp_transport({.broadcast = false, .dual_stack = true, .bind_address = "127.0.0.1"});
+	const auto b = make_udp_transport({.broadcast = false, .dual_stack = true, .bind_address = "127.0.0.1"});
 	BOOST_REQUIRE(a->open(port_a));
 	BOOST_REQUIRE(b->open(port_b));
 	BOOST_CHECK_NE(a->poll_fd(), no_poll_fd);

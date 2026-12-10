@@ -421,15 +421,7 @@ def verify_bursts(http, port, udp_ports):
 
 
 def free_udp_port():
-    """Pick a UDP port free for the engine's dual-stack bind (IPv4-only on Windows)."""
-    if sys.platform != "win32" and socket.has_ipv6:
-        try:
-            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
-                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                sock.bind(("::", 0))
-                return sock.getsockname()[1]
-        except OSError:
-            pass
+    """Pick a UDP port free on loopback; engines bind it via udp_bind_address."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind((LOOPBACK, 0))
         return sock.getsockname()[1]
@@ -446,7 +438,8 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
         udp_port = free_udp_port()
         settings = {
             "game_name": f"{game} {name}", "data_mode": data_mode, "mission_pool": pool,
-            "udp_port": udp_port, "max_players": 2, "state_dir": str(directory),
+            "udp_port": udp_port, "udp_bind_address": LOOPBACK, "max_players": 2,
+            "state_dir": str(directory),
             "playtime_seconds": 0, "kill_goal": 0, "single_session": True,
         }
         rpc = None
@@ -694,15 +687,6 @@ def run(work):
     try:
         with ExitStack() as reservations:
             def reserve(kind=socket.SOCK_STREAM):
-                if kind == socket.SOCK_DGRAM and sys.platform != "win32" and socket.has_ipv6:
-                    # The engine binds UDP dual-stack, so reserve on [::] too.
-                    try:
-                        sock = reservations.enter_context(socket.socket(socket.AF_INET6, kind))
-                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                        sock.bind(("::", 0))
-                        return sock.getsockname()[1], sock
-                    except OSError:
-                        pass
                 sock = reservations.enter_context(socket.socket(socket.AF_INET, kind))
                 sock.bind((LOOPBACK, 0))
                 return sock.getsockname()[1], sock
@@ -724,8 +708,8 @@ def run(work):
                 udp_ports[game] = udp_port
                 settings = {
                     "game_name": f"{game} E2E", "data_mode": "retail" if is_retail else "shareware",
-                    "mission_pool": pool, "udp_port": udp_port, "max_players": 2,
-                    "state_dir": str(server_dir), "playtime_seconds": 0, "kill_goal": 0,
+                    "mission_pool": pool, "udp_port": udp_port, "udp_bind_address": LOOPBACK,
+                    "max_players": 2, "state_dir": str(server_dir), "playtime_seconds": 0, "kill_goal": 0,
                     "intermission_seconds": 2, "intermission_vote_sec": 4,
                     "rtv_threshold": 0.5, "early_lock_threshold": 1.0,
                     # Shareware rotations can have only one compatible mission slug.

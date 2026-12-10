@@ -1165,7 +1165,7 @@ int udp_dns_filladdr(sockaddr_ref addr, const char *host, uint16_t port, bool nu
 }
 
 // Open a UDP socket in the given transport slot.
-static int udp_open_socket(const transport_slot slot, int port)
+static int udp_open_socket(const transport_slot slot, int port, const std::string_view bind_address = {})
 {
 #ifdef __EMSCRIPTEN__
 	/* Browsers have no UDP.  Games are joined from the Web Server Browser,
@@ -1173,6 +1173,7 @@ static int udp_open_socket(const transport_slot slot, int port)
 	 */
 	(void)slot;
 	(void)port;
+	(void)bind_address;
 	nm_messagebox(menu_title{TXT_ERROR}, {TXT_OK}, "UDP is not available in the browser.\nJoin a game from the Web Server Browser.");
 	return -1;
 #else
@@ -1182,6 +1183,7 @@ static int udp_open_socket(const transport_slot slot, int port)
 		.broadcast = true,
 		.dual_stack = true,
 		.require_dual_stack = DXX_DEDICATED,
+		.bind_address = std::string{bind_address},
 	});
 	if (!transport->open(static_cast<uint16_t>(port)))
 	{
@@ -8438,11 +8440,11 @@ namespace {
 int dedicated_admin_fd = -1;
 }
 
-bool dedicated_udp_open(const uint16_t port, const int admin_fd, const std::string_view gateway_socket, const uint16_t gateway_port)
+bool dedicated_udp_open(const uint16_t port, const int admin_fd, const std::string_view gateway_socket, const uint16_t gateway_port, const std::string_view udp_bind_address)
 {
 	net_udp_init();
 	UDP_MyPort = port;
-	if (udp_open_socket(slot_udp_game, port))
+	if (udp_open_socket(slot_udp_game, port, udp_bind_address))
 	{
 		net_udp_close();
 		return false;

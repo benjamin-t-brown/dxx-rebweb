@@ -271,7 +271,7 @@ async function main() {
 			// object-sync join regression (the map has a large object set).
 			start_level: g === 'd2' ? 24 : 1,
 			playtime_seconds: 600, kill_goal: 20, intermission_seconds: 20, intermission_vote_sec: 15,
-			udp_port: cfgs[g].udp, admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
+			udp_port: cfgs[g].udp, udp_bind_address: '127.0.0.1', admin_rpc_port: cfgs[g].rpc, gateway_ipc_port: cfgs[g].ipc,
 			admin_password: 'verify-web-join', state_dir: path.join(tmp, 'state-' + g),
 			replays_enabled: true, replay_dir: replayDir, max_replays: 20, max_replay_mb: 256,
 		});

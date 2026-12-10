@@ -1117,7 +1117,11 @@ type serverConfig struct {
 	Intermission int      `json:"intermission_seconds"`
 	VoteSec      int      `json:"intermission_vote_sec"`
 	UDPPort      int      `json:"udp_port"`
-	RPCPort      int      `json:"admin_rpc_port"`
+	// UDPBindAddress keeps the room's native UDP socket on loopback.  Players
+	// reach a room only through the gateway's IPC link, so nothing outside the
+	// gateway process needs the UDP port.
+	UDPBindAddress string `json:"udp_bind_address"`
+	RPCPort     int      `json:"admin_rpc_port"`
 	IPCPort      int      `json:"gateway_ipc_port"`
 	AdminPass    string   `json:"admin_password"`
 	StateDir     string   `json:"state_dir"`
@@ -1193,7 +1197,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 	sc := serverConfig{
 		GameName: engineName(v.name), Mode: v.mode, DataMode: dataMode,
 		MaxPlayers: v.maxPlayers, PPS: 20, PlaytimeSec: v.timeLimit * 60, KillGoal: v.killGoal,
-		Intermission: 20, VoteSec: 15, UDPPort: udpPort, RPCPort: rpcPort, IPCPort: ipcPort,
+		Intermission: 20, VoteSec: 15, UDPPort: udpPort, UDPBindAddress: "127.0.0.1", RPCPort: rpcPort, IPCPort: ipcPort,
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
 		AllowJoinInProgress: v.allowJoinInProgress, SingleSession: true,

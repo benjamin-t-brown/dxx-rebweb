@@ -1809,6 +1809,263 @@
       "total_duration_sec": 207.97,
       "blocked_reason": null,
       "review": "full"
+    },
+    {
+      "id": "L-12",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Loopback-Only Tests: No Windows Firewall Prompts From Go, Boost, e2e or Smoke Runs (udp_bind_address for Dedicated Servers)",
+      "description": "USER REQUEST (2026-12-10): running the test suites makes Windows Firewall ask the user to approve many .exe files. This was fixed earlier by testing only on localhost; restore that and keep it. A Windows Firewall prompt appears whenever a NEW executable path listens on a non-loopback interface. Loopback-only listeners never prompt. New AGENTS.md rule (already added by the facilitator): tests, harnesses and local smoke runs bind 127.0.0.1/::1 only, and implementors never build into ad-hoc directories.\nFACILITATOR FINDINGS (firewall allow-rules show which exes prompted):\n1. Go: gateway/internal/bridge/webrtc_test.go:94-103 TestWebRTCPublicIPCandidateOnWildcardMux (added by L-03) opens `net.ListenUDP(\"udp\", &net.UDPAddr{})` as a port probe, then `dxxrtc.Listen(dxxrtc.Config{Port: port, PublicIP: publicIP})` with no ListenIP, i.e. the wildcard. Go test binaries live in a new go-build<random> temp dir every run (seen: C:\\progs\\msys2\\tmp\\go-build...\\b001\\bridge.test.exe), so this prompts on EVERY `go test`. internal/webrtc/webrtc.go:44 already has `ListenIP string // empty binds the wildcard address`. Fix: probe with `net.ListenUDP(\"udp4\", &net.UDPAddr{IP: net.IPv4(127,0,0,1)})` and pass `ListenIP: \"127.0.0.1\"`. Rename the test (e.g. TestWebRTCPublicIPCandidateRewrite) and keep what it asserts: every answer candidate is `udp <publicIP> <port> typ host` with at least one present. If the public-IP rewrite genuinely depends on the wildcard bind, keep that assertion via a unit test of the rewrite/settings construction rather than a real wildcard socket, and explain in the summary. Then sweep ALL Go tests in gateway/ (every package, including cmd/dxx-gateway) for any listener on an empty, ':port', '0.0.0.0' or '[::]' address, and for pion ICE gathering on all interfaces without a loopback SetIPFilter/ListenIP, and fix them the same way.\n2. Engine: the dedicated server's UDP game socket always binds the wildcard (similar/main/net_transport_udp.cpp:170-181: IN6ADDR_ANY_INIT / INADDR_ANY). tests/e2e_server_test.py only ever talks to it over 127.0.0.1 (LOOPBACK, free_udp_port binds loopback), and build-dedicated/d{1,2}x-rebirth/d{1,2}x-dedicated.exe have prompted repeatedly. Add an optional server-config key `udp_bind_address` (similar/main/dedicated.cpp, next to udp_port ~298; validated IPv4/IPv6 literal; empty or missing keeps today's wildcard dual-stack/IPv4 behaviour exactly) and plumb it to the UDP transport bind. Production configs (config/*.json, docker) do NOT set it, so the static servers keep binding all interfaces in Docker. tests/e2e_server_test.py writes `\"udp_bind_address\": \"127.0.0.1\"` into every server config it generates. Make free_udp_port probe loopback only if the engine then binds loopback.\n3. Gateway rooms: check how the gateway bridge reaches a room's dedicated process (the room server.json written by gateway/internal/rooms/rooms.go, and the bridge's UDP/IPC to the room). If rooms are ONLY ever reached by the gateway over loopback/IPC inside the same container, write `udp_bind_address: \"127.0.0.1\"` into each room's server.json. That also means local gateway runs never prompt for room processes, and it is a small hardening. If anything reaches a room's UDP port from outside the gateway process, leave rooms unchanged and say why.\n4. Boost: common/unittest/net_transport.cpp udp_transport_loopback_datagrams (~612) creates real UDP transports, and test-net-transport.exe has prompted. Have the tests bind loopback through the same bind-address plumbing, not the wildcard.\n5. Harness scripts in scratch/ (run_smoke_stack.py, verify_web_join.mjs, room_load_test.py; editing allowed): any local dedicated server or gateway they start binds 127.0.0.1 (the gateway `listen` and WebRTC listen IP, the servers' udp_bind_address). Docker-based scripts (verify_room_docker_join.mjs) are exempt.\nTESTS: Go: a regression test that fails if bridge/webrtc test helpers bind a non-loopback address is optional. The renamed WebRTC test must still prove the public-IP candidate rewrite. C++: config parsing of udp_bind_address (valid v4, valid v6, invalid rejected, empty = wildcard), and a transport test that binds 127.0.0.1 and exchanges datagrams. e2e_server_test.py passes with loopback-bound servers. Afterwards, in the summary, list every listener you changed and confirm that `netstat -ano -p udp` / `-p tcp` during the e2e run shows the test servers on 127.0.0.1 only. Do not create ad-hoc build directories; build only into the verification builddirs. Do not commit.",
+      "depends_on": [
+        "L-10"
+      ],
+      "target_files": [
+        "gateway/internal/bridge/webrtc_test.go",
+        "gateway/internal/",
+        "gateway/cmd/dxx-gateway/",
+        "similar/main/net_transport_udp.cpp",
+        "similar/main/dedicated.cpp",
+        "common/main/dedicated.h",
+        "common/main/net_transport.h",
+        "common/unittest/net_transport.cpp",
+        "common/unittest/",
+        "tests/e2e_server_test.py",
+        "gateway/internal/rooms/rooms.go",
+        "scratch/run_smoke_stack.py",
+        "scratch/verify_web_join.mjs",
+        "scratch/room_load_test.py"
+      ],
+      "acceptance_criteria": [
+        "No Go test in gateway/ binds a non-loopback address; the former wildcard WebRTC test binds 127.0.0.1 via ListenIP and still proves the public-IP candidate rewrite.",
+        "Dedicated servers accept an optional udp_bind_address (empty/missing = today's wildcard behaviour, invalid rejected); e2e_server_test.py and local smoke scripts run servers on 127.0.0.1 only; production configs are unchanged.",
+        "Boost transport tests bind loopback; gateway rooms bind loopback if (and only if) they are reached solely through the gateway, with the reasoning in the summary.",
+        "All existing suites pass; the summary lists every changed listener and confirms via netstat that the test servers listened on 127.0.0.1 only; no ad-hoc build directories were created."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "python -I tests/e2e_server_test.py",
+        "cd gateway && go test -race -count=1 ./...",
+        "! grep -rnE 'Listen(UDP|Packet)?\\(\"(udp|tcp)[46]?\", *(\"(:|0\\.0\\.0\\.0:|\\[::\\]:)|&net\\.(UDP|TCP)Addr\\{\\})' gateway --include=*_test.go"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Socket bind plumbing in the engine plus test hygiene across Go/Boost/Python. User preference (2026-12-10): Sonnet medium implements, Sonnet high reviews."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T21:40:58Z",
+          "finished_at": "2026-12-10T21:52:03Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-12\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 472.59,
+            "status": "DONE",
+            "summary": "All five listener areas are now loopback-only. Every verification command passed, and netstat during the e2e run showed only 127.0.0.1 listeners.\n\nCHANGED LISTENERS\n1. Go: the former wildcard WebRTC test is renamed TestWebRTCPublicIPCandidateRewrite. Its port probe is now `net.ListenUDP(\"udp4\", 127.0.0.1)` and it passes `ListenIP: \"127.0.0.1\"`. It still asserts that every answer candidate is `udp 203.0.113.10 <port> typ host` and that at least one is present. The rewrite uses pion `ICEAddressRewriteRule` Replace mode, which doesn't depend on a wildcard bind, so the assertion stays on a real loopback mux. I swept all gateway packages and found no other non-loopback test listener. The other tests already use `127.0.0.1:0`, `httptest` or unix sockets.\n2. Engine: new optional config key `udp_bind_address`, read in similar/main/dedicated.cpp and validated by `valid_udp_bind_address()`. An empty or missing value keeps today's wildcard dual-stack behaviour, and an invalid value makes config loading throw. The value is passed through `dedicated_udp_open` and `udp_open_socket` into new `udp_transport_options::bind_address`. An IPv4 literal makes an AF_INET socket. An IPv6 literal makes an AF_INET6 socket bound to that address, with no dual-stack option applied. The UDP transport now unmaps IPv4-mapped IPv6 peer addresses when sending from an IPv4 socket. Production configs and Docker are untouched.\n3. e2e: tests/e2e_server_test.py writes `\"udp_bind_address\": \"127.0.0.1\"` into every server config it generates (both the main run and the single_session servers). `free_udp_port` and `reserve(SOCK_DGRAM)` probe loopback only.\n4. Gateway rooms: gateway/internal/rooms/rooms.go now writes `udp_bind_address: \"127.0.0.1\"` into each room's server.json. I checked that nothing outside the gateway process reaches a room's UDP port. Players and the gateway reach a room only through the gateway IPC TCP port and the admin RPC port (both already loopback). The gateway never advertises the room UDP port, and its port probe was already on loopback.\n5. Boost: `udp_transport_loopback_datagrams` now binds `127.0.0.1` through `bind_address`. I added `udp_bind_address_validation`, which covers an empty value, valid IPv4 and IPv6 literals, and rejected hostnames or malformed addresses. A transport opened with an invalid address fails to open. It is a unit test of the validator and transport, not of the full `read_config` path, because `read_config` sits in an anonymous namespace. The e2e run exercises the real config path with `127.0.0.1`.\n6. Scratch harnesses: run_smoke_stack.py and verify_web_join.mjs now set `udp_bind_address: \"127.0.0.1\"` for their dedicated servers. Their gateways were already on `127.0.0.1` and room_load_test.py's native stack already was. I left the Docker variant (`listen: \":8080\"` in room_load_test.py) as exempt.\n\nVERIFICATION\n- Both dedicated builds (d1x and d2x) link, the Boost `check` target reports no errors, `python -I tests/e2e_server_test.py` passes, and `go test -race -count=1 ./...` is green.\n- The `! grep` check for non-loopback test listeners returns clean.\n- During a separate e2e run I sampled `netstat -ano -p udp` and `-p tcp` filtered to the dedicated and gateway PIDs. Every UDP entry was `127.0.0.1:<port>` (12 distinct) and every TCP entry was `127.0.0.1:*`. No `0.0.0.0` or `[::]` entry appeared.\n- No ad-hoc build directories were created. I only used `build-dedicated` and `build-tests`, and I removed the temporary log files I wrote to scratch/.",
+            "files_changed": [
+              "gateway/internal/bridge/webrtc_test.go",
+              "gateway/internal/rooms/rooms.go",
+              "similar/main/net_transport_udp.cpp",
+              "similar/main/net_udp.cpp",
+              "similar/main/dedicated.cpp",
+              "common/main/dedicated.h",
+              "common/main/net_transport.h",
+              "common/unittest/net_transport.cpp",
+              "tests/e2e_server_test.py",
+              "scratch/run_smoke_stack.py",
+              "scratch/verify_web_join.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "d1x and d2x dedicated built with no warnings or errors"
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "Exit 0; all Boost suites report No errors detected, including the new udp_bind_address_validation and the loopback-bound transport test"
+              },
+              {
+                "command": "python -I tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "All stages passed with loopback-bound servers; netstat sampling during a second run showed only 127.0.0.1 UDP and TCP entries for dedicated and gateway PIDs"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All packages ok, including the renamed TestWebRTCPublicIPCandidateRewrite and the rooms tests"
+              },
+              {
+                "command": "! grep -rnE 'Listen(UDP|Packet)?\\(\"(udp|tcp)[46]?\", *(\"(:|0\\.0\\.0\\.0:|\\[::\\]:)|&net\\.(UDP|TCP)Addr\\{\\})' gateway --include=*_test.go",
+                "passed": true,
+                "notes": "No matches, so the check passes"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 29.1,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff directly and did not re-run the verification commands, which the orchestrator already ran green. All five listener areas are now loopback-only. The Go WebRTC test is renamed TestWebRTCPublicIPCandidateRewrite. It probes `udp4` on 127.0.0.1, passes `ListenIP: \"127.0.0.1\"` and keeps the public-IP candidate assertion. My own sweep of the gateway `_test.go` files found no other wildcard listener. Every remaining `Listen` call uses `127.0.0.1:0`, `httptest` or a unix socket. The `\":1\"` in `main_test.go` is only a bogus-config parse string. The engine gains an optional `udp_bind_address`. It is validated in `read_config`, which throws on an invalid value, and plumbed through `dedicated_udp_open` and `udp_open_socket` into `udp_transport_options::bind_address`. An empty value keeps the old wildcard path. An IPv4 literal makes an AF_INET socket, and the send path unmaps IPv4-mapped peer addresses for such sockets. An IPv6 literal makes an AF_INET6 socket bound to that address with no dual-stack option. Production configs and Docker are untouched; grep of `config/` and `docker/` finds no `udp_bind_address`. Rooms write `udp_bind_address: \"127.0.0.1\"`. That is justified because the gateway never advertises a room's UDP port and reaches rooms only through the loopback IPC and admin RPC TCP ports. `e2e_server_test.py` sets `udp_bind_address` to loopback on every generated server config, and `free_udp_port` and `reserve` now probe loopback only. The scratch smoke scripts set it too, and the Docker variant is correctly left alone. The Boost transport test binds 127.0.0.1, and a new `udp_bind_address_validation` test covers empty, valid IPv4 and IPv6, and invalid inputs. The one gap is that this is a validator-level test, not a `read_config` test, because `read_config` sits in an anonymous namespace. That gap is minor. I did not independently sample netstat; I'm relying on the implementor's report for that. I found only minor issues.",
+            "acceptance_checks": [
+              {
+                "criterion": "No Go test in gateway/ binds a non-loopback address; the former wildcard WebRTC test binds 127.0.0.1 via ListenIP and still proves the public-IP candidate rewrite.",
+                "passed": true,
+                "evidence": "webrtc_test.go diff: probe is `net.ListenUDP(\"udp4\", 127.0.0.1)` and `dxxrtc.Listen` gets `ListenIP: \"127.0.0.1\", PublicIP: publicIP`. My own grep of gateway `_test.go` files finds only 127.0.0.1 listeners. The `! grep` verification command passed in the orchestrator run."
+              },
+              {
+                "criterion": "Dedicated servers accept an optional udp_bind_address (empty/missing = wildcard, invalid rejected); e2e and smoke scripts run servers on 127.0.0.1 only; production configs unchanged.",
+                "passed": true,
+                "evidence": "dedicated.cpp reads the key with default empty and throws when `valid_udp_bind_address` fails. net_transport_udp.cpp keeps the original wildcard path when `bind_address` is empty. e2e_server_test.py (both config sites), run_smoke_stack.py (both configs) and verify_web_join.mjs set `udp_bind_address` to 127.0.0.1. Nothing under config/ or docker/ sets the key."
+              },
+              {
+                "criterion": "Boost transport tests bind loopback; gateway rooms bind loopback only if solely reached through the gateway, with reasoning given.",
+                "passed": true,
+                "evidence": "`udp_transport_loopback_datagrams` uses `.bind_address = \"127.0.0.1\"`, and the new `udp_bind_address_validation` test was added. rooms.go sets `UDPBindAddress: \"127.0.0.1\"`. The room UDP port is never advertised by the gateway, which reaches rooms through the IPC TCP port and admin RPC port, both loopback. The summary states this reasoning."
+              },
+              {
+                "criterion": "All existing suites pass; summary lists every changed listener and confirms via netstat that the test servers listened on 127.0.0.1 only; no ad-hoc build directories.",
+                "passed": true,
+                "evidence": "The orchestrator verification log shows all five commands PASS. The implementor summary lists each changed listener and reports netstat samples showing only 127.0.0.1 UDP and TCP entries for the dedicated and gateway PIDs. Only the build-dedicated and build-tests builddirs were used."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "The `serverConfig` struct fields after the new `UDPBindAddress` field and its comment are misaligned (`RPCPort     int      ...`), so gofmt would likely reformat the struct.",
+                "required_fix": "Run gofmt on rooms.go."
+              },
+              {
+                "severity": "minor",
+                "file": "similar/main/net_transport_udp.cpp",
+                "description": "Dead code: `bind_v6` and `have_v6` are voided with `(void)` casts, and `have_v6` is only used under DXX_USE_IPv6. The two-socket-family logic in `open()` is slightly harder to follow than needed.",
+                "required_fix": "Optionally tidy the unused variables. Not blocking."
+              },
+              {
+                "severity": "minor",
+                "file": "common/unittest/net_transport.cpp",
+                "description": "The config-parsing acceptance item (valid v4, v6, invalid rejected, empty = wildcard) is covered only at the `valid_udp_bind_address` and transport level, not through `read_config`. The e2e run exercises the real parse path only with 127.0.0.1.",
+                "required_fix": "Optionally expose config validation for direct testing."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 162.7,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-12\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 1.15,
+                "tail": "DXX-Archive.3: $CCACHE_PREFIX: None\nDXX-Archive.3: $DISTCC_HOSTS: None\nD1X-Rebirth.1: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d1x', '')\nD1X-Rebirth.1: default sharepath is None\nD1X-Rebirth.1: CHOST: 'x86_64-w64-mingw32'\nD1X-Rebirth.1: CXX: 'x86_64-w64-mingw32-g++'\nD1X-Rebirth.1: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 1), ('__STDC_FORMAT_MACROS',)])\nD1X-Rebirth.1: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd1x-rebirth/main']\nD1X-Rebirth.1: CPPFLAGS: []\nD1X-Rebirth.1: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD1X-Rebirth.1: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD1X-Rebirth.1: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD1X-Rebirth.1: RC: 'windres'\nD1X-Rebirth.1: RCFLAGS: []\nD1X-Rebirth.1: $CCACHE_PREFIX: None\nD1X-Rebirth.1: $DISTCC_HOSTS: None\nD2X-Rebirth.2: dedicated=1: forcing opengl=False\nD2X-Rebirth.2: dedicated=1: forcing sdlimage=False\nD2X-Rebirth.2: dedicated=1: forcing sdlmixer=False\nD2X-Rebirth.2: dedicated=1: forcing screenshot='none'\nD2X-Rebirth.2: dedicated=1: forcing max_joysticks=0\nD2X-Rebirth.2: dedicated=1: forcing windows_minidump=False\nD2X-Rebirth.2: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d2x', '')\nD2X-Rebirth.2: default sharepath is None\nD2X-Rebirth.2: CHOST: 'x86_64-w64-mingw32'\nD2X-Rebirth.2: CXX: 'x86_64-w64-mingw32-g++'\nD2X-Rebirth.2: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 2), ('__STDC_FORMAT_MACROS',)])\nD2X-Rebirth.2: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd2x-rebirth/main']\nD2X-Rebirth.2: CPPFLAGS: []\nD2X-Rebirth.2: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD2X-Rebirth.2: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD2X-Rebirth.2: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD2X-Rebirth.2: RC: 'windres'\nD2X-Rebirth.2: RCFLAGS: []\nD2X-Rebirth.2: $CCACHE_PREFIX: None\nD2X-Rebirth.2: $DISTCC_HOSTS: None\nscons: done reading SConscript files.\nscons: Building targets ...\nscons: `.' is up to date.\nscons: done building targets."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 2.19,
+                "tail": "\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected"
+              },
+              {
+                "command": "python -I tests/e2e_server_test.py",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 95.37,
+                "tail": "Both catalogs and staged mission SHA-256 downloads passed\nUDP/WebSocket burst resilience and live gameplay passed\nd1x admin switch, kick, ban/reconnect and RTV/vote passed\nd2x admin switch, kick, ban/reconnect and RTV/vote passed\nd1x single_session start hold, result, admin actions and failed-write exit passed\nd2x single_session start hold, result, admin actions and failed-write exit passed"
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 63.94,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.226s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-healthcheck\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/admin\t1.572s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/auth\t1.421s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bans\t1.185s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bridge\t4.111s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/joinauth\t1.127s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/missions\t1.573s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t3.166s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/replays\t1.311s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t61.481s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rpcclient\t1.245s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/internal/webrtc\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.386s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/wskeepalive\t1.770s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/web\t14.334s"
+              },
+              {
+                "command": "! grep -rnE 'Listen(UDP|Packet)?\\(\"(udp|tcp)[46]?\", *(\"(:|0\\.0\\.0\\.0:|\\[::\\]:)|&net\\.(UDP|TCP)Addr\\{\\})' gateway --include=*_test.go",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.05,
+                "tail": ""
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 664.89,
+      "blocked_reason": null
+    },
+    {
+      "id": "L-11",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Lobby Start Countdown ('3, 2, 1, Prepare for Descent!' With Sounds, Host-Cancellable) and Host Refresh Grace",
+      "description": "USER REQUEST (2026-12-10): when the host starts a game, run a 3-second countdown in the lobby chat before the match launches, one line per second:\n  3\n  2\n  1\n  Prepare for Descent!\nEvery member hears countdown.wav on each number and game_start.wav on 'Prepare for Descent!'. The host can cancel the countdown.\n\nSOUND FILES: copy C:\\Users\\bbrown\\Downloads\\countdown.wav (mono 44.1 kHz 16-bit, 0.24 s, 21 KB) and C:\\Users\\bbrown\\Downloads\\game_start.wav (mono 44.1 kHz 16-bit, 1.08 s, 95 KB) byte-for-byte to gateway/web/play/assets/sounds/countdown.wav and gateway/web/play/assets/sounds/game_start.wav, next to chat1/join1/leave1.wav (added in 19abe2b3a). The gateway already serves /assets/ from the embedded shell.\n\nCURRENT FLOW: shell.js startLobby() (~2376) takes the fullscreen/audio gesture, then POSTs /api/rooms/{id}/start. gateway/internal/rooms/lobby.go handleLobbyStart (~903) synchronously sets lb.starting, builds joinRoster/startHoldRoster from lb.members, spawns the dedicated server, unlists the lobby, sends every member a `starting` frame (ws_url + token), clears lb.members, and answers the HTTP request. Lobby chat lines go through publishChatLocked(r, from, text, badge) (~643), which stores them in the room's chatHistory and sends `{type:\"chat\", ts, from, text, badge}` frames to lobby members. shell.js handles them in the lobby socket handler (~2153: appendChat + playLobbySound('chat1')). playLobbySound (~2418) lazily creates Audio('/assets/sounds/<name>.wav') at volume 0.5 and only plays while the lobby window is up and the engine is not running.\n\nDESIGN (server-authoritative so every member sees the same countdown):\n1. POST /api/rooms/{id}/start (host only, same validation as now: not live, not already starting or counting down, at least one member) no longer spawns at once. It starts a countdown owned by the gateway and answers 202 with {\"countdown\": 3}. The countdown publishes system chat lines '3', '2', '1' one second apart, then 'Prepare for Descent!' at t=3 s, and then runs the existing start sequence unchanged (roster from the members present at that moment, spawn, unlist, `starting` frames). Refactor the post-validation part of handleLobbyStart into a function the countdown calls; it must not depend on the HTTP ResponseWriter. Spawn failures after the countdown go to the host over the lobby socket as an error frame (and the lobby returns to its pre-start state as today's fail() does), because the HTTP request has already been answered.\n2. Countdown lines are chat lines with an empty `from`, badge \"\" and a new `cue` field: \"countdown\" for 3/2/1 and \"go\" for 'Prepare for Descent!'. They go through publishChatLocked (extend chatLine with `Cue string json:\"cue,omitempty\"`) so they also land in chat history. The client renders them as system lines without a callsign; add a CSS class for system lines in the shell's accent colour. It plays countdown.wav for cue \"countdown\" and game_start.wav for cue \"go\", INSTEAD of chat1 (no double sound). Do not replay cues from chat_history: history only renders.\n3. CANCEL: the host can cancel any time before 'Prepare for Descent!' is published. Add POST /api/rooms/{id}/start/cancel (host token, like /close), registered next to the other lobby routes in rooms.go ~520. It stops the countdown, publishes the system line 'Countdown cancelled by the host.' (no cue, so the normal chat1 sound or none; your choice, say which), and returns the lobby to its normal pre-start state so Start works again. Cancel after the go line, or when no countdown is running, returns 409. The countdown is also cancelled automatically, with the same system line but 'Countdown cancelled.', the moment the host's lobby socket drops (refresh, tab close, network loss) or every member leaves. The host's explicit Close (POST /close) during the countdown is allowed: it cancels the countdown and closes the lobby for everyone, as Close does today. After 'Prepare for Descent!' Close stays refused ('the game is starting'). While counting down, refuse lobby setting PATCHes and kicks (409 'the countdown is running'); members may still join and leave chat normally.\n4. HOST UI (shell.js / index.html): during the countdown the host's #lb-start button turns into 'Cancel Countdown' (enabled) and calls the cancel endpoint; it returns to 'Start Game' / 'Start Next Match' on cancel or failure, and the fullscreen gesture taken at the Start click is released on cancel exactly as on a failed start today (leaveFullscreen(taken)). Non-hosts see the lines and sounds only. Drive the button from a lobby-state field (e.g. `countdown: true` in the state broadcast) so a reconnecting or promoted host sees the right button.\n5. TIMING/TESTABILITY: no busy loops. Use a single goroutine with a timer/ticker and a cancel channel or context, guarded by m.mu like the rest of the lobby state. Make the one-second step injectable through Manager deps (e.g. a `CountdownStep time.Duration` that defaults to time.Second, as ReapEvery/ReadyTimeout do) so tests run fast. The countdown also applies to 'Start Next Match' in a post-game lobby.\n\nTESTS: Go (gateway/internal/rooms, extend lobby_test.go or add countdown_test.go with a tiny step): the start returns 202 and the four lines arrive in order with cues countdown, countdown, countdown, go before the `starting` frame; cancel mid-countdown publishes the cancel line, sends no `starting`, spawns no process, and Start works again afterwards; cancel when idle or after the go line returns 409; a non-host cannot cancel; closing the room or the host leaving cancels; PATCH and kick are refused while counting down; a spawn failure after the countdown reports an error frame to the host and restores the lobby. Update every existing test that expects handleLobbyStart to spawn synchronously (lobby_test.go, rooms_test.go, regress_test.go, postgame_test.go) to wait for the countdown with the tiny step. JS (gateway/web/play_shell_test.js / play_join_test.js mocked DOM): countdown chat lines render as system lines without a callsign; cue 'countdown' plays countdown.wav, cue 'go' plays game_start.wav, neither plays chat1; chat_history lines with cues play nothing; the host's button flips to 'Cancel Countdown' while `countdown` is true and calls the cancel endpoint; it flips back on cancel.\nUSER DECISIONS (2026-12-10) on refresh / leaving during start, all part of this task:\n6. HOST RECONNECT GRACE (applies at all times in a staging or post-game lobby, not only during a countdown). Today leaveLobby (lobby.go ~485) promotes members[0] the instant the host's socket ends (promoteLocked rotates the host token, so the refreshed host comes back as an ordinary member), and a lobby whose last member leaves ends at once (`end := lb.everJoined && !lb.starting` -> m.remove). So a host's browser refresh either loses the host role or deletes a solo lobby. Change: when the HOST's socket drops in a non-live lobby, start a grace of 15 s (injectable through Manager deps like the countdown step). During it, nobody is promoted, the lobby is not removed or reaped even with zero members (reapLobby must respect it), the state broadcast carries `host_away: true` so members see 'Host reconnecting…', and host-only actions are unavailable to everyone else. If a socket presenting a valid host token (the claimHostLocked path; the shell keeps it in sessionStorage under dxx.hostToken.<id> across reloads) joins within the grace, it becomes host again with the SAME token. No promotion happens and the grace ends. If the grace expires, do exactly what happens today: promote the longest-present member, or end the lobby if it is empty. Non-host members leaving behave exactly as today.\n7. A host socket drop during the countdown cancels it immediately (point 3) AND starts the grace (point 6), so the refreshed host returns as host to a normal lobby and can press Start again.\n8. REFRESH AFTER 'Prepare for Descent!': the launch continues; the roster was fixed when the go line was published, so a member who refreshes in the spawn window is still rostered (joinRoster / start hold). Make the reload lead back to the match. The shell remembers in sessionStorage which lobby/room id this tab was in. If after reload that room is now a running match the browser may join (DxxBrowser.checkJoin / join-check says ok), it shows a prominent 'Your match has started — Join' prompt. One click provides the fullscreen/audio gesture and joins via the existing join path, so no auto-boot happens without a gesture. If the match is gone or refuses, fall back silently to the normal list. Clear the remembered id when the player leaves the lobby on purpose, is kicked, the lobby closes, or they enter the match.\nTESTS for 6-8: Go: host drop then reconnect with its token within the grace keeps host and token, with no promotion and no host_token frame to others; grace expiry promotes members[0] (busy lobby) or removes the lobby (solo); a solo lobby survives a host refresh within the grace, and reapLobby skips it; host drop mid-countdown cancels (cancel line, no starting, no spawn) and the reconnecting host can Start again; a member refresh during the spawn window stays in joinRoster/startHoldRoster. JS: a reload with a remembered room id that is now a joinable match shows the Join prompt, and clicking it joins; a remembered lobby still in staging reopens the lobby window as today; the remembered id is cleared on deliberate leave/kick/close/match entry; members see 'Host reconnecting…' while host_away is true. Do not commit.",
+      "depends_on": [
+        "L-12"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby_test.go",
+        "gateway/internal/rooms/countdown_test.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/internal/rooms/regress_test.go",
+        "gateway/internal/rooms/postgame_test.go",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/browser.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/assets/sounds/countdown.wav",
+        "gateway/web/play/assets/sounds/game_start.wav",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js",
+        "gateway/internal/rooms/lobby_grace_test.go"
+      ],
+      "acceptance_criteria": [
+        "Host Start triggers a gateway-driven countdown: chat lines '3', '2', '1' one second apart, then 'Prepare for Descent!', then the existing launch (starting frames), seen by every lobby member at the same time.",
+        "Every member hears assets/sounds/countdown.wav on each number and assets/sounds/game_start.wav on 'Prepare for Descent!', instead of the chat1 sound; history replays never play cues. Both WAVs are byte-identical copies of the files in C:\\Users\\bbrown\\Downloads.",
+        "Spawn failure after the countdown reaches the host as a lobby error and restores the lobby; post-game 'Start Next Match' uses the same countdown.",
+        "New and updated Go and JS tests cover ordering, cues, cancel paths, refusals and failure; go test -race for ./internal/rooms and ./cmd/dxx-gateway passes; the shell and join node suites pass.",
+        "The host can cancel before the go line ('Cancel Countdown' button / POST /api/rooms/{id}/start/cancel). Cancel posts a cancel line, launches nothing, restores Start and releases the fullscreen gesture. A host socket drop also cancels. The host's Close during the countdown cancels and closes the lobby for everyone; after the go line Close is refused. Settings PATCHes and kicks are refused while counting down.",
+        "Host reconnect grace (15 s, injectable): a host refresh or socket drop in a non-live lobby neither promotes anyone nor deletes a solo lobby; the same browser reclaims host with the same token within the grace; members see 'Host reconnecting…'; on expiry the old behaviour applies (promote, or end if empty).",
+        "A player who refreshes after 'Prepare for Descent!' stays rostered and, after the reload, gets a one-click 'Your match has started — Join' prompt that joins the match; otherwise the shell falls back to the list."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+        "cmp gateway/web/play/assets/sounds/countdown.wav /c/Users/bbrown/Downloads/countdown.wav && cmp gateway/web/play/assets/sounds/game_start.wav /c/Users/bbrown/Downloads/game_start.wav"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Gateway lobby state machine with timers, cancellation and concurrency plus shell UI/sounds. User preference (2026-12-10): Sonnet medium implements, Sonnet high reviews. Scope grew with host reconnect grace and post-go rejoin; escalate the implementor to smart if review fails."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "history": [],
+      "total_duration_sec": 0,
+      "blocked_reason": null
     }
   ]
 }

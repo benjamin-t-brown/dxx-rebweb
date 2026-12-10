@@ -15,6 +15,7 @@
 
 #include "dxxsconf.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -155,11 +156,45 @@ public:
 	bool open(const uint16_t port) override
 	{
 		close();
+		in_addr bind_v4{};
+		in6_addr bind_v6{};
+		bool have_v4 = false, have_v6 = false;
+		if (!m_options.bind_address.empty())
+		{
+			if (inet_pton(AF_INET, m_options.bind_address.c_str(), &bind_v4) == 1)
+				have_v4 = true;
+#if DXX_USE_IPv6
+			else if (inet_pton(AF_INET6, m_options.bind_address.c_str(), &bind_v6) == 1)
+				have_v6 = true;
+#endif
+			else
+				return false;
+		}
+		(void)bind_v6;
+		(void)have_v6;
+		if (have_v4)
+		{
+			const auto s = socket(AF_INET, SOCK_DGRAM, 0);
+			if (s == invalid_native_socket)
+				return false;
+			sockaddr_in local{};
+			local.sin_family = AF_INET;
+			local.sin_port = htons(port);
+			local.sin_addr = bind_v4;
+			if (bind(s, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) < 0)
+			{
+				close_native_socket(s);
+				return false;
+			}
+			m_ipv4_socket = true;
+			return finish_open(s);
+		}
+		m_ipv4_socket = false;
 		const auto s = socket(socket_family, SOCK_DGRAM, 0);
 		if (s == invalid_native_socket)
 			return false;
 #if DXX_USE_IPv6
-		if (m_options.dual_stack)
+		if (m_options.dual_stack && !have_v6)
 		{
 			const int ipv6_only = 0;
 			if (setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&ipv6_only), sizeof(ipv6_only)) < 0 && m_options.require_dual_stack)
@@ -171,7 +206,10 @@ public:
 		sockaddr_in6 local{};
 		local.sin6_family = AF_INET6;
 		local.sin6_port = htons(port);
-		local.sin6_addr = IN6ADDR_ANY_INIT;
+		if (have_v6)
+			local.sin6_addr = bind_v6;
+		else
+			local.sin6_addr = IN6ADDR_ANY_INIT;
 #else
 		sockaddr_in local{};
 		local.sin_family = AF_INET;
@@ -183,6 +221,10 @@ public:
 			close_native_socket(s);
 			return false;
 		}
+		return finish_open(s);
+	}
+	bool finish_open(const native_socket s)
+	{
 		if (m_options.broadcast)
 		{
 			const int bcast{1};
@@ -213,7 +255,21 @@ public:
 		if (!e)
 			return -1;
 		sockaddr_buffer to;
-		if (!sockaddr_from_address(e->address, to))
+		auto address = e->address;
+		/* An IPv4 socket (bound to an IPv4 literal) cannot send to an
+		 * IPv4-mapped IPv6 peer address, so unmap it.
+		 */
+		if (m_ipv4_socket && address.family == address_family::ipv6 &&
+			std::all_of(address.ip.begin(), address.ip.begin() + 10, [](const uint8_t b) { return !b; }) &&
+			address.ip[10] == 0xff && address.ip[11] == 0xff)
+		{
+			const auto port = address.port;
+			address = {};
+			address.family = address_family::ipv4;
+			address.port = port;
+			std::memcpy(address.ip.data(), e->address.ip.data() + 12, 4);
+		}
+		if (!sockaddr_from_address(address, to))
 			return -1;
 		m_peers.touch(peer_index(peer));
 		return sendto(m_socket, reinterpret_cast<const char *>(data.data()), static_cast<int>(data.size()), 0, &to.sa, to.len);
@@ -259,9 +315,26 @@ public:
 private:
 	udp_transport_options m_options;
 	native_socket m_socket{invalid_native_socket};
+	bool m_ipv4_socket{false};
 	peer_registry m_peers;
 };
 
+}
+
+bool valid_udp_bind_address(const std::string_view text)
+{
+	if (text.empty())
+		return true;
+	const std::string z{text};
+	in_addr v4;
+	if (inet_pton(AF_INET, z.c_str(), &v4) == 1)
+		return true;
+#if DXX_USE_IPv6
+	in6_addr v6;
+	return inet_pton(AF_INET6, z.c_str(), &v6) == 1;
+#else
+	return false;
+#endif
 }
 
 std::unique_ptr<datagram_transport> make_udp_transport(const udp_transport_options &options)

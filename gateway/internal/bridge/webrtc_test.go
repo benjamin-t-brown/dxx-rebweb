@@ -91,8 +91,10 @@ func newRTCTestClient(t *testing.T, lite bool) (*webrtc.PeerConnection, *webrtc.
 	return pc, dc
 }
 
-func TestWebRTCPublicIPCandidateOnWildcardMux(t *testing.T) {
-	probe, err := net.ListenUDP("udp", &net.UDPAddr{})
+// The mux binds loopback (a wildcard bind makes Windows Firewall prompt for
+// every fresh test binary); the NAT 1:1 rewrite is independent of the bind.
+func TestWebRTCPublicIPCandidateRewrite(t *testing.T) {
+	probe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestWebRTCPublicIPCandidateOnWildcardMux(t *testing.T) {
 	_ = probe.Close()
 
 	const publicIP = "203.0.113.10"
-	rtc, err := dxxrtc.Listen(dxxrtc.Config{Port: port, PublicIP: publicIP})
+	rtc, err := dxxrtc.Listen(dxxrtc.Config{Port: port, ListenIP: "127.0.0.1", PublicIP: publicIP})
 	if err != nil {
 		t.Fatal(err)
 	}

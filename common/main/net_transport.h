@@ -770,7 +770,15 @@ struct udp_transport_options
 	 * socket that stays IPv6-only is accepted.
 	 */
 	bool require_dual_stack{false};
+	/* IPv4 or IPv6 literal to bind instead of the wildcard.  Empty binds the
+	 * wildcard (dual-stack where available).  An IPv4 literal makes an IPv4
+	 * socket; an IPv6 literal makes an IPv6-only socket.
+	 */
+	std::string bind_address{};
 };
+
+/* True when text is empty (wildcard) or an IPv4/IPv6 literal. */
+bool valid_udp_bind_address(std::string_view text);
 
 std::unique_ptr<datagram_transport> make_udp_transport(const udp_transport_options & = {});
 

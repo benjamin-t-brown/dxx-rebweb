@@ -40,7 +40,7 @@ void dedicated_request_intermission();
 void dedicated_level_ready();
 
 /* gateway_socket (Unix path) or gateway_port (loopback TCP) enables the dxx-gateway link for web clients. */
-bool dedicated_udp_open(uint16_t port, int admin_fd, std::string_view gateway_socket = {}, uint16_t gateway_port = 0);
+bool dedicated_udp_open(uint16_t port, int admin_fd, std::string_view gateway_socket = {}, uint16_t gateway_port = 0, std::string_view udp_bind_address = {});
 void dedicated_udp_wait(int milliseconds);
 void dedicated_udp_close();
 /* The single match is over and its result is published.  The following close

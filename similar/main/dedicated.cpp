@@ -45,6 +45,7 @@
 #include "gameseq.h"
 #include "inferno.h"
 #include "mission.h"
+#include "net_transport.h"
 #include "net_udp.h"
 #include "net_udp_v17.h"
 #include "net_anticheat.h"
@@ -86,6 +87,8 @@ struct server_config
 	unsigned vote_time = 20;
 	::dcx::mapvote::config mapvote;
 	uint16_t udp_port = UDP_PORT_DEFAULT;
+	/* Empty binds the wildcard.  Tests and loopback-only rooms set a literal. */
+	std::string udp_bind_address;
 	bool shareware = true;
 	/* Public always-active servers stay clean by pruning stale disconnected
 	 * slots.  Private/player-created rooms retain them as greyed-out entries.
@@ -296,6 +299,9 @@ server_config read_config(const std::string &path)
 		config.mapvote.allow_extend_current = root["allow_extend_current"].asBool();
 	}
 	config.udp_port = static_cast<uint16_t>(unsigned_value("udp_port", config.udp_port, 1, UINT16_MAX));
+	config.udp_bind_address = string_value("udp_bind_address", {});
+	if (!::dcx::net_transport::valid_udp_bind_address(config.udp_bind_address))
+		throw std::runtime_error("udp_bind_address must be empty or an IPv4/IPv6 address literal");
 	config.admin_socket = string_value("admin_socket_path", {});
 	config.admin_rpc_socket = string_value("admin_rpc_socket", {});
 	config.admin_rpc_port = static_cast<uint16_t>(unsigned_value("admin_rpc_port", 0, 0, UINT16_MAX));
@@ -1774,7 +1780,7 @@ int run_dedicated_server(char *base_hog)
 
 		init_game();
 		InterfaceUniqueState.PilotName = "Server";
-		if (!dedicated_udp_open(config.udp_port, admin.descriptor(), config.gateway_ipc_socket, config.gateway_ipc_port))
+		if (!dedicated_udp_open(config.udp_port, admin.descriptor(), config.gateway_ipc_socket, config.gateway_ipc_port, config.udp_bind_address))
 			throw std::runtime_error("Cannot start UDP listener on port " + std::to_string(config.udp_port));
 		struct udp_cleanup
 		{
