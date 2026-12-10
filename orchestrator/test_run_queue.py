@@ -613,6 +613,12 @@ class TestFastPath(unittest.TestCase):
         queue["tasks"][0]["review"] = "sometimes"
         self.assertTrue(any("invalid review mode" in e for e in rq.validate_queue(queue, self.models_cfg)))
 
+    @unittest.skipUnless(rq.os.name == "nt", "Windows PATH handling")
+    def test_verify_prefix_puts_ucrt64_ahead_of_git_mingw64(self) -> None:
+        env = {"PATH": r"C:\progs\emsdk;C:\progs\msys2\ucrt64\bin;C:\Windows\system32"}
+        self.assertEqual(rq._verify_path_prefix(env), 'export PATH="/c/progs/msys2/ucrt64/bin:$PATH"; ')
+        self.assertEqual(rq._verify_path_prefix({"PATH": r"C:\Windows\system32"}), "")
+
 
 if __name__ == "__main__":
     unittest.main()

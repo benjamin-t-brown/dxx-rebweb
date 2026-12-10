@@ -1098,6 +1098,20 @@ def _verify_shell() -> list[str]:
     return ["cmd.exe", "/d", "/c"]
 
 
+def _verify_path_prefix(env: dict[str, str]) -> str:
+    """Git for Windows' bash.exe puts its own /mingw64/bin (an older libstdc++
+    and libwinpthread) ahead of the inherited PATH, so a test binary built by
+    MSYS2 UCRT64 g++ loads the wrong DLLs and dies with 0xC0000139.  Re-assert
+    the UCRT64 bin directory inside bash, ahead of everything."""
+    if os.name != "nt":
+        return ""
+    ucrt = next((p for p in env.get("PATH", "").split(";") if p.lower().rstrip("\\/").endswith(r"ucrt64\bin")), "")
+    if len(ucrt) < 3 or ucrt[1] != ":":
+        return ""
+    drive, rest = ucrt[0].lower(), ucrt[2:].rstrip("\\/").replace("\\", "/")
+    return f'export PATH="/{drive}{rest}:$PATH"; '
+
+
 def default_verifier(commands: list[str], repo_root: Path, attempt_dir: Path, timeout_sec: int) -> VerifyResult:
     """Run a task's verification commands once, in order, stopping at the first
     failure.  The orchestrator owns this gate so a failing build or test goes
@@ -1107,6 +1121,7 @@ def default_verifier(commands: list[str], repo_root: Path, attempt_dir: Path, ti
     env = prepare_child_env()
     env.setdefault("SDL_VIDEODRIVER", "dummy")
     shell = _verify_shell()
+    prefix = _verify_path_prefix(env) if shell[0].endswith("bash.exe") else ""
     results: list[dict[str, Any]] = []
     started = dt.datetime.now(dt.timezone.utc)
     ok = True
@@ -1115,7 +1130,7 @@ def default_verifier(commands: list[str], repo_root: Path, attempt_dir: Path, ti
             t0 = dt.datetime.now(dt.timezone.utc)
             print(f"  {paint('[VERIFY]', ANSI_CYAN)} {cmd}")
             try:
-                proc = subprocess.run(shell + [cmd], cwd=str(repo_root), env=env, capture_output=True, text=True,
+                proc = subprocess.run(shell + [prefix + cmd], cwd=str(repo_root), env=env, capture_output=True, text=True,
                                       encoding="utf-8", errors="replace", timeout=timeout_sec, check=False)
                 code, out = proc.returncode, (proc.stdout or "") + (proc.stderr or "")
             except subprocess.TimeoutExpired as exc:
