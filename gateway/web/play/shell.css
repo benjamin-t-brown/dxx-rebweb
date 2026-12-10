@@ -108,6 +108,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #launch #singleplayer #launch-windowed { font-size: 32px; }
 #launch-note { max-width: 38em; margin: 6px 24px 0; color: #ccc; line-height: 1.5; text-align: center; }
 #footer-note { padding: 8px 16px; color: #888; border-top: 1px solid #222; text-align: center; }
+#footer-note a { color: #aaa; text-decoration: none; }
+#footer-note a:hover, #footer-note a:focus-visible { text-decoration: underline; }
 
 /* Descent menu labels.  Any element with data-bitmap="<scale>" (the attribute name is
    historic; it now picks a size) is set in DescMenu, a fan-made freeware imitation of
@@ -238,7 +240,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .cg-box label[hidden] { display: none; }
 .pw-box input, .cg-box input, .cg-box select { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; font: inherit; color: #fff; background: #000; border: 1px solid #555; padding: 4px 6px; }
 .pw-box p { margin: 0 0 6px; color: #ddd; }
-#launch .modal-box h2[data-bitmap] { font-size: clamp(28px, 7vw, 56px); text-transform: uppercase; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+#launch .modal-box h2[data-bitmap] { font-size: clamp(24px, 6vw, 46px); text-transform: uppercase; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 .modal-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 #pw-form button[type="submit"], #create-form button[type="submit"] { margin-top: 12px; }
 /* Padlock beside the name of a password-protected server. */

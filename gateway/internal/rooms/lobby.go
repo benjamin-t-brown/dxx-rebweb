@@ -29,6 +29,7 @@ import (
 	"github.com/dxx-rebirth/dxx-gateway/internal/joinauth"
 	"github.com/dxx-rebirth/dxx-gateway/internal/registry"
 	"github.com/dxx-rebirth/dxx-gateway/internal/rpcclient"
+	"github.com/dxx-rebirth/dxx-gateway/internal/wskeepalive"
 )
 
 const (
@@ -811,7 +812,8 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 			account = login.UserID
 		}
 	}
-	addr, _ := netip.ParseAddr(m.deps.ClientIP(req))
+	ip := m.deps.ClientIP(req)
+	addr, _ := netip.ParseAddr(ip)
 	m.mu.Lock()
 	r := m.rooms[id]
 	public := r == nil || !r.unlisted
@@ -825,7 +827,7 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "no such room", http.StatusNotFound)
 		return
 	}
-	if m.banned(Requester{IP: m.deps.ClientIP(req), Session: sid, Account: account}, public) {
+	if m.banned(Requester{IP: ip, Session: sid, Account: account}, public) {
 		http.Error(w, "this address or session is banned from the gateway", http.StatusForbidden)
 		return
 	}
@@ -880,6 +882,7 @@ func (m *Manager) handleLobbyWS(w http.ResponseWriter, req *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(lobbyFrameMax)
 	go writeLobby(ctx, c, mem)
+	go wskeepalive.Run(ctx, c)
 	for {
 		typ, data, err := c.Read(ctx)
 		if err != nil {

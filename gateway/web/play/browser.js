@@ -1,5 +1,5 @@
 /*
- * Web Server Browser logic: polling GET /api/servers, RTT measurement with
+ * Web Server Browser logic: server streams and fallback, RTT measurement with
  * GET /api/ping, and search/filter.  Rendering lives in shell.js.
  */
 (function (root) {
@@ -65,12 +65,73 @@
 		return Math.round(times[times.length >> 1]);
 	}
 
-	async function fetchServers(deps, base) {
-		const r = await deps.fetch((base || '') + '/api/servers', {cache: 'no-store'});
-		if (!r.ok)
-			throw new Error('HTTP ' + r.status);
-		const body = await r.json();
-		return Array.isArray(body.servers) ? body.servers : [];
+	// List and room watches share retry and teardown behavior. EventSource
+	// handles transient reconnects using the server's retry hint.
+	function watchListing(id, receive, onError) {
+		const path = '/api/servers';
+		const encoded = id ? encodeURIComponent(id) : '';
+		let source, timer, request;
+		let failures = 0;
+		let stopped = false;
+
+		async function poll() {
+			if (stopped)
+				return;
+			if (!root.document.hidden) {
+				request = root.AbortController ? new root.AbortController() : null;
+				try {
+					const r = await root.fetch(path + (encoded ? '/' + encoded : ''), {
+						cache: 'no-store', signal: request ? request.signal : undefined,
+					});
+					if (!r.ok)
+						throw new Error('HTTP ' + r.status);
+					const listing = await r.json();
+					if (!stopped)
+						receive(listing);
+				} catch (e) {
+					if (!stopped && onError)
+						onError(e);
+				} finally {
+					request = null;
+				}
+			}
+			if (!stopped)
+				timer = root.setTimeout(poll, id ? 15000 : 30000);
+		}
+
+		if (root.EventSource) {
+			try {
+				source = new root.EventSource(path + '/stream' + (encoded ? '?id=' + encoded : ''));
+			} catch (e) { /* use the fallback when a stream cannot be created */ }
+		}
+		if (source) {
+			source.addEventListener(id ? 'server' : 'servers', function (event) {
+				if (stopped || !source)
+					return;
+				const listing = JSON.parse(event.data);
+				failures = 0;
+				receive(listing);
+			});
+			source.onerror = function () {
+				if (stopped || !source)
+					return;
+				if (++failures < 3 && source.readyState !== 2)
+					return;
+				source.close();
+				source = null;
+				poll();
+			};
+		} else
+			poll();
+
+		return function () {
+			stopped = true;
+			if (source)
+				source.close();
+			root.clearTimeout(timer);
+			if (request)
+				request.abort();
+		};
 	}
 
 	/*
@@ -263,7 +324,7 @@
 	}
 
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes, measureRtt: measureRtt,
-		fetchServers: fetchServers, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
+		watchListing: watchListing, formatRtt: formatRtt, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
 		isLobby: isLobby, isPostGame: isPostGame, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
 		inviteUrl: inviteUrl, inviteRoomId: inviteRoomId, chatLabel: chatLabel,
 		lobbyUrl: lobbyUrl, lobbyHostCall: lobbyHostCall};

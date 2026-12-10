@@ -46,8 +46,9 @@ import (
 //	  "public_ws_base": "wss://play.example.com",
 //	  "webrtc_udp_port": 8443,
 //	  "webrtc_public_ip": "203.0.113.10",
+//	  "webrtc_public_ip_env": "DXX_WEBRTC_PUBLIC_IP",
 //	  "allowed_origins": ["play.example.com"],
-//	  "trusted_proxies": ["127.0.0.1/32"],
+//	  "trusted_proxies": ["172.31.10.1/32"],
 //	  "heartbeat_token_env": "DXX_GATEWAY_HEARTBEAT_TOKEN",
 //	  "admin": {"enabled": true, "listen": "127.0.0.1:8081",
 //	            "password_hash_env": "DXX_ADMIN_PASSWORD_HASH",
@@ -72,6 +73,10 @@ import (
 //	}
 //
 // Endpoints are "unix:/path" or "tcp:127.0.0.1:port".
+// If the environment variable named by webrtc_public_ip_env is non-empty,
+// its value overrides webrtc_public_ip.
+// For host Caddy through Docker NAT, trust the Compose network gateway address
+// and have Caddy set X-Forwarded-For from the verified client address.
 type fileConfig struct {
 	Admin       *adminConfig `json:"admin,omitempty"`
 	Web         *webConfig   `json:"web,omitempty"`
@@ -85,6 +90,7 @@ type fileConfig struct {
 	PublicWSBase      string                  `json:"public_ws_base"`
 	WebRTCUDPPort     int                     `json:"webrtc_udp_port"`  // zero disables WebRTC
 	WebRTCPublicIP    string                  `json:"webrtc_public_ip"` // optional advertised address for NAT
+	WebRTCPublicIPEnv string                  `json:"webrtc_public_ip_env"`
 	AllowedOrigins    []string                `json:"allowed_origins"`
 	AllowEmptyOrigin  bool                    `json:"allow_empty_origin"`
 	TrustedProxies    []string                `json:"trusted_proxies"`
@@ -241,7 +247,7 @@ func run() error {
 	if app.admin != nil {
 		servers = append(servers, newHTTPServer(cfg.Admin.Listen, app.admin))
 	}
-	return serveHTTP(ctx, servers, app.bridge)
+	return serveHTTP(ctx, servers, app.bridge, reg.CloseStreams)
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
@@ -254,7 +260,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func serveHTTP(ctx context.Context, servers []*http.Server, br *bridge.Bridge) error {
+func serveHTTP(ctx context.Context, servers []*http.Server, br *bridge.Bridge, closeStreams func()) error {
 	serveErrors := make(chan error, len(servers))
 	for _, server := range servers {
 		go func() {
@@ -267,6 +273,7 @@ func serveHTTP(ctx context.Context, servers []*http.Server, br *bridge.Bridge) e
 	case <-ctx.Done():
 	case serveErr = <-serveErrors:
 	}
+	closeStreams()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -431,7 +438,11 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 		}
 		return publicLookup(id)
 	}
-	rtc, err := webrtc.Listen(webrtc.Config{Port: cfg.WebRTCUDPPort, PublicIP: cfg.WebRTCPublicIP})
+	publicIP := cfg.WebRTCPublicIP
+	if envIP := os.Getenv(cfg.WebRTCPublicIPEnv); envIP != "" {
+		publicIP = envIP
+	}
+	rtc, err := webrtc.Listen(webrtc.Config{Port: cfg.WebRTCUDPPort, PublicIP: publicIP})
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +540,7 @@ func buildApp(cfg fileConfig) (result *app, err error) {
 	}
 
 	if cfg.Admin != nil && cfg.Admin.Enabled {
-		ah, err := buildAdmin(cfg, cat, br, auth, banTable, out.rooms, replayStore)
+		ah, err := buildAdmin(cfg, cat, clientIP, auth, banTable, out.rooms, replayStore)
 		if err != nil {
 			return nil, err
 		}
@@ -579,7 +590,7 @@ func buildLogin(cfg fileConfig) (*auth.Gate, error) {
 	})
 }
 
-func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *joinauth.Store, banTable *bans.Table, rm *rooms.Manager, replayStore *replays.Store) (*admin.Admin, error) {
+func buildAdmin(cfg fileConfig, cat *missions.Catalog, clientIP func(*http.Request) string, auth *joinauth.Store, banTable *bans.Table, rm *rooms.Manager, replayStore *replays.Store) (*admin.Admin, error) {
 	ac := cfg.Admin
 	acfg := admin.Config{
 		Missions:      cat.List,
@@ -587,12 +598,7 @@ func buildAdmin(cfg fileConfig, cat *missions.Catalog, br *bridge.Bridge, auth *
 		Passwords:     auth,
 		Bans:          banTable,
 		Replays:       replayStore,
-		ClientIP: func(r *http.Request) string {
-			if ip, ok := br.ClientIP(r); ok {
-				return ip.String()
-			}
-			return r.RemoteAddr
-		},
+		ClientIP:      clientIP,
 	}
 	if rm != nil {
 		acfg.Source = func() []admin.Server {

@@ -1,0 +1,12 @@
+dxx.revirtualis.com {
+	log {
+		output file /var/log/caddy/dxx.revirtualis.com.json
+		format json
+	}
+
+	reverse_proxy 127.0.0.1:8090 {
+		# The host's global servers block resolves this from trusted Cloudflare peers.
+		header_up X-Forwarded-For {client_ip}
+		stream_close_delay 5m
+	}
+}

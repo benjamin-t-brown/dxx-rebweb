@@ -204,6 +204,39 @@ func TestForwardedIPOnlyFromTrustedProxy(t *testing.T) {
 	}
 }
 
+func TestClientIPBehindHostProxy(t *testing.T) {
+	b := New(Config{TrustedProxies: []netip.Prefix{
+		netip.MustParsePrefix("172.31.10.1/32"),
+		netip.MustParsePrefix("192.0.2.2/32"),
+	}}, nil)
+	const gateway = "172.31.10.1:52310"
+	for _, tt := range []struct {
+		name string
+		peer string
+		xff  []string
+		want string
+	}{
+		{"host Caddy", gateway, []string{"203.0.113.9"}, "203.0.113.9"},
+		{"spoofed prefix and trusted suffix", gateway, []string{"198.51.100.8", "203.0.113.9, 192.0.2.2"}, "203.0.113.9"},
+		{"malformed spoofed prefix", gateway, []string{"bogus, ::ffff:203.0.113.9"}, "203.0.113.9"},
+		{"untrusted direct peer", "198.51.100.3:52310", []string{"203.0.113.9"}, "198.51.100.3"},
+		{"missing header", gateway, nil, "172.31.10.1"},
+		{"malformed rightmost hop", gateway, []string{"198.51.100.8, bogus"}, "172.31.10.1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.RemoteAddr = tt.peer
+			for _, value := range tt.xff {
+				req.Header.Add("X-Forwarded-For", value)
+			}
+			ip, ok := b.ClientIP(req)
+			if !ok || ip.String() != tt.want {
+				t.Fatalf("ClientIP = %v, %t; want %s", ip, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestOriginChecks(t *testing.T) {
 	f := newFake(t, false)
 	_, s := setup(t, Config{AllowedOrigins: []string{"*.example.com", "https://exact.test"}}, f)

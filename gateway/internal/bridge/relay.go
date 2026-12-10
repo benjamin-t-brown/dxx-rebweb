@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/dxx-rebirth/dxx-gateway/internal/webrtc"
+	"github.com/dxx-rebirth/dxx-gateway/internal/wskeepalive"
 )
 
 const maxSignalSize = 16 << 10
@@ -134,6 +135,7 @@ func (b *Bridge) relay(parent context.Context, l *link, s *session, c *websocket
 	}
 	wsIn := make(chan wsMessage)
 	go readMessages(ctx, c, b.cfg.MaxFrame, signals, wsIn)
+	go wskeepalive.Run(ctx, c)
 
 	// Keep signaling and reliable game traffic ordered without waiting
 	// for WebSocket writes in the relay. End a session that cannot keep

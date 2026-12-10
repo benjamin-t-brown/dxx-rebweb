@@ -46,6 +46,7 @@ const matches = (node, sel) => {
 	if (sel === '[data-bitmap]') return node.dataset.bitmap !== undefined;
 	if (sel === '.modal-close') return node.classes.has('modal-close');
 	if (sel === '.game-tab') return node.classes.has('game-tab');
+	if (sel === '.mode-tab') return node.classes.has('mode-tab');
 	if (sel === '.set-tab') return node.classes.has('set-tab');
 	return false;
 };
@@ -56,6 +57,8 @@ const all = (root, sel) => descend(root).filter((c) => matches(c, sel));
 function makeShell(cfg, pathname, data, search, beforeShell) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
+	el('multiplayer-tab').classes.add('mode-tab');
+	el('multiplayer-tab').dataset.mode = 'multiplayer';
 	const net = [];
 	const scripts = [];
 	const navigation = [];
@@ -78,14 +81,16 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	];
 	// Every WebSocket the page opens, for the lobby scenarios to drive.
 	const sockets = [];
+	const streams = [];
 	const reply = (r) => ({ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body});
 	const sandbox = {
-		console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
+		console, setTimeout: (fn, ms) => ms >= 15000 ? setTimeout(fn, ms).unref() : setTimeout(fn, ms),
+		clearTimeout, performance: {now: () => 0},
 		addEventListener: () => {},
 		URLSearchParams, crypto: require('crypto').webcrypto, indexedDB: undefined,
 		location: {search: search || '?game=d2', pathname: pathname || '/', hash: '', protocol: 'https:', host: 'play.test',
 			reload() { navigation.push(['reload']); }, assign(url) { navigation.push(['assign', url]); }},
-		history: {replaceState(state, title, url) { navigation.push(['replace', url]); }},
+		history: {replaceState(state, title, url) { navigation.push(['replace', url]); }, pushState() {}},
 		localStorage: {getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v))},
 		sessionStorage: {getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)),
 			removeItem: (k) => session.delete(k)},
@@ -126,6 +131,23 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
+	sandbox.EventSource = class {
+		constructor(url) {
+			this.url = url; this.handlers = {}; this.readyState = 0;
+			streams.push(this);
+		}
+		addEventListener(type, handler) {
+			this.handlers[type] = handler;
+			if (type === 'servers')
+				queueMicrotask(() => { if (this.readyState !== 2) this.emit(type, {servers: SERVERS}); });
+		}
+		emit(type, listing) {
+			this.readyState = 1;
+			this.handlers[type]({data: JSON.stringify(listing)});
+		}
+		drop() { this.readyState = 0; this.onerror(); }
+		close() { this.readyState = 2; }
+	};
 	sandbox.window = sandbox;
 	sandbox.window.fetch = sandbox.fetch;
 	sandbox.window.indexedDB = undefined;
@@ -146,7 +168,7 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
 	// index.html checks "Wait in lobby until I click Start" by default.
 	el('cg-lobby').checked = true;
-	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, servers: SERVERS, session, hostTokenCalls, navigation, settle: async () => { await settle(); await settle(); }};
+	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, streams, servers: SERVERS, session, hostTokenCalls, navigation, settle: async () => { await settle(); await settle(); }};
 }
 
 // A WebSocket stand-in.  The scenario opens it, sends it events and reads what the page sent; nothing real connects.
@@ -559,13 +581,14 @@ async function dataGateScenarios() {
 	await new Promise((r) => setTimeout(r, 20));
 	for (const id of ['launch-fullscreen', 'launch-windowed', 'btn-create'])
 		assert.strictEqual(el(id).disabled, false, id + ' stays clickable without game data');
-	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join stays clickable without game data');
-
 	el('launch-fullscreen').listeners.click();
 	assert.strictEqual(el('data-modal').hidden, false, 'Start opens Game Data without data');
 	assert.strictEqual(scripts.length, 0, 'nothing boots without game data');
 	sandbox.DxxShell.closeModals();
 
+	el('multiplayer-tab').listeners.click();
+	await wait();
+	assert.strictEqual(joinButton(shell, 'Open Arena').disabled, false, 'Join stays clickable without game data');
 	el('btn-create').listeners.click();
 	assert.strictEqual(el('data-modal').hidden, false, 'Create Game opens Game Data without data');
 	assert.strictEqual(el('create-modal').hidden, true, 'the create form does not open without data');
@@ -646,6 +669,8 @@ async function demoOnlyScenarios() {
 	assert.strictEqual(el('data-modal').hidden, false, 'Start opens Game Data');
 	assert.ok(el('data-detail').text.startsWith('Retail Data Needed: load your Descent 2 retail .zip first.'), el('data-detail').text);
 	sandbox.DxxShell.closeModals();
+	el('multiplayer-tab').listeners.click();
+	await wait();
 	store.set('dxx.callsign', 'Ace');
 	await joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
 	assert.strictEqual(el('data-modal').hidden, false, 'Join opens Game Data');
@@ -1406,18 +1431,44 @@ async function roomExitScenarios() {
 	await staticServer.settle();
 	assert.deepStrictEqual(exitEngine(staticServer), ['reload'], 'a static-server guest returns to the browser');
 
-	const polling = await openPage(Object.assign({}, live));
-	joinButton(polling, live.name).listeners.click({stopPropagation() {}});
-	await polling.settle();
-	let poll;
-	polling.sandbox.setInterval = (fn, delay) => { if (delay === 4000) poll = fn; return 1; };
-	const module = polling.sandbox.Module;
+	const watching = await openPage(Object.assign({}, live));
+	joinButton(watching, live.name).listeners.click({stopPropagation() {}});
+	await watching.settle();
+	const module = watching.sandbox.Module;
 	module.dxxWebConnectServer = () => true;
 	module.postRun[0]();
-	polling.servers.find((s) => s.id === live.id).state = 'postgame';
-	await poll();
+	const watch = watching.streams.at(-1);
+	assert.strictEqual(watch.url, '/api/servers/stream?id=room-match');
+	watch.emit('server', live);
+	assert.deepStrictEqual(watching.navigation, []);
+	watch.emit('server', Object.assign({}, live, {state: 'postgame'}));
+	assert.strictEqual(watch.readyState, 2, 'redirect closes the room stream');
+	assert.deepStrictEqual(watching.navigation, [['assign', lobbyURL]], 'the room stream sends the player to the post-game lobby');
 	module.onExit(0);
-	assert.deepStrictEqual(polling.navigation, [['assign', lobbyURL]], 'the post-game poll and engine exit share one return');
+	assert.deepStrictEqual(watching.navigation, [['assign', lobbyURL]], 'the room stream and engine exit share one return');
+
+	const roomClock = listingClock();
+	const fallback = makeShell(cfg, '/', true, undefined, roomClock.install);
+	fallback.servers.push(Object.assign({}, live));
+	await fallback.settle();
+	joinButton(fallback, live.name).listeners.click({stopPropagation() {}});
+	await fallback.settle();
+	fallback.sandbox.Module.dxxWebConnectServer = () => true;
+	fallback.sandbox.Module.postRun[0]();
+	const fallbackWatch = fallback.streams.at(-1);
+	fallbackWatch.drop();
+	fallbackWatch.drop();
+	fallbackWatch.drop();
+	await fallback.settle();
+	const roomReads = () => fallback.net.filter((req) => req.url === '/api/servers/room-match').length;
+	assert.strictEqual(roomReads(), 1);
+	fallback.servers.at(-1).state = 'postgame';
+	await roomClock.tick(14999);
+	assert.strictEqual(roomReads(), 1);
+	assert.deepStrictEqual(fallback.navigation, []);
+	await roomClock.tick(1);
+	assert.strictEqual(roomReads(), 2);
+	assert.deepStrictEqual(fallback.navigation, [['assign', lobbyURL]], 'the room fallback checks again after 15 seconds');
 
 	const returned = await openPage(live, lobbyURL.slice(1));
 	const ws = returned.sockets[0];
@@ -1430,7 +1481,7 @@ async function roomExitScenarios() {
 	assert.strictEqual(returned.el('lb-rejoin').hidden, true);
 	assert.strictEqual(returned.el('lb-start').hidden, true, 'the guest has no Start control after the match');
 
-	// The same engine exit at match end opens the existing post-game lobby even before the poll runs.
+	// The engine exit can open the post-game lobby before the room stream reports it.
 	const staging = await guestLobbyShell('Lobby Open');
 	staging.ws.receive(lobbyState({id: 'room-open', host: 'Rival'}));
 	staging.ws.receive({type: 'starting', ws_url: '/ws/game/room-open'});
@@ -1993,7 +2044,114 @@ async function matchLobbyScenarios() {
 	}
 }
 
+function listingClock() {
+	let now = 0;
+	const timers = new Map();
+	return {
+		install(sandbox) {
+			const {setTimeout, clearTimeout} = sandbox;
+			sandbox.performance.now = () => now;
+			sandbox.setTimeout = (fn, delay) => {
+				if (delay < 10000)
+					return setTimeout(fn, delay);
+				const id = Symbol();
+				timers.set(id, {fn, due: now + delay});
+				return id;
+			};
+			sandbox.clearTimeout = (id) => typeof id === 'symbol' ? timers.delete(id) : clearTimeout(id);
+		},
+		async tick(ms) {
+			const end = now + ms;
+			for (;;) {
+				const next = [...timers].filter(([, timer]) => timer.due <= end)
+					.sort((a, b) => a[1].due - b[1].due)[0];
+				if (!next)
+					break;
+				const [id, timer] = next;
+				timers.delete(id);
+				now = timer.due;
+				timer.fn();
+				await settle();
+			}
+			now = end;
+		},
+	};
+}
+
+async function listingStreamScenarios() {
+	const clock = listingClock();
+	const shell = makeShell(BASE_CFG, '/', true, undefined, clock.install);
+	const {streams, net, sandbox, docListeners, servers, scripts} = shell;
+	const requests = (url) => net.filter((req) => req.url === url).length;
+	await shell.settle();
+	const first = streams[0];
+	assert.strictEqual(first.url, '/api/servers/stream');
+	assert.ok(rowFor(shell, 'Open Arena'), 'a stream snapshot renders the list');
+	assert.strictEqual(requests('/api/servers'), 0);
+	assert.strictEqual(requests('/api/ping'), 1);
+	const arena = Object.assign({}, servers[0], {name: 'Updated Arena'});
+	first.emit('servers', {servers: [arena]});
+	assert.ok(rowFor(shell, 'Updated Arena'), 'an updated snapshot replaces the old list');
+	assert.strictEqual(rowFor(shell, 'Open Arena'), undefined);
+
+	sandbox.document.hidden = true;
+	docListeners.visibilitychange();
+	assert.strictEqual(first.readyState, 2, 'hiding the tab closes the stream');
+	await clock.tick(120000);
+	assert.strictEqual(requests('/api/ping'), 1);
+	assert.strictEqual(requests('/api/servers'), 0);
+	sandbox.document.hidden = false;
+	docListeners.visibilitychange();
+	await shell.settle();
+	const resumed = streams[1];
+	assert.strictEqual(resumed.url, '/api/servers/stream');
+	assert.ok(rowFor(shell, 'Open Arena'), 'visibility resumes with a fresh snapshot');
+	assert.strictEqual(requests('/api/ping'), 2);
+	await clock.tick(59999);
+	assert.strictEqual(requests('/api/ping'), 2);
+	await clock.tick(1);
+	assert.strictEqual(requests('/api/ping'), 3);
+
+	joinButton(shell, 'Open Arena').listeners.click({stopPropagation() {}});
+	await shell.settle();
+	assert.strictEqual(scripts.length, 1);
+	assert.strictEqual(resumed.readyState, 2, 'engine boot closes the list stream');
+	await clock.tick(120000);
+	assert.strictEqual(requests('/api/ping'), 3);
+	assert.strictEqual(requests('/api/servers'), 0);
+	scripts[0].onerror();
+	await shell.settle();
+	assert.strictEqual(streams[2].url, '/api/servers/stream', 'engine load failure resumes live updates');
+
+	const fallbackClock = listingClock();
+	const fallback = makeShell(BASE_CFG, '/', true, undefined, fallbackClock.install);
+	await fallback.settle();
+	const failedStream = fallback.streams[0];
+	const listReads = () => fallback.net.filter((req) => req.url === '/api/servers').length;
+	failedStream.drop();
+	failedStream.drop();
+	assert.strictEqual(listReads(), 0, 'transient errors let EventSource reconnect');
+	failedStream.drop();
+	await fallback.settle();
+	assert.strictEqual(failedStream.readyState, 2);
+	assert.strictEqual(listReads(), 1);
+	await fallbackClock.tick(29999);
+	assert.strictEqual(listReads(), 1);
+	await fallbackClock.tick(1);
+	assert.strictEqual(listReads(), 2, 'fallback refreshes after 30 seconds');
+	fallback.sandbox.document.hidden = true;
+	fallback.docListeners.visibilitychange();
+	await fallbackClock.tick(60000);
+	assert.strictEqual(listReads(), 2);
+
+	const unsupported = makeShell(BASE_CFG, '/', true, undefined, (s) => { delete s.EventSource; });
+	await unsupported.settle();
+	assert.strictEqual(unsupported.net.filter((req) => req.url === '/api/servers').length, 1);
+	assert.ok(rowFor(unsupported, 'Open Arena'));
+}
+
 async function run() {
+	await listingStreamScenarios();
 	await lobbyScenarios();
 	await passwordScenarios();
 	await liveJoinCheckScenario();

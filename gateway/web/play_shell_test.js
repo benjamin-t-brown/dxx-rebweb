@@ -53,8 +53,15 @@ assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*14%/.test(css), 'the 
 assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server table has no spectator column');
 assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*max-width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
 assert.ok(!/#server-table\s*\{[^}]*min-width/.test(css) && !/#servers\s*\{[^}]*overflow-x:\s*auto/.test(css) && /#server-table\s*\{[^}]*table-layout:\s*fixed/.test(css), 'the server table fits its container and never scrolls horizontally');
-const footer = html.slice(at('id="footer-note"'), at('id="settings-modal"'));
-assert.ok(footer.includes('F11') && footer.includes('backtick') && footer.includes('ESC'), 'footer reminds about F11 and the backtick');
+const footer = html.slice(at('id="footer-note"') + 'id="footer-note">'.length, at('</footer>'));
+assert.strictEqual(footer.replace(/<[^>]+>/g, ''), 'This site is free software licensed under the GNU GPL v3, like DXX-Rebirth. Source code. DXX-Rebirth provided via the Revirtualis Network.');
+for (const [label, url] of [
+  ['GNU GPL v3', 'https://www.gnu.org/licenses/gpl-3.0.html'],
+  ['Source code', 'https://github.com/benjamin-t-brown/dxx-rebweb'],
+  ['Revirtualis Network', 'https://revirtualis.net'],
+]) {
+  assert.ok(footer.includes(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`), `footer links to ${label} in a new tab without opener or referrer`);
+}
 assert.ok(!/id="footer-note"[^>]*data-bitmap/.test(html) && /#footer-note\s*\{[^}]*color:\s*#888/.test(css), 'footer text matches the server-status label color');
 assert.ok(!html.includes('singleplayer-modal'), 'Singleplayer is a page, not a modal');
 const spPage = html.slice(at('id="singleplayer"'), at('id="footer-note"'));
@@ -1922,7 +1929,8 @@ const doc = {
 // The tab's session store: a booted room's host token lives here.
 const sessionMap = new Map();
 const sandbox = {
-	document: doc, console, setTimeout, clearTimeout, clearInterval, setInterval: () => 1, performance: {now: () => 0},
+	document: doc, console, setTimeout: (fn, ms) => ms >= 15000 ? setTimeout(fn, ms).unref() : setTimeout(fn, ms),
+	clearTimeout, performance: {now: () => 0},
 	URLSearchParams, location: {search: '?game=d2', pathname: '/play/', hash: '', protocol: 'https:', host: 'play.test',
 		reload: () => calls.push('reload'), assign: (u) => calls.push('assign:' + u)},
 	localStorage: {getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null), setItem: (k, v) => storeMap.set(k, String(v))},

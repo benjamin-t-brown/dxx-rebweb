@@ -91,6 +91,56 @@ func newRTCTestClient(t *testing.T, lite bool) (*webrtc.PeerConnection, *webrtc.
 	return pc, dc
 }
 
+func TestWebRTCPublicIPCandidateOnWildcardMux(t *testing.T) {
+	probe, err := net.ListenUDP("udp", &net.UDPAddr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.LocalAddr().(*net.UDPAddr).Port
+	_ = probe.Close()
+
+	const publicIP = "203.0.113.10"
+	rtc, err := dxxrtc.Listen(dxxrtc.Config{Port: port, PublicIP: publicIP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rtc.Close()
+
+	pc, _ := newRTCTestClient(t, false)
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	peer, answer, err := rtc.Answer(ctx, offer.SDP, func([]byte, bool) {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+
+	sd := webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}
+	desc, err := sd.Unmarshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, attr := range desc.MediaDescriptions[0].Attributes {
+		if attr.Key != "candidate" {
+			continue
+		}
+		fields := strings.Fields(attr.Value)
+		if len(fields) < 8 || !strings.EqualFold(fields[2], "udp") ||
+			fields[4] != publicIP || fields[5] != strconv.Itoa(port) || fields[6] != "typ" || fields[7] != "host" {
+			t.Fatalf("want UDP host candidate at %s:%d, got %q", publicIP, port, attr.Value)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("answer contained no ICE candidates")
+	}
+}
+
 func connectRTC(t *testing.T, ctx context.Context, c *websocket.Conn, port int, ignoreMessageLimit bool) (*webrtc.DataChannel, <-chan []byte) {
 	t.Helper()
 	readSignal(t, ctx, c, "webrtc-ready")

@@ -319,7 +319,6 @@
 				syncSettingsForm();
 		}).catch(function () {});
 	}
-	let pollTimer = 0;
 	const viewport = $('viewport');
 	const canvas = $('canvas');
 	const launch = $('launch');
@@ -365,6 +364,7 @@
 			tab.setAttribute('aria-selected', tab.dataset.mode === m ? 'true' : 'false');
 		if (fromTab)
 			syncTabUrl();
+		syncServerBrowser();
 	}
 
 	function append(text) {
@@ -785,18 +785,64 @@
 			+ (rtt !== null ? ' - gateway RTT ' + rtt + ' ms' : '');
 	}
 
-	async function pollServers() {
-		const deps = {fetch: window.fetch.bind(window), now: function () { return performance.now(); }};
-		try {
-			servers = await DxxBrowser.fetchServers(deps, base);
-			rtt = await DxxBrowser.measureRtt(deps, base, 3);
-		} catch (e) {
-			$('server-status').textContent = 'Server list unavailable: ' + (e && e.message || e);
+	// Request budget (apart from user actions and reconnects): one stream per
+	// visible server browser and one ping at startup, then at most one/minute.
+	// If streaming fails, list reads run at most twice/minute while visible.
+	// In-game players only open a stream for their gateway room, with up to
+	// four room reads/minute as a visible-tab fallback. Hidden tabs do no polling.
+	let stopServerWatch = null;
+	let serverBrowserReady = false;
+	let rttTimer;
+	let rttRequest;
+	let nextRttAt = 0;
+
+	async function probeRtt() {
+		if (!stopServerWatch || document.hidden || booted)
+			return;
+		const delay = nextRttAt - performance.now();
+		if (delay > 0) {
+			rttTimer = setTimeout(probeRtt, delay);
 			return;
 		}
-		if (!booted)
-			renderServers();
+		nextRttAt = performance.now() + 60000;
+		// Keep a request identity even in browsers without AbortController.
+		const request = window.AbortController ? new window.AbortController() : {};
+		rttRequest = request;
+		const deps = {
+			fetch: function (url, options) { return window.fetch(url, Object.assign(options, {signal: request.signal})); },
+			now: function () { return performance.now(); },
+		};
+		const measured = await DxxBrowser.measureRtt(deps, base, 1);
+		if (rttRequest !== request)
+			return;
+		rttRequest = null;
+		rtt = measured;
+		renderServers();
+		rttTimer = setTimeout(probeRtt, Math.max(0, nextRttAt - performance.now()));
 	}
+
+	function syncServerBrowser() {
+		if (!serverBrowserReady || mode !== 'multiplayer' || document.hidden || booted) {
+			if (stopServerWatch)
+				stopServerWatch();
+			stopServerWatch = null;
+			clearTimeout(rttTimer);
+			if (rttRequest && rttRequest.abort)
+				rttRequest.abort();
+			rttRequest = null;
+			return;
+		}
+		if (stopServerWatch)
+			return;
+		stopServerWatch = DxxBrowser.watchListing('', function (snapshot) {
+			servers = Array.isArray(snapshot.servers) ? snapshot.servers : [];
+			renderServers();
+		}, function (e) {
+			$('server-status').textContent = 'Server list unavailable: ' + (e && e.message || e);
+		});
+		probeRtt();
+	}
+	document.addEventListener('visibilitychange', syncServerBrowser);
 
 	/* ---- engine exit: back to the server browser ---- */
 
@@ -880,12 +926,13 @@
 			reloadToBrowser();
 			return;
 		}
-		// The engine exit and room poll can both observe the end of the match.
+		// The engine exit and room watch can both observe the end of the match.
 		if (room === leavingRoom)
 			return;
 		leavingRoom = room;
-		clearInterval(roomStateTimer);
-		roomStateTimer = 0;
+		if (stopRoomWatch)
+			stopRoomWatch();
+		stopRoomWatch = null;
 		leaveEngine(function () { location.assign(matchLobbyUrl(room.id)); });
 	}
 
@@ -956,7 +1003,7 @@
 			return;
 		booted = true;
 		window.dxxAllowUnload = false;
-		clearInterval(pollTimer);
+		syncServerBrowser();
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
 		closeModals();
@@ -1031,7 +1078,7 @@
 			document.body.classList.remove('in-game');
 			launch.classList.remove('hidden');
 			$('data-status').textContent = 'Cannot load the game engine (' + script.src + ').';
-			pollTimer = setInterval(pollServers, 5000);
+			syncServerBrowser();
 		};
 		document.body.appendChild(script);
 	}
@@ -1174,35 +1221,23 @@
 
 	/* ---- live game -> persistent post-game lobby ---- */
 
-	// While the engine runs in a gateway room, poll its browser entry.  When
+	// While the engine runs in a gateway room, watch its browser entry. When
 	// the match ends the room becomes a post-game lobby; reloading into that
 	// lobby's invite link shows the summary and keeps the player seated for the
 	// next round.
 	let bootRoom = null;
-	let roomStateTimer = 0;
+	let stopRoomWatch = null;
 	// The room whose engine is being left for its lobby.
 	let leavingRoom = null;
 
 	function watchBootRoom() {
-		clearInterval(roomStateTimer);
-		roomStateTimer = 0;
-		if (!bootRoom || !bootRoom.id || !bootRoom.gatewayRoom || bootRoom === leavingRoom)
-			return;
-		roomStateTimer = setInterval(pollBootRoom, 4000);
-	}
-
-	async function pollBootRoom() {
 		const room = bootRoom;
-		if (!room || !room.id || room === leavingRoom)
+		if (!room || !room.id || !room.gatewayRoom || room === leavingRoom || stopRoomWatch)
 			return;
-		try {
-			const r = await fetch('/api/servers/' + encodeURIComponent(room.id), {cache: 'no-store'});
-			if (!r.ok)
-				return;
-			const s = await r.json();
+		stopRoomWatch = DxxBrowser.watchListing(room.id, function (s) {
 			if (DxxBrowser.isPostGame(s) && bootRoom === room && room !== leavingRoom)
 				onEngineExit();
-		} catch (e) { /* retry next tick */ }
+		});
 	}
 
 	// A player who leaves a live match lands in the room's lobby window.  The page is reloaded into the room's lobby
@@ -4052,8 +4087,8 @@
 	fetch('/api/web-config').then(function (r) { return r.json(); }).catch(function () { return {shareware: {}}; }).then(async function (cfg) {
 		webConfig = cfg;
 		setGame(game);
-		pollServers();
-		pollTimer = setInterval(pollServers, 5000);
+		serverBrowserReady = true;
+		syncServerBrowser();
 		const dataLink = (query.get('datalink') || '').trim();
 		if (query.has('datalink')) {
 			// Retail data for the selected game is already installed: the link is ignored, nothing is downloaded.

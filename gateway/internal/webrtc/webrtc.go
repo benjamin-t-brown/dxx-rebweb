@@ -44,8 +44,17 @@ type Config struct {
 	ListenIP string // empty binds the wildcard address
 }
 
-// Listen binds the sole ICE port. Zero disables WebRTC.
+// Listen validates the advertised address and binds the sole ICE port.
+// Zero disables WebRTC.
 func Listen(cfg Config) (*Server, error) {
+	var publicIP netip.Addr
+	if cfg.PublicIP != "" {
+		ip, err := netip.ParseAddr(cfg.PublicIP)
+		publicIP = ip.Unmap()
+		if err != nil || ip.Zone() != "" || publicIP.IsUnspecified() || publicIP.IsMulticast() {
+			return nil, fmt.Errorf("invalid webrtc_public_ip %q", cfg.PublicIP)
+		}
+	}
 	if cfg.Port == 0 {
 		return nil, nil
 	}
@@ -77,21 +86,16 @@ func Listen(cfg Config) (*Server, error) {
 		networks = []webrtc.NetworkType{webrtc.NetworkTypeUDP6}
 	}
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
-	if cfg.PublicIP != "" {
-		ip, err := netip.ParseAddr(cfg.PublicIP)
-		if err != nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Zone() != "" {
-			return nil, fmt.Errorf("invalid webrtc_public_ip %q", cfg.PublicIP)
-		}
-		ip = ip.Unmap()
-		settings.SetIncludeLoopbackCandidate(ip.IsLoopback())
+	if publicIP.IsValid() {
+		settings.SetIncludeLoopbackCandidate(publicIP.IsLoopback())
 		if network == "udp" {
 			networks = []webrtc.NetworkType{webrtc.NetworkTypeUDP4}
-			if ip.Is6() {
+			if publicIP.Is6() {
 				networks = []webrtc.NetworkType{webrtc.NetworkTypeUDP6}
 			}
 		}
 		if err := settings.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
-			External: []string{ip.String()}, AsCandidateType: webrtc.ICECandidateTypeHost,
+			External: []string{publicIP.String()}, AsCandidateType: webrtc.ICECandidateTypeHost,
 			Mode: webrtc.ICEAddressRewriteReplace,
 		}); err != nil {
 			return nil, fmt.Errorf("webrtc_public_ip: %w", err)

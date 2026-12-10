@@ -100,6 +100,41 @@ func TestLoadConfigStrict(t *testing.T) {
 	}
 }
 
+func TestWebRTCPublicIPEnv(t *testing.T) {
+	const env = "DXX_TEST_WEBRTC_PUBLIC_IP"
+	for _, tt := range []struct {
+		name, literal, value string
+		wantError            bool
+	}{
+		{name: "environment wins", literal: "invalid literal", value: "203.0.113.10"},
+		{name: "empty environment uses literal", literal: "203.0.113.10"},
+		{name: "empty environment validates literal", literal: "invalid literal", wantError: true},
+		{name: "invalid environment fails startup", literal: "203.0.113.10", value: "invalid override", wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(env, tt.value)
+			path := filepath.Join(t.TempDir(), "gateway.json")
+			data := `{"webrtc_public_ip_env":"` + env + `","webrtc_public_ip":"` + tt.literal + `"}`
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := loadConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.MissionsDir = filepath.Dir(path)
+			_, err = buildApp(cfg)
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "invalid webrtc_public_ip") {
+					t.Fatalf("buildApp error = %v, want invalid webrtc_public_ip", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // The browser shell is served at "/" next to the API, with the staged
 // shareware packs listed (and hashed) in /api/web-config.
 func TestBuildWithWebShell(t *testing.T) {

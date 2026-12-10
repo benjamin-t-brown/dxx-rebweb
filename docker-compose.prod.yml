@@ -1,0 +1,37 @@
+services:
+  caddy:
+    profiles: [bundled-caddy]
+
+  d1x:
+    platform: linux/amd64
+    pull_policy: never
+
+  d2x:
+    platform: linux/amd64
+    pull_policy: never
+
+  gateway:
+    platform: linux/amd64
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:${DXX_HTTP_PORT:-8090}:8080/tcp"
+      - "8443:8443/udp"
+    mem_limit: 1.5g
+    cpus: 3.0
+    pids_limit: 1024
+    environment:
+      DXX_WEBRTC_PUBLIC_IP: ${DXX_WEBRTC_PUBLIC_IP:-}
+      DXX_SESSION_SECRET: ${DXX_SESSION_SECRET:-}
+      DXX_DISCORD_CLIENT_ID: ${DXX_DISCORD_CLIENT_ID:-}
+      DXX_DISCORD_CLIENT_SECRET: ${DXX_DISCORD_CLIENT_SECRET:-}
+    volumes:
+      - ./config/gateway.prod.json:/etc/dxx/gateway.json:ro
+
+networks:
+  edge:
+    ipam:
+      # Replace the dev subnet and IP range together. Keep the gateway address
+      # in sync with trusted_proxies in config/gateway.prod.json.
+      config: !override
+        - subnet: 172.31.73.0/24
+          gateway: 172.31.73.1

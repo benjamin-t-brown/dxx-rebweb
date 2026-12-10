@@ -290,7 +290,9 @@ func (b *Bridge) originAllowed(r *http.Request) bool {
 }
 
 // ClientIP determines the client address, honouring X-Forwarded-For only when
-// the direct peer is a trusted proxy.
+// the direct peer is a trusted proxy. Walk toward the client through trusted
+// hops and stop at the first untrusted address. Any prefix to its left may
+// have been supplied by the client.
 func (b *Bridge) ClientIP(r *http.Request) (netip.Addr, bool) {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
@@ -303,8 +305,10 @@ func (b *Bridge) ClientIP(r *http.Request) (netip.Addr, bool) {
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
-			return netip.Addr{}, false
+		if err != nil || a.Zone() != "" {
+			// A missing or malformed hop ends the chain. Use the peer's
+			// address so IP limits and bans still have a stable key.
+			return peer, true
 		}
 		a = a.Unmap()
 		if !b.trusted(a) {

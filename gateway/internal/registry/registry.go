@@ -154,6 +154,7 @@ type Registry struct {
 	polled  map[string]*Server
 	beats   map[string]*Server
 	lobbies map[string]*Server // staging rooms: listed, but no server answers yet
+	streams streamSubscriptions
 }
 
 // New builds a registry.  Static server ids must be unique and well formed.
@@ -175,7 +176,7 @@ func New(o Options) *Registry {
 	if o.Auth == nil {
 		o.Auth = joinauth.New(joinauth.Options{Now: o.Now})
 	}
-	r := &Registry{opts: o, auth: o.Auth, servers: map[string]*entry{}, polled: map[string]*Server{}, beats: map[string]*Server{}, lobbies: map[string]*Server{}}
+	r := &Registry{opts: o, auth: o.Auth, servers: map[string]*entry{}, polled: map[string]*Server{}, beats: map[string]*Server{}, lobbies: map[string]*Server{}, streams: newStreamSubscriptions()}
 	for _, s := range o.Servers {
 		if err := r.addLocked(s); err != nil {
 			panic(fmt.Sprintf("registry: server %q: %v", s.ID, err))
@@ -247,6 +248,7 @@ func (r *Registry) RemoveServer(id string) {
 		}
 	}
 	r.auth.Forget(id)
+	r.notifyStreamsLocked(id)
 }
 
 // DetachServer unregisters a server and its polled listing like RemoveServer,
@@ -267,6 +269,7 @@ func (r *Registry) DetachServer(id string) {
 			break
 		}
 	}
+	r.notifyStreamsLocked(id)
 }
 
 // SetLobby lists a staging lobby: a room whose dedicated server has not been
@@ -288,6 +291,7 @@ func (r *Registry) SetLobby(s Server) error {
 		return fmt.Errorf("id %q belongs to a configured server", s.ID)
 	}
 	r.lobbies[s.ID] = &s
+	r.notifyStreamsLocked(s.ID)
 	return nil
 }
 
@@ -308,6 +312,7 @@ func (r *Registry) SetPostGame(s Server) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lobbies[s.ID] = &s
+	r.notifyStreamsLocked(s.ID)
 	return nil
 }
 
@@ -322,6 +327,7 @@ func (r *Registry) RemoveLobby(id string) {
 	}
 	delete(r.lobbies, id)
 	r.auth.Forget(id)
+	r.notifyStreamsLocked(id)
 }
 
 // UnlistLobby drops a staging lobby's listing but keeps its join password and
@@ -329,12 +335,16 @@ func (r *Registry) RemoveLobby(id string) {
 func (r *Registry) UnlistLobby(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.lobbies, id)
+	if _, ok := r.lobbies[id]; ok {
+		delete(r.lobbies, id)
+		r.notifyStreamsLocked(id)
+	}
 }
 
 // Register mounts the browser API on mux.
 func (r *Registry) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/servers", r.handleServers)
+	mux.HandleFunc("GET /api/servers/stream", r.handleStream)
 	mux.HandleFunc("GET /api/servers/{id}", r.handleServer)
 	mux.HandleFunc("GET /api/ping", r.handlePing)
 	mux.HandleFunc("POST /api/heartbeat", r.handleHeartbeat)
@@ -358,6 +368,7 @@ func (r *Registry) Run(ctx context.Context) {
 
 // PollOnce queries every registered server concurrently.
 func (r *Registry) PollOnce(ctx context.Context) {
+	r.expireHeartbeats()
 	r.mu.RLock()
 	entries := make([]*entry, 0, len(r.order))
 	for _, id := range r.order {
@@ -380,7 +391,12 @@ func (r *Registry) storePoll(e *entry, s *Server) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.servers[e.cfg.ID] == e {
+		s.PasswordRequired = r.auth.Required(e.cfg.ID)
+		previous := r.polled[e.cfg.ID]
 		r.polled[e.cfg.ID] = s
+		if previous == nil || !sameListing(*previous, *s) {
+			r.notifyStreamsLocked(e.cfg.ID)
+		}
 	}
 }
 
@@ -478,17 +494,22 @@ func clean(s string, max int) string {
 	return b.String()
 }
 
-// Servers returns the current list: static servers (always present) followed
-// by live heartbeat servers, sorted by id within each group.
-func (r *Registry) Servers() []Server {
+func (r *Registry) expireHeartbeats() {
 	now := r.opts.Now()
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	for id, s := range r.beats {
 		if now.Sub(s.UpdatedAt) > r.opts.HeartbeatTTL {
 			delete(r.beats, id)
+			r.notifyStreamsLocked(id)
 		}
 	}
-	r.mu.Unlock()
+}
+
+// Servers returns the current list: polled servers in add order followed by
+// live heartbeat servers and lobbies, sorted by id.
+func (r *Registry) Servers() []Server {
+	r.expireHeartbeats()
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]Server, 0, len(r.polled)+len(r.beats))
@@ -542,7 +563,7 @@ func (r *Registry) Get(id string) (Server, bool) {
 		v.RequireLogin = r.loginRequired(id)
 		return v, true
 	}
-	if s := r.beats[id]; s != nil {
+	if s := r.beats[id]; s != nil && r.opts.Now().Sub(s.UpdatedAt) <= r.opts.HeartbeatTTL {
 		v := *s
 		return v, true
 	}
@@ -569,7 +590,7 @@ func (r *Registry) loginRequired(id string) bool {
 func (r *Registry) handleServers(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{"servers": r.Servers(), "now": r.opts.Now().UnixMilli()})
+	_ = json.NewEncoder(w).Encode(r.serverSnapshot())
 }
 
 // handleServer returns one server by id, including an unlisted room reached
@@ -682,6 +703,7 @@ func (r *Registry) handleHeartbeat(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	r.beats[hb.ID] = s
+	r.notifyStreamsLocked(hb.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

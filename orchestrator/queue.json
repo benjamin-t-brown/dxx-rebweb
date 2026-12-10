@@ -41,11 +41,115 @@
         "rationale": "Static footer text and links; quick lane (orchestrator checks + scope guard, no LLM review)."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T06:31:33Z",
+          "finished_at": "2026-12-10T06:33:01Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-01\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "fast",
+            "exit_code": 0,
+            "duration_sec": 62.0,
+            "status": "DONE",
+            "summary": "Replaced the web shell footer with the GPLv3 license, source code, and Revirtualis Network notice. All three links open in a new tab with noopener noreferrer. The footer retains its #888 text and allows normal line wrapping. The Singleplayer keyboard guidance is unchanged. All five Node suites passed. Phone-width wrapping was checked by CSS inspection only. No commit was created.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Verified the exact footer text, link destinations and attributes, and existing Singleplayer guidance."
+              },
+              {
+                "command": "node gateway/web/zip_test.js",
+                "passed": true,
+                "notes": "ZIP suite passed."
+              },
+              {
+                "command": "node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "Play suite passed."
+              },
+              {
+                "command": "node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "Join suite passed."
+              },
+              {
+                "command": "node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "Render suite passed."
+              },
+              {
+                "command": "git diff --check -- gateway/web/play/index.html gateway/web/play/shell.css gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "No whitespace errors in the three task files."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "fast",
+            "exit_code": 0,
+            "duration_sec": 12.84,
+            "verdict": "APPROVE",
+            "summary": "I approve this change. The diff swaps the old F11/backtick footer text for the exact GPLv3 / source code / Revirtualis notice from the spec, with all three links correct. The footer styling is right and the launch note is unchanged. The test now checks the new content. The orchestrator ran play_shell_test.js and it passed. Per the light-review rules I did not run the other four suites or check the page at phone width. The implementor says the other suites passed. They checked phone width by reading the CSS only, and the plain wrapping text with no fixed widths supports that.",
+            "acceptance_checks": [
+              {
+                "criterion": "Footer no longer mentions F11/backtick/ESC; it is a GPLv3 notice with a source link and 'provided via the Revirtualis Network'",
+                "passed": true,
+                "evidence": "index.html diff: the new footer text matches the spec word for word, and the test strictStEquals the text with the tags stripped."
+              },
+              {
+                "criterion": "Links point to the right URLs and open in a new tab with rel noopener noreferrer",
+                "passed": true,
+                "evidence": "All three anchors have the specified hrefs, target=_blank and rel=\"noopener noreferrer\". The test checks each one."
+              },
+              {
+                "criterion": "Keeps id footer-note, no data-bitmap, #888 text, legible links, no horizontal scroll",
+                "passed": true,
+                "evidence": "The id is kept and there is no data-bitmap. The #footer-note color #888 rule is unchanged. Links are #aaa and underline on hover/focus-visible. The text is inline and has no fixed widths, so it wraps."
+              },
+              {
+                "criterion": "Launch note and other F11/backtick behavior unchanged; test updated; suites pass; nothing committed",
+                "passed": true,
+                "evidence": "The #launch-note line is unchanged in the diff. Only text, CSS and test changed. The orchestrator ran play_shell_test.js and it passed. The implementor reports the other suites passed (not re-run here). git status shows the changes uncommitted."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 12.69,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-01\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 12.69,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0,
+      "total_duration_sec": 87.83,
       "review": "none"
     },
     {
@@ -87,11 +191,133 @@
         "rationale": "Gateway streaming endpoint plus client wiring; run with --reviewer-model opus."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T06:33:01Z",
+          "finished_at": "2026-12-10T06:45:26Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-02\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 597.1,
+            "status": "DONE",
+            "summary": "Implemented SSE for the public server list and individual gateway rooms. Streams coalesce changes, send 25-second heartbeats, and enforce global and per-IP limits. The shell pauses list updates and RTT probes when hidden or in game, uses 30-second list and 15-second room polling fallbacks, and preserves the post-game lobby redirect. The request budget is documented. No commit was created.",
+            "files_changed": [
+              "docker/DEPLOY.md",
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/registry/stream.go",
+              "gateway/internal/registry/stream_test.go",
+              "gateway/web/play/browser.js",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All gateway packages passed with a writable Go cache. Targeted regression checks confirmed the new tests catch missing updates, coalescing, visibility filters, heartbeats, caps, and disconnect cleanup."
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Gateway built successfully."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five suites passed headlessly. Targeted regression checks confirmed the mocked-DOM tests catch stream lifecycle, fallback timing, RTT cadence, and room redirect regressions."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 57.22,
+            "verdict": "APPROVE",
+            "summary": "L-02 meets the spec. The new GET /api/servers/stream in gateway/internal/registry/stream.go sends a `retry: 5000` hint and a `servers` snapshot that comes from the same serverSnapshot() /api/servers now uses. Changes are detected with sameListing, which ignores UpdatedAt/UptimeSec, so an identical poll pushes nothing. Bursts are coalesced with a 1 s timer, and a heartbeat comment goes out every 25 s. ?id= uses Get(), so its visibility rules match /api/servers/{id}. The full stream only ever serializes Servers(), so unlisted rooms cannot leak. Caps are 512 streams globally and 8 per IP, using r.clientIP (the shared trusted-proxy logic). Slow clients get a 3 s write deadline and a 1-slot non-blocking notify channel, and streams end on context cancel or on CloseStreams, which main.go calls before shutdown. These events all trigger notifications: SetLobby, SetPostGame, RemoveLobby, a real change to UnlistLobby, a storePoll change, RemoveServer, DetachServer, a heartbeat, and heartbeat expiry. In the web shell, the 5 s and 4 s setInterval polls are replaced by DxxBrowser.watchListing, which uses EventSource and falls back to setTimeout polls (30 s for the list, 15 s for a room). syncServerBrowser closes the list stream when the tab is hidden, when the user leaves multiplayer mode, or when the engine boots, and reopens it on the engine-load-failure path. RTT is one sample on load, then at most one per 60 s, only while the list is visible. The room watch keeps the postgame redirect and the leavingRoom guards. The request budget is documented in shell.js and docker/DEPLOY.md. The orchestrator ran all verification commands and they passed. I did not re-run them.",
+            "acceptance_checks": [
+              {
+                "criterion": "GET /api/servers/stream: snapshot on connect, pushes only real changes coalesced to ~1/s, 25 s heartbeat, ?id= with /api/servers/{id} visibility, no unlisted leak, global and per-real-IP caps, clean disconnect, go test -race clean",
+                "passed": true,
+                "evidence": "stream.go handleStream sends retry plus a servers snapshot from serverSnapshot(), which handleServers also uses. The streams struct sets coalesce = time.Second and heartbeat = 25s. sameListing ignores UpdatedAt/UptimeSec. ?id= uses r.Get(id), the same as handleServer. subscribe() enforces max 512 (503) and perIP 8 (429) via r.clientIP, which is wired to br.ClientIP in main.go. unsubscribe is deferred, ctx.Done and streams.done end the loop, and writes have a 3 s deadline. Tests TestStreamSnapshotsAndChanges, TestStreamRoomVisibility, TestStreamHeartbeat and TestStreamCapsDisconnectAndShutdown cover these cases. The orchestrator's go test -race run passed."
+              },
+              {
+                "criterion": "Server browser uses the stream instead of the 5 s poll; pauses when hidden, resumes with a fresh snapshot, stops on boot, 30 s fallback only when streaming fails",
+                "passed": true,
+                "evidence": "shell.js syncServerBrowser runs on visibilitychange, setMode, boot and engine-load failure, and closes or reopens watchListing('') each time. browser.js watchListing switches to the setTimeout(poll, 30000) fallback only after 3 errors or a CLOSED readyState, or when EventSource is missing. play_join_test.js has fake-EventSource tests for hide/resume and the fallback."
+              },
+              {
+                "criterion": "In-game room watch uses the ?id= stream (15 s fallback) and still redirects to the post-game lobby; RTT on load and at most every 60 s while visible",
+                "passed": true,
+                "evidence": "watchBootRoom calls DxxBrowser.watchListing(room.id, ...) and calls onEngineExit on isPostGame, keeping the bootRoom and leavingRoom guards. The fallback poll is 15000 ms when an id is given. probeRtt bails when hidden or booted and sets nextRttAt = now + 60000, and syncServerBrowser aborts in-flight probes. Tests emit a postgame 'server' event and also test fallback postgame."
+              },
+              {
+                "criterion": "No unconditional periodic fetch remains; request budget documented; new tests fail when their fixes are reverted; verification passes; nothing committed",
+                "passed": true,
+                "evidence": "grep finds no setInterval left in shell.js or browser.js. The remaining setTimeouts are the conditional RTT and fallback loops plus unrelated one-shot timers. The budget comment is in shell.js near probeRtt and in the DEPLOY.md section 'Server browser request budget'. The orchestrator verification passed. git status shows only uncommitted changes. The implementor reports targeted revert checks; I did not re-run them."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/web/play/browser.js",
+                "description": "Once watchListing falls back to polling it never tries the stream again. The list recovers on a visibility toggle or a mode switch; the in-game room watch stays on the 15 s poll for the rest of the match.",
+                "required_fix": "Optional: try the EventSource again after a backoff, for example every few minutes, while in fallback mode."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/registry/stream.go",
+                "description": "Changes that do not go through the registry's notify paths are only pushed on the next notifying event or poll. Examples are a password or login-required toggle made through auth or Login.",
+                "required_fix": "Optional: call notifyStreamsLocked when room passwords or login requirements change."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 90.68,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-02\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 65.1,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.223s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-healthcheck\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/admin\t1.603s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/auth\t1.313s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bans\t1.190s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bridge\t4.013s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/joinauth\t1.112s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/missions\t1.635s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t2.841s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/replays\t1.329s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t61.088s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rpcclient\t1.240s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/internal/webrtc\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.397s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/web\t14.676s"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.41,
+                "tail": ""
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 25.18,
+                "tail": "zip_test: ok\nplay_test.js ok\nSettings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nrender_test ok"
+              }
+            ]
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0,
+      "total_duration_sec": 745.65,
       "review": "full"
     },
     {
@@ -127,11 +353,139 @@
         "rationale": "Focused gateway changes with a security-sensitive proxy-trust check; run with --reviewer-model opus."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T06:45:26Z",
+          "finished_at": "2026-12-10T06:53:33Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-03\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 335.51,
+            "status": "DONE",
+            "summary": "Lobby and game WebSockets now ping every 30 seconds and run normal cleanup after a failed ping. A non-empty webrtc_public_ip_env override takes precedence over the literal address, and invalid addresses fail startup. Proxy tests confirm that a trusted Docker peer yields the real client IP and ignores spoofed X-Forwarded-For prefixes. The ICE test confirms that the gateway advertises the configured public IP and UDP port. Verification was local and headless, with no live Cloudflare or Caddy test. Nothing was committed.",
+            "files_changed": [
+              "gateway/cmd/dxx-gateway/main.go",
+              "gateway/cmd/dxx-gateway/main_test.go",
+              "gateway/internal/bridge/bridge.go",
+              "gateway/internal/bridge/bridge_test.go",
+              "gateway/internal/bridge/relay.go",
+              "gateway/internal/bridge/webrtc_test.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/webrtc/webrtc.go",
+              "gateway/internal/wskeepalive/keepalive.go",
+              "gateway/internal/wskeepalive/keepalive_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Full gateway suite passed with a temporary Go cache."
+              },
+              {
+                "command": "go build ./cmd/dxx-gateway",
+                "passed": true,
+                "notes": "Build passed with output directed to a temporary executable."
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "notes": "All five browser test suites passed."
+              },
+              {
+                "command": "go test -race -count=5 -run 'Test(ClientIPBehindHostProxy|WebRTCPublicIP|IdleSocketPings)' ./cmd/dxx-gateway ./internal/bridge ./internal/wskeepalive",
+                "passed": true,
+                "notes": "The new regression tests passed five consecutive runs."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 57.25,
+            "verdict": "APPROVE",
+            "summary": "Every acceptance criterion is met, and I found no critical or major defect. The new internal/wskeepalive package pings every 30 s with a 5 s timeout. If a ping fails it calls CloseNow, which unblocks the handler's reader so the usual deferred cleanup runs. It is wired into both browser-facing WebSocket handlers, which are the only websocket.Accept sites in gateway/: the lobby (rooms/lobby.go) and the game bridge (bridge/relay.go). Both handlers keep reading the socket, so pongs are received. webrtc_public_ip_env takes precedence over the literal address when it is non-empty. Validation now runs before the port-0 check, so an invalid address fails startup. ClientIP still walks X-Forwarded-For from right to left through trusted hops and returns the first untrusted address, so a client-supplied prefix can never win. A malformed hop now falls back to the trusted peer's address. Before, it fell back to the raw RemoteAddr, port included, which gave an unstable per-connection key. The registry, rooms (limits, bans, roster), bridge and admin all now share a single clientIP closure. A new pion test checks that the SDP answer advertises only UDP host candidates at the public IP and the mux port. The orchestrator verification commands all passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "Every browser-facing WebSocket (lobby, game bridge and any other long-lived socket) is pinged at a default interval of 30 s or less; a failed ping closes and cleans up the socket; tests cover it with a short interval.",
+                "passed": true,
+                "evidence": "wskeepalive.Run (interval 30s, timeout 5s; on Ping error it calls CloseNow and returns) is started in lobby.go:885 and relay.go:138. A grep finds only two websocket.Accept sites in gateway/ (lobby.go:878, bridge.go:413), and the bridge path always enters relay. The admin and registry streams are SSE that push periodically, not WebSockets. TestIdleSocketPingsAndClosesOnMissingPong uses a 10 ms interval, counts 3 pings, then checks that a missing pong closes the client and that the handler's cleanup ran."
+              },
+              {
+                "criterion": "webrtc_public_ip_env overrides webrtc_public_ip when set and non-empty; an invalid value fails startup; documented in the config comment.",
+                "passed": true,
+                "evidence": "main.go buildApp: the env value replaces cfg.WebRTCPublicIP when non-empty. webrtc.Listen now validates PublicIP before the Port==0 early return. The config comment adds the example key and a paragraph explaining the override. TestWebRTCPublicIPEnv covers four cases: env wins over an invalid literal, empty env falls back to the literal, an invalid literal errors, and an invalid env errors."
+              },
+              {
+                "criterion": "With trusted_proxies set to the compose network gateway, client IPs come from X-Forwarded-For appended by trusted hops only; spoofed client-supplied XFF entries never win; per-IP limits, bans and roster use the real IP; covered by Go tests.",
+                "passed": true,
+                "evidence": "bridge.ClientIP walks right to left and stops at the first untrusted address. A malformed or zoned hop returns the peer address, so the key stays stable. TestClientIPBehindHostProxy covers: Caddy behind 172.31.10.1 gives the real IP; a spoofed multi-header prefix plus a trusted suffix gives the real IP; a malformed spoofed prefix is ignored; an untrusted peer gives the peer address; a missing header gives the peer; a malformed rightmost hop gives the peer. The same clientIP closure feeds registry (main.go:464), rooms deps (main.go:506; limits, bans, roster via mem.addr) and admin (main.go:601). The bridge uses br.ClientIP directly."
+              },
+              {
+                "criterion": "ICE candidates advertise the configured public IP and UDP port; go test -race ./... (except the known missions symlink test on Windows) and go build pass; nothing committed.",
+                "passed": true,
+                "evidence": "TestWebRTCPublicIPCandidateOnWildcardMux parses the answer SDP and requires every candidate to be 'udp <publicIP> <port> typ host' with at least one present. Address rewriting uses ICEAddressRewriteReplace as a host candidate. The orchestrator's go test -race, go build and node suites all PASS. git log HEAD is unchanged (6dbb10192) and the changes are uncommitted."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/cmd/dxx-gateway/main.go",
+                "description": "By default, Caddy's reverse_proxy appends the direct peer (the Cloudflare edge) to X-Forwarded-For when the request comes from a trusted proxy. In that setup the gateway would key on Cloudflare edge IPs. The config comment says to 'have Caddy set X-Forwarded-For from the verified client address' but does not name the directive.",
+                "required_fix": "Optionally, document the exact Caddy directive (e.g. `header_up X-Forwarded-For {client_ip}`) in the config comment or DEPLOY.md so the deploy step can't miss it."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/wskeepalive/keepalive.go",
+                "description": "The interval and timeout are package constants rather than config. The spec allows 'constant/config' and tests use the unexported run with a short interval, so this is acceptable.",
+                "required_fix": "None required. Expose it as config later if operators need to tune it."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 93.44,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-03\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 66.33,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.285s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-healthcheck\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/admin\t1.544s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/auth\t1.389s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bans\t1.281s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/bridge\t4.537s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/joinauth\t1.170s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/missions\t1.721s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t2.833s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/replays\t1.371s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t61.503s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rpcclient\t1.280s\n?   \tgithub.com/dxx-rebirth/dxx-gateway/internal/webrtc\t[no test files]\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.466s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/wskeepalive\t1.833s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/web\t14.799s"
+              },
+              {
+                "command": "cd gateway && go build ./cmd/dxx-gateway",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 1.83,
+                "tail": ""
+              },
+              {
+                "command": "node gateway/web/zip_test.js && node gateway/web/play_test.js && node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/render_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 25.27,
+                "tail": "zip_test: ok\nplay_test.js ok\nSettings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nrender_test ok"
+              }
+            ]
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0,
+      "total_duration_sec": 486.72,
       "review": "full"
     },
     {
@@ -168,11 +522,167 @@
         "rationale": "Deploy config, script and docs; run with --reviewer-model opus."
       },
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-10T06:53:33Z",
+          "finished_at": "2026-12-10T07:02:17Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-04\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 466.56,
+            "status": "DONE",
+            "summary": "Implemented the mini production profile, gateway config, host Caddy site, deployment script, and runbook. Both static servers and the gateway built and passed the isolated local smoke test. The mini's subnet availability and live Cloudflare and WebRTC checks remain launch steps. The local gateway config is unchanged. No deployment, SSH connection to the mini, DNS change, or commit was made.",
+            "files_changed": [
+              "docker-compose.prod.yml",
+              "config/gateway.prod.json",
+              "docker/caddy/dxx.revirtualis.com.Caddyfile",
+              "scripts/deploy_mini.sh",
+              "docker/DEPLOY.md"
+            ],
+            "checks_run": [
+              {
+                "command": "docker compose -f docker-compose.yml -f docker-compose.prod.yml config",
+                "passed": true,
+                "notes": "Confirmed exactly three active services, the TCP and UDP bindings, the fixed subnet, resource limits, and inherited hardening."
+              },
+              {
+                "command": "docker compose -f docker-compose.yml -f docker-compose.prod.yml build",
+                "passed": true,
+                "notes": "Built both Linux amd64 images, including D1X and D2X dedicated and WASM binaries."
+              },
+              {
+                "command": "bash -n scripts/deploy_mini.sh",
+                "passed": true,
+                "notes": "Bash syntax check passed."
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "Gateway tests passed with the race detector."
+              },
+              {
+                "command": "docker compose -p l04-prod-verify-1796885878797 -f docker-compose.yml -f docker-compose.prod.yml -f build/l04-prod-1796885878797/compose.verify.yml up -d --no-build --wait --wait-timeout 90",
+                "passed": true,
+                "notes": "All three services were healthy. /api/web-config reported rooms_enabled=true and /api/servers listed both static servers. The test containers, network, and volumes were removed."
+              },
+              {
+                "command": "docker run --rm --mount \"type=bind,source=C:\\progs\\dxx-rebirth-dedicated\\docker\\caddy,target=/etc/caddy,readonly\" caddy:2-alpine caddy validate --config /etc/caddy/dxx.revirtualis.com.Caddyfile --adapter caddyfile",
+                "passed": true,
+                "notes": "The site block validated. A separate local proxy simulation confirmed that Caddy set X-Forwarded-For from the trusted CF-Connecting-IP value."
+              },
+              {
+                "command": "bash build/l04-prod-1796885878797/mock-deploy.sh build/l04-prod-1796885878797",
+                "passed": true,
+                "notes": "With a local SSH stub, sync preserved .env and existing data, and data staged both retail sets and the mission catalog."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "opus",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 50.66,
+            "verdict": "APPROVE",
+            "summary": "I approve L-04. I read the five new or changed deploy files against the base docker-compose.yml, config/gateway.json, the gateway's ClientIP logic, its -hash-password flag and the scratch/run_smoke_stack.py helpers. I did not re-run the verification commands; the orchestrator ran all four and they passed. The prod override turns off the bundled caddy service with a profile. It publishes the gateway on 127.0.0.1:${DXX_HTTP_PORT:-8090} and on 8443/udp, sets the 1.5g/3.0/1024 limits and gives the edge network a fixed 172.31.73.0/24 subnet. The base hardening anchors are not changed. gateway.prod.json matches the spec, and config/gateway.json is unchanged. The Caddy block overrides X-Forwarded-For with {client_ip}. That is the right choice: the gateway reads that header from the right and stops at the first untrusted address, so Caddy's default appended header would hand it a Cloudflare IP. deploy_mini.sh has all eight subcommands, has no secrets, and lets you change the host and directory through environment variables. The runbook covers every required topic. The DEPLOY.md 'Server browser request budget' section belongs to separate concurrent work and was not judged. I found only minor issues.",
+            "acceptance_checks": [
+              {
+                "criterion": "docker-compose.prod.yml (with docker-compose.yml) runs d1x, d2x and the gateway with no caddy service, publishes the gateway on 127.0.0.1:${DXX_HTTP_PORT:-8090} and 8443/udp, uses a fixed non-colliding edge subnet, mem_limit 1.5g, and keeps all hardening.",
+                "passed": true,
+                "evidence": "caddy has profiles: [bundled-caddy]. gateway ports: !override lists '127.0.0.1:${DXX_HTTP_PORT:-8090}:8080/tcp' and '8443:8443/udp'. mem_limit 1.5g, cpus 3.0, pids_limit 1024. The edge ipam config is !override with subnet 172.31.73.0/24 and gateway 172.31.73.1. The override does not touch read_only, cap_drop, security_opt or user, so the base *hardening and *dedicated anchors still apply. The orchestrator's compose config run passed."
+              },
+              {
+                "criterion": "config/gateway.prod.json targets wss://dxx.revirtualis.com with matching allowed_origins, env-sourced WebRTC public IP and session secret, trusted_proxies limited to the edge gateway address, persistent bans_file, max_rooms 24, admin/discord/replays off; config/gateway.json unchanged.",
+                "passed": true,
+                "evidence": "public_ws_base is wss://dxx.revirtualis.com and allowed_origins is [dxx.revirtualis.com]. webrtc_public_ip_env is DXX_WEBRTC_PUBLIC_IP and session_secret_env is DXX_SESSION_SECRET. trusted_proxies is [172.31.73.1/32]. bans_file is /var/lib/dxx/bans.json, which sits on the gateway-state volume. secure_cookies is true. admin.enabled is false with listen 127.0.0.1:8081. There is no discord or replays block. rooms has max_rooms 24, max_rooms_per_ip 2 and the same paths as the dev config. Both static servers are listed. git diff config/gateway.json is empty."
+              },
+              {
+                "criterion": "The Caddy site block validates and reverse-proxies dxx.revirtualis.com to 127.0.0.1:8090 relying on the existing Cloudflare trust; scripts/deploy_mini.sh passes bash -n and implements build/ship/sync/data/up/rollback/status/logs without secrets.",
+                "passed": true,
+                "evidence": "The block is 'dxx.revirtualis.com { log {...} reverse_proxy 127.0.0.1:8090 { header_up X-Forwarded-For {client_ip}; stream_close_delay 5m } }' and has no global block. The implementor reported caddy validate passing. bash -n passed in the orchestrator run. The script has all eight subcommands and reads DXX_DEPLOY_HOST and DXX_DEPLOY_DIR. sync tars only the compose files, config/ and docker/caddy/, so .env and data/ are never sent. Before retagging, rollback checks that both SHA images exist. The script contains no secrets."
+              },
+              {
+                "criterion": "docker/DEPLOY.md has the production runbook: DNS, router, .env, Caddy, data, deploy, rollback, backups, IP change, feature toggles and the smoke checklist.",
+                "passed": true,
+                "evidence": "The new 'Production: dxx.revirtualis.com on the mini' section covers: the Cloudflare proxied A record with SSL Full, the router UDP 8443 forward, port and subnet collision checks (docker network ls/inspect, ip route), and a noclobber umask-077 .env generated with openssl rand. It also covers the Caddy append with validate and reload, data/sync, build/ship/sync/up, rollback, backup and restore of the gateway-state volume, Admin/Replays/Discord toggles, the home IP change procedure and the smoke checklist. The sizing note now recommends 24 rooms for the shared mini."
+              },
+              {
+                "criterion": "The prod profile builds and boots locally (headless) with /api/web-config and /api/servers answering; nothing was deployed, no ssh/DNS changes made; nothing committed.",
+                "passed": true,
+                "evidence": "The orchestrator's build run passed. The implementor reports an isolated compose project ('l04-prod-verify-...') that came up healthy: rooms_enabled was true, both static servers were listed, and everything was torn down afterwards. The deploy mock used an SSH stub. git log shows no new commit and the new files are untracked."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "docker-compose.prod.yml",
+                "description": "The base caddy service still has ipv4_address 172.30.73.2, which is outside the prod subnet 172.31.73.0/24. If someone enables the bundled-caddy profile under the prod override, it will fail to start. deploy_mini.sh names its services explicitly, so the normal flow is not affected.",
+                "required_fix": "Optional: add a comment saying the bundled-caddy profile is not supported with the prod override, or reset caddy's network address in the override."
+              },
+              {
+                "severity": "minor",
+                "file": "docker/DEPLOY.md",
+                "description": "The smoke checklist confirms real client IPs through the Caddy access log and a per-IP room-limit test. The spec also suggested checking the gateway log or admin view for public IPs rather than 172.x addresses; the checklist does not mention that.",
+                "required_fix": "Optional: add a line to check that gateway logs show public client IPs, not 172.31.73.1."
+              },
+              {
+                "severity": "minor",
+                "file": "scripts/deploy_mini.sh",
+                "description": "The data subcommand calls a bare `python`. Git Bash on this PC may not have python, or may have the Windows Store stub, on its PATH. The runbook does say Bash needs Python 3 on its PATH.",
+                "required_fix": "Optional: fall back to python3 or py -3, or fail early with a clear message when no Python is found."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 6.41,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-04\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "docker compose -f docker-compose.yml -f docker-compose.prod.yml config",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.3,
+                "tail": "        - subnet: 172.31.73.0/24\n          gateway: 172.31.73.1\nvolumes:\n  d1x-state:\n    name: dxx-rebirth-dedicated_d1x-state\n  d2x-state:\n    name: dxx-rebirth-dedicated_d2x-state\n  gateway-state:\n    name: dxx-rebirth-dedicated_gateway-state\n  sockets:\n    name: dxx-rebirth-dedicated_sockets\nx-dedicated:\n  cap_drop:\n    - ALL\n  cpus: 1\n  image: dxx-dedicated:local\n  mem_limit: 512m\n  network_mode: none\n  pids_limit: 64\n  read_only: true\n  restart: unless-stopped\n  security_opt:\n    - no-new-privileges:true\n  stop_grace_period: 15s\n  stop_signal: SIGTERM\n  tmpfs:\n    - /tmp:rw,noexec,nosuid,size=64m\n  user: 10001:10001\nx-hardening:\n  cap_drop:\n    - ALL\n  read_only: true\n  restart: unless-stopped\n  security_opt:\n    - no-new-privileges:true\n  stop_grace_period: 15s\n  stop_signal: SIGTERM\n  tmpfs:\n    - /tmp:rw,noexec,nosuid,size=64m\n  user: 10001:10001"
+              },
+              {
+                "command": "docker compose -f docker-compose.yml -f docker-compose.prod.yml build",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 2.21,
+                "tail": "#42 CACHED\n\n#43 [gateway stage-3 3/6] COPY --from=dedicated /out/bin/ /usr/local/bin/\n#43 CACHED\n\n#44 [gateway builder 4/6] RUN go mod download\n#44 CACHED\n\n#45 [gateway stage-3 6/6] COPY --from=wasm /out/game/ /srv/game/\n#45 CACHED\n\n#46 [d1x] exporting to image\n#46 exporting layers done\n#46 exporting manifest sha256:a8365667018dd50cf5f053d11a3fcdd3fc29b3ddc80bdf965a41f6f7f72f64eb done\n#46 exporting config sha256:b5838d0d934c78de3bf3924bd2296d8645542a0088ddcda6a91a9e4945aa7717 done\n#46 exporting attestation manifest sha256:ee2f13bac25c64114eccfe132a279c2200fda0c1d14bb1f737f7d0fd74c279d1 0.0s done\n#46 exporting manifest list sha256:49f301c81ec0eff8141214cb9f49d0c4f79146b029efe3ae3402b916db761ba7 0.0s done\n#46 naming to docker.io/library/dxx-dedicated:local done\n#46 unpacking to docker.io/library/dxx-dedicated:local done\n#46 DONE 0.1s\n\n#47 [gateway] exporting to image\n#47 exporting layers done\n#47 exporting manifest sha256:7b5f0ba62f7fd2ce316266dd0ab1ac81be007bd7e76cb0e6bc06f71e4a0d40a4 done\n#47 exporting config sha256:62c165733bef079e4b3a644d3d484f7fe6b7caecdea7a6c2ae83dce4309d2c55 done\n#47 exporting attestation manifest sha256:b9bb7799f4a36577c388fbe38b48ba8b1dbceb373f6617db89901580aa80100a 0.0s done\n#47 exporting manifest list sha256:05804e1f4c882c592e1f4a280f41018e32195e618019f85c48fc9b73f345fc47 0.0s done\n#47 naming to docker.io/library/dxx-gateway:local done\n#47 unpacking to docker.io/library/dxx-gateway:local done\n#47 DONE 0.1s\n\n#48 [d1x] resolving provenance for metadata file\n#48 DONE 0.0s\n\n#49 [gateway] resolving provenance for metadata file\n#49 DONE 0.0s\n Image dxx-dedicated:local Building \n Image dxx-gateway:local Building \n Image dxx-dedicated:local Built \n Image dxx-gateway:local Built"
+              },
+              {
+                "command": "bash -n scripts/deploy_mini.sh",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.05,
+                "tail": ""
+              },
+              {
+                "command": "cd gateway && go test -race -count=1 ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.84,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.225s"
+              }
+            ]
+          }
+        }
+      ],
       "blocked_reason": null,
-      "total_duration_sec": 0,
+      "total_duration_sec": 524.34,
       "review": "full"
     }
   ]
