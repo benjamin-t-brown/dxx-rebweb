@@ -538,3 +538,39 @@ func exchangeHostToken(t *testing.T, srv *httptest.Server, resp Response) string
 	}
 	return token
 }
+
+// The post-game scoreboard is published as silent system chat lines, sorted by
+// kills (descending), deaths (ascending), then name.
+func TestPostGameSummaryChatLines(t *testing.T) {
+	cases := []struct {
+		name string
+		rows []matchScore
+		want []string
+	}{
+		{"winner", []matchScore{{Name: "Bolt", Kills: 3, Deaths: 5}, {Name: "Ace", Kills: 7, Deaths: 2}, {Name: "Cy", Kills: 3, Deaths: 1}},
+			[]string{"Game complete! Winner: Ace", "- Ace | k 7 d 2", "- Cy | k 3 d 1", "- Bolt | k 3 d 5"}},
+		{"tie", []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}, {Name: "Low", Kills: 1, Deaths: 0}},
+			[]string{"Game complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1", "- Low | k 1 d 0"}},
+		{"empty", nil, []string{"Game complete!"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, _ := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4})
+			r := &room{id: "x"}
+			s := &matchSummary{Players: c.rows}
+			s.Winner = winningName(c.rows)
+			h.m.mu.Lock()
+			h.m.publishSummaryLocked(r, s)
+			hist := r.chatHistory.snapshot()
+			h.m.mu.Unlock()
+			if len(hist) != len(c.want) {
+				t.Fatalf("history = %+v, want %v", hist, c.want)
+			}
+			for i, l := range hist {
+				if l.Text != c.want[i] || l.Cue != "summary" || l.From != "" || l.Badge != "" {
+					t.Fatalf("line %d = %+v, want %q", i, l, c.want[i])
+				}
+			}
+		})
+	}
+}

@@ -40,6 +40,7 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	}
 	// The start countdown's lines are system chat, kept in the history.
 	addCountdown := func() {
+		history = append(history, line("", "Game is starting...", ""))
 		for i, text := range countdownLines {
 			cue := "countdown"
 			if i == len(countdownLines)-1 {
@@ -86,6 +87,9 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	}
 	h.m.reapOnce(now)
 	guest.waitState("post-game", func(ev map[string]any) bool { return ev["post_game"] == true })
+	for _, text := range []string{"Game complete! Winner: Ace", "- Ace | k 7 d 2", "- Bolt | k 3 d 5"} {
+		history = append(history, chatLine{TS: now.UnixMilli(), Text: text, Cue: "summary"})
+	}
 	history = append(history, lobbyChat(guest, "between matches", "between matches", "Guest"))
 	checkHUD(firstHUD)
 	returning, _, err := dialLobby(t, srv, resp.ID, "Returner", "", "")

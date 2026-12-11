@@ -81,6 +81,8 @@ type countdown struct {
 	stop chan struct{}
 }
 
+const countdownIntro = "Game is starting..."
+
 var countdownLines = [...]string{"3", "2", "1", "Prepare for Descent!"}
 
 // matchSummary is the post-game banner: the map that was played and the final
@@ -1053,6 +1055,7 @@ func (m *Manager) handleLobbyStart(w http.ResponseWriter, req *http.Request) {
 	cd := &countdown{stop: make(chan struct{})}
 	lb.cd = cd
 	step := m.cdStep
+	m.publishChatLocked(r, "", countdownIntro, "")
 	m.publishCueLocked(r, "", countdownLines[0], "", "countdown")
 	m.broadcastStateLocked(r)
 	m.mu.Unlock()

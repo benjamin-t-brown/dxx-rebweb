@@ -2138,7 +2138,7 @@
 			callsign: callsign(), reqGame: game, state: null, ws: null, seen: false, isHost: false};
 		lobbyView = lobby;
 		rememberRoom(room.id);
-		for (const id of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row', 'lb-summary'])
+		for (const id of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row'])
 			$(id).hidden = true;
 		$('lb-roster').textContent = '';
 		$('lb-wait').hidden = false;
@@ -2213,6 +2213,8 @@
 				// The start is committed: Cancel no longer applies while the server spawns.
 				lobby.launching = true;
 				renderLobby();
+			} else if (ev.cue === 'summary' || (ev.text === 'Game is starting...' && !ev.from)) {
+				// The countdown intro and the post-game results are silent system lines.
 			} else
 				playLobbySound('chat1');
 		} else if (ev.type === 'host_token') {
@@ -2345,7 +2347,6 @@
 			$('lb-invite').href = invite;
 			$('lb-invite').textContent = invite;
 		}
-		renderLobbySummary(st);
 		$('lb-count').textContent = st.players.length + '/' + st.max_players;
 		// One window, three modes: pre-game, match in progress (state "playing": read-only for everybody, the host
 		// included, with a Rejoin button) and post-game.  The gateway's state event picks the mode, so the same
@@ -2381,30 +2382,6 @@
 			st.host_away ? 'Host reconnecting…' :
 			playing ? 'A match is in progress. Rejoin to get back into it; this window becomes the post-game lobby when it ends.' :
 			st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
-	}
-
-	// The post-game banner: the map just played and its final scoreboard.
-	function renderLobbySummary(st) {
-		const box = $('lb-summary');
-		const s = st && st.post_game ? st.summary : null;
-		if (!box)
-			return;
-		box.hidden = !s;
-		if (!s)
-			return;
-		$('lb-summary-title').textContent = 'Match finished: ' + (s.mission_title || 'Built-in Campaign') + ' - Level ' + (s.level || 1);
-		$('lb-summary-winner').textContent = s.winner ? 'Winner: ' + s.winner : '';
-		const body = $('lb-score-body');
-		body.textContent = '';
-		for (const p of (s.players || [])) {
-			const tr = document.createElement('tr');
-			for (const value of [p.name, p.kills, p.deaths]) {
-				const td = document.createElement('td');
-				td.textContent = String(value);
-				tr.appendChild(td);
-			}
-			body.appendChild(tr);
-		}
 	}
 
 	// The roster, with the host marked and, for the host, a Kick button beside each other player.

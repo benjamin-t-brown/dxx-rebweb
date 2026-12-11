@@ -86,11 +86,11 @@ func TestCountdownRunsThenLaunches(t *testing.T) {
 	if status != http.StatusAccepted || body["countdown"] != float64(3) {
 		t.Fatalf("start: %d %s", status, raw)
 	}
-	wantText := []string{"3", "2", "1", "Prepare for Descent!"}
-	wantCue := []string{"countdown", "countdown", "countdown", "go"}
+	wantText := []string{"Game is starting...", "3", "2", "1", "Prepare for Descent!"}
+	wantCue := []any{nil,"countdown", "countdown", "countdown", "go"}
 	for name, lc := range map[string]*lobbyConn{"host": host, "guest": guest} {
 		chats := chatsUntil(lc, "starting")
-		if len(chats) != 4 {
+		if len(chats) != 5 {
 			t.Fatalf("%s saw %d lines before starting: %v", name, len(chats), chats)
 		}
 		for i, c := range chats {
@@ -104,7 +104,7 @@ func TestCountdownRunsThenLaunches(t *testing.T) {
 	h.m.mu.Lock()
 	hist := h.m.rooms[resp.ID].chatHistory.snapshot()
 	h.m.mu.Unlock()
-	if len(hist) != 4 || hist[3].Cue != "go" || hist[0].Cue != "countdown" {
+	if len(hist) != 5 || hist[4].Cue != "go" || hist[0].Cue != "" || hist[1].Cue != "countdown" {
 		t.Fatalf("history: %+v", hist)
 	}
 }
@@ -115,6 +115,9 @@ func TestCountdownCancelByHost(t *testing.T) {
 	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
 	if status, _, raw := api(t, srv, "POST", startPath(resp.ID), resp.HostToken, ""); status != http.StatusAccepted {
 		t.Fatalf("start: %d %s", status, raw)
+	}
+	if c := nextChat(host); c["text"] != "Game is starting..." || c["cue"] != nil {
+		t.Fatalf("intro line: %v", c)
 	}
 	if c := nextChat(host); c["text"] != "3" {
 		t.Fatalf("first line: %v", c)

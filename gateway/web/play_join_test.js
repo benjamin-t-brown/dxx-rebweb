@@ -1227,11 +1227,7 @@ async function postGameInviteScenarios() {
 			players: [{slot: 1, name: 'Host', host: true}],
 			summary: {mission: '', mission_title: 'Built-in Campaign', level: 1, winner: 'Host',
 				players: [{name: 'Host', kills: 7, deaths: 2}, {name: 'Ace', kills: 3, deaths: 5}]}}));
-		assert.strictEqual(el('lb-summary').hidden, false, 'the post-game summary is shown');
-		assert.ok(/Match finished/.test(el('lb-summary-title').textContent) && /Built-in Campaign/.test(el('lb-summary-title').textContent));
-		assert.strictEqual(el('lb-summary-winner').textContent, 'Winner: Host');
-		assert.strictEqual(el('lb-score-body').children.length, 2, 'the final scoreboard lists both players');
-		assert.deepStrictEqual(el('lb-score-body').children[1].children.map((c) => c.textContent), ['Ace', '3', '5']);
+		assert.ok(!/id="lb-(summary|score-body)/.test(fs.readFileSync(path.join(__dirname, 'play', 'index.html'), 'utf8')), 'the post-game table is gone: results arrive as chat lines');
 		assert.strictEqual(el('lb-start').textContent, 'Start Next Match', 'the host launches the next round from the same lobby');
 		assert.strictEqual(el('lb-cancel').textContent, 'End Room');
 		assert.ok(/next match/.test(el('lb-wait').textContent));
@@ -1651,7 +1647,6 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lb-start').hidden, false, 'the host can start the next match');
 		assert.strictEqual(el('lb-start').textContent, 'Start Next Match');
 		assert.strictEqual(el('lb-start').disabled, false, 'Start Next Match is enabled');
-		assert.strictEqual(el('lb-summary').hidden, false);
 		assert.ok(!/in progress/.test(el('lb-wait').textContent));
 		assert.strictEqual(sockets.length, 1, 'no new socket, no reload');
 		// Start Next Match boots the engine in this fresh page.
@@ -2182,6 +2177,18 @@ async function countdownScenarios() {
 		assert.ok(el('lb-chat-log').children.every((c) => c.classes.has('lb-chat-system')), 'they are system lines');
 		say({text: 'Countdown cancelled by the host.'});
 		assert.deepStrictEqual(audio.played.slice(4), ['chat1.wav'], 'a system line without a cue sounds like chat');
+		// The intro and the post-game results are silent system lines.
+		audio.played.length = 0;
+		say({text: 'Game is starting...'});
+		say({text: 'Game complete! Winner: Host', cue: 'summary'});
+		say({text: '- Host | k 7 d 2', cue: 'summary'});
+		assert.deepStrictEqual(audio.played, [], 'the intro and summary lines play no sound');
+		assert.deepStrictEqual(lineText(el).slice(-3), ['Game is starting...', 'Game complete! Winner: Host', '- Host | k 7 d 2'], 'they render without a callsign');
+		assert.ok(el('lb-chat-log').children.slice(-3).every((c) => c.classes.has('lb-chat-system')), 'as system lines');
+		audio.played.length = 0;
+		el('lb-chat-log').textContent = '';
+		say({text: 'Countdown cancelled by the host.'});
+		audio.played.length = 0;
 		assert.ok(/\.lb-chat-system\s*\{[^}]*var\(--accent-teal\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.css'), 'utf8')), 'system lines use the accent colour');
 		// History replays only render.
 		audio.played.length = 0;

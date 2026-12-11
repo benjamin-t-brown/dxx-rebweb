@@ -345,14 +345,31 @@ for (const gone of ['lb-host-controls', 'lb-mission', 'lb-pack', 'lb-level', 'lb
 assert.ok(lobbyHtml.includes('id="lb-map-canvas"') && /\.lb-map-canvas\s*\{[^}]*width:\s*300px;[^}]*height:\s*200px/.test(css) && lobbyHtml.indexOf('id="lb-map"') < lobbyHtml.indexOf('id="lb-view-level"') && lobbyHtml.indexOf('id="lb-view-level"') < lobbyHtml.indexOf('id="lb-map-canvas"'), 'Lobby: the right column holds the mission, View Level and a 300x200 map preview');
 assert.ok(/\.lb-map-canvas\s*\{[^}]*pointer-events:\s*none/.test(css) && /kind === 'lb'\)\s*elements\.still = true/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.js'), 'utf8')), 'Lobby: the map preview is a still image, not interactive');
 
+// ---- lobby chat font floor and short-screen layout ----
+{
+	const sizeOf = (selector) => {
+		const m = css.split('}').map((r) => r.split('{')).find((p) => p.length === 2 && p[0].trim() === selector && /font-size:\s*\d/.test(p[1]));
+		return m ? Number(/font-size:\s*(\d+(?:\.\d+)?)px/.exec(m[1])[1]) : 0;
+	};
+	assert.ok(sizeOf('.lb-chat-log') >= 16, '.lb-chat-log is at least 16px');
+	assert.ok(sizeOf('#lb-chat-input') >= 16, '#lb-chat-input is at least 16px');
+	for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g))
+		if (/lb-chat/.test(m[1]) && /font-size:\s*\d+(?:\.\d+)?px/.test(m[2]))
+			assert.ok(Number(/font-size:\s*(\d+(?:\.\d+)?)px/.exec(m[2])[1]) >= 16, 'no lobby chat rule shrinks below 16px: ' + m[1].trim());
+	assert.ok(!/\.lb-chat-log\s*\{[^}]*min-height:\s*\d+px/.test(css), 'the chat log has no fixed pixel min-height');
+	assert.ok(/#lb-roster\s*\{[^}]*overflow-y:\s*auto/.test(css) && /\.lb-chat-log\s*\{[^}]*flex:\s*1 1 0/.test(css) && /\.lb-box\s*\{[^}]*100dvh/.test(css), 'only the chat log and roster shrink and scroll inside a viewport-bounded lobby');
+}
+
 // ---- persistent post-game lobby and invite links ----
-for (const id of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body', 'lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
+for (const id of ['lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'post-game lobby has #' + id);
-assert.ok(/id="lb-score-body"/.test(lobbyHtml) && /<th>Kills<\/th><th>Deaths<\/th>/.test(lobbyHtml), 'the post-game summary carries a kills/deaths scoreboard');
+for (const gone of ['lb-summary', 'lb-summary-title', 'lb-summary-winner', 'lb-score-body'])
+	assert.ok(!lobbyHtml.includes(gone) && !/renderLobbySummary/.test(js), 'the lobby has no post-game table (#' + gone + '): results are chat lines');
+assert.ok(!/\.lb-summary|\.lb-score/.test(css), 'the post-game table has no styles left');
 assert.ok(!lobbyHtml.includes('lb-copy-invite') && !lobbyHtml.includes('Copy Invite Link'), 'the lobby has no Copy Invite Link button');
 assert.ok(/Mission: <span id="lb-map"><\/span><\/p>\s*<button type="button" id="lb-view-level"[^>]*>View Level<\/button>/.test(lobbyHtml), 'View Level sits right below the Mission');
 assert.ok(/function openLevelView\(/.test(js) && !/copyLobbyInvite/.test(js), 'View Level opens the level viewer modal');
-assert.ok(/\.lb-summary\s*\{/.test(css) && /\.lb-chat-badge\s*\{/.test(css), 'post-game summary and chat badges have styles');
+assert.ok(/\.lb-chat-badge\s*\{/.test(css), 'chat badges have styles');
 assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
 assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lobby=/.test(js), 'invite links use /?lobby=<roomId>');
 assert.ok(/line\.badge/.test(js) && /\[Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'Game'})),

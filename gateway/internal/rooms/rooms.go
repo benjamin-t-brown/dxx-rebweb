@@ -1774,6 +1774,7 @@ func (m *Manager) endSession(now time.Time, r *room) {
 	r.lobby = lb
 	r.started = now
 	r.wasLive = false
+	m.publishSummaryLocked(r, summary)
 	// The post-game listing covers the room before the engine's own entry goes,
 	// and both changes land under one lock so a Start cannot fall between them:
 	// lookups never miss the room and the next process's registration is never
@@ -1795,6 +1796,40 @@ func (m *Manager) endSession(now time.Time, r *room) {
 		_ = logf.Close()
 	}
 	log.Printf("rooms: %s entered post-game lobby (%s)", r.id, fin.Reason)
+}
+
+// publishSummaryLocked posts the final scoreboard as silent system chat lines.
+// m.mu must be held.
+func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
+	rows := append([]matchScore(nil), s.Players...)
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.Kills != b.Kills {
+			return a.Kills > b.Kills
+		}
+		if a.Deaths != b.Deaths {
+			return a.Deaths < b.Deaths
+		}
+		return a.Name < b.Name
+	})
+	head := "Game complete!"
+	switch {
+	case len(rows) == 0:
+	case s.Winner == "Tie":
+		var names []string
+		for _, row := range rows {
+			if row.Kills == rows[0].Kills {
+				names = append(names, row.Name)
+			}
+		}
+		head += " Tie: " + strings.Join(names, ", ")
+	case s.Winner != "":
+		head += " Winner: " + s.Winner
+	}
+	m.publishCueLocked(r, "", head, "", "summary")
+	for _, row := range rows {
+		m.publishCueLocked(r, "", fmt.Sprintf("- %s | k %d d %d", row.Name, row.Kills, row.Deaths), "", "summary")
+	}
 }
 
 // winningName reports the match leader's callsign, or "Tie".  An empty
