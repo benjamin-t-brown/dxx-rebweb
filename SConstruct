@@ -5231,6 +5231,7 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-smooth', ('common/unittest/net_smooth.cpp',)),
 		RuntimeTest('test-automap-spawn-markers-d1x', ('common/unittest/automap_spawn_markers.cpp',), descent=1),
 		RuntimeTest('test-automap-spawn-markers-d2x', ('common/unittest/automap_spawn_markers.cpp',), descent=2),
+		RuntimeTest('test-marker-slots', ('common/unittest/marker_slots.cpp',)),
 		RuntimeTest('test-mapvote', ('common/unittest/mapvote.cpp',)),
 		RuntimeTest('test-replay', ('common/unittest/replay.cpp',)),
 		RuntimeTest('test-admin-rpc', ('common/unittest/admin_rpc.cpp',)),

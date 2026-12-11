@@ -2627,6 +2627,57 @@ static void obj_detach_all(object_array &Objects, object_base &parent)
 
 }
 
+/* Log every live object that is not a player ship, powerup, weapon, fireball,
+ * debris, or the placeholder (ghost) of an absent player: type, id, render
+ * type, polygon model (and whether it is the marker model), segment and
+ * position.  An object that uses the marker model is logged whatever its type.
+ * The L-25 harness reads these lines to prove that no marker exists in a match
+ * in which nobody placed one.  Returns the number of objects logged.
+ */
+unsigned object_census(const char *const when)
+{
+	auto &Objects = LevelUniqueObjectState.Objects;
+	unsigned logged{0};
+	unsigned ghosts{0};
+	for (const auto &&o : Objects.vcptridx)
+	{
+		const bool poly = o->render_type == render_type::RT_POLYOBJ;
+#if DXX_BUILD_DESCENT == 2
+		const bool marker_model = poly && o->rtype.pobj_info.model_num.dsx == LevelSharedPolygonModelState.Marker_model_num;
+#else
+		constexpr bool marker_model{false};
+#endif
+		switch (o->type)
+		{
+			case object_type::OBJ_NONE:
+				continue;
+			case object_type::OBJ_GHOST:
+				++ghosts;
+				if (!marker_model)
+					continue;
+				break;
+			case object_type::OBJ_PLAYER:
+			case object_type::OBJ_POWERUP:
+			case object_type::OBJ_WEAPON:
+			case object_type::OBJ_FIREBALL:
+			case object_type::OBJ_DEBRIS:
+				if (!marker_model)
+					continue;
+				break;
+			default:
+				break;
+		}
+		const auto model = poly ? underlying_value(o->rtype.pobj_info.model_num.dsx) : -1;
+		con_printf(CON_NORMAL, "OBJECT_CENSUS %s: obj %u type %u id %u render %u model %d%s seg %u pos %.1f %.1f %.1f",
+			when, static_cast<unsigned>(o.get_unchecked_index()), static_cast<unsigned>(o->type), static_cast<unsigned>(o->id), static_cast<unsigned>(o->render_type), model,
+			marker_model ? " (MARKER MODEL)" : "",
+			static_cast<unsigned>(o->segnum), f2fl(o->pos.x), f2fl(o->pos.y), f2fl(o->pos.z));
+		++logged;
+	}
+	con_printf(CON_NORMAL, "OBJECT_CENSUS %s: %u unusual object(s), %u absent-player placeholder(s); highest object index %u", when, logged, ghosts, static_cast<unsigned>(Highest_object_index));
+	return logged;
+}
+
 #if DXX_BUILD_DESCENT == 2
 //creates a marker object in the world.  returns the object number
 imobjptridx_t drop_marker_object(const vms_vector &pos, const vmsegptridx_t segnum, const vms_matrix &orient, const game_marker_index marker_num)
@@ -2646,6 +2697,9 @@ imobjptridx_t drop_marker_object(const vms_vector &pos, const vmsegptridx_t segn
 	if (obj != object_none) {
 		auto &o = *obj;
 		o.rtype.pobj_info.model_num.dsx = Marker_model_num;
+		con_printf(CON_NORMAL, "OBJECT_CENSUS marker dropped: obj %u type %u id %u render %u model %u (MARKER MODEL) seg %u pos %.1f %.1f %.1f",
+			static_cast<unsigned>(obj.get_unchecked_index()), static_cast<unsigned>(o.type), static_cast<unsigned>(o.id), static_cast<unsigned>(o.render_type), underlying_value(Marker_model_num),
+			static_cast<unsigned>(o.segnum), f2fl(o.pos.x), f2fl(o.pos.y), f2fl(o.pos.z));
 
 		if (movement_type == object::movement_type::spinning)
 		{

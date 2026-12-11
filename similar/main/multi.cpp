@@ -2891,7 +2891,7 @@ static void multi_do_drop_marker(object_array &Objects, fvmsegptridx &vmsegptrid
 	const auto mesnum = buf[2];
 	const auto game_mode{Game_mode};
 	const auto max_numplayers = Netgame.max_numplayers;
-	if (mesnum >= MarkerState.get_markers_per_player(game_mode, max_numplayers))
+	if (mesnum >= MarkerState.get_markers_per_player(game_mode, max_numplayers) || !marker_slots_available(game_mode, max_numplayers, pnum))
 		return;
 
 	const auto position = multi_get_vector(buf.subspan<3, 12>());
@@ -3148,11 +3148,17 @@ void multi_send_markers()
 	auto &&player_marker_range = get_player_marker_range(MarkerState.get_markers_per_player(game_mode, max_numplayers));
 	for (const playernum_t pnum : xrange(max_numplayers))
 	{
+		/* The dedicated host's seat makes a full game one slot wider than
+		 * the marker table.  The last seat has no markers: do not read
+		 * beyond MarkerState.imobjidx, whose neighbors are not objects.
+		 */
+		if (!marker_slots_available(game_mode, max_numplayers, pnum))
+			continue;
 		for (const auto pmi : player_marker_range)
 		{
 			const auto gmi = convert_player_marker_index_to_game_marker_index(game_mode, max_numplayers, pnum, pmi);
 			const auto mo = MarkerState.imobjidx[gmi];
-			if (mo != object_none)
+			if (mo != object_none && vcobjptr(mo)->type == object_type::OBJ_MARKER)
 				multi_send_drop_marker(pnum, vcobjptr(mo)->pos, pmi, MarkerState.message[gmi]);
 		}
 	}

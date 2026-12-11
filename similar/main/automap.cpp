@@ -84,6 +84,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "d_levelstate.h"
 #include "d_range.h"
 #include "d_zip.h"
+#include "marker_slots.h"
 #include <memory>
 
 #define EF_USED     1   // This edge is used
@@ -444,6 +445,11 @@ game_marker_index convert_player_marker_index_to_game_marker_index(const game_mo
 	return static_cast<game_marker_index>(player_marker_num);
 }
 
+bool marker_slots_available(const game_mode_flags game_mode, const unsigned max_numplayers, const unsigned player_num)
+{
+	return marker_range_fits_table(player_num, d_marker_state::get_markers_per_player(game_mode, max_numplayers), NUM_MARKERS);
+}
+
 unsigned d_marker_state::get_markers_per_player(const game_mode_flags game_mode, const unsigned max_numplayers)
 {
 	if (+(game_mode & GM_MULTI_COOP))
@@ -630,6 +636,8 @@ static void DrawMarkers(const g3_instance_context &viewer_context, fvcobjptr &vc
 		1u
 #endif
 	};
+	if (!marker_slots_available(game_mode, max_numplayers, Player_num))
+		return;
 	const auto maxdrop{MarkerState.get_markers_per_player(game_mode, max_numplayers)};
 	const auto &&game_marker_range{get_game_marker_range(game_mode, max_numplayers, Player_num, maxdrop)};
 	const auto &&player_marker_range{get_player_marker_range(maxdrop)};
@@ -1267,7 +1275,7 @@ static window_event_result automap_key_command(const d_event &event, automap &am
 				if (marker_num <= maxdrop)
 				{
 					const auto gmi{convert_player_marker_index_to_game_marker_index(game_mode, max_numplayers, Player_num, player_marker_index{marker_num})};
-					if (MarkerState.imobjidx[gmi] != object_none)
+					if (MarkerState.imobjidx.valid_index(gmi) && MarkerState.imobjidx[gmi] != object_none)
 						MarkerState.HighlightMarker = gmi;
 				}
 				else
@@ -1898,6 +1906,11 @@ void InitMarkerInput ()
 	//find free marker slot
 	const auto game_mode{Game_mode};
 	const auto max_numplayers{Netgame.max_numplayers};
+	if (!marker_slots_available(game_mode, max_numplayers, Player_num))
+	{
+		HUD_init_message_literal(HM_DEFAULT, "No free marker slots");
+		return;
+	}
 	const auto maxdrop{MarkerState.get_markers_per_player(game_mode, max_numplayers)};
 	const auto &&game_marker_range{get_game_marker_range(game_mode, max_numplayers, Player_num, maxdrop)};
 	const auto &&player_marker_range{get_player_marker_range(maxdrop)};

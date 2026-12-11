@@ -307,6 +307,8 @@ void obj_attach(object_array &Objects, vmobjptridx_t parent, vmobjptridx_t sub);
 
 void create_small_fireball_on_object(vmobjptridx_t objp, fix size_scale, int sound_flag);
 
+unsigned object_census(const char *when);
+
 #if DXX_BUILD_DESCENT == 2
 extern int Drop_afterburner_blob_flag;		//ugly hack
 enum class game_marker_index : uint8_t;

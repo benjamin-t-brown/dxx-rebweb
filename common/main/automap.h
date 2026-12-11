@@ -85,6 +85,8 @@ struct d_marker_state : d_marker_object_numbers
 };
 
 game_marker_index convert_player_marker_index_to_game_marker_index(game_mode_flags game_mode, unsigned max_numplayers, unsigned player_num, player_marker_index base_marker_num);
+/* False if player_num's markers would lie outside MarkerState (the last seat of a game with a dedicated host). */
+bool marker_slots_available(game_mode_flags game_mode, unsigned max_numplayers, unsigned player_num);
 xrange<player_marker_index> get_player_marker_range(unsigned maxdrop);
 extern marker_message_text_t Marker_input;
 extern d_marker_state MarkerState;

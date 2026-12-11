@@ -2025,6 +2025,25 @@ namespace dsx {
 
 namespace {
 
+/* Log one census of the unusual objects in the level, once the level has run
+ * long enough for everything a joining player is sent after the object
+ * snapshot to have arrived.  GameTime64 restarts at zero with each level.
+ */
+static void object_census_once_per_level()
+{
+	constexpr fix64 census_delay{F1_0 * 15};
+	static fix64 previous_time;
+	static bool census_done;
+	const fix64 now{GameTime64};
+	if (now < previous_time)
+		census_done = false;
+	previous_time = now;
+	if (census_done || now < census_delay)
+		return;
+	census_done = true;
+	object_census("level time 15 s");
+}
+
 window_event_result GameProcessFrame(const d_level_shared_robot_info_state &LevelSharedRobotInfoState)
 {
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
@@ -2036,6 +2055,7 @@ window_event_result GameProcessFrame(const d_level_shared_robot_info_state &Leve
 	fix player_shields = local_player_shields_ref;
 	const auto player_was_dead{Player_dead_state};
 	auto result = window_event_result::ignored;
+	object_census_once_per_level();
 
 	if constexpr (!DXX_DEDICATED)
 		state_poll_autosave_game(GameUniqueState, LevelUniqueObjectState);
