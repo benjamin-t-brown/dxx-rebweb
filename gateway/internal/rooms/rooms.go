@@ -1761,7 +1761,11 @@ func (m *Manager) endSession(now time.Time, r *room) {
 		}
 		scores = append(scores, row)
 	}
-	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, Players: scores}
+	levelCount := m.games[r.v.game].levels
+	if mi, ok := m.missions[mission]; ok && mission != "" {
+		levelCount = mi.LevelCount
+	}
+	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, LevelCount: levelCount, Players: scores}
 	summary.Winner = winningName(summary.Players)
 	// The next match defaults to the map just played; the host may change it.
 	req.Mission = mission
@@ -1813,6 +1817,12 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 		return a.Name < b.Name
 	})
 	head := "Game complete!"
+	if title := cleanChat(s.MissionTitle); title != "" {
+		if s.LevelCount > 1 && s.Level > 0 {
+			title += fmt.Sprintf(" level %d", s.Level)
+		}
+		head = "Game on " + title + " complete!"
+	}
 	switch {
 	case len(rows) == 0:
 	case s.Winner == "Tie":

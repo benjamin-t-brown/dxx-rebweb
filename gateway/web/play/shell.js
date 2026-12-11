@@ -969,6 +969,7 @@
 		if (!o)
 			return;
 		$('boot-status').textContent = text;
+		$('boot-art').src = game === 'd2' ? '/assets/d2-earthshaker.gif' : '/assets/d1-mega-missile.gif';
 		o.hidden = false;
 	}
 

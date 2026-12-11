@@ -2960,10 +2960,114 @@
       },
       "review": "light",
       "max_attempts": 3,
-      "status": "pending",
-      "attempts": 0,
-      "history": [],
-      "total_duration_sec": 0,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T04:43:42Z",
+          "finished_at": "2026-12-11T04:49:40Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-16\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 235.4,
+            "status": "DONE",
+            "summary": "The post-game line now names the map, and the loading overlay shows the per-game GIF instead of the SVG missile. All three verification commands pass.\n\n**Post-game chat.** The first line reads 'Game on <map> complete! Winner: X', 'Game on <map> complete! Tie: A, B', or 'Game on <map> complete!' when the scoreboard is empty. ' level <N>' is added only when the mission has more than one level. The title goes through cleanChat. To know the level count, matchSummary has a new `LevelCount` field (`json:\"-\"`). It is set from the mission catalog, or from the built-in campaign's level count.\n\nThe built-in campaign's title in the room API is \"Built-in Campaign\", so that is what the line shows (\"Game on Built-in Campaign level 1 complete! ...\"). The spec's example 'Descent: First Strike' would need a different title source, and I kept the existing one as the spec said.\n\n**Tests.** `TestPostGameSummaryChatLines` now covers winner, tie and empty, each with and without the level suffix, plus single-level missions. The expected line in regress_test.go is updated to match.\n\n**Loading overlay.** The SVG and its spin and reduced-motion CSS are removed. A decorative `<img id=\"boot-art\" alt=\"\">` sits above the status text, sized 112px with `image-rendering: pixelated`, no rotation. `setBootStatus` in shell.js sets its source per game (`/assets/d1-mega-missile.gif` or `/assets/d2-earthshaker.gif`), so the right GIF shows when switching games in the same tab. The show/hide behaviour is untouched. play_shell_test.js now asserts the `<img>`, no SVG, no missile CSS, and the D2 Earthshaker GIF on a D2 join.",
+            "files_changed": [
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/regress_test.go",
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/",
+                "passed": true,
+                "notes": "ok, 64.7s"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "both print ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 28.89,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff only and ran no tests. The post-game line now names the map with the optional level suffix, and the loading overlay uses the per-game GIF in place of the SVG. I found no critical or major defects. There are two minor findings: a gofmt alignment slip and the built-in campaign's title wording. I relied on the orchestrator's passing results for `go test -race ./internal/rooms` and both node suites.",
+            "acceptance_checks": [
+              {
+                "criterion": "Post-game first line reads 'Game on <map> complete! Winner: <callsign>' (Tie and empty variants likewise), with ' level <N>' only for multi-level missions; Go tests cover all cases.",
+                "passed": true,
+                "evidence": "`publishSummaryLocked` in rooms.go builds head = 'Game on ' + cleanChat(MissionTitle) [+ ' level N' when LevelCount>1 && Level>0] + ' complete!'. The existing Winner/Tie/empty switch appends the suffix after that. `endSession` sets LevelCount from the mission catalog or the built-in campaign's level count. `TestPostGameSummaryChatLines` covers winner, tie and empty, each with and without a level, plus single-level Athena and Misery. regress_test.go's expected line is updated."
+              },
+              {
+                "criterion": "Loading overlay shows /assets/d1-mega-missile.gif in D1 and /assets/d2-earthshaker.gif in D2 above the status text; SVG missile and CSS spin are gone; show/hide behaviour unchanged.",
+                "passed": true,
+                "evidence": "index.html replaces the SVG with `<img id=\"boot-art\" alt=\"\" aria-hidden=\"true\">` above #boot-status, and #boot-overlay keeps role=status and aria-live. shell.css drops the #boot-missile rules, the boot-spin and boot-pulse keyframes and the reduced-motion block, and adds #boot-art at 112px with image-rendering: pixelated and no rotation. `setBootStatus` sets src from the current `game` on every call, so switching games in one tab shows the right GIF. The show/hide logic is untouched. play_shell_test.js asserts the img, no SVG, no missile CSS and the D2 GIF src."
+              },
+              {
+                "criterion": "go test -race ./internal/rooms and the node shell/join suites pass.",
+                "passed": true,
+                "evidence": "The orchestrator verify log shows PASS for `go test -race -count=1 ./internal/rooms/` (1m07s) and for `node play_shell_test.js && node play_join_test.js` (27.2s)."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/lobby.go",
+                "description": "The `Winner` field in `matchSummary` is no longer gofmt-aligned after `LevelCount` was added. Its spacing is one column short of the other fields. This is cosmetic.",
+                "required_fix": "Run gofmt on lobby.go."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/rooms.go",
+                "description": "For the built-in campaign the line reads 'Game on Built-in Campaign level 1 complete! ...', because `missionTitle` returns 'Built-in Campaign'. The spec's example was 'Descent: First Strike'. The spec also said to use the existing title, so I treat this as acceptable. The test only exercises 'Descent: First Strike' by passing the title in directly.",
+                "required_fix": "Optional. Map the built-in campaign to the game's real campaign title if the wording matters."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 93.88,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-16\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 66.64,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t64.935s"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 27.24,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 358.46,
       "blocked_reason": null
     }
   ]

@@ -543,21 +543,31 @@ func exchangeHostToken(t *testing.T, srv *httptest.Server, resp Response) string
 // kills (descending), deaths (ascending), then name.
 func TestPostGameSummaryChatLines(t *testing.T) {
 	cases := []struct {
-		name string
-		rows []matchScore
-		want []string
+		name   string
+		title  string
+		level  int
+		levels int
+		rows   []matchScore
+		want   []string
 	}{
-		{"winner", []matchScore{{Name: "Bolt", Kills: 3, Deaths: 5}, {Name: "Ace", Kills: 7, Deaths: 2}, {Name: "Cy", Kills: 3, Deaths: 1}},
-			[]string{"Game complete! Winner: Ace", "- Ace | k 7 d 2", "- Cy | k 3 d 1", "- Bolt | k 3 d 5"}},
-		{"tie", []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}, {Name: "Low", Kills: 1, Deaths: 0}},
-			[]string{"Game complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1", "- Low | k 1 d 0"}},
-		{"empty", nil, []string{"Game complete!"}},
+		{"winner", "Descent: First Strike", 1, 27, []matchScore{{Name: "Bolt", Kills: 3, Deaths: 5}, {Name: "Ace", Kills: 7, Deaths: 2}, {Name: "Cy", Kills: 3, Deaths: 1}},
+			[]string{"Game on Descent: First Strike level 1 complete! Winner: Ace", "- Ace | k 7 d 2", "- Cy | k 3 d 1", "- Bolt | k 3 d 5"}},
+		{"winner-single-level", "Athena", 1, 1, []matchScore{{Name: "Ace", Kills: 7, Deaths: 2}},
+			[]string{"Game on Athena complete! Winner: Ace", "- Ace | k 7 d 2"}},
+		{"winner-level-3", "Total Anarchy", 3, 10, []matchScore{{Name: "Zed", Kills: 5, Deaths: 0}},
+			[]string{"Game on Total Anarchy level 3 complete! Winner: Zed", "- Zed | k 5 d 0"}},
+		{"tie", "Misery", 1, 1, []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}, {Name: "Low", Kills: 1, Deaths: 0}},
+			[]string{"Game on Misery complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1", "- Low | k 1 d 0"}},
+		{"tie-level", "Total Anarchy", 2, 10, []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}},
+			[]string{"Game on Total Anarchy level 2 complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1"}},
+		{"empty", "Athena", 1, 1, nil, []string{"Game on Athena complete!"}},
+		{"empty-level", "Total Anarchy", 4, 10, nil, []string{"Game on Total Anarchy level 4 complete!"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h, _ := newLobbyHarness(t, Config{MaxRooms: 4, MaxRoomsPerIP: 4})
 			r := &room{id: "x"}
-			s := &matchSummary{Players: c.rows}
+			s := &matchSummary{MissionTitle: c.title, Level: c.level, LevelCount: c.levels, Players: c.rows}
 			s.Winner = winningName(c.rows)
 			h.m.mu.Lock()
 			h.m.publishSummaryLocked(r, s)

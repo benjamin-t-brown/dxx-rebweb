@@ -3824,9 +3824,10 @@ setImmediate(async () => {
 		sandbox.Module.dxxGameplayActive = true;
 		assert.strictEqual(overlay.hidden, true);
 		sandbox.Module.dxxGameplayActive = false;
-		assert.ok(/id="boot-overlay"[\s\S]*<svg[\s\S]*id="boot-status"/.test(html), 'overlay holds an SVG missile and the status');
-		assert.ok(/#boot-missile\s*\{[^}]*animation:[^}]*boot-spin/.test(css), 'the missile spins');
-		assert.ok(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*boot-pulse/.test(css), 'reduced motion pulses instead');
+		assert.ok(/id="boot-overlay"[\s\S]*<img id="boot-art"[^>]*alt=""[\s\S]*id="boot-status"/.test(html), 'overlay holds a decorative image above the status');
+		assert.ok(!/<svg/.test(html.slice(html.indexOf('id="boot-overlay"'), html.indexOf('id="boot-status"'))), 'no SVG missile');
+		assert.ok(!/boot-missile|boot-spin|boot-pulse/.test(css), 'the SVG missile CSS is gone');
+		assert.strictEqual(el('boot-art').src, '/assets/d2-earthshaker.gif', 'a D2 join shows the Earthshaker GIF');
 		assert.ok(/#boot-overlay\s*\{[^}]*pointer-events:\s*none/.test(css), 'the overlay never takes the pointer');
 		M.dxxGameplayActive = false;
 		sandbox.Module = M;

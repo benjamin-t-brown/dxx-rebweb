@@ -552,14 +552,5 @@ body.replay-open { overflow: hidden; }
 #boot-overlay { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #000; color: #ddd; pointer-events: none; }
 #boot-overlay[hidden] { display: none; }
 #boot-status { font: normal 22px/1.2 'DescentSmall', 'NotoSans', sans-serif; color: var(--accent-teal); text-align: center; padding: 0 16px; max-width: 100%; box-sizing: border-box; }
-#boot-missile { max-width: 40vw; height: auto; animation: boot-spin 1.6s linear infinite; }
-#boot-missile .body { fill: #c8ccd0; }
-#boot-missile .nose, #boot-missile .fin { fill: var(--accent-teal); }
-#boot-missile .window { fill: #1a2a30; }
-#boot-missile .flame { fill: #ffb020; }
-@keyframes boot-spin { to { transform: rotate(360deg); } }
-@keyframes boot-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-	#boot-missile { animation: boot-pulse 2s ease-in-out infinite; }
-}
+#boot-art { width: 112px; height: 112px; max-width: 40vw; object-fit: contain; image-rendering: pixelated; }
 @media (max-width: 480px) { #boot-status { font-size: 18px; } }
