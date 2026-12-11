@@ -427,9 +427,105 @@ def free_udp_port():
         return sock.getsockname()[1]
 
 
+UPID_ENDLEVEL_HOST = 14
+UPID_MATCH_OVER = 35
+MATCH_OVER_HOLD = 5.0
+
+
+def collect(players, opcode, timeout, want=None):
+    """Service every pilot until each has seen `opcode`; returns {callsign: [(time, packet), ...]}."""
+    seen = {p.callsign: [] for p in players}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not all(seen[p.callsign] for p in players if want is None or p.callsign in want):
+        for p in players:
+            p.sock.settimeout(0.02)
+            try:
+                packet = p.sock.recv(1024)
+            except (TimeoutError, BlockingIOError):
+                continue
+            p.reply_to_ping(packet)
+            p.ack_mdata(packet)
+            if packet and packet[0] == opcode:
+                seen[p.callsign].append((time.monotonic(), packet))
+            p.keepalive()
+    return seen
+
+
+def pdata(player, x, segment=0, seq=2):
+    return struct.pack("<BBB4h3ih6iHI", 16, player.slot, 1, 32767, 0, 0, 0, x, 0, 0, segment, 0, 0, 0, 0, 0, 0, seq, seq)
+
+
+def verify_match_over(start, pilots, level_of, call, finish, result_of, processes):
+    """A match that ends on its own is frozen, announced, and finished after the hold."""
+    # --- Playtime ends the match: freeze, announce, ignore gameplay, finish after 5 s with the frozen result.
+    directory, udp_port, rpc, process, _ = start("match-over", extra={"playtime_seconds": 2})
+    processes.append(process)
+    with ExitStack() as stack:
+        players = pilots(udp_port, level_of(rpc), ["alpha", "bravo"], stack)
+        announced = collect(players, UPID_MATCH_OVER, 15)
+        require(all(announced[p.callsign] for p in players), f"not every pilot was told the match is over: {announced}")
+        first = min(t for hits in announced.values() for t, _ in hits)
+        for p in players:
+            packet = announced[p.callsign][0][1]
+            # Nobody can score in this fixture: reason playtime (1), no winner (0), no kills, no names.
+            require(packet == bytes((UPID_MATCH_OVER, 1, 0, 0, 0, 0)), f"unexpected match_over {packet!r}")
+        require(call(rpc, "status")["result"]["state"] == "playing", "the room must stay 'playing' during the hold")
+        before = {row["slot"]: row["pos"] for row in call(rpc, "players")["result"]}
+        # Movement, chat and a kill claim during the hold change nothing.
+        for p in players:
+            p.sock.send(pdata(p, 5 * 65536, seq=10))
+            p.chat("hello during the hold")
+        later = collect(players, UPID_MATCH_OVER, 1.2)
+        require(all(len(later[p.callsign]) >= 1 for p in players), "match_over was not repeated during the hold")
+        after = {row["slot"]: row["pos"] for row in call(rpc, "players")["result"]}
+        require(before == after, f"ship positions moved during the hold: {before} -> {after}")
+        require(process.poll() is None, "the engine finished before the hold ended")
+        # The endlevel (finish) arrives 5 to 7 s after the announcement.
+        ended = collect(players, UPID_ENDLEVEL_HOST, 8)
+        require(all(ended[p.callsign] for p in players), f"no endlevel after the hold: {ended}")
+        gap = min(t for hits in ended.values() for t, _ in hits) - first
+        require(MATCH_OVER_HOLD <= gap < 7.0, f"{gap:.2f}s from match_over to endlevel, expected 5 to 7")
+        code = finish(process, players)
+    require(code == 0, f"match-over engine exited with {code}")
+    result = result_of(directory)
+    require(result["reason"] == "playtime" and sorted(r["name"] for r in result["players"]) == ["alpha", "bravo"],
+            f"unexpected frozen result {result}")
+    print(f"match over: frozen and announced, gameplay ignored, finished {gap:.2f}s later with the frozen scoreboard", flush=True)
+
+    # --- An admin closing the room ends the hold at once, still with the frozen result.
+    directory, udp_port, rpc, process, _ = start("match-over-admin", extra={"playtime_seconds": 2, "match_over_hold_ms": 30000})
+    processes.append(process)
+    with ExitStack() as stack:
+        players = pilots(udp_port, level_of(rpc), ["alpha", "bravo"], stack)
+        announced = collect(players, UPID_MATCH_OVER, 15)
+        require(all(announced[p.callsign] for p in players), "no match_over before the admin close")
+        closed = time.monotonic()
+        require("error" not in call(rpc, "end_level"), "end_level was rejected during the hold")
+        code = finish(process, players, timeout=10)
+        require(time.monotonic() - closed < 6, "an admin close did not end the hold at once")
+    require(code == 0, f"admin-closed match-over engine exited with {code}")
+    result = result_of(directory)
+    require(result["reason"] == "admin" and len(result["players"]) == 2, f"unexpected admin-closed result {result}")
+
+    # --- Every pilot leaving ends the hold at once.
+    directory, udp_port, rpc, process, _ = start("match-over-left", extra={"playtime_seconds": 2, "match_over_hold_ms": 30000})
+    processes.append(process)
+    with ExitStack() as stack:
+        players = pilots(udp_port, level_of(rpc), ["alpha"], stack)
+        announced = collect(players, UPID_MATCH_OVER, 15)
+        require(announced["alpha"], "no match_over before the pilot left")
+        left = time.monotonic()
+        # Go silent: the host drops a pilot after its packet timeout.
+        code = finish(process, [], timeout=20)
+        require(time.monotonic() - left < 15, "the last pilot leaving did not end the hold")
+    require(code == 0, f"abandoned match-over engine exited with {code}")
+    require(result_of(directory)["reason"] == "players left", "an abandoned frozen match must report 'players left'")
+    print("match over: admin close and the last pilot leaving both end the hold immediately", flush=True)
+
+
 def verify_single_session(game, work, binary, data, data_mode, pool, catalog, env, flags):
     """A single_session engine serves one match, writes final.json and exits."""
-    def start(name, poison=False, hold=None):
+    def start(name, poison=False, hold=None, extra=None):
         directory = work / f"ss-{game}-{name}"
         directory.mkdir()
         if poison:
@@ -441,7 +537,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
             "udp_port": udp_port, "udp_bind_address": LOOPBACK, "max_players": 2,
             "state_dir": str(directory),
             "playtime_seconds": 0, "kill_goal": 0, "single_session": True,
-        }
+        } | (extra or {})
         rpc = None
         if WINDOWS:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
@@ -638,6 +734,8 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
         result = result_of(directory)
         require([r["name"] for r in result["players"]] == ["admin"] and result["reason"] == "admin",
                 f"{game}: unexpected admin-ended result {result}")
+
+        verify_match_over(start, pilots, level_of, call, finish, result_of, processes)
 
         # A result that cannot be published must not look like a clean exit.
         directory, udp_port, rpc, process, _ = start("poison", poison=True)

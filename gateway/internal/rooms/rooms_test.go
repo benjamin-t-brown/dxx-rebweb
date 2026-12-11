@@ -1321,6 +1321,74 @@ func TestStartHoldConfig(t *testing.T) {
 	}
 }
 
+func TestMatchOverHoldConfig(t *testing.T) {
+	serverJSON := func(cfg Config) map[string]any {
+		h := newHarness(t, cfg, nil)
+		resp, err := h.m.CreateRequest(t.Context(), Requester{IP: "198.51.100.8", Session: "signed-session", Account: "verified-account"}, sampleRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(h.m.rooms[resp.ID].dir, "server.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// By default the engine keeps its own hold and the lobby's time limit stands.
+	def := serverJSON(Config{})
+	if _, set := def["match_over_hold_ms"]; set {
+		t.Fatalf("an unset hold must leave the engine default, got %v", def["match_over_hold_ms"])
+	}
+	// Tests shorten the hold and end the match in seconds, not whole minutes.
+	tuned := serverJSON(Config{MatchOverHoldMs: new(1500), TestPlaytimeSeconds: 40})
+	if tuned["match_over_hold_ms"] != float64(1500) || tuned["playtime_seconds"] != float64(40) {
+		t.Fatalf("hold %v, playtime %v", tuned["match_over_hold_ms"], tuned["playtime_seconds"])
+	}
+	h := newHarness(t, Config{}, nil)
+	for _, bad := range []func(*Config){
+		func(c *Config) { c.MatchOverHoldMs = new(-1) },
+		func(c *Config) { c.MatchOverHoldMs = new(60001) },
+		func(c *Config) { c.TestPlaytimeSeconds = -1 },
+		func(c *Config) { c.TestPlaytimeSeconds = 3601 },
+	} {
+		cfg := h.m.cfg
+		bad(&cfg)
+		if _, err := New(cfg, h.m.deps); err == nil {
+			t.Fatalf("config %+v must be rejected", cfg)
+		}
+	}
+}
+
+// The engine freezes a finished match for five seconds with its process alive
+// and its state "playing"; neither the reaper nor the idle timeout may treat
+// that as the end of the room.
+func TestReaperLeavesAFrozenMatchAlone(t *testing.T) {
+	h := newHarness(t, Config{StartupGraceSec: 1, IdleTimeoutSec: 1}, nil)
+	resp, err := h.m.Create(t.Context(), "198.51.100.7", sampleRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.m.rooms[resp.ID]
+	fakeWrite(t, h, r.id, "players", "2")
+	fakeWrite(t, h, r.id, "occupancy_players", "2")
+	fakeWrite(t, h, r.id, "fake_state", "playing")
+	// The hold lasts seconds, but let the reaper run far past every timeout.
+	for _, later := range []time.Duration{time.Second, 6 * time.Second, time.Hour} {
+		h.m.reapOnce(h.m.deps.Now().Add(later))
+		h.m.mu.Lock()
+		kept := h.m.rooms[r.id] == r
+		post := r.lobby != nil && r.lobby.postGame
+		h.m.mu.Unlock()
+		if !kept || post {
+			t.Fatalf("room changed after %v of a frozen match: kept=%v postGame=%v", later, kept, post)
+		}
+	}
+}
+
 func TestReaperKeepsHeldRoomStarting(t *testing.T) {
 	h := newHarness(t, Config{StartupGraceSec: 1, IdleTimeoutSec: 1}, nil)
 	resp, err := h.m.Create(t.Context(), "198.51.100.7", sampleRequest())

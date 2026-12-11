@@ -47,6 +47,10 @@ enum class multi_macro_message_index : uint8_t
 
 #if DXX_USE_MULTIPLAYER
 
+namespace dcx::udp_packet {
+struct match_over_packet;
+}
+
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -524,6 +528,16 @@ void multi_do_ping_frame();
 
 void multi_init_objects(void);
 window_event_result multi_do_frame();
+
+/* A dedicated host announced the end of a single-session match.  The client
+ * stops simulating and reading controls, keeps servicing the network, and shows
+ * a popup until the host finishes (or a safety timeout leaves the match).
+ */
+void multi_match_over_begin(const ::dcx::udp_packet::match_over_packet &);
+bool multi_match_over_active();
+/* The frozen match's replacement for GameProcessFrame: network only. */
+window_event_result multi_match_over_frame();
+void multi_match_over_reset();
 
 #ifdef DXX_BUILD_DESCENT
 namespace dsx {

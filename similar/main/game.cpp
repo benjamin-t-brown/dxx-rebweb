@@ -1771,6 +1771,9 @@ game_window *game_setup()
 	PlayerCfg.CockpitMode[1] = PlayerCfg.CockpitMode[0];
 	last_drawn_cockpit = cockpit_mode_t{UINT8_MAX};	// Force cockpit to redraw next time a frame renders.
 	Endlevel_sequence = endlevel_sequence::off;
+#if DXX_USE_UDP
+	multi_match_over_reset();
+#endif
 
 	auto game_wind = window_create<game_window>(grd_curscreen->sc_canvas, 0, 0, SWIDTH, SHEIGHT);
 	reset_palette_add();
@@ -1854,13 +1857,27 @@ window_event_result game_window::event_handler(const d_event &event)
 		case event_type::key_command:
 		case event_type::key_release:
 		case event_type::idle:
+#if DXX_USE_UDP
+			// A finished match takes no input: the ship cannot move or fire.
+			if (multi_match_over_active())
+				return window_event_result::handled;
+#endif
 			return ReadControls(LevelSharedRobotInfoState, event, Controls);
 
 		case event_type::window_draw:
 			if (!time_paused)
 			{
-				calc_frame_time();
-				result = GameProcessFrame(LevelSharedRobotInfoState);
+#if DXX_USE_UDP
+				if (multi_match_over_active())
+					/* The host froze the match: nothing in the world updates, but the
+					 * frozen frame is still drawn below and the network is serviced. */
+					result = multi_match_over_frame();
+				else
+#endif
+				{
+					calc_frame_time();
+					result = GameProcessFrame(LevelSharedRobotInfoState);
+				}
 			}
 
 			if (!Automap_active)		// efficiency hack
@@ -1880,6 +1897,9 @@ window_event_result game_window::event_handler(const d_event &event)
 				newdemo_stop_recording();
 
 			multi_leave_game();
+#if DXX_USE_UDP
+			multi_match_over_reset();
+#endif
 
 			if ( Newdemo_state == ND_STATE_PLAYBACK )
 				newdemo_stop_playback();

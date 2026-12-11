@@ -38,6 +38,7 @@
 #include "net_udp_game_info.h"
 #include "dedicated.h"
 #include "dedicated_start_hold.h"
+#include "dedicated_match_over.h"
 #include "net_start_assign.h"
 #include "net_tracker_holepunch.h"
 #include "net_udp_packet.h"
@@ -516,6 +517,8 @@ static dedicated_start_hold UDP_start_hold;
 static std::vector<held_start_join> UDP_held_start_joins;
 static bool UDP_start_snapshot;
 static fix64 UDP_start_snapshot_next;
+/* The single-session match is over and frozen (dedicated_match_over). */
+static bool UDP_match_frozen;
 static per_player_array<bool> UDP_start_sync_pending;
 static fix64 UDP_start_sync_retry;
 
@@ -4820,6 +4823,14 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 				const auto their = UDP_sequence_request_packet::build_from_untrusted(*s);
 				const bool valid_callsign = udp_packet::valid_multiplayer_callsign(their.callsign);
 #if DXX_DEDICATED
+				// Nobody joins a match that is already over.
+				if (UDP_match_frozen)
+				{
+					net_udp_send_dump(sender_addr, kick_player_reason::endlevel);
+					break;
+				}
+#endif
+#if DXX_DEDICATED
 				// An authenticated seat has its own retry limit so a shared NAT
 				// cannot starve held players of their keepalives.
 				if (UDP_start_hold.active() && Network_status == network_state::playing &&
@@ -4867,6 +4878,12 @@ static void net_udp_process_packet(const d_level_shared_robot_info_state &LevelS
 #endif
 				UDP_client_start_held = true;
 			}
+			break;
+		case upid::match_over:
+			if (!multi_i_am_master() && net_udp_sender_is_host(sender_addr) &&
+				(Network_status == network_state::playing || Network_status == network_state::endlevel))
+				if (const auto packet = udp_packet::read_match_over(buf))
+					multi_match_over_begin(*packet);
 			break;
 		case upid::quit_joining:
 			if (!multi_i_am_master() || length != 1)
@@ -7451,6 +7468,11 @@ void net_udp_route_mdata(const d_level_shared_robot_info_state &robot_state, std
 		const auto command = read_multiplayer_command(payload);
 		if (!command)
 			return;
+#if DXX_DEDICATED
+		// A frozen match still carries chat and quits; nothing else mutates the game.
+		if (from_client && UDP_match_frozen && !::dcx::match_over_allows_command(command->type))
+			continue;
+#endif
 		if (from_client && !authorize_client_command(*command, origin, allowed, granted_level, Game_mode, can_score))
 			continue;
 		/* Weapon fire is additionally checked against the server's shadow
@@ -7774,6 +7796,11 @@ void net_udp_process_pdata_now(const upid_rspan<upid::pdata> data, const _sockad
 {
 	if (!(+(Game_mode & GM_NETWORK) && (Network_status == network_state::playing || Network_status == network_state::endlevel)))
 		return;
+#if DXX_DEDICATED
+	// A frozen match accepts no movement.
+	if (UDP_match_frozen)
+		return;
+#endif
 
 	const auto packet = udp_packet::read_pdata_v2(data);
 	if (!packet)
@@ -8884,6 +8911,27 @@ static bool dedicated_session_complete;
 void dedicated_udp_session_complete()
 {
 	dedicated_session_complete = true;
+}
+
+void dedicated_udp_set_match_frozen(const bool frozen)
+{
+	UDP_match_frozen = frozen;
+}
+
+void dedicated_udp_send_match_over(const udp_packet::match_over_packet &packet)
+{
+	std::array<uint8_t, udp_packet::match_over_max_size> buf;
+	const auto length = udp_packet::write_match_over(buf, packet);
+	if (!length)
+		return;
+	const auto wire = std::span{buf}.first(*length);
+	for (unsigned i = 1; i < N_players; ++i)
+	{
+		const auto connected = vcplayerptr(i)->connected;
+		if (connected != player_connection_status::disconnected && connected != player_connection_status::dedicated_host)
+			dxx_sendto(wire, Netgame.players[i].protocol.udp.addr);
+	}
+	net_udp_send_to_spectators(wire);
 }
 
 void dedicated_udp_close()

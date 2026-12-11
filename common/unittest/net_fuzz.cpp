@@ -212,6 +212,7 @@ void read_outer(const std::span<const uint8_t> packet, const bool seed)
 		case upid::spectate_request: (void)read_spectate_request(packet); break;
 		case upid::spectate_state: (void)read_spectate_state(packet); break;
 		case upid::spectate_keepalive: (void)read_spectate_keepalive(packet); break;
+		case upid::match_over: (void)read_match_over(packet); break;
 #if DXX_USE_TRACKER
 		case upid::tracker_gameinfo: (void)read_tracker_game(packet); break;
 		case upid::tracker_ack: break; // Opcode only.
@@ -252,7 +253,7 @@ BOOST_AUTO_TEST_CASE(multiplayer_command_corpus)
 BOOST_AUTO_TEST_CASE(udp_opcode_corpus)
 {
 	// Include the unused wire values as well as every assigned opcode.
-	constexpr auto last = static_cast<unsigned>(upid::spectate_keepalive);
+	constexpr auto last = static_cast<unsigned>(upid::match_over);
 	static_assert(last * mutations_per_opcode >= 10000);
 	std::array<std::vector<uint8_t>, last + 1> seeds;
 	for (unsigned i = 0; i < seeds.size(); ++i)
@@ -335,6 +336,8 @@ BOOST_AUTO_TEST_CASE(udp_opcode_corpus)
 	resize(upid::spectate_state, spectate_state_size);
 	const auto spectate_keepalive = resize(upid::spectate_keepalive, spectate_keepalive_size);
 	(void)spectate_keepalive;
+	const auto match_over = resize(upid::match_over, match_over_max_size);
+	seeds[underlying_value(upid::match_over)].resize(*write_match_over(match_over, {match_over_reason::kill_goal, match_outcome::winner, 5, {"ab"}}));
 
 	std::mt19937 rng(corpus_seed);
 	for (const auto &seed : seeds)

@@ -39,6 +39,7 @@
 #include "bm.h"
 #include "config.h"
 #include "d_levelstate.h"
+#include "dedicated_match_over.h"
 #include "endlevel.h"
 #include "game.h"
 #include "mapvote.h"
@@ -112,6 +113,9 @@ struct server_config
 	 * has just begun.  0 waits forever. */
 	unsigned startup_grace_seconds = 0;
 	unsigned start_hold_seconds = 8;
+	/* Single-session only: how long the frozen match stays up, with the result
+	 * shown to every pilot, before the engine finishes.  Tests shorten it. */
+	unsigned match_over_hold_ms = static_cast<unsigned>(::dcx::dedicated_match_over_hold_ms);
 	/* Gateway identities whose owners the host admitted before the round
 	 * started.  They may complete a first join after the first player spawned.
 	 */
@@ -242,6 +246,7 @@ server_config read_config(const std::string &path)
 	config.single_session = bool_value("single_session", config.single_session);
 	config.startup_grace_seconds = unsigned_value("startup_grace_sec", config.startup_grace_seconds, 0, 86400);
 	config.start_hold_seconds = unsigned_value("start_hold_seconds", config.start_hold_seconds, 0, 60);
+	config.match_over_hold_ms = unsigned_value("match_over_hold_ms", config.match_over_hold_ms, 0, 60000);
 	// Gateway identities are hexadecimal tokens. The hold roster can omit
 	// admission aliases and identify only the seats in the starting lobby.
 	const auto read_roster = [&](const char *key, std::vector<uint64_t> &out) {
@@ -1433,8 +1438,47 @@ void write_final_result(const server_config &config, const rotation_level &level
 	}
 }
 
+/* The kills of every participant on a scoreboard, with callsigns reduced to what
+ * the wire carries: printable ASCII, at most CALLSIGN_LEN characters. */
+std::vector<::dcx::match_score> scores_from_scoreboard(const std::string &scoreboard)
+{
+	std::vector<::dcx::match_score> scores;
+	Json::Value rows;
+	Json::CharReaderBuilder reader;
+	std::string errors;
+	std::istringstream input(scoreboard);
+	if (!Json::parseFromStream(reader, input, &rows, &errors) || !rows.isArray())
+		return scores;
+	for (const auto &row : rows)
+	{
+		std::string name;
+		for (const char c : row["name"].asString())
+			if (name.size() < CALLSIGN_LEN)
+				name += c >= 0x20 && c <= 0x7e ? c : '?';
+		if (name.empty())
+			name = "?";
+		scores.push_back({std::move(name), row["kills"].asInt()});
+	}
+	return scores;
+}
+
+std::optional<udp_packet::match_over_reason> match_over_reason_code(const std::string_view reason)
+{
+	if (reason == "kill goal")
+		return udp_packet::match_over_reason::kill_goal;
+	if (reason == "playtime")
+		return udp_packet::match_over_reason::playtime;
+	if (reason == "reactor destroyed")
+		return udp_packet::match_over_reason::reactor_destroyed;
+	if (reason == "level complete")
+		return udp_packet::match_over_reason::level_complete;
+	return std::nullopt;
+}
+
 void run_matches(server_config &config, const std::vector<rotation_level> &rotation, const std::size_t start_index, const admin_socket &admin, match_controller &control)
 {
+	::dcx::dedicated_match_over match_over;
+	match_over.configure(config.match_over_hold_ms);
 	auto state = dedicated_match_state::loading_mission;
 	std::size_t current = 0;
 	std::size_t next = start_index;
@@ -1570,6 +1614,32 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			admin_action = admin_command::next;
 
 		const char *end_reason = nullptr;
+		const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+		if (match_over.active())
+		{
+			/* The match is frozen: no simulation and no new end reasons.  Only the
+			 * clock, an admin close or the last pilot leaving can finish it. */
+			last_frame = now;
+			const char *abort_reason = nullptr;
+			if (admin_action == admin_command::next)
+				abort_reason = "admin";
+			else if (!playing_count && !dedicated_udp_join_in_progress())
+				abort_reason = "players left";
+			const auto step = match_over.tick(now_ms, abort_reason);
+			if (step == ::dcx::dedicated_match_over::step::resend)
+				dedicated_udp_send_match_over(match_over.packet());
+			else if (step == ::dcx::dedicated_match_over::step::finish)
+			{
+				const auto reason = match_over.finish_reason();
+				write_final_result(config, rotation[current], match_over.scoreboard(), reason);
+				multi::udp::dispatch->send_endlevel_packet();
+				dedicated_udp_session_complete();
+				finish_replay(reason);
+				std::printf("Session over (%s)\n", reason);
+				break;
+			}
+			continue;
+		}
 		if (state == dedicated_match_state::playing)
 		{
 			if (now - last_frame >= 5ms)
@@ -1596,6 +1666,23 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 		}
 		if (admin_action == admin_command::next && state != dedicated_match_state::intermission)
 			end_reason = "admin";
+		else if (end_reason && config.single_session)
+		{
+			/* A match that ends on its own is frozen and announced first; the
+			 * finish sequence runs when the hold is over. */
+			if (const auto code = match_over_reason_code(end_reason))
+			{
+				auto scoreboard = dedicated_admin_scoreboard_json();
+				const auto scores = scores_from_scoreboard(scoreboard);
+				if (match_over.begin(now_ms, end_reason, *code, std::move(scoreboard), scores))
+				{
+					dedicated_udp_set_match_frozen(true);
+					dedicated_udp_send_match_over(match_over.packet());
+					std::printf("Match over (%s)\n", end_reason);
+					end_reason = nullptr;
+				}
+			}
+		}
 		if (end_reason && config.single_session)
 		{
 			write_final_result(config, rotation[current], dedicated_admin_scoreboard_json(), end_reason);
@@ -1689,7 +1776,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 				multi::udp::dispatch->send_endlevel_packet();
 			}
 		}
-		else if (state == dedicated_match_state::playing && !playing_count
+		else if (state == dedicated_match_state::playing && !playing_count && !match_over.active()
 			/* An accepted join still streaming its objects or waiting for sync is
 			 * about to become a player; ending now would drop it. */
 			&& !(config.single_session && dedicated_udp_join_in_progress()))

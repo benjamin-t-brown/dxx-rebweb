@@ -48,7 +48,14 @@ type Config struct {
 	IdleTimeoutSec   int    `json:"idle_timeout_sec"`
 	StartupGraceSec  int    `json:"startup_grace_sec"`
 	StartHoldSeconds *int   `json:"start_hold_seconds"` // nil defaults to 8, zero disables
-	D1XBin           string `json:"d1x_bin"`
+	// MatchOverHoldMs is how long the engine keeps a finished match frozen on
+	// screen before it exits.  Nil keeps the engine's 5 s; tests shorten it.
+	MatchOverHoldMs *int `json:"match_over_hold_ms"`
+	// TestPlaytimeSeconds replaces every room's time limit with this many
+	// seconds.  The lobby's limit is in whole minutes; end-to-end tests need a
+	// match that ends quickly.  Zero leaves the room's own limit.
+	TestPlaytimeSeconds int    `json:"test_playtime_seconds"`
+	D1XBin              string `json:"d1x_bin"`
 	D2XBin           string `json:"d2x_bin"`
 	D1DataDir        string `json:"d1_data_dir"`
 	D2DataDir        string `json:"d2_data_dir"`
@@ -408,6 +415,12 @@ func New(cfg Config, deps Deps) (*Manager, error) {
 		cfg.StartHoldSeconds = &seconds
 	} else if *cfg.StartHoldSeconds < 0 || *cfg.StartHoldSeconds > 60 {
 		return nil, errors.New("rooms: start_hold_seconds must be between 0 and 60")
+	}
+	if cfg.MatchOverHoldMs != nil && (*cfg.MatchOverHoldMs < 0 || *cfg.MatchOverHoldMs > 60000) {
+		return nil, errors.New("rooms: match_over_hold_ms must be between 0 and 60000")
+	}
+	if cfg.TestPlaytimeSeconds < 0 || cfg.TestPlaytimeSeconds > maxTimeLimitMin*60 {
+		return nil, errors.New("rooms: test_playtime_seconds must be between 0 and 3600")
 	}
 	m := &Manager{
 		cfg:          cfg,
@@ -1161,6 +1174,9 @@ type serverConfig struct {
 	JoinRoster       []string `json:"join_roster,omitempty"`
 	StartHoldRoster  []string `json:"start_hold_roster"`
 	StartHoldSeconds int      `json:"start_hold_seconds"`
+	// MatchOverHoldMs overrides the engine's hold between the end of a match
+	// and its exit; omitted, the engine keeps its default.
+	MatchOverHoldMs *int `json:"match_over_hold_ms,omitempty"`
 	// SingleSession makes the process serve one match: it writes
 	// state/final.json and exits when the match ends or its last player
 	// leaves.  The exit is the room's "game over" event.
@@ -1221,6 +1237,10 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		StartupGraceSec:  int(m.grace / time.Second),
 		StartHoldSeconds: *m.cfg.StartHoldSeconds,
 		StartHoldRoster:  []string{},
+		MatchOverHoldMs:  m.cfg.MatchOverHoldMs,
+	}
+	if m.cfg.TestPlaytimeSeconds > 0 {
+		sc.PlaytimeSec = m.cfg.TestPlaytimeSeconds
 	}
 	/* Record into the gateway's shared replay directory so the finished match
 	 * is listed and downloadable.  Without one, recording must be off: the

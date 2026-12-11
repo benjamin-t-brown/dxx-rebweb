@@ -622,6 +622,99 @@ BOOST_AUTO_TEST_CASE(version_17_opcodes_are_distinct)
 			BOOST_TEST(codes[i] != codes[j]);
 	}
 }
+
+BOOST_AUTO_TEST_CASE(match_over_round_trips_for_a_winner_a_tie_and_no_winner)
+{
+	std::array<uint8_t, match_over_max_size + 1> buf{};
+	const std::span packet{buf};
+	const std::array<match_over_packet, 3> cases{{
+		{match_over_reason::kill_goal, match_outcome::winner, 20, {"ALPHA"}},
+		{match_over_reason::playtime, match_outcome::tie, 7, {"ALPHA", "BRAVO", std::string(CALLSIGN_LEN, 'c')}},
+		{match_over_reason::level_complete, match_outcome::no_winner, 0, {}},
+	}};
+	for (const auto &in : cases)
+	{
+		const auto length = write_match_over(packet.first(match_over_max_size), in);
+		BOOST_REQUIRE(length.has_value());
+		BOOST_TEST(buf[0] == underlying_value(upid::match_over));
+		const auto out = read_match_over(packet.first(*length));
+		BOOST_REQUIRE(out.has_value());
+		BOOST_TEST((*out == in));
+		for (std::size_t size = 0; size < *length; ++size)
+		{
+			BOOST_TEST(!read_match_over(packet.first(size)));
+			BOOST_TEST(!write_match_over(packet.first(size), in));
+		}
+		BOOST_TEST(!read_match_over(packet.first(*length + 1)));
+	}
+	// The largest legal packet fits the buffer sized for it.
+	match_over_packet largest{match_over_reason::playtime, match_outcome::tie, 3, {}};
+	largest.names.assign(max_match_over_names, std::string(CALLSIGN_LEN, 'n'));
+	const auto largest_length = write_match_over(packet.first(match_over_max_size), largest);
+	BOOST_REQUIRE(largest_length.has_value());
+	BOOST_TEST(*largest_length == match_over_max_size);
+	BOOST_TEST(read_match_over(packet.first(*largest_length)).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(match_over_rejects_inconsistent_or_malformed_packets)
+{
+	std::array<uint8_t, match_over_max_size> buf{};
+	const std::span packet{buf};
+	// A winner needs exactly one name, a tie at least two, and no winner none.
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::winner, 5, {}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::winner, 5, {"A1", "B2"}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::tie, 5, {"A1"}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::no_winner, 5, {}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::no_winner, 0, {"A1"}}));
+	// Names are printable ASCII, 1..CALLSIGN_LEN characters.
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::winner, 5, {""}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::winner, 5, {std::string(CALLSIGN_LEN + 1, 'n')}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, match_outcome::winner, 5, {"bell\a"}}));
+	BOOST_TEST(!write_match_over(packet, {static_cast<match_over_reason>(4), match_outcome::no_winner, 0, {}}));
+	BOOST_TEST(!write_match_over(packet, {match_over_reason::kill_goal, static_cast<match_outcome>(3), 0, {}}));
+
+	const auto good = write_match_over(packet, {match_over_reason::playtime, match_outcome::winner, 9, {"ALPHA"}});
+	BOOST_REQUIRE(good.has_value());
+	auto mutated = buf;
+	mutated[1] = 4;	// reason out of range
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[2] = 3;	// outcome out of range
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[2] = underlying_value(match_outcome::tie);	// a tie of one
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[5] = max_match_over_names + 1;	// too many names
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[6] = 4;	// name shorter than its text leaves a trailing byte
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[6] = UINT8_MAX;	// name longer than the packet
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[7] = 0x01;	// control character in a name
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+	mutated = buf;
+	mutated[0] = underlying_value(upid::server_notice);	// wrong opcode
+	BOOST_TEST(!read_match_over(std::span{mutated}.first(*good)));
+}
+
+BOOST_AUTO_TEST_CASE(match_over_is_a_new_opcode_that_older_peers_do_not_know)
+{
+	// An opcode this build knows is parsed; a build from before this packet
+	// resolves 35 the way every build resolves an unassigned opcode, to nothing,
+	// and its dispatcher returns before reading a byte of the payload.
+	BOOST_TEST(underlying_value(upid::match_over) == 35);
+	BOOST_TEST(underlying_value(upid::match_over) == underlying_value(upid::start_hold) + 1);
+	BOOST_TEST(build_upid_from_untrusted(underlying_value(upid::match_over)).has_value());
+	BOOST_TEST(!build_upid_from_untrusted(underlying_value(upid::match_over) + 1).has_value());
+	// No earlier opcode changed meaning.
+	BOOST_TEST(underlying_value(upid::start_hold) == 34);
+	BOOST_TEST(underlying_value(upid::spectate_keepalive) == 33);
+	BOOST_TEST(underlying_value(upid::mdata_ack) < underlying_value(upid::change_mission));
+}
 #else
 BOOST_AUTO_TEST_CASE(udp_disabled)
 {

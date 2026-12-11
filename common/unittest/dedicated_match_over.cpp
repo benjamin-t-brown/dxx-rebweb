@@ -1,0 +1,174 @@
+/*
+ * This file is part of the DXX-Rebirth project.
+ * See COPYING.txt for license terms.
+ */
+#include "dxxsconf.h"
+
+#if DXX_USE_UDP
+#include "dedicated_match_over.h"
+#endif
+
+#undef main
+#define BOOST_TEST_DYN_LINK
+#define BOOST_TEST_MODULE Rebirth dedicated match over hold
+#include <boost/test/unit_test.hpp>
+
+#if DXX_USE_UDP
+BOOST_TEST_DONT_PRINT_LOG_VALUE(dcx::dedicated_match_over::step)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(dcx::udp_packet::match_outcome)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(dcx::udp_packet::match_over_reason)
+
+using namespace dcx;
+using udp_packet::match_outcome;
+using udp_packet::match_over_reason;
+using enum multiplayer_command_t;
+
+namespace {
+
+const std::vector<match_score> scoreboard{{"ALPHA", 7}, {"BRAVO", 3}, {"CHARLIE", 5}};
+
+constexpr std::int64_t t0 = 1'000'000;
+
+dedicated_match_over frozen_at(const std::int64_t now, const std::span<const match_score> scores = scoreboard,
+	const std::int64_t hold = dedicated_match_over_hold_ms)
+{
+	dedicated_match_over hold_phase;
+	hold_phase.configure(hold);
+	BOOST_REQUIRE(hold_phase.begin(now, "kill goal", match_over_reason::kill_goal, "[frozen]", scores));
+	return hold_phase;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(the_hold_is_five_seconds_by_default)
+{
+	static_assert(dedicated_match_over_hold_ms == 5000);
+	dedicated_match_over idle;
+	BOOST_TEST(!idle.active());
+	BOOST_TEST(idle.tick(t0) == dedicated_match_over::step::none);
+}
+
+BOOST_AUTO_TEST_CASE(winner_is_the_highest_kill_count)
+{
+	const auto result = compute_match_result(scoreboard);
+	BOOST_TEST(result.outcome == match_outcome::winner);
+	BOOST_TEST(result.kills == 7);
+	BOOST_REQUIRE(result.names.size() == 1);
+	BOOST_TEST(result.names.front() == "ALPHA");
+}
+
+BOOST_AUTO_TEST_CASE(equal_leaders_tie_and_a_lower_pilot_is_not_part_of_it)
+{
+	const std::vector<match_score> tied{{"ALPHA", 5}, {"BRAVO", 5}, {"CHARLIE", 2}};
+	const auto result = compute_match_result(tied);
+	BOOST_TEST(result.outcome == match_outcome::tie);
+	BOOST_TEST(result.kills == 5);
+	BOOST_TEST(result.names == (std::vector<std::string>{"ALPHA", "BRAVO"}));
+	// A later leader replaces an earlier tie.
+	const std::vector<match_score> overtaken{{"ALPHA", 3}, {"BRAVO", 3}, {"CHARLIE", 4}};
+	const auto later = compute_match_result(overtaken);
+	BOOST_TEST(later.outcome == match_outcome::winner);
+	BOOST_TEST(later.names == (std::vector<std::string>{"CHARLIE"}));
+}
+
+BOOST_AUTO_TEST_CASE(nobody_scoring_means_no_winner)
+{
+	for (const auto &scores : {std::vector<match_score>{}, std::vector<match_score>{{"ALPHA", 0}},
+		std::vector<match_score>{{"ALPHA", 0}, {"BRAVO", 0}}, std::vector<match_score>{{"ALPHA", -2}, {"BRAVO", 0}}})
+	{
+		const auto result = compute_match_result(scores);
+		BOOST_TEST(result.outcome == match_outcome::no_winner);
+		BOOST_TEST(result.kills == 0);
+		BOOST_TEST(result.names.empty());
+	}
+}
+
+BOOST_AUTO_TEST_CASE(the_popup_line_names_the_result)
+{
+	udp_packet::match_over_packet packet{match_over_reason::playtime, match_outcome::winner, 7, {"ALPHA"}};
+	BOOST_TEST(match_over_winner_line(packet) == "Winner: ALPHA");
+	packet = {match_over_reason::playtime, match_outcome::tie, 5, {"ALPHA", "BRAVO", "CHARLIE"}};
+	BOOST_TEST(match_over_winner_line(packet) == "Tie: ALPHA, BRAVO, CHARLIE");
+	packet = {match_over_reason::playtime, match_outcome::no_winner, 0, {}};
+	BOOST_TEST(match_over_winner_line(packet) == "No winner");
+}
+
+BOOST_AUTO_TEST_CASE(freezing_announces_the_result_and_keeps_the_scoreboard)
+{
+	auto hold = frozen_at(t0);
+	BOOST_TEST(hold.active());
+	BOOST_TEST(hold.scoreboard() == "[frozen]");
+	const auto &packet = hold.packet();
+	BOOST_TEST(packet.reason == match_over_reason::kill_goal);
+	BOOST_TEST(packet.outcome == match_outcome::winner);
+	BOOST_TEST(packet.kills == 7);
+	BOOST_TEST(packet.names == (std::vector<std::string>{"ALPHA"}));
+	// The announcement that goes on the wire is valid.
+	BOOST_TEST(udp_packet::valid_match_over(packet));
+	// A second end reason does not restart the hold or replace the frozen result.
+	const std::vector<match_score> later{{"BRAVO", 99}};
+	BOOST_TEST(!hold.begin(t0 + 100, "playtime", match_over_reason::playtime, "[later]", later));
+	BOOST_TEST(hold.scoreboard() == "[frozen]");
+	BOOST_TEST(hold.packet().names == (std::vector<std::string>{"ALPHA"}));
+	BOOST_TEST(std::string_view{hold.finish_reason()} == "kill goal");
+}
+
+BOOST_AUTO_TEST_CASE(the_hold_finishes_after_exactly_the_configured_delay)
+{
+	auto hold = frozen_at(t0);
+	// The first tick announces; the announcement repeats every resend interval.
+	BOOST_TEST(hold.tick(t0) == dedicated_match_over::step::resend);
+	BOOST_TEST(hold.tick(t0 + 1) == dedicated_match_over::step::none);
+	BOOST_TEST(hold.tick(t0 + dedicated_match_over_resend_ms - 1) == dedicated_match_over::step::none);
+	BOOST_TEST(hold.tick(t0 + dedicated_match_over_resend_ms) == dedicated_match_over::step::resend);
+	// One millisecond early is still held; the full delay finishes.
+	BOOST_TEST(hold.tick(t0 + dedicated_match_over_hold_ms - 1) != dedicated_match_over::step::finish);
+	BOOST_TEST(hold.tick(t0 + dedicated_match_over_hold_ms) == dedicated_match_over::step::finish);
+	BOOST_TEST(std::string_view{hold.finish_reason()} == "kill goal");
+	BOOST_TEST(hold.scoreboard() == "[frozen]");
+}
+
+BOOST_AUTO_TEST_CASE(the_hold_is_configurable)
+{
+	auto hold = frozen_at(t0, scoreboard, 1200);
+	BOOST_TEST(hold.tick(t0 + 1199) != dedicated_match_over::step::finish);
+	BOOST_TEST(hold.tick(t0 + 1200) == dedicated_match_over::step::finish);
+	auto none = frozen_at(t0, scoreboard, 0);
+	BOOST_TEST(none.tick(t0) == dedicated_match_over::step::finish);
+}
+
+BOOST_AUTO_TEST_CASE(an_admin_close_or_every_pilot_leaving_finishes_at_once)
+{
+	for (const char *const reason : {"admin", "players left"})
+	{
+		auto hold = frozen_at(t0);
+		BOOST_TEST(hold.tick(t0 + 10, reason) == dedicated_match_over::step::finish);
+		BOOST_TEST(std::string_view{hold.finish_reason()} == reason);
+		// The result written is still the frozen one.
+		BOOST_TEST(hold.scoreboard() == "[frozen]");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(only_chat_and_quitting_get_through_a_frozen_match)
+{
+	BOOST_TEST(match_over_allows_command(MULTI_MESSAGE));
+	BOOST_TEST(match_over_allows_command(MULTI_QUIT));
+	constexpr multiplayer_command_t gameplay[]{
+		MULTI_POSITION, MULTI_REAPPEAR, MULTI_FIRE, MULTI_FIRE_TRACK, MULTI_FIRE_BOMB, MULTI_KILL_CLIENT,
+		MULTI_PLAYER_DERES, MULTI_REMOVE_OBJECT, MULTI_DOOR_OPEN, MULTI_ROBOT_EXPLODE, MULTI_CREATE_POWERUP,
+		MULTI_DROP_WEAPON, MULTI_SCORE, MULTI_CLOAK, MULTI_DECLOAK, MULTI_TRIGGER, MULTI_PLAYER_INV,
+	};
+	for (const auto type : gameplay)
+		BOOST_TEST(!match_over_allows_command(type));
+}
+
+BOOST_AUTO_TEST_CASE(a_scoreboard_row_with_a_long_name_still_fits_the_wire)
+{
+	const std::string long_name(CALLSIGN_LEN, 'x');
+	const std::vector<match_score> scores{{long_name, 4}};
+	const auto hold = frozen_at(t0, scores);
+	BOOST_TEST(udp_packet::valid_match_over(hold.packet()));
+	std::array<uint8_t, udp_packet::match_over_max_size> wire;
+	BOOST_TEST(udp_packet::write_match_over(wire, hold.packet()).has_value());
+}
+#endif

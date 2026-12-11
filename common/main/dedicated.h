@@ -13,6 +13,7 @@
 
 namespace dcx::udp_packet {
 struct vote_state_packet;
+struct match_over_packet;
 }
 
 namespace dcx::admin {
@@ -47,6 +48,11 @@ void dedicated_udp_close();
  * skips the "game aborted" dump so clients are not told the game never started. */
 void dedicated_udp_session_complete();
 void dedicated_udp_reset_level();
+/* The match is over and frozen: position and gameplay packets are dropped (chat
+ * and quitting still work) and new joins are refused until the process exits. */
+void dedicated_udp_set_match_frozen(bool frozen);
+/* Tell every pilot that the match is over and who won.  Called repeatedly during the hold. */
+void dedicated_udp_send_match_over(const ::dcx::udp_packet::match_over_packet &);
 void dedicated_udp_pump();
 /* Public always-active servers prune stale disconnected slots after
  * `grace_seconds`; private/player-created rooms pass false and retain them

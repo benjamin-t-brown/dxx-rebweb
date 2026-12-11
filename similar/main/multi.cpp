@@ -38,6 +38,10 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include <inttypes.h>
 #include <ranges>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include "u_mem.h"
 #include "strutil.h"
 #include "game.h"
@@ -48,6 +52,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "net_anticheat.h"
 #include "net_udp_v17.h"
 #include "dedicated.h"
+#include "dedicated_match_over.h"
 #include "net_smooth.h"
 #include "object.h"
 #include "player.h"
@@ -2512,6 +2517,131 @@ static void multi_do_quit(const playernum_t pnum)
 }
 
 }
+
+#if DXX_USE_UDP
+#ifdef __EMSCRIPTEN__
+/* Lets the headless verifier read what the pilot sees and whether the box is up. */
+EM_JS(void, dxx_web_match_over, (const char *winner, const char *text), {
+	const info = {winner: UTF8ToString(winner), text: UTF8ToString(text), at: Date.now()};
+	Module.dxxMatchOver = info;
+	(Module.dxxMatchOverLog = Module.dxxMatchOverLog || []).push(info);
+	if (Module.dxxOnMatchOver)
+		Module.dxxOnMatchOver(info);
+});
+
+EM_JS(void, dxx_web_match_over_popup, (int shown), {
+	Module.dxxMatchOverPopup = !!shown;
+});
+#endif
+
+namespace {
+
+/* The client's view of a dedicated host's "match over" (see
+ * dedicated_match_over.h).  The popup is created from the game window's own
+ * frame, never from the packet handler, so it appears over a settled frame.
+ */
+constexpr fix64 match_over_safety_timeout = 10 * F1_0;
+
+struct match_over_state
+{
+	bool active{false};
+	bool popup_shown{false};
+	fix64 received{0};
+	std::string winner_line;
+};
+
+match_over_state Match_over;
+
+struct match_over_popup_text
+{
+	std::string winner;
+};
+
+/* Descent's own menu box, with nothing a pilot can press to dismiss it: the
+ * host decides when the match ends.  Window closing (leaving the game) still
+ * reaches the base class.
+ */
+struct match_over_popup : match_over_popup_text, std::array<newmenu_item, 1>, newmenu
+{
+	match_over_popup(std::string winner_line, grs_canvas &src) :
+		match_over_popup_text{std::move(winner_line)},
+		std::array<newmenu_item, 1>{{newmenu_item::nm_item_text{"Returning to lobby..."}}},
+		newmenu(menu_title{"Game Over"}, menu_subtitle{winner.c_str()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create(*this, 0), src)
+	{
+#ifdef __EMSCRIPTEN__
+		dxx_web_match_over_popup(1);
+#endif
+	}
+	virtual window_event_result event_handler(const d_event &event) override
+	{
+		switch (event.type)
+		{
+#ifdef __EMSCRIPTEN__
+			case event_type::window_close:
+				dxx_web_match_over_popup(0);
+				return newmenu::event_handler(event);
+#endif
+			case event_type::key_command:
+			case event_type::mouse_button_down:
+			case event_type::mouse_button_up:
+#if DXX_MAX_BUTTONS_PER_JOYSTICK
+			case event_type::joystick_button_down:
+			case event_type::joystick_button_up:
+#endif
+				return window_event_result::handled;
+			default:
+				return newmenu::event_handler(event);
+		}
+	}
+};
+
+}
+
+void multi_match_over_begin(const udp_packet::match_over_packet &packet)
+{
+	if (Match_over.active || !Game_wind || !(Game_mode & GM_NETWORK))
+		return;
+	Match_over.active = true;
+	Match_over.popup_shown = false;
+	Match_over.received = timer_query();
+	Match_over.winner_line = match_over_winner_line(packet);
+	con_printf(CON_NORMAL, "Match over: %s", Match_over.winner_line.c_str());
+#ifdef __EMSCRIPTEN__
+	const auto text = "Game Over\n" + Match_over.winner_line + "\nReturning to lobby...";
+	dxx_web_match_over(Match_over.winner_line.c_str(), text.c_str());
+#endif
+}
+
+bool multi_match_over_active()
+{
+	return Match_over.active;
+}
+
+void multi_match_over_reset()
+{
+	Match_over = {};
+}
+
+window_event_result multi_match_over_frame()
+{
+	FrameTime = 0;
+	if (!Match_over.popup_shown && Game_wind)
+	{
+		Match_over.popup_shown = true;
+		window_create<match_over_popup>(Match_over.winner_line, grd_curscreen->sc_canvas);
+	}
+	/* Keep the transport alive so the host's finish reaches us. */
+	multi::dispatch->do_protocol_frame(0, 1);
+	if (timer_query() - Match_over.received >= match_over_safety_timeout)
+		multi_quit_game = 1;
+	if (multi_quit_game)
+	{
+		game_leave_menus();
+		return window_event_result::close;
+	}
+	return window_event_result::handled;
+}
+#endif
 
 namespace dsx {
 

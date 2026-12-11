@@ -81,6 +81,7 @@ enum class upid : uint8_t
 	spectate_state,	// Packet from host reporting the spectator slot and capacity.
 	spectate_keepalive,	// Packet from a spectator proving it is still connected.
 	start_hold,		// Host response to a join request while the roster assembles.
+	match_over,		// Host announcement that the match is frozen and ending; clients show the result.
 };
 
 inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
@@ -114,6 +115,7 @@ inline std::optional<upid> build_upid_from_untrusted(const uint8_t cmd)
 		case static_cast<uint8_t>(upid::spectate_state):
 		case static_cast<uint8_t>(upid::spectate_keepalive):
 		case static_cast<uint8_t>(upid::start_hold):
+		case static_cast<uint8_t>(upid::match_over):
 #if DXX_USE_TRACKER
 		case static_cast<uint8_t>(upid::tracker_gameinfo):
 		case static_cast<uint8_t>(upid::tracker_ack):
@@ -756,6 +758,112 @@ struct spectate_state_packet
 	if (p.status == spectate_status::joined
 		? p.slot >= max_spectator_slots || p.spectators > p.max_spectators
 		: p.slot != spectator_no_slot)
+		return std::nullopt;
+	return p;
+}
+
+/* ------------------------------------------------------------------------
+ * match_over: the host has frozen a single-session match.  Clients stop their
+ * simulation and input, show the result, and leave when the host finishes.
+ * The host repeats the packet during the hold; a receiver acts on the first.
+ * A peer that predates it ignores the unknown opcode.
+ *
+ *   0  upid::match_over
+ *   1  reason
+ *   2  outcome
+ *   3  winner's kills (le16; 0 unless there is a winner or a tie)
+ *   5  name count (0 for no winner, 1 for a winner, 2..max_match_over_names for a tie)
+ *   6  names (each length-prefixed, 1..CALLSIGN_LEN printable ASCII)
+ * ------------------------------------------------------------------------ */
+enum class match_over_reason : uint8_t
+{
+	kill_goal,
+	playtime,
+	reactor_destroyed,
+	level_complete,
+};
+
+enum class match_outcome : uint8_t
+{
+	no_winner,
+	winner,
+	tie,
+};
+
+constexpr unsigned max_match_over_names = MAX_PLAYERS;
+constexpr std::size_t match_over_max_size = 1 + 1 + 1 + 2 + 1 + max_match_over_names * (1 + CALLSIGN_LEN);
+static_assert(match_over_max_size <= UPID_MAX_SIZE);
+
+struct match_over_packet
+{
+	match_over_reason reason;
+	match_outcome outcome;
+	uint16_t kills;
+	std::vector<std::string> names;
+	bool operator==(const match_over_packet &) const = default;
+};
+
+[[nodiscard]] inline bool valid_match_over(const match_over_packet &p)
+{
+	if (p.reason > match_over_reason::level_complete || p.outcome > match_outcome::tie)
+		return false;
+	std::size_t expected_min = 0, expected_max = 0;
+	switch (p.outcome)
+	{
+		case match_outcome::no_winner:
+			if (p.kills)
+				return false;
+			break;
+		case match_outcome::winner:
+			expected_min = expected_max = 1;
+			break;
+		case match_outcome::tie:
+			expected_min = 2;
+			expected_max = max_match_over_names;
+			break;
+	}
+	if (p.names.size() < expected_min || p.names.size() > expected_max)
+		return false;
+	for (const auto &name : p.names)
+		if (!valid_display_text(name, CALLSIGN_LEN))
+			return false;
+	return true;
+}
+
+[[nodiscard]] inline std::optional<std::size_t> write_match_over(const std::span<uint8_t> buf, const match_over_packet &p)
+{
+	if (!valid_match_over(p))
+		return std::nullopt;
+	writer out(buf);
+	out.u8(underlying_value(upid::match_over));
+	out.u8(underlying_value(p.reason));
+	out.u8(underlying_value(p.outcome));
+	out.le16(p.kills);
+	out.u8(static_cast<uint8_t>(p.names.size()));
+	for (const auto &name : p.names)
+		out.prefixed(name);
+	return out.finish();
+}
+
+[[nodiscard]] inline std::optional<match_over_packet> read_match_over(const std::span<const uint8_t> bytes)
+{
+	reader input(bytes);
+	if (input.u8() != underlying_value(upid::match_over))
+		return std::nullopt;
+	match_over_packet p{};
+	const auto reason = input.u8();
+	const auto outcome = input.u8();
+	if (reason > underlying_value(match_over_reason::level_complete) || outcome > underlying_value(match_outcome::tie))
+		return std::nullopt;
+	p.reason = match_over_reason{reason};
+	p.outcome = match_outcome{outcome};
+	p.kills = input.le16();
+	const auto count = input.u8();
+	if (count > max_match_over_names)
+		return std::nullopt;
+	for (unsigned i = 0; i != count; ++i)
+		p.names.emplace_back(read_prefixed(input, CALLSIGN_LEN));
+	if (!input.done() || !valid_match_over(p))
 		return std::nullopt;
 	return p;
 }
