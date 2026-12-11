@@ -573,3 +573,135 @@ func TestGameFilesRevalidatableAndUnlisted(t *testing.T) {
 		}
 	}
 }
+
+func gameReq(t *testing.T, mux *http.ServeMux, method, path string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestGamePrecompressedNegotiation(t *testing.T) {
+	dir := t.TempDir()
+	g := filepath.Join(dir, "d2x-rebirth")
+	os.MkdirAll(g, 0o755)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.wasm"), []byte("RAWWASM0123456789"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.wasm.br"), []byte("BR"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.wasm.gz"), []byte("GZ"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.js"), []byte("rawjs"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.js.gz"), []byte("JSGZ"), 0o644)
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{WasmDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	const wasm = "/game/d2x-rebirth/d2x-rebirth.wasm"
+	const js = "/game/d2x-rebirth/d2x-rebirth.js"
+	cases := []struct {
+		name, path, ae, body, enc, ctype string
+	}{
+		{"br preferred", wasm, "gzip, deflate, br", "BR", "br", "application/wasm"},
+		{"gzip only", wasm, "gzip", "GZ", "gzip", "application/wasm"},
+		{"identity", wasm, "", "RAWWASM0123456789", "", "application/wasm"},
+		{"br q=0", wasm, "br;q=0, gzip", "GZ", "gzip", "application/wasm"},
+		{"all q=0", wasm, "br;q=0, gzip;q=0", "RAWWASM0123456789", "", "application/wasm"},
+		{"unsupported", wasm, "deflate", "RAWWASM0123456789", "", "application/wasm"},
+		{"js missing br falls to gzip", js, "br, gzip", "JSGZ", "gzip", "text/javascript; charset=utf-8"},
+	}
+	for _, c := range cases {
+		rec := gameReq(t, mux, "GET", c.path, map[string]string{"Accept-Encoding": c.ae})
+		if rec.Code != 200 || rec.Body.String() != c.body || rec.Header().Get("Content-Encoding") != c.enc ||
+			rec.Header().Get("Content-Type") != c.ctype || !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") ||
+			rec.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %q %v", c.name, rec.Code, rec.Body.String(), rec.Header())
+		}
+	}
+	// Missing variant falls back to identity.
+	os.Remove(filepath.Join(g, "d2x-rebirth.js.gz"))
+	if rec := gameReq(t, mux, "GET", js, map[string]string{"Accept-Encoding": "gzip"}); rec.Body.String() != "rawjs" || rec.Header().Get("Content-Encoding") != "" {
+		t.Errorf("missing variant: %q %v", rec.Body.String(), rec.Header())
+	}
+	// HEAD carries headers, no body.
+	rec := gameReq(t, mux, "HEAD", wasm, map[string]string{"Accept-Encoding": "br"})
+	if rec.Code != 200 || rec.Body.Len() != 0 || rec.Header().Get("Content-Encoding") != "br" {
+		t.Errorf("HEAD: %d %v", rec.Code, rec.Header())
+	}
+	// Range is served from the identity file.
+	rec = gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "br", "Range": "bytes=0-2"})
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "RAW" || rec.Header().Get("Content-Encoding") != "" {
+		t.Errorf("range: %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	// Per-variant validators and 304s.
+	br := gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "br"})
+	gz := gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "gzip"})
+	id := gameReq(t, mux, "GET", wasm, nil)
+	if br.Header().Get("ETag") == "" || br.Header().Get("ETag") == gz.Header().Get("ETag") {
+		t.Errorf("etags: br %q gz %q", br.Header().Get("ETag"), gz.Header().Get("ETag"))
+	}
+	if br.Header().Get("Last-Modified") == "" || id.Header().Get("Last-Modified") == "" {
+		t.Errorf("missing Last-Modified")
+	}
+	if rec := gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "br", "If-None-Match": br.Header().Get("ETag")}); rec.Code != http.StatusNotModified {
+		t.Errorf("If-None-Match br: %d", rec.Code)
+	}
+	if rec := gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": br.Header().Get("ETag")}); rec.Code != 200 {
+		t.Errorf("br etag against gzip variant: %d", rec.Code)
+	}
+	if rec := gameReq(t, mux, "GET", wasm, map[string]string{"Accept-Encoding": "gzip", "If-Modified-Since": gz.Header().Get("Last-Modified")}); rec.Code != http.StatusNotModified {
+		t.Errorf("If-Modified-Since gzip: %d", rec.Code)
+	}
+	// Stored variants are not addressable; no traversal; no listings.
+	for _, p := range []string{wasm + ".br", wasm + ".gz", "/game/d2x-rebirth/", "/game/", "/game/../x.wasm", "/game/%2e%2e/x.js"} {
+		if rec := gameReq(t, mux, "GET", p, map[string]string{"Accept-Encoding": "br"}); rec.Code == 200 {
+			t.Errorf("%s served: %q", p, rec.Body.String())
+		}
+	}
+}
+
+func TestGameAssetsHashedAndCacheHeaders(t *testing.T) {
+	dir := t.TempDir()
+	g := filepath.Join(dir, "d2x-rebirth")
+	os.MkdirAll(g, 0o755)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.js"), []byte("rawjs"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.wasm"), []byte("RAWWASM"), 0o644)
+	os.WriteFile(filepath.Join(g, "d2x-rebirth.wasm.br"), []byte("BR"), 0o644)
+	sum, _, _ := hashFile(filepath.Join(g, "d2x-rebirth.wasm"))
+	h := sum[:12]
+	hashes, assets := gameFileHashes(dir)
+	if hashes["d2x-rebirth/d2x-rebirth.wasm"] != h || len(hashes) != 2 || assets["d1"] != nil {
+		t.Fatalf("hashes %v assets %v", hashes, assets)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{WasmDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	rec := gameReq(t, mux, "GET", "/api/web-config", nil)
+	var cfg struct {
+		GameAssets map[string]map[string]string `json:"game_assets"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GameAssets["d2"]["wasm"] != "/game/d2x-rebirth/d2x-rebirth.wasm?v="+h || !strings.HasPrefix(cfg.GameAssets["d2"]["js"], "/game/d2x-rebirth/d2x-rebirth.js?v=") {
+		t.Fatalf("web-config game_assets %v", cfg.GameAssets)
+	}
+	const wasm = "/game/d2x-rebirth/d2x-rebirth.wasm"
+	for _, c := range []struct{ name, url, cc string }{
+		{"current", wasm + "?v=" + h, "public, max-age=31536000, immutable"},
+		{"stale", wasm + "?v=000000000000", "no-cache"},
+		{"missing", wasm, "no-cache"},
+	} {
+		rec := gameReq(t, mux, "GET", c.url, map[string]string{"Accept-Encoding": "br"})
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != c.cc || rec.Header().Get("Content-Encoding") != "br" ||
+			!strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+			t.Errorf("%s: %d %v", c.name, rec.Code, rec.Header())
+		}
+	}
+	// A hash for one file is never valid for another.
+	if rec := gameReq(t, mux, "GET", "/game/d2x-rebirth/d2x-rebirth.js?v="+h, nil); rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("cross-file hash: %v", rec.Header())
+	}
+}

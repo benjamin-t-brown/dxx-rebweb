@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +76,31 @@ type webConfig struct {
 	Rooms        map[string]rooms.GameOptions `json:"rooms,omitempty"`
 	LocalRetail  []LocalRetailFile            `json:"local_retail,omitempty"`
 	LoginEnabled bool                         `json:"login_enabled"`
+	// GameAssets maps d1/d2 to the content-hashed engine URLs ("js", "wasm").
+	GameAssets map[string]map[string]string `json:"game_assets,omitempty"`
+}
+
+// gameFileHashes returns a short content hash for each engine .js/.wasm under dir, keyed by the path
+// below /game/ (e.g. "d1x-rebirth/d1x-rebirth.js"), and the versioned URLs per game.
+func gameFileHashes(dir string) (map[string]string, map[string]map[string]string) {
+	hashes := map[string]string{}
+	assets := map[string]map[string]string{}
+	for _, game := range []string{"d1", "d2"} {
+		name := game + "x-rebirth"
+		for _, kind := range []string{"js", "wasm"} {
+			rel := name + "/" + name + "." + kind
+			sum, _, err := hashFile(filepath.Join(dir, name, name+"."+kind))
+			if err != nil {
+				continue
+			}
+			hashes[rel] = sum[:12]
+			if assets[game] == nil {
+				assets[game] = map[string]string{}
+			}
+			assets[game][kind] = "/game/" + rel + "?v=" + sum[:12]
+		}
+	}
+	return hashes, assets
 }
 
 func hashFile(path string) (string, int64, error) {
@@ -171,9 +198,16 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	}
 	if cfg.WasmDir != "" {
 		cfg_.GameBase = "/game"
-		game := http.StripPrefix("/game/", noIndex(http.Dir(cfg.WasmDir)))
+		game := http.StripPrefix("/game/", precompressed(http.Dir(cfg.WasmDir), noIndex(http.Dir(cfg.WasmDir))))
+		gameHashes, gameAssets := gameFileHashes(cfg.WasmDir)
+		cfg_.GameAssets = gameAssets
 		mux.HandleFunc("GET /game/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "no-cache")
+			// Only a request carrying the file's current hash is immutable; a stale or missing ?v= must revalidate.
+			cc := "no-cache"
+			if h, ok := gameHashes[strings.TrimPrefix(r.URL.Path, "/game/")]; ok && r.URL.Query().Get("v") == h {
+				cc = "public, max-age=31536000, immutable"
+			}
+			w.Header().Set("Cache-Control", cc)
 			game.ServeHTTP(w, r)
 		})
 	}
@@ -299,6 +333,83 @@ func localRetailHandler(dir string) http.Handler {
 			return
 		}
 		http.ServeContent(w, r, name, info.ModTime(), f)
+	})
+}
+
+// acceptsEncoding reports whether an Accept-Encoding header allows the coding
+// (q=0 refuses it; a "*" entry applies when the coding is not named).
+func acceptsEncoding(header, coding string) bool {
+	star := false
+	for _, part := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		name = strings.ToLower(strings.TrimSpace(name))
+		ok := true
+		for _, p := range strings.Split(params, ";") {
+			k, v, found := strings.Cut(strings.TrimSpace(p), "=")
+			if found && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+					ok = false
+				}
+			}
+		}
+		if name == coding {
+			return ok
+		}
+		if name == "*" {
+			star = ok
+		}
+	}
+	return star
+}
+
+// precompressed serves <file>.br / <file>.gz next to a requested .wasm or .js
+// when the client accepts that coding; everything else goes to next.  The
+// stored .br/.gz files are never served under their own names.
+func precompressed(root http.FileSystem, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasSuffix(p, ".gz") || strings.HasSuffix(p, ".br") {
+			http.NotFound(w, r)
+			return
+		}
+		ctype := ""
+		switch {
+		case strings.HasSuffix(p, ".wasm"):
+			ctype = "application/wasm"
+		case strings.HasSuffix(p, ".js"):
+			ctype = "text/javascript; charset=utf-8"
+		}
+		if ctype == "" || strings.Contains(p, "..") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		if r.Header.Get("Range") != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ae := r.Header.Get("Accept-Encoding")
+		for _, v := range []struct{ coding, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
+			if !acceptsEncoding(ae, v.coding) {
+				continue
+			}
+			f, err := root.Open(path.Clean("/" + p + v.ext))
+			if err != nil {
+				continue
+			}
+			info, err := f.Stat()
+			if err != nil || info.IsDir() {
+				f.Close()
+				continue
+			}
+			w.Header().Set("Content-Type", ctype)
+			w.Header().Set("Content-Encoding", v.coding)
+			w.Header().Set("ETag", fmt.Sprintf(`"%x-%x-%s"`, info.ModTime().UnixNano(), info.Size(), v.coding))
+			http.ServeContent(w, r, strings.TrimSuffix(p, v.ext), info.ModTime(), f)
+			f.Close()
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM emscripten/emsdk:5.0.3 AS wasm
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    cmake ninja-build scons pkg-config ca-certificates \
+    cmake ninja-build scons pkg-config ca-certificates brotli \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY contrib/emscripten/build_physfs.py contrib/emscripten/build_adlmidi.py contrib/emscripten/
@@ -9,11 +9,10 @@ ARG BUILD_JOBS=4
 RUN CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" python3 contrib/emscripten/build_physfs.py \
     && CMAKE_BUILD_PARALLEL_LEVEL="${BUILD_JOBS}" python3 contrib/emscripten/build_adlmidi.py
 COPY . .
-RUN scons -j"${BUILD_JOBS}" host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm \
-    && for game in d1x-rebirth d2x-rebirth; do \
-        install -D -m 0644 "build-wasm/$game/$game.js" "/out/game/$game/$game.js" \
-        && install -D -m 0644 "build-wasm/$game/$game.wasm" "/out/game/$game/$game.wasm" || exit 1; \
-    done
+# Production ships the engines without DWARF (.debug_* is ~29 MB of each ~33 MB
+# module; local build-wasm keeps -g).  The small 'name' section stays for stack
+# traces.  Precompressed .gz/.br copies sit next to each file for the gateway.
+RUN scons -j"${BUILD_JOBS}" host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm     && for game in d1x-rebirth d2x-rebirth; do         install -D -m 0644 "build-wasm/$game/$game.js" "/out/game/$game/$game.js"         && install -D -m 0644 "build-wasm/$game/$game.wasm" "/out/game/$game/$game.wasm"         && "$EMSDK/upstream/bin/llvm-strip" --strip-debug "/out/game/$game/$game.wasm"         && node contrib/emscripten/check_wasm_no_debug.mjs "/out/game/$game/$game.wasm"         && for f in "/out/game/$game/$game.js" "/out/game/$game/$game.wasm"; do             gzip -9 -k -n "$f" && brotli -q 11 -k "$f" || exit 1;         done || exit 1;     done
 
 FROM golang:1.26-bookworm AS builder
 WORKDIR /src
