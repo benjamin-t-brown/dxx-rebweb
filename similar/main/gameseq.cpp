@@ -25,6 +25,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 
 #include "dxxsconf.h"
 #include <cctype>
+#include <numeric>
 #include <utility>
 #include <vector>
 #include <stdio.h>
@@ -41,6 +42,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #endif
 
 #include "inferno.h"
+#include "net_start_assign.h"
 #include "game.h"
 #include "dedicated.h"
 #include "player.h"
@@ -2314,6 +2316,24 @@ window_event_result StartNewLevel(int level_num)
 
 namespace {
 
+/* True if another player's ship is close enough to a start that a ship
+ * placed there would intersect it.
+ */
+static bool start_site_occupied(fvmobjptr &vmobjptr, const obj_position &candidate)
+{
+	const auto player_num{Player_num};
+	const auto radius = ConsoleObject->size;
+	for (playernum_t i = N_players; i--;)
+	{
+		if (i == player_num || vcplayerptr(i)->connected == player_connection_status::dedicated_host)
+			continue;
+		const auto &objp = *vmobjptr(vcplayerptr(i)->objnum);
+		if (objp.type == object_type::OBJ_PLAYER && start_assign::ships_overlap(objp.pos, candidate.pos, radius))
+			return true;
+	}
+	return false;
+}
+
 class respawn_locations
 {
 	typedef std::pair<int, fix> site;
@@ -2344,12 +2364,18 @@ public:
 		 */
 		const auto spawn_end = std::min<unsigned>(NumNetPlayerPositions, sites.size());
 		const auto spawn_begin = std::min<unsigned>(multi_has_dedicated_host(Netgame) ? 1u : 0u, spawn_end);
-		const auto max_spawn_sites = spawn_end - spawn_begin;
-		for (playernum_t i = max_spawn_sites; i--;)
+		/* Sites with a ship on them are skipped, unless every site is taken. */
+		std::vector<unsigned> candidates(spawn_end - spawn_begin);
+		std::iota(candidates.begin(), candidates.end(), spawn_begin);
+		start_assign::drop_occupied_sites(candidates, [&vmobjptr](const unsigned s) {
+			return start_site_occupied(vmobjptr, Player_init[s]);
+		});
+		const auto max_spawn_sites = candidates.size();
+		for (std::size_t i = max_spawn_sites; i--;)
 		{
 			auto &s = sites[i];
-			s.first = i + spawn_begin;
-			s.second = find_closest_player(Player_init[i + spawn_begin]);
+			s.first = candidates[i];
+			s.second = find_closest_player(Player_init[candidates[i]]);
 		}
 		const unsigned SecludedSpawns = Netgame.SecludedSpawns + 1;
 		if (max_spawn_sites > SecludedSpawns)
@@ -2364,7 +2390,7 @@ public:
 			std::partial_sort(b, m, e, predicate);
 		}
 		else
-			max_usable_spawn_sites = max_spawn_sites;
+			max_usable_spawn_sites = static_cast<unsigned>(max_spawn_sites);
 	}
 	unsigned get_usable_sites() const
 	{
@@ -2388,19 +2414,28 @@ static void InitPlayerPosition(fvmobjptridx &vmobjptridx, fvmsegptridx &vmsegptr
 		NewPlayer = Player_num;
 	else if (random_flag == 1)
 	{
-		const respawn_locations locations(vmobjptr, vcsegptridx);
-		if (!locations.get_usable_sites())
-			return;
-		uint_fast32_t trys{0};
-		d_srand(static_cast<fix>(timer_update()));
-		do {
-			trys++;
-			NewPlayer = d_rand() % locations.get_usable_sites();
-			const auto closest_dist = locations[NewPlayer].second;
-			if (closest_dist >= i2f(15*20))
-				break;
-		} while (trys < MAX_PLAYERS * 2);
-		NewPlayer = locations[NewPlayer].first;
+		/* The server assigned this pilot a distinct first start; use it once,
+		 * unless a ship is already sitting on it.  Respawns choose below.
+		 */
+		const auto assigned = std::exchange(Network_assigned_start, -1);
+		if (assigned >= 0 && std::cmp_less(assigned, NumNetPlayerPositions) && !start_site_occupied(vmobjptr, Player_init[assigned]))
+			NewPlayer = assigned;
+		else
+		{
+			const respawn_locations locations(vmobjptr, vcsegptridx);
+			if (!locations.get_usable_sites())
+				return;
+			uint_fast32_t trys{0};
+			d_srand(static_cast<fix>(timer_update()));
+			do {
+				trys++;
+				NewPlayer = d_rand() % locations.get_usable_sites();
+				const auto closest_dist = locations[NewPlayer].second;
+				if (closest_dist >= i2f(15*20))
+					break;
+			} while (trys < MAX_PLAYERS * 2);
+			NewPlayer = locations[NewPlayer].first;
+		}
 	}
 	else {
 		// If deathmatch and not random, positions were already determined by sync packet

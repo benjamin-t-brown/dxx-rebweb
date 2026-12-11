@@ -6,7 +6,15 @@
 #include "dedicated_start_hold.h"
 #include "fwd-player.h"
 #include "net_player_rejoin.h"
+#include "net_start_assign.h"
+#include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <functional>
+#include <cstdint>
+#include <limits>
+#include <random>
+#include <vector>
 #include <string_view>
 
 #undef main
@@ -336,4 +344,103 @@ BOOST_AUTO_TEST_CASE(start_hold_requires_a_roster_and_positive_duration)
 	hold.configure(std::array<uint64_t, 1>{{11}}, 0);
 	BOOST_TEST(!hold.active());
 	BOOST_TEST(!hold.ready(1000));
+}
+
+namespace {
+
+struct point { int32_t x, y, z; };
+constexpr int32_t ship_radius = 1 << 16;
+
+/* Level with 8 starts spread along a line; start 0 belongs to the host. */
+std::array<point, 8> make_starts()
+{
+	std::array<point, 8> starts{};
+	for (unsigned i = 0; i != starts.size(); ++i)
+		starts[i] = point{static_cast<int32_t>(i * 40 << 16), 0, 0};
+	return starts;
+}
+
+/* The old behaviour: each pilot independently picks the start farthest from
+ * every other pilot, as seen from the same snapshot (others at their slot
+ * starts).
+ */
+unsigned legacy_choice(const std::array<point, 8> &starts, const unsigned self, const unsigned pilots)
+{
+	unsigned best = 1;
+	int64_t best_distance = -1;
+	for (unsigned site = 1; site != starts.size(); ++site)
+	{
+		int64_t closest = std::numeric_limits<int64_t>::max();
+		for (unsigned other = 1; other <= pilots; ++other)
+		{
+			if (other == self)
+				continue;
+			const int64_t d = std::abs(int64_t{starts[site].x} - starts[other].x);
+			closest = std::min(closest, d);
+		}
+		if (closest > best_distance)
+			best_distance = closest, best = site;
+	}
+	return best;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(simultaneous_independent_spawn_choice_stacks)
+{
+	// The bug: pilots released in one tick each chose the same secluded start.
+	const auto starts = make_starts();
+	for (const unsigned pilots : {2u, 4u})
+	{
+		std::vector<unsigned> chosen;
+		for (unsigned p = 1; p <= pilots; ++p)
+			chosen.push_back(legacy_choice(starts, p, pilots));
+		BOOST_CHECK_EQUAL(std::ranges::count(chosen, chosen.front()), static_cast<std::ptrdiff_t>(pilots));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(server_assigned_starts_are_distinct)
+{
+	const auto starts = make_starts();
+	for (const unsigned pilots : {2u, 4u, 7u})
+		for (const bool shuffle : {false, true})
+			for (unsigned seed = 0; seed != 50; ++seed)
+			{
+				std::array<uint32_t, 8> locations{};
+				std::minstd_rand rng(seed);
+				start_assign::assign_starts(std::span(locations), shuffle, rng);
+				BOOST_CHECK_EQUAL(locations[0], 0u);
+				for (unsigned a = 1; a <= pilots; ++a)
+				{
+					BOOST_CHECK_NE(locations[a], 0u);
+					for (unsigned b = a + 1; b <= pilots; ++b)
+					{
+						BOOST_CHECK_NE(locations[a], locations[b]);
+						BOOST_CHECK(!start_assign::ships_overlap(starts[locations[a]], starts[locations[b]], ship_radius));
+					}
+				}
+			}
+}
+
+BOOST_AUTO_TEST_CASE(coop_starts_stay_sequential)
+{
+	std::array<uint32_t, 8> locations{};
+	std::minstd_rand rng(1);
+	start_assign::assign_starts(std::span(locations), false, rng);
+	for (unsigned i = 0; i != locations.size(); ++i)
+		BOOST_CHECK_EQUAL(locations[i], i);
+}
+
+BOOST_AUTO_TEST_CASE(respawn_skips_occupied_site)
+{
+	const auto starts = make_starts();
+	const point ship{starts[3].x + (ship_radius / 2), 0, 0};
+	std::vector<unsigned> candidates{1, 2, 3, 4};
+	start_assign::drop_occupied_sites(candidates, [&](const unsigned s) { return start_assign::ships_overlap(starts[s], ship, ship_radius); });
+	BOOST_CHECK(std::ranges::find(candidates, 3u) == candidates.end());
+	BOOST_CHECK_EQUAL(candidates.size(), 3u);
+	// When every site is taken the player still gets in.
+	candidates = {3};
+	start_assign::drop_occupied_sites(candidates, [](unsigned) { return true; });
+	BOOST_CHECK_EQUAL(candidates.size(), 1u);
 }

@@ -38,6 +38,7 @@
 #include "net_udp_game_info.h"
 #include "dedicated.h"
 #include "dedicated_start_hold.h"
+#include "net_start_assign.h"
 #include "net_tracker_holepunch.h"
 #include "net_udp_packet.h"
 #include "net_udp_rate_limit.h"
@@ -6176,6 +6177,15 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 		}
 	}
 
+	/* A pilot released from the dedicated start hold spawns at the start the
+	 * server assigned in the sync data, not at a self-chosen one: pilots
+	 * released together cannot see each other's choice.
+	 */
+	Network_assigned_start = -1;
+	if (UDP_client_start_held && Network_rejoined && !(Game_mode & GM_MULTI_COOP) && Player_num != 0 &&
+		Netgame.locations[Player_num] != 0 && Netgame.locations[Player_num] < NumNetPlayerPositions)
+		Network_assigned_start = Netgame.locations[Player_num];
+
 	get_local_plrobj().type = object_type::OBJ_PLAYER;
 
 	net_udp_clear_delayed_pdata();
@@ -8660,7 +8670,25 @@ void dedicated_level_ready()
 	Netgame.segments_checksum = my_segments_checksum;
 	Netgame.level_time = 0;
 	Netgame.locations = {};
-	std::iota(Netgame.locations.begin(), Netgame.locations.end(), 0);
+	/* Slot 0 is the dedicated host and keeps start 0.  Every player slot gets
+	 * a distinct start, so players released into the match in the same tick
+	 * never choose their own (identical) spawn.  Cooperative games stay
+	 * sequential.
+	 */
+	{
+		const auto positions = std::min<unsigned>(NumNetPlayerPositions, Netgame.locations.size());
+		std::minstd_rand mrd(static_cast<unsigned>(timer_query()));
+		start_assign::assign_starts(std::span(Netgame.locations).first(positions), !(Game_mode & GM_MULTI_COOP), mrd);
+		auto &Objects = LevelUniqueObjectState.Objects;
+		for (unsigned i = 0; i < positions; ++i)
+		{
+			const auto &&o = Objects.vmptridx(vcplayerptr(i)->objnum);
+			const auto &p = Player_init[Netgame.locations[i]];
+			o->pos = p.pos;
+			o->orient = p.orient;
+			obj_relink(Objects.vmptr, vmsegptr, o, vmsegptridx(p.segnum));
+		}
+	}
 	kill_matrix = {};
 	team_kills = {};
 	for (unsigned i = 0; i < NumNetPlayerPositions; ++i)
