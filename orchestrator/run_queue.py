@@ -1215,6 +1215,12 @@ def validate_queue(queue_data: dict[str, Any], models_cfg: dict[str, Any]) -> li
         max_att = task.get("max_attempts", 3)
         if not isinstance(max_att, int) or max_att < 1:
             errors.append(f"{tid}: max_attempts must be a positive integer.")
+        # Bookkeeping fields may be omitted (run defaults them), but not malformed.
+        attempts = task.get("attempts", 0)
+        if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 0:
+            errors.append(f"{tid}: attempts must be a non-negative integer.")
+        if not isinstance(task.get("history", []), list):
+            errors.append(f"{tid}: history must be a list.")
 
     # Dependency existence & cycle check (3-color DFS)
     color: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=visited
@@ -1356,6 +1362,10 @@ def run_single_task(
         total_secs = round(prev_total + run_secs, 2)
         task["total_duration_sec"] = total_secs
         return format_duration(total_secs)
+
+    # A hand-written queue entry may omit the bookkeeping fields.
+    task.setdefault("attempts", 0)
+    task.setdefault("history", [])
 
     while task["attempts"] < max_attempts:
         attempt_num = int(task["attempts"]) + 1

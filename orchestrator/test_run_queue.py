@@ -613,6 +613,39 @@ class TestFastPath(unittest.TestCase):
         queue["tasks"][0]["review"] = "sometimes"
         self.assertTrue(any("invalid review mode" in e for e in rq.validate_queue(queue, self.models_cfg)))
 
+    def test_bookkeeping_fields_may_be_omitted_but_not_malformed(self) -> None:
+        queue = make_sample_queue()
+        for field in ("attempts", "history"):
+            del queue["tasks"][0][field]
+        self.assertEqual(rq.validate_queue(queue, self.models_cfg), [])
+        queue["tasks"][0]["attempts"] = -1
+        queue["tasks"][1]["history"] = "none"
+        errors = rq.validate_queue(queue, self.models_cfg)
+        self.assertTrue(any("T1: attempts" in e for e in errors), errors)
+        self.assertTrue(any("T2: history" in e for e in errors), errors)
+
+    def test_run_defaults_missing_attempts_and_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            q_path = tmp_path / "queue.json"
+            sample = make_sample_queue()
+            for field in ("attempts", "history"):
+                del sample["tasks"][0][field]
+            rq.atomic_write_json(q_path, sample)
+            outcome = rq.run_single_task(queue_path=q_path, models_cfg=self.models_cfg, task_id="T1", impl_runner="claude",
+                                         rev_runner="claude", runs_dir=tmp_path / "runs", dry_run=True)
+            self.assertEqual(outcome, "dry_run")
+            outcome = rq.run_single_task(queue_path=q_path, models_cfg=self.models_cfg, task_id="T1", impl_runner="codex",
+                                         rev_runner="codex", runs_dir=tmp_path / "runs",
+                                         executor=lambda resolved, models_cfg, role, *rest: rq.AgentInvocationResult(
+                                             ok=True, exit_code=0, parsed=(
+                                                 {"status": "BLOCKED", "summary": "x", "files_changed": [], "checks_run": [], "blocked_reason": "stop"}),
+                                             stdout="", stderr="", error=None, command=["mock"], duration_sec=0.1))
+            self.assertEqual(outcome, "blocked")
+            saved = rq.load_json(q_path)["tasks"][0]
+            self.assertEqual(saved["attempts"], 1)
+            self.assertEqual(len(saved["history"]), 1)
+
     @unittest.skipUnless(rq.os.name == "nt", "Windows PATH handling")
     def test_verify_prefix_puts_ucrt64_ahead_of_git_mingw64(self) -> None:
         env = {"PATH": r"C:\progs\emsdk;C:\progs\msys2\ucrt64\bin;C:\Windows\system32"}
