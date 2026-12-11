@@ -2409,16 +2409,23 @@ static void InitPlayerPosition(fvmobjptridx &vmobjptridx, fvmsegptridx &vmsegptr
 	auto &vmobjptr = Objects.vmptr;
 	reset_cruise();
 	int NewPlayer{0};
+	/* The server's assignment is good for this one spawn only.  Take it now so
+	 * that no later respawn can see a stale value.
+	 */
+	const auto assigned = std::exchange(Network_assigned_start, -1);
 
 	if (! (+(Game_mode & GM_MULTI) && !(Game_mode & GM_MULTI_COOP))) // If not deathmatch
 		NewPlayer = Player_num;
 	else if (random_flag == 1)
 	{
-		/* The server assigned this pilot a distinct first start; use it once,
-		 * unless a ship is already sitting on it.  Respawns choose below.
+		/* The first spawn of a level is assigned by the server, which knows
+		 * every pilot and every ship: it is distinct from the other pilots'
+		 * and was free when it was assigned.  Use it as given, even if a ship
+		 * has drifted onto it since; ships left overlapping are pushed apart
+		 * (multi_separate_overlapping_ships).  Only a respawn after death, or a
+		 * server that sent no assignment, chooses a site here.
 		 */
-		const auto assigned = std::exchange(Network_assigned_start, -1);
-		if (assigned >= 0 && std::cmp_less(assigned, NumNetPlayerPositions) && !start_site_occupied(vmobjptr, Player_init[assigned]))
+		if (assigned >= 0 && std::cmp_less(assigned, NumNetPlayerPositions))
 			NewPlayer = assigned;
 		else
 		{

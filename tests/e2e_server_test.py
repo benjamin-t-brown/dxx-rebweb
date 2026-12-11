@@ -624,6 +624,11 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
             (pilot,) = pilots(udp_port, level_of(rpc), ["admin"], stack)
             live = wait_for(f"{game} pilot listed", lambda: (pilot.service(), call(rpc, "players")["result"])[1])
             require(live, f"{game}: players RPC lists nobody")
+            # The spawn-spread harness (scratch/verify_spawn_spread.mjs) measures real positions through these fields.
+            row = live[0]
+            require(isinstance(row.get("segnum"), int) and isinstance(row.get("spawned"), bool)
+                    and set(row.get("pos", {})) == {"x", "y", "z"} and row.get("radius", 0) > 0,
+                    f"{game}: players RPC must report segnum, spawned, pos and radius: {row}")
             for method in ("restart_level",):
                 reply = call(rpc, method)
                 require("error" in reply, f"{game}: {method} must be rejected in a single session: {reply}")

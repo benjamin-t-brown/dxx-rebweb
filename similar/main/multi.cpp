@@ -629,6 +629,7 @@ int Network_send_object_mode{0}; // What type of objects are we sending, static 
 int 	Network_send_objnum = -1;   // What object are we sending next?
 int Network_rejoined{0};       // Did WE rejoin this game?
 int Network_assigned_start{-1};
+std::array<bool, MAX_PLAYERS> Network_start_claimed{};
 int Network_sending_extras{0};
 int     VerifyPlayerJoined=-1;      // Player (num) to enter game before any ingame/extra stuff is being sent
 int     Player_joining_extras=-1;  // This is so we know who to send 'latecomer' packets to.
@@ -1322,6 +1323,43 @@ static void multi_compute_kill(const d_robot_info_array &Robot_info, const imobj
 
 }
 
+/* Safety net: two pilots must never stay stuck inside each other.  Ordinary
+ * collisions keep ships apart, but ships that begin a frame deeply overlapped
+ * (for example a late spawn onto a start another ship drifted onto) get no
+ * collision response.  Push the local ship away from any such ship through its
+ * velocity, so the physics step still resolves walls and normal collision
+ * behaviour is unchanged.  When the centres coincide, the pilots push opposite
+ * ways along the ship's right vector.
+ */
+static void multi_separate_overlapping_ships()
+{
+	if (Player_dead_state != player_dead_state::no || multi_spectator_active())
+		return;
+	auto &Objects = LevelUniqueObjectState.Objects;
+	auto &me = *ConsoleObject;
+	if (me.type != object_type::OBJ_PLAYER)
+		return;
+	for (unsigned i = 0; i < N_players; ++i)
+	{
+		if (i == Player_num)
+			continue;
+		const auto status = vcplayerptr(i)->connected;
+		if (status == player_connection_status::disconnected || status == player_connection_status::dedicated_host)
+			continue;
+		const auto &other = *Objects.vcptr(vcplayerptr(i)->objnum);
+		if (other.type != object_type::OBJ_PLAYER)
+			continue;
+		const fix overlap_limit = (me.size + other.size) / 2;
+		auto offset = vm_vec_build_sub(me.pos, other.pos);
+		const fix dist = vm_vec_normalize_quick(offset);
+		if (dist >= overlap_limit)
+			continue;
+		if (dist < F1_0 / 64)
+			offset = me.orient.rvec, vm_vec_scale(offset, Player_num < i ? F1_0 : -F1_0);
+		vm_vec_scale_add2(me.mtype.phys_info.velocity, offset, fixmul(FrameTime, i2f(60)));
+	}
+}
+
 window_event_result multi_do_frame()
 {
 	static d_time_fix lasttime;
@@ -1372,6 +1410,9 @@ window_event_result multi_do_frame()
 	}
 
 	multi_send_message(); // Send any waiting messages
+
+	if (!DXX_DEDICATED && Network_status == network_state::playing)
+		multi_separate_overlapping_ships();
 
 	if (+(Game_mode & GM_MULTI_ROBOTS))
 	{
@@ -2109,6 +2150,8 @@ static void multi_do_reappear(const playernum_t pnum, const multiplayer_rspan<mu
 		return;
 
 	multi_make_ghost_player(pnum);
+	/* The pilot is on the start the server assigned: release its claim. */
+	Network_start_claimed[pnum] = false;
 	create_player_appearance_effect(Vclip, obj);
 	::dcx::anticheat::runtime::respawned(pnum);
 }

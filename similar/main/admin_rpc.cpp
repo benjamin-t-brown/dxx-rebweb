@@ -198,6 +198,18 @@ public:
 				o.set("kills", 0);
 				o.set("deaths", 0);
 			}
+			/* Where the pilot's ship is, in level units.  Loopback-only tooling
+			 * (the spawn-spread harness) reads these through the room's RPC
+			 * socket; `spawned` is false until the pilot's first spawn arrived. */
+			const auto &ship = *LevelUniqueObjectState.Objects.vcptr(player.objnum);
+			auto pos = value::make_object();
+			pos.set("x", f2fl(ship.pos.x));
+			pos.set("y", f2fl(ship.pos.y));
+			pos.set("z", f2fl(ship.pos.z));
+			o.set("spawned", ship.type == object_type::OBJ_PLAYER);
+			o.set("segnum", static_cast<unsigned>(ship.segnum));
+			o.set("pos", std::move(pos));
+			o.set("radius", f2fl(ship.size));
 			list.push_back(std::move(o));
 		}
 		return list;

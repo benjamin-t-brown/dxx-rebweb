@@ -496,6 +496,8 @@ static std::vector<uint64_t> UDP_join_roster;
 static per_player_array<fix64> UDP_disconnected_at;
 static UDP_sequence_syncplayer_packet UDP_sync_player; // For rejoin object syncing
 static fix64 UDP_sync_deadline;
+/* When each slot was handed its first start (see Network_start_claimed). */
+static per_player_array<fix64> UDP_start_claim_time;
 static bool UDP_client_start_held;
 
 #if DXX_DEDICATED
@@ -3071,6 +3073,76 @@ static void net_udp_read_object_packet(const d_level_shared_robot_info_state &Le
 namespace dsx {
 namespace {
 
+/* Two ships at starts closer than this would overlap: a ship's radius, padded
+ * a quarter so that "not overlapping" leaves a visible gap.  Level starts that
+ * the engine generated to reach the player count are displaced only a few
+ * units from a real start, so index inequality does not imply separation.
+ */
+fix net_udp_start_clearance(const unsigned slot)
+{
+	const auto &vcobjptr = LevelUniqueObjectState.Objects.vcptr;
+	fix size = F1_0 * 4;
+	if (slot < MAX_PLAYERS)
+		size = std::max(size, vcobjptr(vcplayerptr(slot)->objnum)->size);
+	return size + size / 4;
+}
+
+bool net_udp_starts_conflict(const unsigned a, const unsigned b, const fix clearance)
+{
+	return a == b || (a < Player_init.size() && b < Player_init.size() &&
+		start_assign::ships_overlap(Player_init[a].pos, Player_init[b].pos, clearance));
+}
+
+/* The server owns every pilot's first spawn of a level.  A start is handed to
+ * the slot when it is admitted (match start, late join, rejoin, next level) and
+ * sent to that client in the sync data, in Netgame.locations[slot].  The start
+ * is one that no live ship is on and that no other not-yet-spawned pilot holds,
+ * judged by position so that a displaced extra start beside a taken one does
+ * not count as free.  The client always obeys it.  Cooperative games keep
+ * sequential starts.
+ */
+void net_udp_assign_first_start(const unsigned slot)
+{
+	if (+(Game_mode & GM_MULTI_COOP) || slot >= Netgame.locations.size() || slot >= MAX_PLAYERS || !NumNetPlayerPositions)
+		return;
+	/* A claim lapses once its pilot spawned (Network_start_claimed is cleared
+	 * by the reappear message), or if that pilot never does. */
+	constexpr fix64 claim_lifetime{20 * F1_0};
+	const auto now = timer_query();
+	const auto limit = std::min<unsigned>(N_players, MAX_PLAYERS);
+	std::array<bool, MAX_PLAYERS> claimed{};
+	for (unsigned k = 0; k != limit; ++k)
+		claimed[k] = k != slot && Network_start_claimed[k] && now - UDP_start_claim_time[k] < claim_lifetime &&
+			vcplayerptr(k)->connected != player_connection_status::disconnected;
+	const auto &vcobjptr = LevelUniqueObjectState.Objects.vcptr;
+	const fix clearance = net_udp_start_clearance(slot);
+	const auto occupied = [&](const unsigned s) {
+		const auto &site = Player_init[s].pos;
+		for (unsigned k = 0; k != limit; ++k)
+		{
+			if (k == slot || claimed[k])
+				continue;
+			const auto status = vcplayerptr(k)->connected;
+			if (status == player_connection_status::disconnected || status == player_connection_status::dedicated_host)
+				continue;
+			const auto &o = *vcobjptr(vcplayerptr(k)->objnum);
+			if (o.type == object_type::OBJ_PLAYER && start_assign::ships_overlap(o.pos, site, clearance))
+				return true;
+		}
+		return false;
+	};
+	const auto conflict = [clearance](const unsigned a, const unsigned b) {
+		return net_udp_starts_conflict(a, b, clearance);
+	};
+	std::minstd_rand rng(static_cast<unsigned>(now) + slot);
+	const auto locations = std::span<const uint32_t>(Netgame.locations).first(std::min<std::size_t>(Netgame.locations.size(), MAX_PLAYERS));
+	const auto start = start_assign::choose_start(locations, claimed, slot, multi_has_dedicated_host(Netgame) ? 1u : 0u,
+		std::min<unsigned>(NumNetPlayerPositions, Player_init.size()), occupied, conflict, rng);
+	Netgame.locations[slot] = start;
+	Network_start_claimed[slot] = true;
+	UDP_start_claim_time[slot] = now;
+}
+
 void net_udp_send_rejoin_sync(const Network_player_added network_player_added, const unsigned player_num)
 {
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
@@ -3106,6 +3178,9 @@ void net_udp_send_rejoin_sync(const Network_player_added network_player_added, c
 				net_udp_send_sequence_packet(add, Netgame.players[i].protocol.udp.addr);
 		}
 	}
+
+	// The server picks this pilot's first spawn; the sync data carries it
+	net_udp_assign_first_start(player_num);
 
 	// Send sync packet to the new guy
 
@@ -3229,6 +3304,7 @@ static void net_udp_tick_start_hold(const fix64 now)
 		UDP_sync_player = p;
 		net_udp_new_player(UDP_sequence_addplayer_packet(p.rank, p.callsign, p.player_num), p.udp_addr);
 		Netgame.players[p.player_num].LastPacketTime = now;
+		net_udp_assign_first_start(p.player_num);
 		UDP_start_sync_pending[p.player_num] = true;
 	}
 	for (const auto &join : UDP_held_start_joins)
@@ -6177,14 +6253,18 @@ void net_udp_read_sync_packet(const std::span<const uint8_t> data, const _sockad
 		}
 	}
 
-	/* A pilot released from the dedicated start hold spawns at the start the
-	 * server assigned in the sync data, not at a self-chosen one: pilots
-	 * released together cannot see each other's choice.
+	/* The server assigns this pilot's first spawn in the sync data.  Always
+	 * obey it; the only fallback is a missing or invalid assignment (an older
+	 * server), where start 0 belongs to a dedicated host that never plays.
 	 */
 	Network_assigned_start = -1;
-	if (UDP_client_start_held && Network_rejoined && !(Game_mode & GM_MULTI_COOP) && Player_num != 0 &&
-		Netgame.locations[Player_num] != 0 && Netgame.locations[Player_num] < NumNetPlayerPositions)
-		Network_assigned_start = Netgame.locations[Player_num];
+	if (const auto assigned = Netgame.locations[Player_num]; assigned < NumNetPlayerPositions && (assigned != 0 || !multi_has_dedicated_host(Netgame)))
+		Network_assigned_start = assigned;
+	/* Without a rejoin, the loop above already placed this ship on its assigned
+	 * start.  Do not leave the assignment behind for a later respawn to find.
+	 */
+	if (!Network_rejoined)
+		Network_assigned_start = -1;
 
 	get_local_plrobj().type = object_type::OBJ_PLAYER;
 
@@ -6456,6 +6536,7 @@ static int net_udp_wait_for_sync(void)
 	Network_status = network_state::waiting;
 	rejoin_objects = rejoin_object_phase::waiting;
 	Network_rejoined = 0;
+	Network_assigned_start = -1;
 	UDP_client_start_held = false;
 
 	std::array<newmenu_item, 2> m{{
@@ -8678,7 +8759,16 @@ void dedicated_level_ready()
 	{
 		const auto positions = std::min<unsigned>(NumNetPlayerPositions, Netgame.locations.size());
 		std::minstd_rand mrd(static_cast<unsigned>(timer_query()));
-		start_assign::assign_starts(std::span(Netgame.locations).first(positions), !(Game_mode & GM_MULTI_COOP), mrd);
+		const auto assigned = std::span(Netgame.locations).first(positions);
+		start_assign::assign_starts(assigned, !(Game_mode & GM_MULTI_COOP), mrd);
+		if (!(Game_mode & GM_MULTI_COOP) && positions > 1)
+		{
+			const fix clearance = net_udp_start_clearance(1);
+			start_assign::separate_starts(assigned, 1, [clearance](const unsigned a, const unsigned b) {
+				return net_udp_starts_conflict(a, b, clearance);
+			});
+		}
+		Network_start_claimed = {};
 		auto &Objects = LevelUniqueObjectState.Objects;
 		for (unsigned i = 0; i < positions; ++i)
 		{

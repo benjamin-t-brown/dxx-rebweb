@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <span>
 #include <vector>
 #include <string_view>
 
@@ -443,4 +444,167 @@ BOOST_AUTO_TEST_CASE(respawn_skips_occupied_site)
 	candidates = {3};
 	start_assign::drop_occupied_sites(candidates, [](unsigned) { return true; });
 	BOOST_CHECK_EQUAL(candidates.size(), 1u);
+}
+
+namespace {
+
+/* The server's admission loop: assign one slot at a time, in the order pilots
+ * are admitted, against ships standing on `ship_sites`.  Starts 6 and 7 are
+ * extras the engine generated for a level with too few real starts: displaced
+ * from starts 2 and 3 by less than a ship diameter.
+ */
+struct admission_state
+{
+	std::array<uint32_t, 8> locations{};
+	std::array<bool, 8> claimed{};
+	std::vector<unsigned> ship_sites;
+	std::minstd_rand rng{7};
+	std::array<point, 8> starts = make_starts();
+	admission_state(const bool shuffle = true, const bool with_extras = false)
+	{
+		if (with_extras)
+		{
+			starts[6] = point{starts[2].x + ship_radius, 0, 0};
+			starts[7] = point{starts[3].x - ship_radius, 0, 0};
+		}
+		start_assign::assign_starts(std::span(locations), shuffle, rng);
+	}
+	bool conflict(const unsigned a, const unsigned b) const
+	{
+		return a == b || start_assign::ships_overlap(starts[a], starts[b], ship_radius);
+	}
+	unsigned admit(const unsigned slot)
+	{
+		const auto s = start_assign::choose_start(std::span<const uint32_t>(locations), std::span<const bool>(claimed), slot, 1, 8, [&](const unsigned site) {
+			return std::ranges::any_of(ship_sites, [&](const unsigned ship) { return start_assign::ships_overlap(starts[site], starts[ship], ship_radius); });
+		}, [&](const unsigned a, const unsigned b) { return conflict(a, b); }, rng);
+		locations[slot] = s;
+		claimed[slot] = true;
+		return s;
+	}
+};
+
+}
+
+BOOST_AUTO_TEST_CASE(simultaneous_release_keeps_the_assigned_starts)
+{
+	for (unsigned seed = 0; seed != 50; ++seed)
+	{
+		admission_state state;
+		state.rng.seed(seed);
+		start_assign::assign_starts(std::span(state.locations), true, state.rng);
+		const auto before = state.locations;
+		std::vector<unsigned> chosen;
+		for (unsigned slot = 1; slot <= 4; ++slot)
+			chosen.push_back(state.admit(slot));
+		for (unsigned slot = 1; slot <= 4; ++slot)
+			BOOST_CHECK_EQUAL(chosen[slot - 1], before[slot]);
+		for (unsigned a = 0; a != chosen.size(); ++a)
+		{
+			BOOST_CHECK_NE(chosen[a], 0u);
+			for (unsigned b = a + 1; b != chosen.size(); ++b)
+				BOOST_CHECK_NE(chosen[a], chosen[b]);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(late_joiner_gets_a_free_start)
+{
+	for (unsigned seed = 0; seed != 50; ++seed)
+	{
+		admission_state state;
+		state.rng.seed(seed);
+		/* Pilots 1..3 are in the match; the ships are wherever they ended up,
+		 * not where they were first assigned.  Slot 4 joins late with a stale
+		 * assignment that happens to be on pilot 2's ship.
+		 */
+		state.ship_sites = {5, 6, 7};
+		state.locations[1] = 5;
+		state.locations[2] = 6;
+		state.locations[3] = 7;
+		state.locations[4] = 6;
+		const auto s = state.admit(4);
+		BOOST_CHECK_NE(s, 0u);
+		BOOST_CHECK(std::ranges::find(state.ship_sites, s) == state.ship_sites.end());
+	}
+}
+
+BOOST_AUTO_TEST_CASE(late_joiner_avoids_starts_of_pilots_who_have_not_spawned)
+{
+	for (unsigned seed = 0; seed != 50; ++seed)
+	{
+		admission_state state;
+		state.rng.seed(seed);
+		/* Pilots 1 and 2 were handed starts 3 and 4 a moment ago and have not
+		 * spawned (no ship stands on them).  Pilot 3's stale start is 3. */
+		state.locations[1] = 3;
+		state.locations[2] = 4;
+		state.locations[3] = 3;
+		state.claimed[1] = state.claimed[2] = true;
+		const auto s = state.admit(3);
+		BOOST_CHECK_NE(s, 3u);
+		BOOST_CHECK_NE(s, 4u);
+		BOOST_CHECK_NE(s, 0u);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(extra_start_beside_a_taken_start_is_never_handed_out)
+{
+	// Starts 6 and 7 sit on starts 2 and 3, leaving five separate places for pilots.
+	for (unsigned seed = 0; seed != 200; ++seed)
+	{
+		admission_state state(true, true);
+		state.rng.seed(seed);
+		start_assign::assign_starts(std::span(state.locations), true, state.rng);
+		const auto &starts = state.starts;
+		start_assign::separate_starts(std::span(state.locations), 1, [&](const unsigned a, const unsigned b) { return state.conflict(a, b); });
+		std::vector<unsigned> chosen;
+		for (unsigned slot = 1; slot <= 5; ++slot)
+			chosen.push_back(state.admit(slot));
+		for (unsigned a = 0; a != chosen.size(); ++a)
+		{
+			BOOST_CHECK_NE(chosen[a], 0u);
+			for (unsigned b = a + 1; b != chosen.size(); ++b)
+				BOOST_CHECK(!start_assign::ships_overlap(starts[chosen[a]], starts[chosen[b]], ship_radius));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(level_start_assignment_separates_extra_starts)
+{
+	for (unsigned seed = 0; seed != 200; ++seed)
+	{
+		admission_state state(true, true);
+		state.rng.seed(seed);
+		start_assign::assign_starts(std::span(state.locations), true, state.rng);
+		start_assign::separate_starts(std::span(state.locations), 1, [&](const unsigned a, const unsigned b) { return state.conflict(a, b); });
+		BOOST_CHECK_EQUAL(state.locations[0], 0u);
+		auto sorted = state.locations;
+		std::ranges::sort(sorted);
+		for (unsigned i = 0; i != sorted.size(); ++i)
+			BOOST_CHECK_EQUAL(sorted[i], i);   // still a permutation
+		// Five pilots fit on the five non-overlapping places, so none of them may overlap.
+		for (unsigned a = 1; a <= 5; ++a)
+			for (unsigned b = a + 1; b <= 5; ++b)
+				BOOST_CHECK(!state.conflict(state.locations[a], state.locations[b]));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(crowded_level_still_hands_out_distinct_unclaimed_starts)
+{
+	admission_state state(false);
+	// Every start 1..7 has a ship on it: pick an unclaimed one anyway.
+	state.ship_sites = {1, 2, 3, 4, 5, 6, 7};
+	state.locations[1] = 1;
+	state.claimed[1] = true;
+	state.locations[2] = 1;
+	for (unsigned i = 0; i != 20; ++i)
+	{
+		const auto s = state.admit(2);
+		BOOST_CHECK_NE(s, 0u);
+		BOOST_CHECK_NE(s, 1u);
+		state.claimed[2] = false;
+	}
+	// A level with no start besides the host's cannot be assigned from.
+	BOOST_CHECK_EQUAL(start_assign::choose_start(std::span<const uint32_t>(state.locations), std::span<const bool>(state.claimed), 1, 1, 1, [](unsigned) { return false; }, [](unsigned, unsigned) { return false; }, state.rng), 1u);
 }

@@ -656,6 +656,8 @@ extern int Network_send_object_mode;
 extern int Network_send_objnum;
 extern int Network_rejoined;
 extern int Network_assigned_start;   // server-assigned first spawn (start index) or -1
+/* Server side: slot has been handed a first start and has not spawned there yet. */
+extern std::array<bool, MAX_PLAYERS> Network_start_claimed;
 extern int Network_sending_extras;
 extern int VerifyPlayerJoined;
 extern int Player_joining_extras;
