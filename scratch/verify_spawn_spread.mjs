@@ -373,6 +373,15 @@ async function main() {
 					console.log(`${label}: ERROR ${e.message}`);
 					const log = docker('logs', '--tail', '30', NAME);
 					console.log('    gateway log tail:\n' + ((log.stdout || '') + (log.stderr || '')).split('\n').map(l => '      ' + l).join('\n'));
+					// Each room's dedicated server.log says where the start hold or the join stalled.
+					const rooms = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-rooms-'));
+					docker('cp', NAME + ':/var/lib/dxx/rooms', path.join(rooms, 'r'));
+					for (const id of fs.existsSync(path.join(rooms, 'r')) ? fs.readdirSync(path.join(rooms, 'r')) : []) {
+						const f = path.join(rooms, 'r', id, 'server.log');
+						if (fs.existsSync(f))
+							console.log(`    ${id} server.log tail:\n` + fs.readFileSync(f, 'utf8').split('\n').slice(-40).map(l => '      ' + l).join('\n'));
+					}
+					fs.rmSync(rooms, { recursive: true, force: true });
 					summary.push({ label, ok: false, problems: [e.message] });
 				}
 			}
