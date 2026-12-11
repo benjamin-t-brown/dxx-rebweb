@@ -760,6 +760,7 @@ def build_reviewer_prompt(
 - `issues`: empty array `[]` when approving; list concrete issues when requesting changes (`severity` is `"critical"`, `"major"`, or `"minor"`).
 - `blocked_reason`: `null` unless `verdict == "BLOCKED"`.
 - No extra fields and no prose outside the JSON object.
+- The top level is ONE review object with exactly the keys `verdict`, `summary`, `acceptance_checks`, `issues` and `blocked_reason`. Never return a single acceptance check (`criterion`/`passed`/`evidence`) or a single issue on its own: they go inside the arrays.
 """
 
 
@@ -1559,18 +1560,33 @@ def run_single_task(
             review_mode=review_mode,
         )
         rev_exec_kwargs: dict[str, Any] = {"allow_computer_use": allow_computer_use} if executor is default_agent_executor else {}
-        rev_res = executor(
-            rev_model,
-            models_cfg,
-            "reviewer",
-            rev_prompt,
-            REVIEWER_SCHEMA_PATH,
-            repo_root,
-            attempt_dir,
-            timeout_sec,
-            yolo,
-            **rev_exec_kwargs,
-        )
+
+        def _review() -> AgentInvocationResult:
+            return executor(
+                rev_model,
+                models_cfg,
+                "reviewer",
+                rev_prompt,
+                REVIEWER_SCHEMA_PATH,
+                repo_root,
+                attempt_dir,
+                timeout_sec,
+                yolo,
+                **rev_exec_kwargs,
+            )
+
+        rev_res = _review()
+        # A reviewer that ran but returned no usable JSON (e.g. Claude's structured-output retries ran out) said
+        # nothing about the change, so it gets one more try before the attempt is spent.  Timeouts (124) and
+        # launch failures (126) are not retried.
+        if not rev_res.ok and rev_res.parsed is None and rev_res.exit_code not in (124, 126):
+            print(f"  {paint('[REVIEW RETRY]', ANSI_YELLOW)} {task['id']}: reviewer returned no valid result ({rev_res.error}); retrying the review once")
+            for name in ("reviewer_stdout.log", "reviewer_stderr.log"):
+                log_file = attempt_dir / name
+                if log_file.exists():
+                    log_file.replace(attempt_dir / name.replace(".log", ".first-try.log"))
+            attempt_record["reviewer_retry_error"] = rev_res.error
+            rev_res = _review()
 
         rev_parsed = rev_res.parsed or {}
         # Minor issues never block: a REQUEST_CHANGES whose criteria all passed and whose issues are all minor
