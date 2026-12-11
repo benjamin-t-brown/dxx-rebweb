@@ -2943,8 +2943,12 @@ static void net_udp_read_object_packet(const d_level_shared_robot_info_state &Le
 		std::min<unsigned>(LevelSharedRobotInfoState.N_robot_types, Robot_info.size()),
 		std::min<unsigned>(N_powerup_types, MAX_POWERUP_TYPES),
 		std::span{models}.first(std::min<std::size_t>(LevelSharedPolygonModelState.N_polygon_models, models.size())),
+#if DXX_BUILD_DESCENT == 1
+		// D1 retail PIGs can declare zero clips while storing the full table.
+		// The decoder checks each referenced clip's frame bounds.
+		std::span{Vclip},
+#else
 		std::span{Vclip}.first(std::min<std::size_t>(Num_vclips, Vclip.size())),
-#if DXX_BUILD_DESCENT == 2
 		std::min<unsigned>(Num_reactors, Reactors.size()), N_weapon_types,
 #endif
 	};

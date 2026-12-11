@@ -15,12 +15,13 @@
  * It asserts that every pair of pilots is in a different start segment and farther apart than 2 x ship radius, and
  * prints per-run positions and distances.  Exit status 0 only if every run passes.
  *
- * Runs: 2 clients x --runs2 (default 5), then 4 clients x --runs4 (default 1), for D2 misery2; and, with --d1 (or --only-d1), and when the D1
- * retail files are available locally (d1x-rebirth-win.zip at the repo root or DXX_D1_RETAIL), the same for D1 athena.
- * D1 is opt-in: with the headless clients the D1 start hold currently never releases ("Waiting for other pilot"), on the
- * live ec8acb2b4 build as well as on the fixed one, so it is unrelated to spawn assignment.  Each run starts a fresh gateway container so no state leaks between runs.
+ * Runs: 2 clients x --runs2 (default 5 for D2 and 3 for D1), then 4 clients x --runs4 (default 1).
+ * D1 athena is selected with --d1 or --only-d1 and requires d1x-rebirth-win.zip or DXX_D1_RETAIL.
+ * D1 also checks that each pilot receives a held-start object snapshot with powerups and a matching final sync,
+ * then sends gameplay packets. Each run uses a fresh gateway container and WebSocket transport. With --trace,
+ * print each client's engine console and binary game frames through 60 seconds after its first final sync.
  *
- * Usage: node scratch/verify_spawn_spread.mjs [--image dxx-gateway:local] [--runs2 5] [--runs4 1] [--d1] [--only-d1]
+ * Usage: node scratch/verify_spawn_spread.mjs [--image dxx-gateway:local] [--runs2 5] [--runs4 1] [--d1] [--only-d1] [--trace]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,8 +35,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf('--' + name); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : dflt; };
 const flag = name => args.includes('--' + name);
+const TRACE = flag('trace');
+const TRACE_AFTER_RELEASE_MS = 60_000;
 const IMAGE = opt('image', 'dxx-gateway:local');
-const RUNS2 = Number(opt('runs2', '5'));
 const RUNS4 = Number(opt('runs4', '1'));
 const CHROME_BIN = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
 	'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -168,6 +170,71 @@ function rpcCall(port, method) {
 /* ---------------------------------------------------------------- headless clients */
 
 let browser = null, cdpPort = 0;
+// Protocol v17, common/main/net_udp_v17.h and common/main/object.h.
+const UPID = { sync: 10, objectData: 11, playerData: 16, startHold: 34 };
+const OBJECT_POWERUP = 7;
+const OBJECT_HEADER_SIZE = 9;
+const OBJECT_WIRE_SIZE = 264;
+
+async function observeGame(cdp) {
+	const gameSockets = new Set();
+	const events = [];
+	let release = 0;
+	let join = {};
+	if (TRACE) {
+		cdp.on('Runtime.consoleAPICalled', ({ type, args }) => {
+			events.push({ ms: Date.now(), type, message: args.map(a => a.value ?? a.description).join(' ') });
+		});
+		await cdp.send('Runtime.enable');
+	}
+	cdp.on('Network.webSocketCreated', ({ requestId, url }) => {
+		if (new URL(url).pathname.startsWith('/ws/game/')) gameSockets.add(requestId);
+	});
+	for (const direction of ['Sent', 'Received']) {
+		cdp.on(`Network.webSocketFrame${direction}`, ({ requestId, response }) => {
+			if (!gameSockets.has(requestId) || response.opcode !== 2) return;
+			const packet = Buffer.from(response.payloadData, 'base64');
+			const ms = Date.now();
+			const [upid] = packet;
+			if (release && ms > release + TRACE_AFTER_RELEASE_MS) return;
+			const event = { ms, direction, upid, length: packet.length };
+			if (direction === 'Received') {
+				if (upid === UPID.startHold) join.held = true;
+				if (upid === UPID.sync) {
+					release ||= ms;
+					event.slot = packet[7];
+					join.synced = join.slot > 0 && event.slot === join.slot && join.checksumSlot === join.slot;
+				}
+				if (upid === UPID.objectData && packet.length >= 14) {
+					event.firstObject = packet.readInt32LE(5);
+					if (event.firstObject < 0) event.slot = packet[9];
+					if (join.held && event.firstObject === -1) join.slot = event.slot;
+					if (event.firstObject === -2) join.checksumSlot = event.slot;
+					// Skip the reset marker and each object's network header and signature.
+					const start = event.firstObject === -1 ? 14 : 5;
+					const entrySize = OBJECT_HEADER_SIZE + OBJECT_WIRE_SIZE;
+					for (let offset = start; !join.hasPowerup && offset + entrySize <= packet.length; offset += entrySize)
+						join.hasPowerup = packet[offset + OBJECT_HEADER_SIZE + 4] === OBJECT_POWERUP;
+				}
+			} else if (upid === UPID.playerData && join.synced) {
+				join.playing = true;
+			}
+			if (TRACE) events.push(event);
+		});
+	}
+	await cdp.send('Network.enable');
+	return {
+		reset() { events.length = 0; gameSockets.clear(); release = 0; join = {}; },
+		get release() { return release; },
+		get join() { return join; },
+		dump(label, start) {
+			for (const { ms, ...event } of events)
+				if (ms >= start && (!release || ms <= release + TRACE_AFTER_RELEASE_MS))
+					console.log('TRACE ' + JSON.stringify({ label, elapsedMs: ms - start, ...event }));
+		},
+	};
+}
+
 async function newClient(index, game, zipUrl) {
 	const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
 	const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -183,7 +250,8 @@ async function newClient(index, game, zipUrl) {
 	cdp.on('Page.javascriptDialogOpening', () => { cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); });
 	await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
 	const callsign = `Pilot${index + 1}`;
-	const c = { index, cdp, ev, callsign, game, async open(query = '') {
+	const trace = TRACE || game.key === 'd1' ? await observeGame(cdp) : null;
+	const c = { index, cdp, ev, callsign, game, trace, async open(query = '') {
 		await cdp.send('Page.navigate', { url: `${origin}/?game=${game.key}${query}` });
 		await waitUntil(() => ev('!!window.DxxShell'), 30_000, 100, 'Web Shell');
 	} };
@@ -229,6 +297,7 @@ async function runOnce(clients, game, label) {
 	for (const c of clients.slice(1))
 		await waitUntil(() => c.ev(`(() => { const l = DxxShell.lobby(); return !!l && !!l.state && l.state.players.length === ${n}; })()`), 60_000, 250, `${c.callsign} in the lobby`);
 	const startedAt = Date.now();
+	for (const c of clients) c.trace?.reset();
 	await host.ev(`document.getElementById('lb-start').click(); true`);
 	const rpcPort = await roomRpcPort(roomId);
 	const gameplay = clients.map(() => 0);
@@ -239,10 +308,12 @@ async function runOnce(clients, game, label) {
 			if (fatal) throw new Error(`${c.callsign} fatal: ${fatal}`);
 			if (await c.ev('!!(window.Module && Module.dxxGameplayActive)')) gameplay[i] = Date.now();
 		}
+		if (TRACE && clients.every(c => c.trace.release && Date.now() >= c.trace.release + TRACE_AFTER_RELEASE_MS) && !gameplay.every(Boolean))
+			throw new Error('clients still waiting 60 s after final sync');
 		return gameplay.every(Boolean);
 	}, 180_000, 250, 'all clients in gameplay');
 	} catch (e) {
-		for (const c of clients) console.log(`    ${c.callsign} state: ` + await c.ev(`JSON.stringify({ fatal: window.dxxFatal || null, live: !!(window.Module && Module.dxxGameplayActive), text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 300) })`).catch(x => String(x)));
+		for (const c of clients) console.log(`    ${c.callsign} state: ` + await c.ev(`JSON.stringify({ fatal: window.dxxFatal || null, live: !!(window.Module && Module.dxxGameplayActive), text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 300) })`).catch(x => String(x)));
 		throw e;
 	}
 	const allLiveAt = Date.now();
@@ -257,6 +328,14 @@ async function runOnce(clients, game, label) {
 	const lagMs = readAt - allLiveAt;
 	const rows = players.map(p => ({ slot: p.slot, name: p.name, segnum: p.segnum, pos: p.pos, radius: p.radius }));
 	const problems = [];
+	if (game.key === 'd1') {
+		for (const c of clients) {
+			const join = c.trace.join;
+			const player = rows.find(p => p.name.toLowerCase() === c.callsign.toLowerCase());
+			if (!join.hasPowerup || !join.playing || join.slot !== player?.slot)
+				problems.push(`${c.callsign} did not complete the held snapshot with powerups: ${JSON.stringify(join)}`);
+		}
+	}
 	const pairs = [];
 	for (let i = 0; i < rows.length; i++)
 		for (let j = i + 1; j < rows.length; j++) {
@@ -272,6 +351,7 @@ async function runOnce(clients, game, label) {
 		console.log(`    ${r.name.padEnd(8)} seg ${String(r.segnum).padStart(4)}  pos (${r.pos.x.toFixed(1)}, ${r.pos.y.toFixed(1)}, ${r.pos.z.toFixed(1)})  radius ${r.radius.toFixed(2)}`);
 	console.log('    distances: ' + pairs.map(p => `${p.a}-${p.b} ${p.d.toFixed(1)} (need > ${p.need.toFixed(1)})`).join(', '));
 	console.log(`    ${problems.length ? 'FAIL: ' + problems.join('; ') : 'ok: distinct start segments, separated by more than 2 x ship radius'}`);
+	if (TRACE) await wait(Math.max(0, ...clients.map(c => c.trace.release + TRACE_AFTER_RELEASE_MS - Date.now())));
 	for (const c of clients) await c.cdp.send('Page.navigate', { url: 'about:blank' });
 	return { problems, rows, pairs };
 }
@@ -295,7 +375,10 @@ async function main() {
 		const have = { d2: fs.existsSync(D2), d1: fs.existsSync(D1_ZIP) || !!process.env.DXX_D1_RETAIL };
 		const todo = [];
 		if (!flag('only-d1')) { if (!have.d2) throw new Error('no D2 retail folder ' + D2); todo.push(GAMES.d2); }
-		if (flag('d1') || flag('only-d1')) { if (have.d1) todo.push(GAMES.d1); else console.log('D1 retail data not available locally: skipping D1 athena'); }
+		if (flag('d1') || flag('only-d1')) {
+			if (!have.d1) throw new Error(`no D1 retail data (${D1_ZIP} or DXX_D1_RETAIL)`);
+			todo.push(GAMES.d1);
+		}
 
 		// Server data tree: retail files per game, plus only the missions this test plays.
 		dataDir = path.join(tmpRoot, 'data');
@@ -345,6 +428,7 @@ async function main() {
 		const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'gateway.json'), 'utf8'));
 		cfg.public_ws_base = `ws://127.0.0.1:${httpPort}`;
 		cfg.allowed_origins = [`127.0.0.1:${httpPort}`];
+		cfg.webrtc_udp_port = 0;
 		cfgPath = path.join(tmpRoot, 'gateway.json');
 		fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
@@ -363,9 +447,11 @@ async function main() {
 			const clients = [];
 			for (let i = 0; i < maxClients; i++)
 				clients.push(await newClient(i, game, `http://127.0.0.1:${zipPort}/${zips[game.key]}`));
-			const plan = [...Array(RUNS2).fill(2), ...Array(RUNS4).fill(4)];
+			const runs2 = Number(opt('runs2', game.key === 'd1' ? '3' : '5'));
+			const plan = [...Array(runs2).fill(2), ...Array(RUNS4).fill(4)];
 			for (const [k, n] of plan.entries()) {
-				const label = `${game.title} ${n} clients run ${n === 2 ? k + 1 : k - RUNS2 + 1}`;
+				const label = `${game.title} ${n} clients run ${n === 2 ? k + 1 : k - runs2 + 1}`;
+				const traceStart = Date.now();
 				try {
 					const r = await runOnce(clients.slice(0, n), game, label);
 					summary.push({ label, ok: !r.problems.length, problems: r.problems });
@@ -383,6 +469,8 @@ async function main() {
 					}
 					fs.rmSync(rooms, { recursive: true, force: true });
 					summary.push({ label, ok: false, problems: [e.message] });
+				} finally {
+					for (const c of clients.slice(0, n)) c.trace?.dump(`${label} ${c.callsign}`, traceStart);
 				}
 			}
 			for (const c of clients) c.cdp.close();
