@@ -89,7 +89,12 @@ func TestCountdownRunsThenLaunches(t *testing.T) {
 	wantText := []string{"Game is starting...", "3", "2", "1", "Prepare for Descent!"}
 	wantCue := []any{nil, "countdown", "countdown", "countdown", "go"}
 	for name, lc := range map[string]*lobbyConn{"host": host, "guest": guest} {
-		chats := chatsUntil(lc, "starting")
+		var chats []map[string]any
+		for _, c := range chatsUntil(lc, "starting") {
+			if c["cue"] != presenceCue {
+				chats = append(chats, c)
+			}
+		}
 		if len(chats) != 5 {
 			t.Fatalf("%s saw %d lines before starting: %v", name, len(chats), chats)
 		}
@@ -104,7 +109,7 @@ func TestCountdownRunsThenLaunches(t *testing.T) {
 	h.m.mu.Lock()
 	hist := h.m.rooms[resp.ID].chatHistory.snapshot()
 	h.m.mu.Unlock()
-	if len(hist) != 5 || hist[4].Cue != "go" || hist[0].Cue != "" || hist[1].Cue != "countdown" {
+	if len(hist) != 7 || hist[6].Cue != "go" || hist[2].Cue != "" || hist[3].Cue != "countdown" {
 		t.Fatalf("history: %+v", hist)
 	}
 }
@@ -191,8 +196,10 @@ func TestCountdownCloseClosesTheLobby(t *testing.T) {
 	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/close", resp.HostToken, ""); status != http.StatusOK {
 		t.Fatalf("close during the countdown: %d %s", status, raw)
 	}
-	host.next("closed")
-	guest.next("closed")
+	if ev := guest.next("closed"); ev["message"] != "The host ended the lobby." {
+		t.Fatalf("guest closed event = %v", ev)
+	}
+	host.waitClosed()
 	h.m.launches.Wait()
 	if !roomGone(h, resp.ID) {
 		t.Fatal("room survived the close")

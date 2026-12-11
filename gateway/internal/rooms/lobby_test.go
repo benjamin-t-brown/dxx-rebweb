@@ -508,8 +508,10 @@ func TestLobbyCloseCancelsForEveryone(t *testing.T) {
 	if status, _, _ := api(t, srv, "POST", base+"/close", resp.HostToken, ""); status != http.StatusOK {
 		t.Fatalf("close: %d", status)
 	}
-	guest.next("closed")
-	host.next("closed")
+	if ev := guest.next("closed"); ev["message"] != "The host ended the lobby." {
+		t.Fatalf("guest closed event = %v", ev)
+	}
+	host.waitClosed()
 	if _, ok := listed(h, resp.ID); ok || !roomGone(h, resp.ID) {
 		t.Fatal("cancelled lobby is still listed")
 	}
@@ -786,5 +788,85 @@ func TestLobbyHostTokenReplacesPassword(t *testing.T) {
 	late.send(`{"type":"auth","host_token":"` + resp.HostToken + `"}`)
 	if ev := late.next("error"); ev["code"] != "bad_host_token" {
 		t.Fatalf("stale claim: %v", ev)
+	}
+}
+
+func TestLobbyKickAndCloseTexts(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	pilot, _, err := dialLobby(t, srv, resp.ID, "Pilot", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pilot.waitState("joined", func(ev map[string]any) bool { return hasPlayer(ev, "Pilot") })
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/kick", resp.HostToken, `{"callsign":"Pilot"}`); status != http.StatusOK {
+		t.Fatalf("kick: %d %s", status, raw)
+	}
+	if ev := pilot.next("kicked"); ev["message"] != "The host kicked you from the lobby." {
+		t.Fatalf("kicked event = %v", ev)
+	}
+	// Any other teardown keeps the generic text for every member, host included.
+	guest, _, err := dialLobby(t, srv, resp.ID, "Guest", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest.waitState("joined", func(ev map[string]any) bool { return hasPlayer(ev, "Guest") })
+	h.m.mu.Lock()
+	r := h.m.rooms[resp.ID]
+	h.m.mu.Unlock()
+	h.m.remove(r)
+	for name, lc := range map[string]*lobbyConn{"host": host, "guest": guest} {
+		if ev := lc.next("closed"); ev["message"] != "The lobby was closed." {
+			t.Fatalf("%s closed event = %v", name, ev)
+		}
+	}
+}
+
+func TestLobbyPresenceLines(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	resp, host := hostedLobby(t, h, srv, lobbyRequest(), "Hostie")
+	presence := func(lc *lobbyConn, text string) {
+		t.Helper()
+		ev := lc.waitFor(text, func(ev map[string]any) bool { return ev["type"] == "chat" && ev["text"] == text })
+		if ev["cue"] != presenceCue || ev["from"] != "" {
+			t.Fatalf("line = %v", ev)
+		}
+	}
+	guest, _, err := dialLobby(t, srv, resp.ID, "MixedCase", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presence(host, "MixedCase joined the lobby.")
+	// The joiner sees its own line once, in the history snapshot, never live.
+	hist := guest.next("chat_history")["messages"].([]any)
+	if last := hist[len(hist)-1].(map[string]any); last["text"] != "MixedCase joined the lobby." || last["cue"] != presenceCue {
+		t.Fatalf("history = %v", hist)
+	}
+	_ = guest.conn.Close(websocket.StatusNormalClosure, "")
+	presence(host, "MixedCase left the lobby.")
+	kicked, _, err := dialLobby(t, srv, resp.ID, "Pilot", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presence(host, "Pilot joined the lobby.")
+	if status, _, raw := api(t, srv, "POST", "/api/rooms/"+resp.ID+"/kick", resp.HostToken, `{"callsign":"Pilot"}`); status != http.StatusOK {
+		t.Fatalf("kick: %d %s", status, raw)
+	}
+	presence(host, "Pilot left the lobby.")
+	kicked.waitClosed()
+	// Silent in the live lobby and while the game starts.
+	for _, mode := range []string{"live", "starting"} {
+		h.m.mu.Lock()
+		r := h.m.rooms[resp.ID]
+		before := len(r.chatHistory.lines)
+		r.lobby.live = mode == "live"
+		r.lobby.starting = mode == "starting"
+		h.m.presenceLocked(r, &member{name: "Ghost"}, "joined")
+		after := len(r.chatHistory.lines)
+		r.lobby.live, r.lobby.starting = false, false
+		h.m.mu.Unlock()
+		if before != after {
+			t.Fatalf("%s lobby posted a presence line", mode)
+		}
 	}
 }

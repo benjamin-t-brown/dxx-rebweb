@@ -36,15 +36,16 @@ func TestEngineNamesMapBackToRosterNames(t *testing.T) {
 	h.m.publishSummaryLocked(r, s)
 	hist := r.chatHistory.snapshot()
 	h.m.mu.Unlock()
-	if len(hist) != 4 || hist[0].Text != "Game on Hydros2 complete! Winner: Ben" || hist[1].Text != "- Ben | k 5 d 2" {
+	if len(hist) != 4 || hist[0].Text != "Game on Hydros2 complete! Winner: Ben" || hist[1].Text != "- Ben | k/d 5/2" {
 		t.Fatalf("history: %+v", hist)
 	}
 	want := []chatSpan{{T: "Game on "}, {T: "Hydros2", Hl: true}, {T: " complete! Winner: "}, {T: "Ben", Hl: true}}
 	if !reflect.DeepEqual(hist[0].Spans, want) {
 		t.Fatalf("spans = %+v", hist[0].Spans)
 	}
-	if hist[1].Spans != nil {
-		t.Fatalf("score line has spans: %+v", hist[1].Spans)
+	wantRow := []chatSpan{{T: "- "}, {T: "Ben", Hl: true}, {T: " | k/d 5/2"}}
+	if !reflect.DeepEqual(hist[1].Spans, wantRow) || hist[1].Cue != "summary" {
+		t.Fatalf("score line spans = %+v cue %q", hist[1].Spans, hist[1].Cue)
 	}
 }
 
@@ -81,7 +82,7 @@ func TestSpansSurviveChatHistory(t *testing.T) {
 	if len(msgs) == 0 {
 		t.Fatalf("no history: %v", ev)
 	}
-	spans, _ := msgs[0].(map[string]any)["spans"].([]any)
+	spans, _ := msgs[1].(map[string]any)["spans"].([]any)
 	if len(spans) != 4 || spans[3].(map[string]any)["t"] != "Ben" || spans[3].(map[string]any)["hl"] != true {
 		t.Fatalf("history spans: %v", spans)
 	}

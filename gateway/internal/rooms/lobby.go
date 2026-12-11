@@ -74,6 +74,20 @@ type lobby struct {
 	// launchers are the identities rostered when the go line was published, so a
 	// member who reloads in the spawn window is still remembered by the match.
 	launchers []Requester
+	// hostClosed is set when the host cancelled the lobby: the other members are
+	// told so, and the host (whose window ends itself) gets no event.
+	hostClosed bool
+}
+
+const presenceCue = "presence"
+
+// presenceLocked posts a passive join/leave line in a staging or post-game
+// lobby.  m.mu must be held.
+func (m *Manager) presenceLocked(r *room, mem *member, what string) {
+	if lb := r.lobby; lb == nil || lb.live || lb.starting {
+		return
+	}
+	m.publishCueLocked(r, "", mem.name+" "+what+" the lobby.", "", presenceCue)
 }
 
 // countdown is the gateway-owned 3-2-1 before a start.  stop is closed to cancel it.
@@ -461,6 +475,9 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 		lb.hostName = mem.name
 		m.hostBackLocked(lb)
 	}
+	// Published before mem is seated so the live stream skips it; its own
+	// chat_history snapshot below carries the line.
+	m.presenceLocked(r, mem, "joined")
 	lb.members = append(lb.members, mem)
 	lb.everJoined = true
 	m.broadcastStateLocked(r)
@@ -582,6 +599,7 @@ func (m *Manager) leaveLobby(id string, mem *member) {
 	lb := r.lobby
 	wasHost := mem.host
 	lb.remove(mem)
+	m.presenceLocked(r, mem, "left")
 	if !lb.live && !lb.starting {
 		if len(lb.members) == 0 || wasHost {
 			m.cancelCountdownLocked(r, "Countdown cancelled.")
@@ -652,8 +670,19 @@ func (m *Manager) dropLobby(r *room) {
 		lb.cd = nil
 	}
 	m.hostBackLocked(lb)
-	f := eventFrame(true, map[string]any{"type": "closed", "message": "The lobby was closed."})
+	msg := "The lobby was closed."
+	if lb.hostClosed {
+		msg = "The host ended the lobby."
+	}
+	f := eventFrame(true, map[string]any{"type": "closed", "message": msg})
+	// The host's own window ends itself, so its socket just gets a closing frame
+	// that carries no notice.
+	hostF := eventFrame(true, map[string]any{"type": "ended"})
 	for _, mem := range lb.members {
+		if lb.hostClosed && mem.host {
+			m.sendLocked(mem, hostF)
+			continue
+		}
 		m.sendLocked(mem, f)
 	}
 	lb.members = nil
@@ -1401,7 +1430,8 @@ func (m *Manager) kickLocked(r *room, name string) (bool, error) {
 		return false, &Error{http.StatusBadRequest, "the host cannot be kicked"}
 	}
 	lb.remove(target)
-	m.sendLocked(target, eventFrame(true, map[string]any{"type": "kicked", "message": "The host removed you from the lobby."}))
+	m.presenceLocked(r, target, "left")
+	m.sendLocked(target, eventFrame(true, map[string]any{"type": "kicked", "message": "The host kicked you from the lobby."}))
 	m.broadcastStateLocked(r)
 	m.syncLobbyLocked(r)
 	return len(lb.members) == 0, nil
@@ -1415,6 +1445,9 @@ func (m *Manager) handleLobbyClose(w http.ResponseWriter, req *http.Request) {
 		err = errMatchLive // closing would end the running match for everyone
 	} else if err == nil && r.lobby.starting {
 		err = &Error{http.StatusConflict, "the game is starting"}
+	}
+	if err == nil {
+		r.lobby.hostClosed = true
 	}
 	m.mu.Unlock()
 	if err != nil {

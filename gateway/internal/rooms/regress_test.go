@@ -29,7 +29,10 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 		}
 		return want
 	}
-	history := []chatLine{lobbyChat(host, "staging", "staging", "Hostie")}
+	joined := func(name string) chatLine {
+		return chatLine{TS: now.UnixMilli(), Text: name + " joined the lobby.", Cue: presenceCue}
+	}
+	history := []chatLine{joined("Hostie"), lobbyChat(host, "staging", "staging", "Hostie")}
 	hudFile := filepath.Join(h.work, resp.ID, "lobby_say.json")
 	checkHUD := func(want string) {
 		t.Helper()
@@ -87,10 +90,14 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	}
 	h.m.reapOnce(now)
 	guest.waitState("post-game", func(ev map[string]any) bool { return ev["post_game"] == true })
-	for _, text := range []string{"Game on Built-in Campaign level 1 complete! Winner: Ace", "- Ace | k 7 d 2", "- Bolt | k 3 d 5"} {
+	for _, text := range []string{"Game on Built-in Campaign level 1 complete! Winner: Ace", "- Ace | k/d 7/2", "- Bolt | k/d 3/5"} {
 		line := chatLine{TS: now.UnixMilli(), Text: text, Cue: "summary"}
 		if strings.HasPrefix(text, "Game on ") {
 			line.Spans = []chatSpan{{T: "Game on "}, {T: "Built-in Campaign", Hl: true}, {T: " level 1 complete! Winner: "}, {T: "Ace", Hl: true}}
+		}
+		if rest, ok := strings.CutPrefix(text, "- "); ok {
+			name, tail, _ := strings.Cut(rest, " |")
+			line.Spans = []chatSpan{{T: "- "}, {T: name, Hl: true}, {T: " |" + tail}}
 		}
 		history = append(history, line)
 	}
@@ -100,6 +107,7 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	history = append(history, joined("Returner"))
 	requireChatHistory(t, returning, history)
 
 	// The next process starts at sequence one. Its early chat is retained even
@@ -117,7 +125,7 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireChatHistory(t, newGuest, history)
+	requireChatHistory(t, newGuest, history) // the live lobby posts no join line
 	lobbyChat(newGuest, "round two", "round two", "Guest")
 	const secondHUD = firstHUD + "{\"callsign\":\"Guest\",\"text\":\"round two\"}\n"
 	waitUntil(t, "second process HUD forward", func() bool {
@@ -174,6 +182,7 @@ func TestLobbyChatHistoryBoundAndAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	guest.send(`{"type":"chat","text":"after seating"}`)
+	want = append(want[1:], chatLine{TS: millis.Load(), Text: "Guest joined the lobby.", Cue: presenceCue})
 	requireChatHistory(t, guest, want)
 	if got := readChatEvent(t, guest.next("chat")); !reflect.DeepEqual(got, chatLine{TS: millis.Load(), From: "Guest", Text: "after seating"}) {
 		t.Fatalf("unexpected first live line: %+v", got)

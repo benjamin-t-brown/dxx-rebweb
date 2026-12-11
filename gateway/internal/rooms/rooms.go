@@ -1883,7 +1883,9 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 	}
 	m.publishLineLocked(r, chatLine{Text: head.String(), Cue: "summary", Spans: spans})
 	for _, row := range rows {
-		m.publishCueLocked(r, "", fmt.Sprintf("- %s | k %d d %d", row.Name, row.Kills, row.Deaths), "", "summary")
+		tail := fmt.Sprintf(" | k/d %d/%d", row.Kills, row.Deaths)
+		m.publishLineLocked(r, chatLine{Text: "- " + row.Name + tail, Cue: "summary",
+			Spans: []chatSpan{{T: "- "}, {T: row.Name, Hl: true}, {T: tail}}})
 	}
 }
 
