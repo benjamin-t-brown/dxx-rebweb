@@ -1024,6 +1024,11 @@
 		window.Module = {
 			canvas: canvas,
 			dxxGame: game,
+			locateFile: function (file, prefix) {
+				// Emscripten resolves the .wasm next to the script and drops ?v=; use the hashed URL.
+				const assets = (webConfig.game_assets && webConfig.game_assets[game]) || {};
+				return /\.wasm$/.test(file) && assets.wasm ? assets.wasm : prefix + file;
+			},
 			dxxWebSettings: DxxSettings.toEngine(settings, game),
 			dxxViewportElement: viewport,
 			dxxFullscreenTarget: viewport,
@@ -1071,7 +1076,9 @@
 			},
 		});
 		const script = document.createElement('script');
-		script.src = (webConfig.game_base || '/game') + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js';
+		// The gateway publishes content-hashed engine URLs; without them (old gateway) use the plain paths.
+		const gameAssets = (webConfig.game_assets && webConfig.game_assets[game]) || {};
+		script.src = gameAssets.js || ((webConfig.game_base || '/game') + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js');
 		script.onerror = function () {
 			hideBootOverlay();
 			window.dxxFatal = 'cannot load ' + script.src;
@@ -2474,6 +2481,15 @@
 		$('lb-start').hidden = !host || readOnly;
 		$('lb-cancel').hidden = !host || readOnly;
 		$('lb-leave').hidden = host && !readOnly;
+		// Guests get Leave Lobby far right (after Settings); the host's row keeps it first. Reordering the DOM keeps tab order visual.
+		const leaveBtn = $('lb-leave'), bar = leaveBtn.parentNode;
+		if (bar) {
+			if (host) {
+				if (bar.firstChild !== leaveBtn) bar.insertBefore(leaveBtn, bar.firstChild);
+			} else if (bar.lastChild !== leaveBtn) {
+				bar.appendChild(leaveBtn);
+			}
+		}
 		$('lb-rejoin').hidden = !readOnly;
 		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
 		// The gateway runs the countdown: its state tells the host (also one who just reconnected) to offer Cancel.

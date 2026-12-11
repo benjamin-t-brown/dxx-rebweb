@@ -2487,7 +2487,8 @@ async function mapParserChecks() {
 		assert.ok(!/type="checkbox" checked> Legend/.test(html) && /id="lv-map-legend-toggle" type="checkbox">/.test(html) && /id="cg-map-legend-toggle" type="checkbox">/.test(html), 'the legend toggles start unchecked');
 		const actions = html.slice(html.indexOf('class="modal-actions lb-actions"'));
 		const ids = Array.from(actions.slice(0, actions.indexOf('</div>')).matchAll(/id="(lb-[a-z]+)"/g), (m) => m[1]);
-		assert.deepStrictEqual(ids, ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'Cancel Lobby / End Room is the far-right lobby button, Settings just left of it');
+		assert.deepStrictEqual(ids, ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'Cancel Lobby / End Room is the far-right lobby button, Settings just left of it (guests get Leave Lobby moved last at runtime)');
+			assert.ok(/bar\.appendChild\(leaveBtn\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.js'), 'utf8')), 'renderLobby moves Leave Lobby last for guests');
 	}
 
 	// Bounds safety: every truncation either parses or raises a friendly parse

@@ -5631,6 +5631,556 @@
         }
       ],
       "total_duration_sec": 327.35
+    },
+    {
+      "id": "L-31",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Production Engine Download 20x Smaller: Ship the WASM Without DWARF Debug Info and Serve /game/ Precompressed (gzip/brotli)",
+      "description": "PRODUCTION INCIDENT (2026-12-11, dxx.revirtualis.com at bd50d9a09): three players started a D2 room on tarask20 and sat on the loading overlay for about 2 minutes before joining. The same release starts a match in 8.8 s (2 clients) and 11.2 s (4 clients) locally (scratch/verify_spawn_spread.mjs --image dxx-gateway:bd50d9a09), so the join flow is fine. The cost is the engine download.\nFacilitator measurements: /game/d2x-rebirth/d2x-rebirth.wasm is 33.8 MB and d1x is 31.2 MB. Cloudflare does not cache them (cf-cache-status DYNAMIC, Cache-Control: no-cache from webshell.go ~176), so every engine load is served from the mini's home uplink at about 0.45-0.72 MB/s (46-70 s for one client; three clients at once share it). About 29 MB of each file is DWARF (.debug_info 14.2 MB, .debug_str 6.3, .debug_line 4.0, .debug_loc 3.0, ...) from the default CXXFLAGS '-g -O2' (SConstruct ~5099). With the .debug* custom sections removed: d2x 5.2 MB (1.7 MB gzip -9), d1x 4.9 MB (1.6 MB gzip -9).\n1. STRIP for production: in docker/Dockerfile.gateway's wasm stage (~line 12), produce the shipped /out/game/<game>/<game>.wasm without DWARF/debug custom sections (e.g. emsdk's llvm-strip --strip-debug or wasm-opt --strip-debug from the emsdk image; keep the 'name' section only if it is small and useful for stack traces, and say what you chose). Do not change local developer builds (build-wasm keeps -g) unless you add an explicit opt-in scons option; the Dockerfile is the production path. Verify the stripped module still instantiates (the headless harness below).\n2. PRECOMPRESS: at image build, also write <file>.gz (gzip -9) and, if a brotli tool is readily available in the build stages, <file>.br, for the /game/ .wasm and .js files. The gateway's /game/ handler (gateway/internal/webshell/webshell.go ~174) serves the precompressed variant when the request's Accept-Encoding allows it (prefer br, then gzip, honour q=0), with Content-Encoding set, the ORIGINAL Content-Type (application/wasm for .wasm so streaming compilation works, text/javascript for .js), Vary: Accept-Encoding, and an ETag/Last-Modified that differs per variant. Requests without a matching Accept-Encoding get the identity file. Range requests on an encoded variant must not return mismatched bytes (serve the full encoded body or the identity file for ranges). Never serve a .gz/.br path directly by URL or allow path traversal; keep noIndex. Keep the existing no-cache revalidation behaviour for now (content-hashed immutable URLs are L-32).\n3. TESTS: Go tests in gateway/internal/webshell for negotiation (br, gzip, identity, q=0, missing variant falls back to identity, Vary present, Content-Type of the original, HEAD, Range on identity still works, If-None-Match/If-Modified-Since 304 per variant, no directory listing, no direct access to the .gz/.br by name if that is how you store them). A check (script or Go test helper) that a built .wasm has no .debug* custom sections. Run the Docker build (COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway) and the real headless harness against the new image: node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1 must still PASS. Report the shipped sizes (raw, .gz, .br) of both engines in the summary. Docker is running on this PC. Do not commit.",
+      "depends_on": [
+        "L-30"
+      ],
+      "target_files": [
+        "docker/Dockerfile.gateway",
+        "gateway/internal/webshell/webshell.go",
+        "gateway/internal/webshell/webshell_test.go",
+        "SConstruct",
+        "scratch/"
+      ],
+      "acceptance_criteria": [
+        "The production gateway image ships d1x/d2x WASM without DWARF debug sections (each about 5 MB instead of 31-34 MB); the summary reports raw/.gz/.br sizes.",
+        "GET /game/<game>/<game>.wasm and .js return a precompressed body (br or gzip per Accept-Encoding) with the original Content-Type, Content-Encoding, Vary: Accept-Encoding and per-variant validators; clients without a matching encoding get the identity file.",
+        "No path traversal, no directory listing, Range and conditional requests stay correct; Go tests cover the negotiation cases.",
+        "Local developer builds keep their debug info unless explicitly opted in.",
+        "The real headless multi-client harness passes against the rebuilt image."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+        "cd gateway && test -z \"$(gofmt -l .)\"",
+        "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+        "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Small build change plus HTTP content negotiation on a public file server; the review must check headers, ranges and traversal."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 2,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T23:03:35Z",
+          "finished_at": "2026-12-11T23:25:11Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-31\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1292.72,
+            "status": "DONE",
+            "summary": "Both engines now ship without DWARF and are served precompressed. The Go tests, Docker build and headless harness pass. `gofmt -l .` is not empty, so that check did not pass (details below).\n\nDockerfile (`docker/Dockerfile.gateway`, wasm stage):\n- Each .wasm is stripped with `$EMSDK/upstream/bin/llvm-strip --strip-debug`. I kept the `name` section (0.49 MB for d1x, 0.53 MB for d2x) so stack traces stay readable. Local `build-wasm` builds keep `-g`.\n- `contrib/emscripten/check_wasm_no_debug.mjs` fails the build if any `.debug*` section remains. It sits in `contrib/emscripten/` because `.dockerignore` whitelists only certain paths, so `scratch/` never reaches the build context.\n- Each .js and .wasm also gets a `.gz` (gzip -9 -n) and a `.br` (brotli -q 11). The `brotli` apt package is added to the stage.\n\nGateway (`gateway/internal/webshell/webshell.go`):\n- A new `precompressed` handler wraps `/game/`. It serves `<file>.br` or `<file>.gz` for `.wasm` and `.js` requests, preferring br, then gzip, and honouring `q=0` and `*`.\n- It sets the original Content-Type, `Content-Encoding`, `Vary: Accept-Encoding` and a per-variant ETag. Last-Modified and the 304 handling come from `http.ServeContent`.\n- Range requests are served from the identity file. Requests for `*.br` or `*.gz` by name return 404, and anything containing `..` falls through to the existing handler, which has no directory listing. A missing variant falls back to the identity file, and `no-cache` revalidation is unchanged.\n\nTests (`gateway/internal/webshell/webshell_test.go`): `TestGamePrecompressedNegotiation` covers br, gzip and identity bodies, `q=0`, an unsupported encoding, a missing variant, Vary, Content-Type, HEAD, Range, per-variant ETag, `If-None-Match` and `If-Modified-Since` 304s, no direct `.br`/`.gz` access, no traversal and no listings.\n\nShipped sizes in `dxx-gateway:local` (MB):\n\n| Engine | .wasm raw | .wasm.gz | .wasm.br | .js raw | .js.gz | .js.br |\n|---|---|---|---|---|---|---|\n| d1x | 4.63 | 1.51 | 1.16 | 0.44 | 0.10 | 0.08 |\n| d2x | 4.96 | 1.60 | 1.23 | 0.44 | 0.10 | 0.08 |\n\nPreviously d1x was 31.2 MB and d2x was 33.8 MB.\n\nVerification:\n- The Go tests pass.\n- The Docker build succeeds, and the in-build debug-section check passed for both engines.\n- The harness printed PASS. Both the 2-client and 4-client runs spawned every pilot on a distinct start, and the 4-client run started a match in 10.5 s.\n- `gofmt -l .` is not empty. It lists many files, including untouched ones such as `internal/rooms/rooms.go`, because the Windows working copy is CRLF while the index is LF. `webshell.go` and `webshell_test.go` are clean once converted to LF.\n\nI did not confirm that the harness's browser actually requested the br or gzip variant.",
+            "files_changed": [
+              "docker/Dockerfile.gateway",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "contrib/emscripten/check_wasm_no_debug.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok, including TestGamePrecompressedNegotiation"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": false,
+                "notes": "gofmt -l . is not empty. It lists many files, including untouched ones, because the Windows working copy is CRLF (index is LF). webshell.go and webshell_test.go are gofmt-clean once converted to LF."
+              },
+              {
+                "command": "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+                "passed": true,
+                "notes": "image dxx-gateway:local built; in-build debug-section check and gzip/brotli steps passed"
+              },
+              {
+                "command": "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1",
+                "passed": true,
+                "notes": "PASS: 2 of 2 runs spawned every pilot on a distinct start; 4-client match start took 10.5 s"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": null,
+          "verification": {
+            "ok": false,
+            "duration_sec": 3.26,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-31\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.19,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.570s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.190s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": false,
+                "exit_code": 1,
+                "duration_sec": 0.07,
+                "tail": ""
+              }
+            ]
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-11T23:25:11Z",
+          "finished_at": "2026-12-11T23:28:34Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-31\\attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 29.68,
+            "status": "DONE",
+            "summary": "The only failing check from attempt 1 was `gofmt -l .`. I fixed it by converting the 14 CRLF Go files in gateway/ to LF, which matches the git index (i/lf). Two of them, webshell.go and webshell_test.go, are my files. The other 12 are untouched files in internal/bridge, registry and rooms. `git diff` shows no content change in those 12. They still show as `M` in `git status`, which I didn't resolve. `gofmt -l .` now prints nothing, and `go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/` passes. I did not rerun the Docker build or the headless harness this attempt. They passed in attempt 1, and since then only line endings changed. The attempt-1 implementation is unchanged:\n\n- **Dockerfile:** the wasm stage strips DWARF with `llvm-strip --strip-debug` and keeps the small `name` section. It runs `contrib/emscripten/check_wasm_no_debug.mjs`, which fails the build if any `.debug*` section remains. It writes `.gz` (gzip -9) and `.br` (brotli -q 11) variants of each .js and .wasm. Local `build-wasm` builds keep `-g`.\n- **Gateway:** a new `precompressed` handler on `/game/` negotiates br, then gzip, and honours `q=0` and `*`. It sends the original Content-Type, `Content-Encoding`, `Vary: Accept-Encoding` and a per-variant ETag. Ranges are served from the identity file. Direct `*.br` and `*.gz` requests return 404, and a missing variant falls back to identity.\n- **Tests:** `TestGamePrecompressedNegotiation` covers these cases.\n\nShipped sizes in MB (before: d1x 31.2, d2x 33.8):\n\n| Engine | .wasm | .wasm.gz | .wasm.br | .js | .js.gz | .js.br |\n|---|---|---|---|---|---|---|\n| d1x | 4.63 | 1.51 | 1.16 | 0.44 | 0.10 | 0.08 |\n| d2x | 4.96 | 1.60 | 1.23 | 0.44 | 0.10 | 0.08 |\n\nI did not confirm that the harness's browser actually requested the br or gzip variant.",
+            "files_changed": [
+              "docker/Dockerfile.gateway",
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "contrib/emscripten/check_wasm_no_debug.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "gofmt -l prints nothing after converting 14 CRLF files to LF"
+              },
+              {
+                "command": "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+                "passed": true,
+                "notes": "passed in attempt 1; not rerun this attempt"
+              },
+              {
+                "command": "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1",
+                "passed": true,
+                "notes": "PASS in attempt 1; not rerun this attempt"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 24.1,
+            "verdict": "APPROVE",
+            "summary": "The diff meets every acceptance criterion. The orchestrator's Docker build, Go tests, gofmt and headless harness all passed on this attempt. The Dockerfile strips DWARF from both engines with llvm-strip and fails the build if any .debug* section remains. It writes .gz (gzip -9) and .br (brotli -q 11) for each .js and .wasm. The new `precompressed` handler negotiates br then gzip, honours q=0 and `*`, and sets the original Content-Type, Content-Encoding, Vary and a per-variant ETag. Ranges, directory listings, traversal and direct .gz/.br URLs are handled correctly. I only read the diff and tests, so I did not rerun the build or the harness. Remaining findings are minor.",
+            "acceptance_checks": [
+              {
+                "criterion": "Production image ships d1x/d2x WASM without DWARF (~5 MB each); summary reports raw/.gz/.br sizes",
+                "passed": true,
+                "evidence": "The Dockerfile wasm stage runs `llvm-strip --strip-debug` on each shipped .wasm, then `node contrib/emscripten/check_wasm_no_debug.mjs`, which exits non-zero if any `.debug*` custom section remains. The Docker build passed in the orchestrator verification. The report gives d1x .wasm 4.63 MB / .gz 1.51 / .br 1.16 and d2x 4.96 / 1.60 / 1.23, plus the .js sizes. These are consistent with the spec's ~5 MB stripped sizes and ~1.6 MB gzip."
+              },
+              {
+                "criterion": "GET /game/<game>/<game>.wasm and .js return a precompressed body (br or gzip) with original Content-Type, Content-Encoding, Vary: Accept-Encoding and per-variant validators; clients without matching encoding get identity",
+                "passed": true,
+                "evidence": "webshell.go `precompressed` tries br then gzip using `acceptsEncoding`, which handles q=0 and `*`. It sets Content-Type to application/wasm or text/javascript, plus Content-Encoding and an ETag suffixed with the coding, and serves via http.ServeContent. Vary is added before any branch. The identity file is served otherwise, and also when a variant file is missing. TestGamePrecompressedNegotiation covers br preference, gzip only, identity, br q=0, all q=0, an unsupported coding, a js file whose .br is missing, and a missing variant."
+              },
+              {
+                "criterion": "No path traversal, no directory listing, Range and conditional requests correct; Go tests cover negotiation",
+                "passed": true,
+                "evidence": "Direct *.gz and *.br requests return 404, and paths containing `..` go to the noIndex/http.Dir handler. The variant path goes through path.Clean on http.Dir and rejects directories. Range requests bypass the encoded variants, and the test checks a 206 with the raw bytes and no Content-Encoding. The tests also check HEAD, a 304 for If-None-Match and If-Modified-Since, and a br ETag not matching the gzip variant. Direct .br/.gz URLs, directory listings, `/game/../x.wasm` and `%2e%2e` never return 200."
+              },
+              {
+                "criterion": "Local developer builds keep their debug info unless explicitly opted in",
+                "passed": true,
+                "evidence": "Only docker/Dockerfile.gateway changed, and it strips the copy installed to /out/game. SConstruct and the local build-wasm flags are untouched."
+              },
+              {
+                "criterion": "Real headless multi-client harness passes against the rebuilt image",
+                "passed": true,
+                "evidence": "The orchestrator verification shows `node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1` PASS (31.7 s), and the Docker build and Go tests/gofmt passed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "docker/Dockerfile.gateway",
+                "description": "The wasm-stage RUN instruction lost its backslash/newline continuations and is now one very long line with runs of spaces. It works, since the Docker build passed, but it is hard to read and diff.",
+                "required_fix": "Optionally restore the multi-line `\\` continuations with `;`/`&&` separators."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell_test.go",
+                "description": "There is no test that the shipped wasm lacks DWARF, apart from the Dockerfile build-time check. The harness was not confirmed to actually request the br/gzip variant. The identity response carries no ETag and shares Last-Modified with the variants. All of this is outside the strict spec.",
+                "required_fix": "Optional: add an integration assertion that a browser or curl request with Accept-Encoding: br receives Content-Encoding: br."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 148.98,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-31\\attempt_2\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.12,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.547s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.171s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.07,
+                "tail": ""
+              },
+              {
+                "command": "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 114.11,
+                "tail": "#27 85.60 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/playsave.cpp -o build-wasm/similar/main/d1x-rebirth.playsave.o\n#27 85.88 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm common/arch/sdl/timer.cpp -o build-wasm/common/arch/sdl/timer.o\n#27 85.94 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm common/misc/error.cpp -o build-wasm/common/misc/error.o\n#27 86.18 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/laser.cpp -o build-wasm/similar/main/d1x-rebirth.laser.o\n#27 86.70 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm common/2d/palette.cpp -o build-wasm/common/2d/palette.o\n#27 86.76 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm common/2d/bitblt.cpp -o build-wasm/common/2d/bitblt.o\n#27 86.96 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main d2x-rebirth/libmve/decoder8.cpp -o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder8.o\n#27 87.26 CCACHE_NODIRECT=1 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDESCENT_CXX=67,88,88,61,39,101,109,43,43,39 -DDESCENT_CPPFLAGS=67,80,80,70,76,65,71,83,61,91,93 -DDESCENT_CXXFLAGS=67,88,88,70,76,65,71,83,61,91,39,45,103,39,44,32,39,45,79,50,39,44,32,39,45,102,116,97,98,115,116,111,112,61,52,39,44,32,39,45,87,97,108,108,39,44,32,39,45,87,102,111,114,109,97,116,61,50,39,44,32,39,45,87,101,120,116,114,97,39,44,32,39,45,87,109,105,115,115,105,110,103,45,98,114,97,99,101,115,39,44,32,39,45,87,109,105,115,115,105,110,103,45,105,110,99,108,117,100,101,45,100,105,114,115,39,44,32,39,45,87,117,110,105,110,105,116,105,97,108,105,122,101,100,39,44,32,39,45,87,117,110,100,101,102,39,44,32,39,45,87,112,111,105,110,116,101,114,45,97,114,105,116,104,39,44,32,39,45,87,99,97,115,116,45,113,117,97,108,39,44,32,39,45,87,109,105,115,115,105,110,103,45,100,101,99,108,97,114,97,116,105,111,110,115,39,44,32,39,45,87,118,108,97,39,44,32,39,45,115,85,83,69,95,83,68,76,61,50,39,44,32,39,45,115,85,83,69,95,83,68,76,95,77,73,88,69,82,61,50,39,44,32,39,45,115,85,83,69,95,76,73,66,80,78,71,61,49,39,44,32,39,45,115,85,83,69,95,90,76,73,66,61,49,39,44,32,39,45,115,85,83,69,95,83,68,76,95,73,77,65,71,69,61,50,39,44,32,39,45,115,83,68,76,50,95,73,77,65,71,69,95,70,79,82,77,65,84,83,61,112,99,120,39,44,32,39,45,102,101,120,99,101,112,116,105,111,110,115,39,44,32,39,45,105,110,99,108,117,100,101,39,44,32,39,47,115,114,99,47,99,111,110,116,114,105,98,47,101,109,115,99,114,105,112,116,101,110,47,100,120,120,45,108,105,98,99,120,120,45,99,111,109,112,97,116,46,104,39,44,32,39,45,102,117,110,115,105,103,110,101,100,45,99,104,97,114,39,44,32,39,45,102,110,111,45,108,116,111,39,44,32,39,45,115,116,100,61,103,110,117,43,43,50,51,39,44,32,39,45,87,101,114,114,111,114,61,117,110,117,115,101,100,39,44,32,39,45,87,110,111,45,117,110,117,115,101,100,45,108,97,109,98,100,97,45,99,97,112,116,117,114,101,39,44,32,39,45,87,110,111,45,103,110,117,45,115,116,114,105,110,103,45,108,105,116,101,114,97,108,45,111,112,101,114,97,116,111,114,45,116,101,109,112,108,97,116,101,39,44,32,39,45,87,110,111,45,98,114,97,99,101,100,45,115,99,97,108,97,114,45,105,110,105,116,39,44,32,39,45,102,118,105,115,105,98,105,108,105,116,121,61,104,105,100,100,101,110,39,44,32,39,45,87,115,117,103,103,101,115,116,45,111,118,101,114,114,105,100,101,39,44,32,39,45,87,111,108,100,45,115,116,121,108,101,45,99,97,115,116,39,44,32,39,45,87,114,101,100,117,110,100,97,110,116,45,100,101,99,108,115,39,93 -DDESCENT_LINKFLAGS=76,73,78,75,70,76,65,71,83,61,91,39,45,115,85,83,69,95,83,68,76,61,50,39,44,32,39,45,115,85,83,69,95,83,68,76,95,77,73,88,69,82,61,50,39,44,32,39,45,115,85,83,69,95,76,73,66,80,78,71,61,49,39,44,32,39,45,115,85,83,69,95,90,76,73,66,61,49,39,44,32,39,45,115,85,83,69,95,83,68,76,95,73,77,65,71,69,61,50,39,44,32,39,45,115,83,68,76,50,95,73,77,65,71,69,95,70,79,82,77,65,84,83,61,112,99,120,39,44,32,39,45,102,101,120,99,101,112,116,105,111,110,115,39,44,32,39,45,115,68,73,83,65,66,76,69,95,69,88,67,69,80,84,73,79,78,95,67,65,84,67,72,73,78,71,61,48,39,44,32,39,45,87,110,111,45,108,105,109,105,116,101,100,45,112,111,115,116,108,105,110,107,45,111,112,116,105,109,105,122,97,116,105,111,110,115,39,44,32,39,45,115,77,73,78,95,87,69,66,71,76,95,86,69,82,83,73,79,78,61,49,39,44,32,39,45,115,77,65,88,95,87,69,66,71,76,95,86,69,82,83,73,79,78,61,49,39,44,32,39,45,115,65,76,76,79,87,95,77,69,77,79,82,89,95,71,82,79,87,84,72,61,49,39,44,32,39,45,115,65,83,89,78,67,73,70,89,39,44,32,39,45,115,65,83,89,78,67,73,70,89,95,83,84,65,67,75,95,83,73,90,69,61,50,54,50,49,52,52,39,44,32,39,45,115,83,84,65,67,75,95,83,73,90,69,61,49,48,52,56,53,55,54,39,44,32,39,45,108,105,100,98,102,115,46,106,115,39,44,32,39,45,115,70,79,82,67,69,95,70,73,76,69,83,89,83,84,69,77,61,49,39,44,32,39,45,115,69,88,80,79,82,84,69,68,95,82,85,78,84,73,77,69,95,77,69,84,72,79,68,83,61,70,83,44,99,99,97,108,108,44,99,119,114,97,112,39,44,32,39,45,45,112,114,101,45,106,115,39,44,32,39,47,115,114,99,47,99,111,110,116,114,105,98,47,101,109,115,99,114,105,112,116,101,110,47,112,114,101,46,106,115,39,44,32,39,45,45,106,115,45,108,105,98,114,97,114,121,39,44,32,39,47,115,114,99,47,99,111,110,116,114,105,98,47,101,109,115,99,114,105,112,116,101,110,47,110,101,116,95,116,114,97,110,115,112,111,114,116,46,106,115,39,93 -DDESCENT_VERSION_EXTRA=118,48,46,54,49 -DDESCENT_CXX_version=67,88,88,95,118,101,114,115,105,111,110,61,39,101,109,99,99,32,40,69,109,115,99,114,105,112,116,101,110,32,103,99,99,47,99,108,97,110,103,45,108,105,107,101,32,114,101,112,108,97,99,101,109,101,110,116,32,43,32,108,105,110,107,101,114,32,101,109,117,108,97,116,105,110,103,32,71,78,85,32,108,100,41,32,53,46,48,46,51,32,40,50,56,53,99,52,50,52,100,102,97,57,101,56,51,98,48,51,99,102,56,52,57,48,99,54,53,99,101,97,100,98,55,99,52,53,102,50,56,101,98,41,39 -DDESCENT_LINK=76,73,78,75,61,39,39 -DDESCENT_git_status=103,105,116,95,115,116,97,116,117,115,61,78,111,110,101 -DDESCENT_git_diffstat=103,105,116,95,100,105,102,102,115,116,97,116,61,78,111,110,101 -DDXX_RBE\"(A)\"=\"A(CXX)A(CPPFLAGS)A(CXXFLAGS)A(LINKFLAGS)A(CXX_version)A(LINK)A(git_status)A(git_diffstat)\" -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/vers_id.cpp -o build-wasm/similar/main/d2x-rebirth.vers_id.o\n#27 87.32 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/net_transport_ipc.cpp -o build-wasm/similar/main/d1x-rebirth.net_transport_ipc.o\n#27 87.32 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/state.cpp -o build-wasm/similar/main/d2x-rebirth.state.o\n#27 87.49 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/hostage.cpp -o build-wasm/similar/main/d2x-rebirth.hostage.o\n#27 87.55 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm common/maths/fixc.cpp -o build-wasm/common/maths/fixc.o\n#27 87.71 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/gameseg.cpp -o build-wasm/similar/main/d1x-rebirth.gameseg.o\n#27 88.14 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/endlevel.cpp -o build-wasm/similar/main/d1x-rebirth.endlevel.o\n#27 88.37 em++ -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/misc/physfsx.cpp -o build-wasm/similar/misc/d2x-rebirth.physfsx.o\n#27 89.46 em++ -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js /src/contrib/emscripten/pre.js --js-library /src/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d1x-rebirth.palette.o build-wasm/similar/2d/d1x-rebirth.pcx.o build-wasm/similar/3d/d1x-rebirth.interp.o build-wasm/similar/main/d1x-rebirth.ai.o build-wasm/similar/main/d1x-rebirth.aipath.o build-wasm/similar/main/d1x-rebirth.automap.o build-wasm/similar/main/d1x-rebirth.bm.o build-wasm/similar/main/d1x-rebirth.cntrlcen.o build-wasm/similar/main/d1x-rebirth.collide.o build-wasm/similar/main/d1x-rebirth.config.o build-wasm/similar/main/d1x-rebirth.console.o build-wasm/similar/main/d1x-rebirth.controls.o build-wasm/similar/main/d1x-rebirth.credits.o build-wasm/similar/main/d1x-rebirth.digiobj.o build-wasm/similar/main/d1x-rebirth.effects.o build-wasm/similar/main/d1x-rebirth.endlevel.o build-wasm/similar/main/d1x-rebirth.fireball.o build-wasm/similar/main/d1x-rebirth.fuelcen.o build-wasm/similar/main/d1x-rebirth.fvi.o build-wasm/similar/main/d1x-rebirth.game.o build-wasm/similar/main/d1x-rebirth.gamecntl.o build-wasm/similar/main/d1x-rebirth.gamefont.o build-wasm/similar/main/d1x-rebirth.gamemine.o build-wasm/similar/main/d1x-rebirth.gamerend.o build-wasm/similar/main/d1x-rebirth.gamesave.o build-wasm/similar/main/d1x-rebirth.gameseg.o build-wasm/similar/main/d1x-rebirth.gameseq.o build-wasm/similar/main/d1x-rebirth.gauges.o build-wasm/similar/main/d1x-rebirth.hostage.o build-wasm/similar/main/d1x-rebirth.hud.o build-wasm/similar/main/d1x-rebirth.iff.o build-wasm/similar/main/d1x-rebirth.kmatrix.o build-wasm/similar/main/d1x-rebirth.laser.o build-wasm/similar/main/d1x-rebirth.lighting.o build-wasm/similar/main/d1x-rebirth.menu.o build-wasm/similar/main/d1x-rebirth.mglobal.o build-wasm/similar/main/d1x-rebirth.mission.o build-wasm/similar/main/d1x-rebirth.morph.o build-wasm/similar/main/d1x-rebirth.net_smooth.o build-wasm/similar/main/d1x-rebirth.newdemo.o build-wasm/similar/main/d1x-rebirth.newmenu.o build-wasm/similar/main/d1x-rebirth.replay.o build-wasm/similar/main/d1x-rebirth.object.o build-wasm/similar/main/d1x-rebirth.paging.o build-wasm/similar/main/d1x-rebirth.physics.o build-wasm/similar/main/d1x-rebirth.piggy.o build-wasm/similar/main/d1x-rebirth.player.o build-wasm/similar/main/d1x-rebirth.polyobj.o build-wasm/similar/main/d1x-rebirth.powerup.o build-wasm/similar/main/d1x-rebirth.render.o build-wasm/similar/main/d1x-rebirth.robot.o build-wasm/similar/main/d1x-rebirth.scores.o build-wasm/similar/main/d1x-rebirth.segment.o build-wasm/similar/main/d1x-rebirth.slew.o build-wasm/similar/main/d1x-rebirth.songs.o build-wasm/similar/main/d1x-rebirth.state.o build-wasm/similar/main/d1x-rebirth.switch.o build-wasm/similar/main/d1x-rebirth.terrain.o build-wasm/similar/main/d1x-rebirth.texmerge.o build-wasm/similar/main/d1x-rebirth.text.o build-wasm/similar/main/d1x-rebirth.vclip.o build-wasm/similar/main/d1x-rebirth.wall.o build-wasm/similar/main/d1x-rebirth.weapon.o build-wasm/similar/misc/d1x-rebirth.args.o build-wasm/similar/main/d1x-rebirth.inferno.o build-wasm/similar/main/d1x-rebirth.kconfig.o build-wasm/similar/misc/d1x-rebirth.physfsx.o build-wasm/similar/main/d1x-rebirth.playsave.o build-wasm/similar/main/d1x-rebirth.multi.o build-wasm/similar/main/d1x-rebirth.multibot.o build-wasm/similar/main/d1x-rebirth.net_anticheat.o build-wasm/similar/main/d1x-rebirth.net_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_ipc.o build-wasm/similar/main/d1x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d1x-rebirth.digi.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d1x-rebirth.init.o build-wasm/similar/main/d1x-rebirth.titles.o build-wasm/d1x-rebirth/main/custom.o build-wasm/d1x-rebirth/main/snddecom.o build-wasm/similar/main/d1x-rebirth.bmread.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder8.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder16.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mve_audio.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mvelib.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mveplay.o build-wasm/d1x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d1x-rebirth.gr.o build-wasm/similar/arch/ogl/d1x-rebirth.ogl.o build-wasm/similar/main/d1x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d1x-rebirth/d1x-rebirth.js\n#27 89.80 em++ -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include /src/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js /src/contrib/emscripten/pre.js --js-library /src/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d2x-rebirth.palette.o build-wasm/similar/2d/d2x-rebirth.pcx.o build-wasm/similar/3d/d2x-rebirth.interp.o build-wasm/similar/main/d2x-rebirth.ai.o build-wasm/similar/main/d2x-rebirth.aipath.o build-wasm/similar/main/d2x-rebirth.automap.o build-wasm/similar/main/d2x-rebirth.bm.o build-wasm/similar/main/d2x-rebirth.cntrlcen.o build-wasm/similar/main/d2x-rebirth.collide.o build-wasm/similar/main/d2x-rebirth.config.o build-wasm/similar/main/d2x-rebirth.console.o build-wasm/similar/main/d2x-rebirth.controls.o build-wasm/similar/main/d2x-rebirth.credits.o build-wasm/similar/main/d2x-rebirth.digiobj.o build-wasm/similar/main/d2x-rebirth.effects.o build-wasm/similar/main/d2x-rebirth.endlevel.o build-wasm/similar/main/d2x-rebirth.fireball.o build-wasm/similar/main/d2x-rebirth.fuelcen.o build-wasm/similar/main/d2x-rebirth.fvi.o build-wasm/similar/main/d2x-rebirth.game.o build-wasm/similar/main/d2x-rebirth.gamecntl.o build-wasm/similar/main/d2x-rebirth.gamefont.o build-wasm/similar/main/d2x-rebirth.gamemine.o build-wasm/similar/main/d2x-rebirth.gamerend.o build-wasm/similar/main/d2x-rebirth.gamesave.o build-wasm/similar/main/d2x-rebirth.gameseg.o build-wasm/similar/main/d2x-rebirth.gameseq.o build-wasm/similar/main/d2x-rebirth.gauges.o build-wasm/similar/main/d2x-rebirth.hostage.o build-wasm/similar/main/d2x-rebirth.hud.o build-wasm/similar/main/d2x-rebirth.iff.o build-wasm/similar/main/d2x-rebirth.kmatrix.o build-wasm/similar/main/d2x-rebirth.laser.o build-wasm/similar/main/d2x-rebirth.lighting.o build-wasm/similar/main/d2x-rebirth.menu.o build-wasm/similar/main/d2x-rebirth.mglobal.o build-wasm/similar/main/d2x-rebirth.mission.o build-wasm/similar/main/d2x-rebirth.morph.o build-wasm/similar/main/d2x-rebirth.net_smooth.o build-wasm/similar/main/d2x-rebirth.newdemo.o build-wasm/similar/main/d2x-rebirth.newmenu.o build-wasm/similar/main/d2x-rebirth.replay.o build-wasm/similar/main/d2x-rebirth.object.o build-wasm/similar/main/d2x-rebirth.paging.o build-wasm/similar/main/d2x-rebirth.physics.o build-wasm/similar/main/d2x-rebirth.piggy.o build-wasm/similar/main/d2x-rebirth.player.o build-wasm/similar/main/d2x-rebirth.polyobj.o build-wasm/similar/main/d2x-rebirth.powerup.o build-wasm/similar/main/d2x-rebirth.render.o build-wasm/similar/main/d2x-rebirth.robot.o build-wasm/similar/main/d2x-rebirth.scores.o build-wasm/similar/main/d2x-rebirth.segment.o build-wasm/similar/main/d2x-rebirth.slew.o build-wasm/similar/main/d2x-rebirth.songs.o build-wasm/similar/main/d2x-rebirth.state.o build-wasm/similar/main/d2x-rebirth.switch.o build-wasm/similar/main/d2x-rebirth.terrain.o build-wasm/similar/main/d2x-rebirth.texmerge.o build-wasm/similar/main/d2x-rebirth.text.o build-wasm/similar/main/d2x-rebirth.vclip.o build-wasm/similar/main/d2x-rebirth.wall.o build-wasm/similar/main/d2x-rebirth.weapon.o build-wasm/similar/misc/d2x-rebirth.args.o build-wasm/similar/main/d2x-rebirth.inferno.o build-wasm/similar/main/d2x-rebirth.kconfig.o build-wasm/similar/misc/d2x-rebirth.physfsx.o build-wasm/similar/main/d2x-rebirth.playsave.o build-wasm/similar/main/d2x-rebirth.multi.o build-wasm/similar/main/d2x-rebirth.multibot.o build-wasm/similar/main/d2x-rebirth.net_anticheat.o build-wasm/similar/main/d2x-rebirth.net_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_ipc.o build-wasm/similar/main/d2x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d2x-rebirth.digi.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d2x-rebirth.init.o build-wasm/similar/main/d2x-rebirth.titles.o build-wasm/d2x-rebirth/main/escort.o build-wasm/d2x-rebirth/main/gamepal.o build-wasm/d2x-rebirth/libmve/decoder8.o build-wasm/d2x-rebirth/libmve/decoder16.o build-wasm/d2x-rebirth/libmve/mve_audio.o build-wasm/d2x-rebirth/libmve/mvelib.o build-wasm/d2x-rebirth/libmve/mveplay.o build-wasm/d2x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d2x-rebirth.gr.o build-wasm/similar/arch/ogl/d2x-rebirth.ogl.o build-wasm/similar/main/d2x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d2x-rebirth/d2x-rebirth.js\n#27 95.81 scons: done building targets.\n#27 95.88 /out/game/d1x-rebirth/d1x-rebirth.wasm: 4.86 MB, custom: name=488009\n#27 103.5 /out/game/d2x-rebirth/d2x-rebirth.wasm: 5.20 MB, custom: name=532693\n#27 DONE 111.5s\n\n#34 [stage-3 6/6] COPY --from=wasm /out/game/ /srv/game/\n#34 DONE 0.0s\n\n#35 exporting to image\n#35 exporting layers\n#35 exporting layers 0.4s done\n#35 exporting manifest sha256:07f89b5d88e9c86eabd3af529d12cd79c73e36d3bf896df8a7550e07cdb3b2dc 0.0s done\n#35 exporting config sha256:ae061fdf2de25bdf2125e7640dd93af52824c799d3c0809c07df82adfb308883 0.0s done\n#35 exporting attestation manifest sha256:ae38d3cb4b22d015107307e86fca3c509bc3a78d5aa2cd79c9670f2e1196bc38 0.0s done\n#35 exporting manifest list sha256:a4babf199891d535edbc8341a777b65f2729885ae2a16c3a46a9cc73a3368e75 0.0s done\n#35 naming to docker.io/library/dxx-gateway:local done\n#35 unpacking to docker.io/library/dxx-gateway:local 0.1s done\n#35 DONE 0.6s\n\n#36 resolving provenance for metadata file\n#36 DONE 0.0s\n Image dxx-gateway:local Building \n Image dxx-gateway:local Built"
+              },
+              {
+                "command": "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 31.68,
+                "tail": "image dxx-gateway:local; Chrome chrome.exe; games: D2 misery2\nD2 misery2 2 clients run 1: start 8.2 s -> gameplay, positions read 94 ms after the last client went live\n    pilot2   seg  153  pos (2.1, 2.3, -2.1)  radius 4.74\n    pilot1   seg   11  pos (205.8, 8.2, -570.8)  radius 4.74\n    distances: pilot2-pilot1 604.1 (need > 9.5)\n    ok: distinct start segments, separated by more than 2 x ship radius\nD2 misery2 4 clients run 1: start 10.6 s -> gameplay, positions read 105 ms after the last client went live\n    pilot1   seg  153  pos (2.1, 2.4, -2.1)  radius 4.74\n    pilot2   seg   11  pos (205.8, 8.3, -570.8)  radius 4.74\n    pilot4   seg  108  pos (0.0, 8.3, -384.0)  radius 4.74\n    pilot3   seg    5  pos (-204.8, 10.1, -573.7)  radius 4.74\n    distances: pilot1-pilot2 604.1 (need > 9.5), pilot1-pilot4 382.0 (need > 9.5), pilot1-pilot3 608.0 (need > 9.5), pilot2-pilot4 277.9 (need > 9.5), pilot2-pilot3 410.6 (need > 9.5), pilot4-pilot3 279.2 (need > 9.5)\n    ok: distinct start segments, separated by more than 2 x ship radius\n\nSUMMARY\n  PASS  D2 misery2 2 clients run 1\n  PASS  D2 misery2 4 clients run 1\nPASS: 2 of 2 runs spawned every pilot on a distinct start"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 1499.44
+    },
+    {
+      "id": "L-32",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Engine Files Cached Across Visits: Content-Hashed /game/ URLs With Immutable Caching (Deploys Still Reach Players Immediately)",
+      "description": "Follow-up to L-31. Today /game/ files are served with Cache-Control: no-cache (L-08 chose revalidation so a deploy reaches players at once). Behind Cloudflare that means every page load revalidates or re-downloads the engine from the mini's home uplink, and Cloudflare cannot cache it at the edge. Make the engine URLs content-addressed like the shell's ?v=<hash> assets (L-08 did that for shell JS/CSS in index.html):\n  - The gateway computes a short content hash per /game/ file at startup (or reads one written at image build) and exposes the versioned URLs to the shell, e.g. in /api/web-config as game_assets: {d1: {js: '/game/d1x-rebirth/d1x-rebirth.js?v=<h>', wasm: '...wasm?v=<h>'}, d2: {...}}.\n  - shell.js (~1074, script.src built from webConfig.game_base) loads the versioned .js, and the engine fetches the versioned .wasm (Emscripten locateFile in contrib/emscripten/pre.js or the Module config the shell passes; check how the .wasm URL is derived today).\n  - A request whose ?v= matches the current hash gets Cache-Control: public, max-age=31536000, immutable. A request without ?v=, or with a stale one, keeps no-cache (never cache a stale hash as immutable). Keep L-31's precompressed variants and Vary.\n  - Old cached shells that still request unversioned URLs keep working.\nTests: Go tests for hash computation, the web-config field, and the cache headers for current/stale/missing v; Node tests that the shell uses the versioned URLs (and falls back to the old path when web-config lacks game_assets). Re-run the headless harness against a rebuilt image. In the summary, note that Cloudflare caches .wasm at the edge only with a Cache Rule (wasm is not in Cloudflare's default cached extensions); that rule is a dashboard change for the user, not code. Do not commit.",
+      "depends_on": [
+        "L-31"
+      ],
+      "target_files": [
+        "gateway/internal/webshell/webshell.go",
+        "gateway/internal/webshell/webshell_test.go",
+        "gateway/cmd/dxx-gateway/",
+        "gateway/web/play/shell.js",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js",
+        "docker/Dockerfile.gateway"
+      ],
+      "acceptance_criteria": [
+        "The shell loads the engine .js and .wasm through content-hashed URLs published by the gateway; a deploy changes the hash so players get the new engine immediately.",
+        "Current-hash requests are served with Cache-Control: public, max-age=31536000, immutable; unversioned or stale-hash requests stay no-cache; L-31's compression still applies.",
+        "Old shells requesting unversioned URLs keep working.",
+        "Go and Node tests cover the hashing, headers and shell URLs; the headless harness passes against a rebuilt image."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+        "cd gateway && test -z \"$(gofmt -l .)\"",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+        "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+        "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Cache-busting across the gateway, the shell and the Emscripten loader; stale-hash handling must be right."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T23:28:34Z",
+          "finished_at": "2026-12-11T23:34:02Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-32\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 240.42,
+            "status": "DONE",
+            "summary": "The gateway now hashes the d1x-rebirth and d2x-rebirth .js and .wasm files at startup (first 12 hex of sha256). It publishes versioned URLs in /api/web-config as game_assets: {d1:{js,wasm}, d2:{js,wasm}}. /game/ requests carrying that file's current ?v= get Cache-Control: public, max-age=31536000, immutable. A missing or stale ?v=, or a hash belonging to a different file, stays no-cache. The L-31 precompressed variants and Vary still apply. shell.js loads the hashed script URL and sets Module.locateFile so the .wasm is fetched at its hashed URL. Emscripten otherwise drops the query string when it resolves the .wasm next to the script. If game_assets is missing, the shell uses the old plain paths and the Emscripten default, so old gateways and old shells keep working. No pre.js or Dockerfile change was needed, because hashing happens at gateway startup. Added Go test TestGameAssetsHashedAndCacheHeaders and a Node scenario, gameAssetScenarios, that covers both with and without game_assets. All five verification commands passed. The verify_spawn_spread headless harness passed 2 of 2 runs against the rebuilt image. Cloudflare note: Cloudflare only caches .wasm at the edge with a Cache Rule, because wasm isn't in its default cached extensions. That rule is a dashboard change for the user, not code.",
+            "files_changed": [
+              "gateway/internal/webshell/webshell.go",
+              "gateway/internal/webshell/webshell_test.go",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "gofmt -w on webshell.go, then gofmt -l prints nothing"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "both print ok"
+              },
+              {
+                "command": "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+                "passed": true,
+                "notes": "image built"
+              },
+              {
+                "command": "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1",
+                "passed": true,
+                "notes": "PASS 2 of 2 runs"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 21.81,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff for L-32 and found no critical or major defects. The gateway hashes the d1x-rebirth and d2x-rebirth .js and .wasm files at startup (sha256, first 12 hex) and publishes the versioned URLs as game_assets in /api/web-config. shell.js loads the hashed script and uses Module.locateFile to fetch the hashed .wasm. Only a request whose ?v= equals that exact file's current hash gets the immutable header. Missing, stale and cross-file hashes stay no-cache. The L-31 precompressed negotiation and Vary still wrap the handler. If game_assets is absent, the shell falls back to the plain script path and the Emscripten default .wasm location. I did not re-run the verification commands, which the orchestrator reports as passing. I checked the code and tests by reading them. Cloudflare note for the user: .wasm is cached at the edge only with a Cache Rule. That is a dashboard change, not code.",
+            "acceptance_checks": [
+              {
+                "criterion": "The shell loads the engine .js and .wasm through content-hashed URLs published by the gateway; a deploy changes the hash so players get the new engine immediately.",
+                "passed": true,
+                "evidence": "gameFileHashes() in webshell.go hashes each engine file at startup and builds /game/<rel>?v=<12 hex>. Register() puts these in webConfig.GameAssets, served by /api/web-config with Cache-Control: no-cache. shell.js sets script.src to gameAssets.js and Module.locateFile returns gameAssets.wasm for .wasm files. A changed file gives a new hash. The shell reads web-config fresh, so a deploy reaches players at once."
+              },
+              {
+                "criterion": "Current-hash requests are served with Cache-Control: public, max-age=31536000, immutable; unversioned or stale-hash requests stay no-cache; L-31's compression still applies.",
+                "passed": true,
+                "evidence": "The /game/ handler sets the immutable value only when gameHashes[path] exists and r.URL.Query().Get(\"v\") equals it. Otherwise it sets no-cache. The handler wraps precompressed(...), and Vary and Content-Encoding are kept. TestGameAssetsHashedAndCacheHeaders checks current, stale and missing v with Accept-Encoding: br. It asserts Content-Encoding is br and Vary contains Accept-Encoding. It also checks that one file's hash is rejected for a different file."
+              },
+              {
+                "criterion": "Old shells requesting unversioned URLs keep working.",
+                "passed": true,
+                "evidence": "Unversioned /game/... requests are still served, with no-cache, and are covered by the missing-v test case and TestGamePrecompressedNegotiation. Without game_assets, shell.js uses the old plain script path and the Emscripten default .wasm path (prefix + file). The Node scenario gameAssetScenarios checks this fallback."
+              },
+              {
+                "criterion": "Go and Node tests cover the hashing, headers and shell URLs; the headless harness passes against a rebuilt image.",
+                "passed": true,
+                "evidence": "The Go test covers gameFileHashes, the web-config field and the cache headers. The Node test gameAssetScenarios covers both the with-game_assets and without-game_assets shell URLs, including locateFile. The orchestrator reports all five verification commands passing, including the docker build and verify_spawn_spread (PASS 2 of 2)."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/webshell/webshell.go",
+                "description": "The hash is computed over the identity file at startup. If a .br or .gz sibling is out of sync with it, the hash does not reflect that. The Dockerfile generates the siblings in the same step, so this does not happen in practice.",
+                "required_fix": "None required."
+              },
+              {
+                "severity": "minor",
+                "file": "docker/Dockerfile.gateway",
+                "description": "The scons and install RUN line has lost its line continuations and now sits on one very long line. This comes from the uncommitted L-31 working-tree changes, not from L-32. It is functionally fine but hard to read.",
+                "required_fix": "Optional: restore the backslash line breaks."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 65.67,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-32\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/webshell/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.29,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.577s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.167s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.08,
+                "tail": ""
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 29.35,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok"
+              },
+              {
+                "command": "COMPOSE_PROFILES= docker compose -f docker-compose.yml build gateway",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 1.85,
+                "tail": "#26 CACHED\n\n#27 [builder 4/6] RUN go mod download\n#27 CACHED\n\n#28 [wasm 6/7] COPY . .\n#28 CACHED\n\n#29 [wasm 2/7] RUN apt-get update && apt-get install -y --no-install-recommends     cmake ninja-build scons pkg-config ca-certificates brotli     && rm -rf /var/lib/apt/lists/*\n#29 CACHED\n\n#30 [wasm 4/7] COPY contrib/emscripten/build_physfs.py contrib/emscripten/build_adlmidi.py contrib/emscripten/\n#30 CACHED\n\n#31 [builder 5/6] COPY gateway/ .\n#31 CACHED\n\n#32 [builder 6/6] RUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/dxx-gateway ./cmd/dxx-gateway     && CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/dxx-healthcheck ./cmd/dxx-healthcheck     && mkdir /out/state\n#32 CACHED\n\n#33 [dedicated 3/5] WORKDIR /src\n#33 CACHED\n\n#34 [stage-3 6/6] COPY --from=wasm /out/game/ /srv/game/\n#34 CACHED\n\n#35 exporting to image\n#35 exporting layers done\n#35 exporting manifest sha256:30bf0ea00b8b97f51ab6428c72b051e66047c56fbaaba4de4e937de4440f7f4a done\n#35 exporting config sha256:27764adad1ecfe9c2a04353c077b492bc79a3bdc8c69db8f675123329c509c0b done\n#35 exporting attestation manifest sha256:117c44a4ea7d2f555287b172dc2a98d938de2d40ff987290334d1a6a03b0d05c 0.0s done\n#35 exporting manifest list sha256:475e35190af3d9a58bb50b3cf590beed492915d61ebfed263a40e3e1e5431559 0.0s done\n#35 naming to docker.io/library/dxx-gateway:local done\n#35 unpacking to docker.io/library/dxx-gateway:local done\n#35 DONE 0.1s\n\n#36 resolving provenance for metadata file\n#36 DONE 0.0s\n Image dxx-gateway:local Building \n Image dxx-gateway:local Built"
+              },
+              {
+                "command": "node scratch/verify_spawn_spread.mjs --image dxx-gateway:local --runs2 1 --runs4 1",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 31.1,
+                "tail": "image dxx-gateway:local; Chrome chrome.exe; games: D2 misery2\nD2 misery2 2 clients run 1: start 8.2 s -> gameplay, positions read 94 ms after the last client went live\n    pilot1   seg  153  pos (2.1, 2.2, -2.1)  radius 4.74\n    pilot2   seg   11  pos (205.8, 8.2, -570.8)  radius 4.74\n    distances: pilot1-pilot2 604.1 (need > 9.5)\n    ok: distinct start segments, separated by more than 2 x ship radius\nD2 misery2 4 clients run 1: start 10.6 s -> gameplay, positions read 97 ms after the last client went live\n    pilot1   seg  153  pos (2.1, 2.4, -2.1)  radius 4.74\n    pilot4   seg   11  pos (205.8, 8.3, -570.8)  radius 4.74\n    pilot2   seg  108  pos (0.0, 8.3, -384.0)  radius 4.74\n    pilot3   seg    5  pos (-204.8, 10.0, -573.7)  radius 4.74\n    distances: pilot1-pilot4 604.1 (need > 9.5), pilot1-pilot2 382.0 (need > 9.5), pilot1-pilot3 608.0 (need > 9.5), pilot4-pilot2 277.9 (need > 9.5), pilot4-pilot3 410.6 (need > 9.5), pilot2-pilot3 279.2 (need > 9.5)\n    ok: distinct start segments, separated by more than 2 x ship radius\n\nSUMMARY\n  PASS  D2 misery2 2 clients run 1\n  PASS  D2 misery2 4 clients run 1\nPASS: 2 of 2 runs spawned every pilot on a distinct start"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 328.27
+    },
+    {
+      "id": "L-33",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Lobby Buttons for Guests: Leave Lobby Sits to the Right of Settings (Far Right)",
+      "description": "User request (2026-12-11), follow-up to L-30's lobby button order. L-30 made the host's row: Leave Lobby, Rejoin Match, Start Game / Start Next Match, Settings, Cancel Lobby / End Room (cancel far right, Settings directly left of it). Guests (non-hosts, who have no Cancel button) currently see Leave Lobby first and Settings last. Change it so that for NON-HOSTS 'Leave Lobby' (#lb-leave) is to the RIGHT of 'Settings' (#lb-settings), i.e. Leave Lobby is the far-right button: guest order left to right is Rejoin Match (when shown), Settings, Leave Lobby. The HOST's order from L-30 is unchanged (Cancel Lobby / End Room stays far right, Settings directly left of it; where Leave Lobby sits for the host stays as L-30 left it). Implement this in renderLobby (gateway/web/play/shell.js, where L-30 orders the .lb-actions buttons) or with CSS order keyed on host/guest state, whichever is cleaner, and make it follow host changes (a guest promoted to host, L-11 host refresh grace) without a reload. Keep keyboard/tab order matching the visual order (prefer reordering the DOM over CSS order). Keep the row wrapping sensibly on narrow screens with the far-right button last.\nTests (play_join_test.js / play_shell_test.js): guest DOM order is [... Rejoin if visible, Settings, Leave Lobby] with Leave Lobby last; host order unchanged from L-30 (Cancel/End Room last, Settings before it); a guest promoted to host switches to the host order. Update L-30's order assertions as needed. Headless only. Do not touch anything else. Do not commit.",
+      "depends_on": [
+        "L-30"
+      ],
+      "target_files": [
+        "gateway/web/play/shell.js",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_join_test.js",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "For non-hosts the lobby's bottom row is ordered Rejoin Match (when shown), Settings, Leave Lobby, with Leave Lobby far right.",
+        "The host's row is unchanged from L-30: Cancel Lobby / End Room far right with Settings directly to its left.",
+        "The order follows host changes without a reload, and tab order matches the visual order.",
+        "Node tests cover guest, host and promotion orders; existing tests pass."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "fast",
+        "reviewer": "competent",
+        "rationale": "Button ordering in one render function plus tests."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T23:34:02Z",
+          "finished_at": "2026-12-11T23:36:13Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-33\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "fast",
+            "exit_code": 0,
+            "duration_sec": 84.55,
+            "status": "DONE",
+            "summary": "renderLobby in shell.js now reorders the .lb-actions DOM on every render. Guests get Leave Lobby appended last, so the order is Rejoin, Start (hidden), Settings, Cancel (hidden), Leave. Hosts get Leave Lobby moved back to first, so the L-30 order is unchanged with Cancel/End Room far right and Settings just left of it. Because it runs on each render, a host_token promotion or demotion switches the order without a reload. The DOM is reordered rather than using CSS order, so tab order matches the visual order. play_join_test.js: the El mock gained parentNode, insertBefore, firstChild and lastChild, and an lb-actions container now holds the five buttons. A new test checks the guest order, promotion to host via a host_token event, and demotion back to the guest order. play_shell_test.js: the L-30 order assertion is annotated, and a new check asserts that shell.js moves Leave Lobby last. Both tests pass. The only extra output was a harmless Python SyntaxWarning from my edit script.",
+            "files_changed": [
+              "gateway/web/play/shell.js",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "both print ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 15.91,
+            "verdict": "APPROVE",
+            "summary": "renderLobby in shell.js now reorders the .lb-actions DOM on every render. A guest gets Leave Lobby appended last, so the order is Rejoin, Start (hidden), Settings, Cancel (hidden), Leave. A host gets Leave Lobby moved back to first, which matches the L-30 order, with Cancel/End Room far right and Settings just left of it. Because it runs on each render, a promotion or demotion changes the order without a reload. Reordering the DOM keeps tab order the same as the visual order. I read the diff and did not run anything; the orchestrator reports the Node tests pass. The shell.js diff also contains unrelated locateFile/game_assets changes, which are presumably from other tasks in the dirty working tree.",
+            "acceptance_checks": [
+              {
+                "criterion": "For non-hosts the lobby's bottom row is ordered Rejoin Match (when shown), Settings, Leave Lobby, with Leave Lobby far right.",
+                "passed": true,
+                "evidence": "The non-host branch in renderLobby does bar.appendChild(leaveBtn). Starting from the static HTML order leave, rejoin, start, settings, cancel, this gives rejoin, start (hidden), settings, cancel (hidden), leave."
+              },
+              {
+                "criterion": "The host's row is unchanged from L-30: Cancel Lobby / End Room far right with Settings directly to its left.",
+                "passed": true,
+                "evidence": "The host branch moves Leave Lobby back to the first position, which restores the L-30 order leave, rejoin, start, settings, cancel. The play_shell_test.js assertion on the static HTML order is unchanged."
+              },
+              {
+                "criterion": "The order follows host changes without a reload, and tab order matches the visual order.",
+                "passed": true,
+                "evidence": "The reorder runs on every renderLobby call, guarded by a lastChild/firstChild check, so a host_token change flips the order. It moves DOM nodes rather than using CSS order, so tab order matches the visual order. The implementor's new play_join_test.js test covers promotion to host and demotion back."
+              },
+              {
+                "criterion": "Node tests cover guest, host and promotion orders; existing tests pass.",
+                "passed": true,
+                "evidence": "play_join_test.js gained a mock DOM with insertBefore/parentNode and a test for guest order, promotion and demotion. play_shell_test.js has an added source check. The orchestrator reports both test files pass."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/web/play_shell_test.js",
+                "description": "The new check in play_shell_test.js is only a regex match on the shell.js source (bar.appendChild(leaveBtn)), so it is weak. It is also mis-indented. The behavioural coverage is in play_join_test.js.",
+                "required_fix": "Optional: drop the source regex check or fix its indentation."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 29.38,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-33\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 29.38,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 130.22
     }
   ]
 }

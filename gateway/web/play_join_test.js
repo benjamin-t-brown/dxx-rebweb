@@ -32,7 +32,18 @@ class El {
 	set textContent(v) { this.text = String(v); this.children = []; }
 	addEventListener(n, f) { this.listeners[n] = f; }
 	setAttribute(k, v) { this.attrs[k] = v; }
-	appendChild(c) { this.children.push(c); return c; }
+	appendChild(c) {
+		if (c.parentNode) c.parentNode.children.splice(c.parentNode.children.indexOf(c), 1);
+		c.parentNode = this; this.children.push(c); return c;
+	}
+	insertBefore(c, ref) {
+		if (c.parentNode) c.parentNode.children.splice(c.parentNode.children.indexOf(c), 1);
+		c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1;
+		if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+		return c;
+	}
+	get firstChild() { return this.children[0] || null; }
+	get lastChild() { return this.children[this.children.length - 1] || null; }
 	append(...cs) { cs.forEach((c) => this.children.push(c)); }
 	add(o) { this.options.push(o); }
 	remove(i) { this.options.splice(i, 1); }
@@ -57,6 +68,8 @@ const all = (root, sel) => descend(root).filter((c) => matches(c, sel));
 function makeShell(cfg, pathname, data, search, beforeShell) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
+	// The lobby's bottom row, in index.html order, so renderLobby can reorder it.
+	for (const id of ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel']) el('lb-actions').appendChild(el(id));
 	el('multiplayer-tab').classes.add('mode-tab');
 	el('multiplayer-tab').dataset.mode = 'multiplayer';
 	const net = [];
@@ -293,6 +306,31 @@ async function liveJoinCheckScenario() {
 	joinButton(shell, 'Live Blocked').listeners.click({stopPropagation() {}});
 	await wait();
 	assert.strictEqual(scripts.length, 1, 'a rostered player still joins the live match');
+}
+
+// The engine loads through the content-hashed URLs the gateway publishes in game_assets (script and .wasm via
+// locateFile); a gateway without game_assets leaves the plain paths, so an old gateway keeps working.
+async function gameAssetScenarios() {
+	const assets = {d2: {js: '/game/d2x-rebirth/d2x-rebirth.js?v=aaaaaaaaaaaa', wasm: '/game/d2x-rebirth/d2x-rebirth.wasm?v=bbbbbbbbbbbb'}};
+	for (const withAssets of [true, false]) {
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: false}, withAssets ? {game_assets: assets} : {}));
+		const {scripts, replies, settle: wait} = shell;
+		await wait();
+		await new Promise((r) => setTimeout(r, 20));
+		replies.joinCheck = () => ({status: 200, body: {admitted: true}});
+		joinButton(shell, 'Live Blocked').listeners.click({stopPropagation() {}});
+		await wait();
+		assert.strictEqual(scripts.length, 1, 'the engine boots');
+		const loc = shell.sandbox.Module.locateFile;
+		if (withAssets) {
+			assert.strictEqual(scripts[0].src, assets.d2.js, 'the hashed engine script is loaded');
+			assert.strictEqual(loc('d2x-rebirth.wasm', '/game/d2x-rebirth/'), assets.d2.wasm, 'the hashed .wasm is fetched');
+		} else {
+			assert.strictEqual(scripts[0].src, '/game/d2x-rebirth/d2x-rebirth.js', 'no game_assets: the plain script path');
+			assert.strictEqual(loc('d2x-rebirth.wasm', '/game/d2x-rebirth/'), '/game/d2x-rebirth/d2x-rebirth.wasm', 'no game_assets: Emscripten default .wasm path');
+		}
+		assert.strictEqual(loc('other.data', '/p/'), '/p/other.data', 'other files keep the default location');
+	}
 }
 
 async function createScenarios() {
@@ -1105,6 +1143,16 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-cancel').hidden, true, 'a guest has no Cancel Lobby');
 		assert.strictEqual(el('lb-leave').hidden, false, 'a guest has Leave Lobby');
 		assert.strictEqual(el('lb-wait').hidden, false, 'a guest waits for the host');
+		const rowOrder = () => el('lb-actions').children.map((c) => c.id);
+		assert.deepStrictEqual(rowOrder(), ['lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'a guest has Leave Lobby far right, after Settings');
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Ace', max_players: 4,
+			players: [{slot: 1, name: 'Host', host: false}, {slot: 2, name: 'Ace', host: true}]}));
+		ws.receive({type: 'host_token', token: 'promoted-tok'});
+		assert.deepStrictEqual(rowOrder(), ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'a promoted guest switches to the host order');
+		ws.receive({type: 'host_token', token: ''});
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', max_players: 4,
+			players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
+		assert.deepStrictEqual(rowOrder(), ['lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'and back to the guest order');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'a guest sees no Kick buttons');
 		assert.ok(el('lb-roster').children[1].textContent.includes('Ace [you]'));
 		assert.ok(el('lb-map').textContent.includes('Built-in Campaign'), 'the guest reads the map');
@@ -2596,6 +2644,7 @@ async function run() {
 	await defaultMissionScenario();
 	await missionOrderScenario();
 	await missionPackScenario();
+	await gameAssetScenarios();
 	await postGameInviteScenarios();
 	await roomExitScenarios();
 	await matchLobbyScenarios();
