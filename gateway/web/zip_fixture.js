@@ -5,7 +5,7 @@ const zlib = require('zlib');
 // zlib's own CRC-32, so the writer does not share code with the reader.
 const crcOf = (b) => zlib.crc32(b);
 
-// Builds a ZIP archive from [{name, data, method, dir, flags, crc, size}].
+// Builds a ZIP archive from [{name, data, method, dir, flags, crc, size, packed}].
 // crc/size override the true values so tests can plant bad headers.
 function buildZip(entries) {
 	const locals = [];
@@ -15,7 +15,8 @@ function buildZip(entries) {
 		const name = Buffer.from(e.name, 'utf8');
 		const raw = e.dir ? Buffer.alloc(0) : Buffer.from(e.data || '');
 		const method = e.method === undefined ? 0 : e.method;
-		const packed = method === 8 ? zlib.deflateRawSync(raw) : raw;
+		// e.packed plants already-compressed bytes (e.g. an LZMA stream) for method 14.
+		const packed = e.packed ? Buffer.from(e.packed) : (method === 8 ? zlib.deflateRawSync(raw) : raw);
 		const crc = e.crc !== undefined ? e.crc : crcOf(raw);
 		const size = e.size !== undefined ? e.size : raw.length;
 		const flags = e.flags || 0;

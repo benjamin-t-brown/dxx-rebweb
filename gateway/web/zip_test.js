@@ -149,6 +149,117 @@ async function rejects(promise, pattern) {
 		assert.throws(() => Zip.listEntries(z), /central directory entry 1 of 1 runs past its directory|bad central directory entry 1 of 1/);
 	}
 
+	// LZMA (method 14).  The fixtures are rebuilt by testdata/make_lzma_fixtures.py: lzma_py.zip comes from Python's
+	// zipfile (end-of-stream marker, flag bit 1) and lzma_7z.zip from 7-Zip with a 4 KB dictionary.
+	{
+		const fs = require('fs');
+		const path = require('path');
+		const crypto = require('crypto');
+		const dir = path.join(__dirname, 'testdata');
+		const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'lzma_manifest.json'), 'utf8'));
+		const names = Object.keys(manifest).sort();
+		const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+		for (const file of ['lzma_py.zip', 'lzma_7z.zip']) {
+			const zip = fs.readFileSync(path.join(dir, file));
+			const methods = Zip.listEntries(zip).map((e) => e.method);
+			assert.ok(methods.includes(14), file + ' holds LZMA entries');
+			const out = await Zip.extractFiles(zip, () => true);
+			assert.deepStrictEqual(out.map((f) => f.name).sort(), names, file + ' entries');
+			for (const f of out) {
+				const m = manifest[f.name];
+				assert.strictEqual(f.bytes.length, m.size, file + ' ' + f.name + ' size');
+				assert.strictEqual(Zip.crc32(f.bytes), m.crc32, file + ' ' + f.name + ' crc');
+				assert.strictEqual(sha(f.bytes), m.sha256, file + ' ' + f.name + ' content');
+			}
+		}
+		const pyZip = fs.readFileSync(path.join(dir, 'lzma_py.zip'));
+		const sevenZip = fs.readFileSync(path.join(dir, 'lzma_7z.zip'));
+		assert.ok(Zip.listEntries(sevenZip).some((e) => e.method === 14 && e.name === 'big.txt'), 'the 7-Zip archive LZMA-codes the large file');
+
+		// Rebuilds one entry of lzma_py.zip as a method-14 archive with a planted payload / header.
+		const raw = (name) => {
+			const e = Zip.listEntries(pyZip).find((x) => x.name === name);
+			const lp = e.localOffset;
+			const start = lp + 30 + pyZip.readUInt16LE(lp + 26) + pyZip.readUInt16LE(lp + 28);
+			return {entry: e, packed: Buffer.from(pyZip.subarray(start, start + e.compressedSize))};
+		};
+		const lzmaArchive = (name, over) => {
+			const {entry, packed} = raw(name);
+			return buildZip([Object.assign({name: name, method: 14, flags: 2, packed: packed, crc: entry.crc, size: entry.size}, over)]);
+		};
+		const extract = (zip, options) => Zip.extractFiles(zip, () => true, options);
+		const text = raw('text.txt');
+		const big = raw('big.txt');
+
+		// Without the end-of-stream flag the decoder stops at the declared size and still verifies the CRC.
+		for (const name of names) {
+			const out = await extract(lzmaArchive(name, {flags: 0}));
+			assert.strictEqual(sha(out[0].bytes), manifest[name].sha256, name + ' without the EOS flag');
+		}
+
+		// Hook: an injected lzma replaces the built-in decoder.
+		{
+			let seen = null;
+			const out = await extract(lzmaArchive('text.txt'), {lzma: async (data, size, entry) => {
+				seen = {len: data.length, size: size, method: entry.method};
+				return Buffer.alloc(size);
+			}}).catch((e) => e);
+			assert.deepStrictEqual(seen, {len: text.packed.length, size: text.entry.size, method: 14});
+			assert.ok(out instanceof Error && /CRC-32 mismatch for text\.txt/.test(out.message), 'the hook output is still CRC-checked');
+		}
+
+		// The event loop gets control between entries.
+		{
+			const realSetTimeout = global.setTimeout;
+			let ticks = 0;
+			global.setTimeout = (fn, ms) => { ticks++; return realSetTimeout(fn, ms); };
+			try {
+				await extract(pyZip);
+			} finally {
+				global.setTimeout = realSetTimeout;
+			}
+			assert.ok(ticks >= names.length - 1, 'yielded between entries (' + ticks + ')');
+		}
+
+		// Truncated streams (with and without the EOS flag) are refused, never hang.
+		for (const cut of [text.packed.length - 3, Math.floor(text.packed.length / 2), 12]) {
+			for (const flags of [2, 0]) {
+				// Without the EOS flag the final marker bytes are not needed, so only a deeper cut fails.
+				if (flags === 0 && cut === text.packed.length - 3)
+					continue;
+				await rejects(extract(lzmaArchive('text.txt', {flags: flags, packed: text.packed.subarray(0, cut)})), /text\.txt: Damaged LZMA data/);
+			}
+		}
+		await rejects(extract(lzmaArchive('text.txt', {packed: text.packed.subarray(0, 3)})), /Damaged LZMA data: the entry is too short/);
+
+		// Corrupted bytes: a decoder error or a CRC mismatch, whichever the damage produces, for every position tried.
+		for (let at = 9; at < big.packed.length; at += 37) {
+			const bad = Buffer.from(big.packed);
+			bad[at] ^= 0x55;
+			await rejects(extract(lzmaArchive('big.txt', {packed: bad})), /Damaged LZMA data|CRC-32 mismatch|Size mismatch/);
+		}
+
+		// Bad properties header.
+		const withByte = (i, v) => { const b = Buffer.from(text.packed); b[i] = v; return b; };
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(2, 4)})), /unexpected properties size 4 \(must be 5\)/);
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(2, 6)})), /unexpected properties size 6/);
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(4, 225)})), /lc\/lp\/pb properties are out of range/);
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(4, 255)})), /lc\/lp\/pb properties are out of range/);
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(9, 1)})), /range coder start byte/);
+		// The largest legal values (lc=8, lp=4, pb=4) are accepted by the header check; the stream then just fails to decode.
+		await rejects(extract(lzmaArchive('text.txt', {packed: withByte(4, 224)})), /Damaged LZMA data|CRC-32 mismatch/);
+
+		// Declared size smaller than the stream's output: refused (a match running past it, or a CRC mismatch when the cut lands on a boundary).
+		await rejects(extract(lzmaArchive('text.txt', {size: text.entry.size - 5})), /larger than its ZIP header says/);
+		await rejects(extract(lzmaArchive('text.txt', {size: 3})), /larger than its ZIP header says/);
+		await rejects(extract(lzmaArchive('text.txt', {size: text.entry.size - 5, flags: 0})), /larger than its ZIP header says|CRC-32 mismatch/);
+		// Declared size larger than the stream's output: a premature end-of-stream marker.
+		await rejects(extract(lzmaArchive('text.txt', {size: text.entry.size + 5})), /ends early/);
+		// A size over the cap never reaches the decoder.
+		await rejects(extract(lzmaArchive('text.txt'), {maxBytes: 100}), /over the 1 KB limit/);
+	}
+
 	console.log('zip_test: ok');
 })().catch((e) => {
 	console.error(e);

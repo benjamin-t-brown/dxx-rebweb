@@ -3,9 +3,11 @@
  * shell's game-data installer (gateway/web/play/shareware.js) and pilot-data
  * exporter (gateway/web/play/settings.js).  It reads the End of Central Directory,
  * the Central Directory and each Local File Header, and inflates Stored
- * (method 0) and Deflate (method 8) entries.  Deflate uses the browser's
+ * (method 0), Deflate (method 8) and LZMA (method 14, as written by 7-Zip and
+ * Python's zipfile) entries.  Deflate uses the browser's
  * DecompressionStream('deflate-raw') unless the caller supplies an inflate hook
- * (the Node tests do).  ZIP64, encryption and other methods are refused with a
+ * (the Node tests do).  LZMA uses the built-in decoder below unless the caller
+ * supplies an lzma hook.  ZIP64, encryption and other methods are refused with a
  * message the player can act on.
  *
  * Safety: entry paths must be relative and free of ".." segments (both '/' and
@@ -20,6 +22,13 @@
 	const SIG_CENTRAL = 0x02014b50;
 	const SIG_LOCAL = 0x04034b50;
 	const MAX_EXTRACT_BYTES = 512 * MIB;
+	const METHOD_LZMA = 14;
+	// The LZMA decoder hands the event loop back after this much output so a large entry never freezes the page.
+	const LZMA_SLICE_BYTES = 4 * MIB;
+
+	function yieldToEventLoop() {
+		return new Promise(function (resolve) { setTimeout(resolve, 0); });
+	}
 
 	function sizeText(n) {
 		return n >= MIB ? Math.ceil(n / MIB) + ' MB' : Math.ceil(n / 1024) + ' KB';
@@ -114,8 +123,8 @@
 			const name = safeName(rawName);
 			if (!isDirectory && (flags & 1))
 				throw new Error('Encrypted ZIP entries are not supported (' + name + '). Re-zip the files without a password.');
-			if (!isDirectory && method !== 0 && method !== 8)
-				throw new Error('Unsupported ZIP compression method ' + method + ' for ' + name + '. Use Stored or Deflate.');
+			if (!isDirectory && method !== 0 && method !== 8 && method !== METHOD_LZMA)
+				throw new Error('Unsupported ZIP compression method ' + method + ' for ' + name + '. Use Stored, Deflate or LZMA.');
 			entries.push({
 				name: name, basename: name.replace(/\/+$/, '').split('/').pop().toLowerCase(), isDirectory: isDirectory, flags: flags,
 				method: method, crc: crc, compressedSize: compressedSize, size: size, localOffset: localOffset,
@@ -165,8 +174,251 @@
 		return out;
 	}
 
+	/*
+	 * LZMA1 ("LZMA alone" range coder) decoder for ZIP method 14.  Written from the
+	 * public LZMA specification and the public-domain LZMA SDK algorithm (Igor
+	 * Pavlov); no third-party code is copied.  The output buffer doubles as the
+	 * dictionary because every entry is decoded whole.
+	 */
+	const LZ_PROB_INIT = 1024;
+	const LZ_IS_MATCH = 0;				// [12 states][16 posStates]
+	const LZ_IS_REP = 192;				// [12]
+	const LZ_IS_REP_G0 = 204;
+	const LZ_IS_REP_G1 = 216;
+	const LZ_IS_REP_G2 = 228;
+	const LZ_IS_REP0_LONG = 240;		// [12][16]
+	const LZ_POS_SLOT = 432;			// [4 lenStates][64]
+	const LZ_SPEC_POS = 688;			// 115 reverse-tree probabilities for slots 4..13
+	const LZ_ALIGN = 803;				// [16]
+	const LZ_LEN = 819;					// length coder: choice, choice2, low[16][8], mid[16][8], high[256]
+	const LZ_REP_LEN = LZ_LEN + 514;
+	const LZ_LITERAL = LZ_REP_LEN + 514;	// 0x300 << (lc + lp)
+
+	function lzmaError(message) {
+		return new Error('Damaged LZMA data: ' + message);
+	}
+
+	// Parses the ZIP method-14 header and returns a decoder whose run(limit) decodes until the
+	// output reaches `limit` bytes (returns false) or the entry is complete (returns true).
+	function createLzmaDecoder(data, size, hasEosMarker) {
+		if (data.length < 4)
+			throw lzmaError('the entry is too short.');
+		if ((data[2] | (data[3] << 8)) !== 5)
+			throw lzmaError('unexpected properties size ' + (data[2] | (data[3] << 8)) + ' (must be 5).');
+		if (data.length < 9 + 5)
+			throw lzmaError('the entry is too short.');
+		let props = data[4];
+		if (props >= 9 * 5 * 5)
+			throw lzmaError('lc/lp/pb properties are out of range.');
+		const lc = props % 9;
+		props = (props - lc) / 9;
+		const lp = props % 5;
+		const pb = (props - lp) / 5;
+		const lpMask = (1 << lp) - 1;
+		const pbMask = (1 << pb) - 1;
+		const probs = new Uint16Array(LZ_LITERAL + (0x300 << (lc + lp))).fill(LZ_PROB_INIT);
+		const out = new Uint8Array(size);
+		const end = data.length;
+		let inPos = 9;
+		if (data[inPos++] !== 0)
+			throw lzmaError('the range coder start byte is not zero.');
+		let range = 0xFFFFFFFF;
+		let code = 0;
+		for (let i = 0; i < 4; i++)
+			code = ((code << 8) | data[inPos++]) >>> 0;
+		let outPos = 0;
+		let state = 0;
+		let rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
+
+		function nextByte() {
+			if (inPos >= end)
+				throw lzmaError('the stream ends before the data is complete.');
+			return data[inPos++];
+		}
+
+		function decodeBit(index) {
+			const p = probs[index];
+			const bound = (range >>> 11) * p;
+			let bit;
+			if (code < bound) {
+				range = bound;
+				probs[index] = p + ((2048 - p) >>> 5);
+				bit = 0;
+			} else {
+				range -= bound;
+				code -= bound;
+				probs[index] = p - (p >>> 5);
+				bit = 1;
+			}
+			if (range < 0x1000000) {
+				range = (range << 8) >>> 0;
+				code = ((code << 8) | nextByte()) >>> 0;
+			}
+			return bit;
+		}
+
+		function decodeDirect(count) {
+			let result = 0;
+			while (count-- > 0) {
+				range >>>= 1;
+				let bit = 0;
+				if (code >= range) {
+					code -= range;
+					bit = 1;
+				}
+				result = (result << 1) | bit;
+				if (range < 0x1000000) {
+					range = (range << 8) >>> 0;
+					code = ((code << 8) | nextByte()) >>> 0;
+				}
+			}
+			return result >>> 0;
+		}
+
+		function bitTree(base, numBits) {
+			let m = 1;
+			for (let i = 0; i < numBits; i++)
+				m = (m << 1) | decodeBit(base + m);
+			return m - (1 << numBits);
+		}
+
+		function bitTreeReverse(base, numBits) {
+			let m = 1, sym = 0;
+			for (let i = 0; i < numBits; i++) {
+				const bit = decodeBit(base + m);
+				m = (m << 1) | bit;
+				sym |= bit << i;
+			}
+			return sym;
+		}
+
+		function decodeLength(base, posState) {
+			if (decodeBit(base) === 0)
+				return bitTree(base + 2 + (posState << 3), 3);
+			if (decodeBit(base + 1) === 0)
+				return 8 + bitTree(base + 130 + (posState << 3), 3);
+			return 16 + bitTree(base + 258, 8);
+		}
+
+		function decodeDistance(len) {
+			const lenState = len < 3 ? len : 3;
+			const slot = bitTree(LZ_POS_SLOT + (lenState << 6), 6);
+			if (slot < 4)
+				return slot;
+			const numDirect = (slot >>> 1) - 1;
+			let dist = ((2 | (slot & 1)) << numDirect) >>> 0;
+			if (slot < 14)
+				return dist + bitTreeReverse(LZ_SPEC_POS + dist - slot, numDirect);
+			dist += decodeDirect(numDirect - 4) * 16;
+			return (dist + bitTreeReverse(LZ_ALIGN, 4)) >>> 0;
+		}
+
+		function run(limit) {
+			for (;;) {
+				const atEnd = outPos >= size;
+				if (atEnd && !hasEosMarker)
+					return true;
+				if (!atEnd && outPos >= limit)
+					return false;
+				const posState = outPos & pbMask;
+				if (decodeBit(LZ_IS_MATCH + (state << 4) + posState) === 0) {
+					if (atEnd)
+						throw lzmaError('the data is larger than its ZIP header says.');
+					const prev = outPos > 0 ? out[outPos - 1] : 0;
+					const base = LZ_LITERAL + 0x300 * (((outPos & lpMask) << lc) + (prev >>> (8 - lc)));
+					let sym = 1;
+					if (state >= 7) {
+						let matchByte = out[outPos - rep0 - 1];
+						while (sym < 0x100) {
+							const matchBit = (matchByte >>> 7) & 1;
+							matchByte <<= 1;
+							const bit = decodeBit(base + ((1 + matchBit) << 8) + sym);
+							sym = (sym << 1) | bit;
+							if (matchBit !== bit)
+								break;
+						}
+					}
+					while (sym < 0x100)
+						sym = (sym << 1) | decodeBit(base + sym);
+					out[outPos++] = sym & 0xFF;
+					state = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+					continue;
+				}
+				let len;
+				if (decodeBit(LZ_IS_REP + state) === 0) {
+					rep3 = rep2;
+					rep2 = rep1;
+					rep1 = rep0;
+					len = decodeLength(LZ_LEN, posState);
+					state = state < 7 ? 7 : 10;
+					rep0 = decodeDistance(len);
+					if (rep0 === 0xFFFFFFFF) {
+						if (outPos < size)
+							throw lzmaError('the stream ends early (' + outPos + ' of ' + size + ' bytes).');
+						return true;
+					}
+				} else {
+					if (outPos === 0)
+						throw lzmaError('a repeat match appears before any data.');
+					if (decodeBit(LZ_IS_REP_G0 + state) === 0) {
+						if (decodeBit(LZ_IS_REP0_LONG + (state << 4) + posState) === 0) {
+							if (atEnd)
+								throw lzmaError('the data is larger than its ZIP header says.');
+							if (rep0 >= outPos)
+								throw lzmaError('a match points before the start of the data.');
+							state = state < 7 ? 9 : 11;
+							out[outPos] = out[outPos - rep0 - 1];
+							outPos++;
+							continue;
+						}
+					} else {
+						let dist;
+						if (decodeBit(LZ_IS_REP_G1 + state) === 0) {
+							dist = rep1;
+						} else {
+							if (decodeBit(LZ_IS_REP_G2 + state) === 0) {
+								dist = rep2;
+							} else {
+								dist = rep3;
+								rep3 = rep2;
+							}
+							rep2 = rep1;
+						}
+						rep1 = rep0;
+						rep0 = dist;
+					}
+					len = decodeLength(LZ_REP_LEN, posState);
+					state = state < 7 ? 8 : 11;
+				}
+				len += 2;
+				if (atEnd || outPos + len > size)
+					throw lzmaError('the data is larger than its ZIP header says.');
+				if (rep0 >= outPos)
+					throw lzmaError('a match points before the start of the data.');
+				let from = outPos - rep0 - 1;
+				const stop = outPos + len;
+				while (outPos < stop)
+					out[outPos++] = out[from++];
+			}
+		}
+
+		return {out: out, run: run};
+	}
+
+	// Default LZMA hook: decodes in slices and yields to the event loop between them.
+	async function lzmaDefault(data, expectedSize, entry) {
+		const decoder = createLzmaDecoder(data, expectedSize, !!(entry && (entry.flags & 2)));
+		let limit = 0;
+		for (;;) {
+			limit += LZMA_SLICE_BYTES;
+			if (decoder.run(limit))
+				return decoder.out;
+			await yieldToEventLoop();
+		}
+	}
+
 	// Reads one entry's bytes and verifies its size and CRC-32.
-	async function readEntry(bytes, entry, inflate) {
+	async function readEntry(bytes, entry, inflate, lzma) {
 		// A Stored entry is its own bytes, so a header whose two sizes disagree is refused before anything is allocated or copied.
 		if (entry.method === 0 && entry.compressedSize !== entry.size)
 			throw new Error('Size mismatch for ' + entry.name + ': stored data is ' + entry.compressedSize + ' bytes, header says ' + entry.size + '.');
@@ -177,6 +429,12 @@
 			// (Not slice(): Node's Buffer.slice returns a view.)
 			out = new Uint8Array(data.length);
 			out.set(data);
+		} else if (entry.method === METHOD_LZMA) {
+			try {
+				out = await lzma(data, entry.size, entry);
+			} catch (e) {
+				throw new Error(entry.name + ': ' + e.message);
+			}
 		} else {
 			out = await inflate(data, entry.size);
 		}
@@ -194,13 +452,15 @@
 	 * receive every match so a caller can reject ambiguous bundles itself.
 	 * Resolves to [{name, basename, bytes}].  Options: maxBytes (default 512 MB
 	 * total), unique (default true), inflate(data, expectedSize) ->
-	 * Promise<Uint8Array> (overridable for Node), onProgress({index, count, name}).
+	 * Promise<Uint8Array> and lzma(data, expectedSize, entry) -> Promise<Uint8Array>
+	 * (both overridable for Node), onProgress({index, count, name}).
 	 */
 	async function extractFiles(input, wanted, options) {
 		const opts = options || {};
 		const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
 		const maxBytes = opts.maxBytes || MAX_EXTRACT_BYTES;
 		const inflate = opts.inflate || inflateRawDefault;
+		const lzma = opts.lzma || lzmaDefault;
 		const unique = opts.unique !== false;
 		const picked = [];
 		const seen = new Set();
@@ -220,7 +480,9 @@
 			const e = picked[i];
 			if (opts.onProgress)
 				opts.onProgress({index: i + 1, count: picked.length, name: e.basename});
-			out.push({name: e.name, basename: e.basename, bytes: await readEntry(bytes, e, inflate)});
+			if (i > 0)
+				await yieldToEventLoop();
+			out.push({name: e.name, basename: e.basename, bytes: await readEntry(bytes, e, inflate, lzma)});
 		}
 		return out;
 	}

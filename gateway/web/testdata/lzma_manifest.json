@@ -1,0 +1,22 @@
+{
+ "big.txt": {
+  "crc32": 1508469301,
+  "sha256": "2f72a9c0c44ff3a112b9f3f24c6ab4884c9cd9d5c4e9dfb4b8c8fa687cc6222e",
+  "size": 48000
+ },
+ "empty.bin": {
+  "crc32": 0,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "size": 0
+ },
+ "random.bin": {
+  "crc32": 2990525120,
+  "sha256": "1f5da32e46fc24e04cb08398da9ef3358f4c918c86e00168007aae86a18df4aa",
+  "size": 2048
+ },
+ "text.txt": {
+  "crc32": 795037908,
+  "sha256": "3291f307313e5f2e4b2f0e4a63608dfc4d4a930cb820e78f4199651a9da3e874",
+  "size": 2950
+ }
+}
