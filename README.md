@@ -2,7 +2,7 @@ This is a fork of [DXX Rebirth](https://github.com/dxx-rebirth/dxx-rebirth), a s
 
 This project does not ship any game assets.  Use the GoG links above to purchase it if you do not own the original games, or else something similar.
 
-DXX Rebirth is used as the base so as to have the game look and run as similar to the original version as possible.  That said, there are a few things about web browsers that make 1 to 1 not quite possible:
+DXX Rebirth is used as the base so as to start from a game that is as similar to the original version as possible.  That said, there are improvements and changes, and a few things about web browsers that make 1 to 1 not quite possible:
 - The ESC key is browser reserved and will always exit fullscreen mode when you press it (and show your cursor if it's hidden).
 - The browser supports a theoretical infinite number of resolutions so the game can squash ahd stretch to fit them if in auto resolution mode.
 - Browsers don't have access to your disk so some options like music folders/playlists and pilot settings and maps need to be dealt with elsewhere.
