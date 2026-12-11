@@ -560,6 +560,10 @@ func TestPostGameSummaryChatLines(t *testing.T) {
 			[]string{"Game on Misery complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1", "- Low | k 1 d 0"}},
 		{"tie-level", "Total Anarchy", 2, 10, []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}},
 			[]string{"Game on Total Anarchy level 2 complete! Tie: Amy, Zed", "- Amy | k 4 d 1", "- Zed | k 4 d 1"}},
+		{"no-scorers", "Misery", 1, 1, []matchScore{{Name: "Zed"}, {Name: "Amy"}},
+			[]string{"Game on Misery complete! No winner", "- Amy | k 0 d 0", "- Zed | k 0 d 0"}},
+		{"no-scorer-single", "Misery", 1, 1, []matchScore{{Name: "Amy"}},
+			[]string{"Game on Misery complete! No winner", "- Amy | k 0 d 0"}},
 		{"empty", "Athena", 1, 1, nil, []string{"Game on Athena complete!"}},
 		{"empty-level", "Total Anarchy", 4, 10, nil, []string{"Game on Total Anarchy level 4 complete!"}},
 	}

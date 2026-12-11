@@ -3630,6 +3630,125 @@
       "total_duration_sec": 760.98,
       "blocked_reason": null,
       "review": "full"
+    },
+    {
+      "id": "L-20",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Post-Game Chat Says 'No winner' When Nobody Scored (Matches the L-18 Popup); gofmt the Gateway Rooms Files",
+      "description": "Two small follow-ups from the L-18 review:\n1. NO-SCORER WORDING: when nobody scored (every player has 0 kills), L-18's in-game popup says 'No winner', but the gateway's post-game chat line (rooms.go, winningName + the L-16/L-19 winner line with spans) says 'Game on <map> complete! Tie: Pilot1, Pilot2', because winningName treats an all-zero board as a tie. Make the chat match the popup: when the top kill count is 0, the first line is 'Game on <map> complete! No winner' (map name still highlighted via spans, no names highlighted). A real tie on >0 kills keeps 'Tie: a, b'; a single winner keeps 'Winner: X'. The single-player 0-kill case is also 'No winner'. Update the Go tests for: no scorers (2 and 1 players), a real tie, a single winner.\n2. GOFMT: `gofmt -l` reports gateway/internal/rooms/countdown_test.go, gateway/internal/rooms/lobby.go, gateway/internal/rooms/rooms.go and gateway/cmd/dxx-gateway/rooms_test.go. Run `gofmt -w` on exactly those files; formatting only, no other edits.\nDo not touch anything else. Do not commit.",
+      "depends_on": [
+        "L-18"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/countdown_test.go",
+        "gateway/internal/rooms/postgame_test.go",
+        "gateway/cmd/dxx-gateway/rooms_test.go"
+      ],
+      "acceptance_criteria": [
+        "An all-zero scoreboard yields 'Game on <map> complete! No winner' (map highlighted), matching the in-game popup; ties on >0 kills and single winners are unchanged; Go tests cover each case.",
+        "`gofmt -l gateway` reports nothing."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+        "cd gateway && test -z \"$(gofmt -l .)\""
+      ],
+      "model_recommendations": {
+        "implementor": "fast",
+        "reviewer": "competent",
+        "rationale": "One wording rule plus gofmt; narrow checks."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T08:29:13Z",
+          "finished_at": "2026-12-11T08:32:00Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-20\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "fast",
+            "exit_code": 0,
+            "duration_sec": 85.75,
+            "status": "DONE",
+            "summary": "publishSummaryLocked now emits 'Game on <map> complete! No winner' (map still highlighted, no names) when the top kill count is 0. Ties on more than 0 kills and single winners are unchanged. I added postgame_test.go cases for no scorers (2 players and 1 player); the existing cases already cover a real tie and a single winner. I ran gofmt -w on the 4 listed files and nothing else. gofmt -l is clean and both Go test packages pass with -race.",
+            "files_changed": [
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/countdown_test.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/cmd/dxx-gateway/rooms_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "gofmt -l printed nothing (run in PowerShell, since gofmt isn't on the Bash PATH)"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 13.69,
+            "verdict": "APPROVE",
+            "summary": "The diff is small and matches the spec. publishSummaryLocked has a new `rows[0].Kills == 0` case that adds \" No winner\". It sits before the Tie and Winner cases, so ties on more than 0 kills and single winners follow the old path. The map name is highlighted by the shared prefix code, which this change leaves alone. The other three changed files are whitespace-only gofmt changes. I did not run builds or tests. I relied on the orchestrator's passing results for both verification commands.",
+            "acceptance_checks": [
+              {
+                "criterion": "An all-zero scoreboard yields 'Game on <map> complete! No winner' (map highlighted), matching the popup; ties on >0 kills and single winners unchanged; Go tests cover each case",
+                "passed": true,
+                "evidence": "The new `case rows[0].Kills == 0` in rooms.go emits \" No winner\" with no names highlighted. It assumes rows[0] holds the top kill count; the test output ordering (Amy before Zed on equal kills) is consistent with a kills-sorted list, but I did not read the sort code. postgame_test.go adds \"no-scorers\" (2 players) and \"no-scorer-single\" (1 player). The existing \"tie\" and \"tie-level\" cases (kills 4) cover a real tie. The existing winner cases cover a single winner."
+              },
+              {
+                "criterion": "`gofmt -l gateway` reports nothing",
+                "passed": true,
+                "evidence": "The diffs of countdown_test.go, lobby.go and rooms.go show only whitespace and alignment changes. The orchestrator's `test -z \"$(gofmt -l .)\"` passed. The diff stat lists only 5 files besides orchestrator/queue.json, which is the harness file and not part of this change."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 67.13,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-20\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 67.05,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t65.241s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.160s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.08,
+                "tail": ""
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 166.97,
+      "blocked_reason": null
     }
   ]
 }

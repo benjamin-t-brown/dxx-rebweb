@@ -92,7 +92,7 @@ type matchSummary struct {
 	MissionTitle string       `json:"mission_title"`
 	Level        int          `json:"level"`
 	LevelCount   int          `json:"-"` // levels in the played mission; names the level in the chat line only when above 1
-	Winner      string       `json:"winner,omitempty"`
+	Winner       string       `json:"winner,omitempty"`
 	Players      []matchScore `json:"players"`
 }
 

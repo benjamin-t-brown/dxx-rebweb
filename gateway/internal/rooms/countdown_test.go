@@ -87,7 +87,7 @@ func TestCountdownRunsThenLaunches(t *testing.T) {
 		t.Fatalf("start: %d %s", status, raw)
 	}
 	wantText := []string{"Game is starting...", "3", "2", "1", "Prepare for Descent!"}
-	wantCue := []any{nil,"countdown", "countdown", "countdown", "go"}
+	wantCue := []any{nil, "countdown", "countdown", "countdown", "go"}
 	for name, lc := range map[string]*lobbyConn{"host": host, "guest": guest} {
 		chats := chatsUntil(lc, "starting")
 		if len(chats) != 5 {

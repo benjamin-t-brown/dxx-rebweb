@@ -42,12 +42,12 @@ import (
 // their defaults.  A game is offered only when both its binary and its data
 // directory are set.
 type Config struct {
-	Enabled          bool   `json:"enabled"`
-	MaxRooms         int    `json:"max_rooms"`
-	MaxRoomsPerIP    int    `json:"max_rooms_per_ip"`
-	IdleTimeoutSec   int    `json:"idle_timeout_sec"`
-	StartupGraceSec  int    `json:"startup_grace_sec"`
-	StartHoldSeconds *int   `json:"start_hold_seconds"` // nil defaults to 8, zero disables
+	Enabled          bool `json:"enabled"`
+	MaxRooms         int  `json:"max_rooms"`
+	MaxRoomsPerIP    int  `json:"max_rooms_per_ip"`
+	IdleTimeoutSec   int  `json:"idle_timeout_sec"`
+	StartupGraceSec  int  `json:"startup_grace_sec"`
+	StartHoldSeconds *int `json:"start_hold_seconds"` // nil defaults to 8, zero disables
 	// MatchOverHoldMs is how long the engine keeps a finished match frozen on
 	// screen before it exits.  Nil keeps the engine's 5 s; tests shorten it.
 	MatchOverHoldMs *int `json:"match_over_hold_ms"`
@@ -56,9 +56,9 @@ type Config struct {
 	// match that ends quickly.  Zero leaves the room's own limit.
 	TestPlaytimeSeconds int    `json:"test_playtime_seconds"`
 	D1XBin              string `json:"d1x_bin"`
-	D2XBin           string `json:"d2x_bin"`
-	D1DataDir        string `json:"d1_data_dir"`
-	D2DataDir        string `json:"d2_data_dir"`
+	D2XBin              string `json:"d2x_bin"`
+	D1DataDir           string `json:"d1_data_dir"`
+	D2DataDir           string `json:"d2_data_dir"`
 	// D1Retail and D2Retail run the room with retail data (data_mode retail)
 	// instead of shareware.
 	D1Retail bool `json:"d1_retail"`
@@ -1859,6 +1859,8 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 	}
 	switch {
 	case len(rows) == 0:
+	case rows[0].Kills == 0:
+		add(" No winner", false)
 	case s.Winner == "Tie":
 		add(" Tie: ", false)
 		first := true
