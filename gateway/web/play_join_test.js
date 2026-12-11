@@ -101,6 +101,7 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	const docListeners = {};
 	sandbox.document = {
 		title: '', getElementById: el, createElement: (t) => new El('new' + net.length + '-' + scripts.length, t),
+			createTextNode: (t) => { const n = new El('text', '#text'); n.text = String(t); return n; },
 		querySelectorAll: (sel) => all(sandbox.document.body, sel).concat(Object.values(els).filter((e) => matches(e, sel))),
 		addEventListener: (n, f) => { docListeners[n] = f; },
 		body: Object.assign(el('body'), {appendChild: (c) => { scripts.push(c); return c; }}),
@@ -2190,6 +2191,26 @@ async function countdownScenarios() {
 		say({text: 'Countdown cancelled by the host.'});
 		audio.played.length = 0;
 		assert.ok(/\.lb-chat-system\s*\{[^}]*var\(--accent-teal\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.css'), 'utf8')), 'system lines use the accent colour');
+		// Structured spans: highlighted parts are classed spans, everything is text, never markup.
+		el('lb-chat-log').textContent = '';
+		const evil = '<img src=x onerror=1>';
+		const spans = [{t: 'Game on '}, {t: 'Hydros2', hl: true}, {t: ' complete! Tie: '}, {t: 'Ben', hl: true}, {t: ', '}, {t: evil, hl: true}];
+		say({text: 'Game on Hydros2 complete! Tie: Ben, ' + evil, cue: 'summary', spans});
+		say({text: '- Ben | k 5 d 2', cue: 'summary'});
+		const [hlLine, plainLine] = el('lb-chat-log').children;
+		const body = hlLine.children[hlLine.children.length - 1];
+		assert.deepStrictEqual(body.children.filter((c) => c.classes.has('lb-chat-hl')).map((c) => c.textContent), ['Hydros2', 'Ben', evil], 'exactly the highlighted parts carry the class');
+		assert.strictEqual(body.textContent, 'Game on Hydros2 complete! Tie: Ben, ' + evil, 'the rendered text is the plain text, literal');
+		assert.ok(body.children.every((c) => c.tag !== 'img'), 'no element is built from a name');
+		assert.strictEqual(plainLine.children[plainLine.children.length - 1].children.length, 0, 'a line without spans is one text run');
+		assert.strictEqual(plainLine.children[plainLine.children.length - 1].textContent, '- Ben | k 5 d 2');
+		ws.receive({type: 'chat_history', messages: [{ts: CHAT_TS, from: '', text: 'Game on M complete! Winner: Ben', badge: '', cue: 'summary', spans: [{t: 'Game on '}, {t: 'M', hl: true}, {t: ' complete! Winner: '}, {t: 'Ben', hl: true}]}]});
+		assert.strictEqual(el('lb-chat-log').children[0].children.slice(-1)[0].children.filter((c) => c.classes.has('lb-chat-hl')).length, 2, 'history spans render too');
+		// The roster and chat keep the typed capital.
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Ben', players: [{slot: 1, name: 'Ben', host: true}]}));
+		ws.receive({type: 'chat', ts: CHAT_TS, from: 'Ben', text: 'hi', badge: ''});
+		assert.ok(/Ben: hi/.test(lineText(el).slice(-1)[0]), 'chat shows Ben with a capital');
+		assert.ok(/Ben/.test(el('lb-roster').textContent), 'the roster shows Ben with a capital');
 		// History replays only render.
 		audio.played.length = 0;
 		ws.receive({type: 'chat_history', messages: [{ts: CHAT_TS, from: '', text: '3', badge: '', cue: 'countdown'}, {ts: CHAT_TS, from: '', text: 'Prepare for Descent!', badge: '', cue: 'go'},

@@ -3268,6 +3268,204 @@
       ],
       "total_duration_sec": 1033.07,
       "blocked_reason": null
+    },
+    {
+      "id": "L-18",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Match End Freezes the Game, Shows a Descent 'Game Over / Winner / Returning to lobby...' Popup for 5 s, Then Returns Everyone to the Lobby",
+      "description": "USER REQUEST (2026-12-11): when a gateway-room match ends (e.g. the kill limit is hit), the game currently ends the instant the server registers the last death, and everyone is yanked out. Bad UX. Wanted:\n  - The match STOPS: everyone is still in Descent, but the world stops updating and nobody can control their ship.\n  - Every player sees a Descent-style menu popup saying the game is over and who won, plus the text 'Returning to lobby...'.\n  - It waits 5 seconds, then returns everybody to the lobby (the existing post-game lobby from P7-22/L-13/L-16).\nCURRENT CODE: similar/main/dedicated.cpp ~1584-1608. In the dedicated main loop, end_reason is set on kill_goal_reached(config.kill_goal) ('kill goal'), playtime ('playtime'), reactor destroyed, 'level complete', rtv or admin vote. For config.single_session (every gateway room), it immediately does write_final_result(...), multi::udp::dispatch->send_endlevel_packet(), dedicated_udp_session_complete(), finish_replay(), then `break`: the process ends, and the gateway (rooms.go, post-game path ~1740) turns the room into the post-game lobby and posts the 'Game on <map> complete!' chat lines.\nREQUIRED:\n1. SERVER (single_session only; the multi-level rotation/intermission path for static servers is unchanged): on a match-ending reason of kill goal, playtime, reactor destroyed or level complete, enter a new 'match over' phase instead of finishing at once:\n   - Freeze the scoreboard at that moment; kills after the freeze must not count. Compute the winner the same way the gateway's winningName does: highest kills, ties reported as a tie. Use the players' callsigns.\n   - Stop the simulation: no physics, AI, weapons, damage or pickups. Ignore movement/fire/gameplay packets from clients, but keep the transport alive (pings, chat, quit).\n   - Broadcast a new reliable 'match over' message to every player and spectator, carrying reason, winner callsign(s) or tie, and the winner's kills, and resend it as needed during the hold so a dropped packet does not leave a client unaware. Extend the v17 protocol the way the repo already adds packets (e.g. start_hold in common/main/net_udp_v17.h); older clients must ignore it safely.\n   - After exactly 5 s (a named constant, overridable through server config for tests), run the existing finish sequence unchanged: write_final_result with the FROZEN scoreboard, send_endlevel_packet, dedicated_udp_session_complete, finish_replay. Then the gateway post-game lobby takes over as today.\n   - Admin close, every player leaving, or a session abort still end immediately (no 5 s hold).\n2. CLIENT (D1X and D2X, emscripten and native builds): on 'match over', stop local simulation and input (the ship cannot move or fire, the world stops updating), keep rendering the frozen frame, and show a Descent-style menu box using the engine's own newmenu/messagebox look, centred, NOT dismissable by Esc/Enter/clicks, with:\n     Game Over\n     Winner: <callsign>          (or 'Tie: <a>, <b>'; or 'No winner' if nobody scored)\n     Returning to lobby...\n   When the server's endlevel/session-complete arrives, the existing path returns the browser to the lobby (P7-22). Safety net: if it does not arrive within 10 s of 'match over', the client leaves the match itself so it is never stuck on the popup. In the web build, keep the pointer-lock/fullscreen handling sane: releasing pointer lock while the popup shows is fine.\n3. The gateway needs no behaviour change beyond tolerating the 5 s gap: the room is still 'playing' during the hold. Confirm that no reaper or idle timer fires in those 5 s, and that the post-game chat lines still appear once.\nTESTS: unit tests for the server state machine (freeze at the end reason, simulation and gameplay packets ignored during the hold, finish sequence after the configured delay with the frozen scoreboard, immediate finish on admin close or all-left; winner/tie/no-winner). A protocol test that the 'match over' packet round-trips and that unknown-packet handling on old clients is unaffected. END-TO-END (required, real clients): extend a Docker headless harness (scratch/verify_spawn_spread.mjs or a new scratch/verify_match_end.mjs; editing scratch/ is allowed) that starts a 2-client lobby match with a short time limit, or a kill goal if it can be driven. Note: admin RPC and cheats cannot drive player deaths (see the spectate harness gap), so the playtime end is the practical trigger; allow the test to set the playtime in seconds via server config if the minimum is a minute. Assert: both clients receive 'match over'; ship positions do not change during the hold; the popup text is shown (read it via a test hook, or the engine's console/print of the menu text); endlevel arrives >= 5 s and < 7 s after 'match over'; both browsers return to the post-game lobby; and the chat has the 'Game on ... complete!' lines once. Put the harness output in the summary. Loopback-only sockets for non-Docker tests; no ad-hoc build dirs; report BLOCKED if a build output is locked. Do not commit.",
+      "depends_on": [
+        "L-17"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "common/main/dedicated.h",
+        "similar/main/net_udp.cpp",
+        "common/main/net_udp.h",
+        "common/main/net_udp_v17.h",
+        "similar/main/multi.cpp",
+        "common/main/multi.h",
+        "similar/main/game.cpp",
+        "similar/main/gameseq.cpp",
+        "similar/main/newmenu.cpp",
+        "common/main/newmenu.h",
+        "contrib/emscripten/pre.js",
+        "common/unittest/",
+        "tests/e2e_server_test.py",
+        "gateway/internal/rooms/rooms.go",
+        "scratch/verify_spawn_spread.mjs",
+        "scratch/verify_match_end.mjs"
+      ],
+      "acceptance_criteria": [
+        "In gateway rooms, a kill-goal/playtime/reactor/level-complete end freezes the match (no simulation, no control, gameplay packets ignored, scoreboard frozen) and broadcasts a reliable 'match over' with the winner/tie.",
+        "Every D1/D2 client shows a non-dismissable Descent-style popup 'Game Over / Winner: <callsign> / Returning to lobby...' over the frozen frame; after 5 s the server finishes with the frozen scoreboard and everyone returns to the post-game lobby; clients self-exit after 10 s if nothing arrives.",
+        "Admin close / all-left still end immediately; static servers' rotation is unchanged; older clients ignore the new packet.",
+        "Unit and protocol tests plus a real two-client Docker end-to-end run (output in the summary) prove the freeze, the popup text, the 5-7 s gap and the lobby return; all builds and e2e_server_test.py pass."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "python -I tests/e2e_server_test.py",
+        "cd gateway && go test -race -count=1 ./internal/rooms/"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "New server phase + protocol message + engine UI in both games, with a real end-to-end proof. claude runner: smart = Sonnet high. Sol (codex, as for L-17) is a good alternative implementor."
+      },
+      "max_attempts": 3,
+      "status": "pending",
+      "attempts": 0,
+      "history": [],
+      "total_duration_sec": 0,
+      "blocked_reason": null,
+      "review": "full"
+    },
+    {
+      "id": "L-19",
+      "phase": "Launch: lobby fixes, scalable live updates & production deploy (dxx.revirtualis.com)",
+      "title": "Lobby Chat Keeps Callsign Capitalization (Engine Names Mapped Back to Typed Names) and Highlights the Map and Winner in Yellow",
+      "description": "USER REQUESTS (2026-12-11), lobby chat (gateway/internal/rooms + gateway/web/play):\n1. CALLSIGN CAPITALIZATION: callsigns must keep the capitalization the player typed, e.g. 'Ben' stays 'Ben'. Right now they always show lower case in the lobby chat. Known lowercasing points: the engine lowercases callsigns (common/main/player-callsign.h callsign_t lower_predicate, the classic Descent behaviour; leave the engine as is). The shell lowercases only the engine PILOT FILE name (shell.js:924 pilotName(), which is correct for the file name). Find every place the lobby/chat path loses case: the lobby join/member name, chat lines from lobby members, in-game chat bridged into the lobby (lobby.go engineChat/pollEngineChat), the post-game summary built from the engine's final scoreboard (rooms.go ~1756, names from write_final_result), roster, kick and host labels. Fix them so:\n   - Names typed in the lobby keep their case everywhere in the lobby UI and chat.\n   - Names that come from the ENGINE (post-game scoreboard rows, winner, bridged in-game chat) are mapped back to the display name of the matching match-roster member, compared case-insensitively on the same normalization the engine applies, so the post-game lines read 'Winner: Ben' and '- Ben | k 5 d 2'. If no roster member matches (e.g. an unrostered late joiner), fall back to the engine's name. The gateway already knows each lobby member's typed name at Start (handleLobbyStart / the L-11 launch()); keep that mapping on the room for the match.\n   - Callsign uniqueness checks in a lobby stay case-insensitive ('Ben' and 'ben' cannot both join).\n2. YELLOW HIGHLIGHTS: in 'Game on <map> complete! Winner: <callsign>' (L-16), the MAP NAME and the WINNER'S CALLSIGN render in yellow. For the tie variant, every tied name is yellow. Use the shell's existing yellow (#ffb020, as .lb-chat-badge and the roster use) via a CSS class, e.g. .lb-chat-hl. Implement it with structured data, NOT HTML in the text: the chat line keeps its full plain `text` (for history and compatibility) and gains an optional `spans` array, e.g. [{\"t\":\"Game on \"},{\"t\":\"Hydros2\",\"hl\":true},{\"t\":\" complete! Winner: \"},{\"t\":\"Ben\",\"hl\":true}], published by the gateway and stored in chat history. The client builds the line with textContent/DOM nodes only (no innerHTML), so a callsign or map title containing '<' or quotes renders literally. Lines without spans render exactly as today. The '- <name> | k .. d ..' lines are unchanged (not yellow).\nTESTS: Go: a lobby member 'Ben' chats and the line has from 'Ben'; a post-game scoreboard from the engine with 'ben' maps to 'Ben' from the roster; an unmatched engine name falls back; 'Ben' + 'ben' collide; the winner line carries spans with hl on the map and winner (and on all tied names); spans survive chat history. Node (mocked DOM): spans render with the highlight class on exactly those parts; a malicious name like '<img src=x onerror=1>' renders as text; lines without spans are unchanged; the lobby roster and chat show 'Ben' with a capital. Bind any test listener to 127.0.0.1. Do not commit.",
+      "depends_on": [
+        "L-17"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby_test.go",
+        "gateway/internal/rooms/postgame_test.go",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/browser.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js"
+      ],
+      "acceptance_criteria": [
+        "Callsigns keep their typed capitalization in the lobby roster and chat; engine-reported names (post-game scoreboard, winner, bridged in-game chat) are mapped back to the roster's typed names case-insensitively, with fallback; duplicate checks stay case-insensitive.",
+        "The winner line renders the map name and the winner's callsign (every tied name) in the shell's yellow via structured spans, built without innerHTML; spans persist in history; other lines are unchanged.",
+        "Go and node tests cover case mapping, collisions, spans, escaping and history; go test -race ./internal/rooms and the node shell/join suites pass."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Gateway name mapping plus chat rendering. User preference: Sonnet medium implements, Sonnet high reviews."
+      },
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-11T07:38:45Z",
+          "finished_at": "2026-12-11T07:51:26Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-19\\attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 639.82,
+            "status": "DONE",
+            "summary": "Lobby callsigns keep their typed capitalization, and the post-game winner line now highlights the map and winner in yellow through structured spans. Both verification commands pass.\n\nCase handling: the Go gateway never lowercased names itself. The real gaps were the case-sensitive duplicate check and the engine-reported names. The duplicate check is now case-insensitive, so 'Ben' and 'ben' collide. `launch()` stores the typed names on the room as `matchNames`. A new `room.rosterName()` maps an engine-reported name back to its roster name, comparing case-insensitively, and falls back to the engine's name if no roster member matches. It is applied to the post-game scoreboard rows (so the winner and `- Ben | k 5 d 2` lines read 'Ben') and to bridged in-game chat.\n\nSpans: `chatLine` gains an optional `spans` array (`[{t, hl}]`), published by the gateway and stored in chat history. `publishSummaryLocked` builds the winner and tie lines with the map title and the winner (or every tied name) marked `hl`. Adjacent plain parts are merged, so the winner line is `Game on `, `Hydros2` (hl), ` complete! Winner: `, `Ben` (hl). The `text` field keeps the full plain line. The `- name | k d` lines have no spans.\n\nClient: `appendChat` in `shell.js` builds a spans line from text nodes and `span.lb-chat-hl` elements only, with no innerHTML. Lines without spans render exactly as before. `.lb-chat-hl` in `shell.css` uses #ffb020.\n\nExisting tests: adding a slice field made `chatLine` non-comparable, so the `!=` comparisons in `regress_test.go` now use `reflect.DeepEqual`. The post-game history expectation there now includes the spans.\n\nNew tests:\n- **Go (`casing_test.go`):** a lobby member 'Ben' chats and the line is from 'Ben'; 'ben' is rejected with 409; engine 'ben' maps to 'Ben'; an unrostered name falls back; winner and tie spans carry `hl`; spans survive `chat_history`.\n- **Node (`play_join_test.js`):** spans render with the class on exactly the highlighted parts; `<img src=x onerror=1>` renders as literal text; a line without spans is unchanged; history spans render; the roster and chat show 'Ben'. I added `createTextNode` to the mocked DOM.\n- **Node (`play_shell_test.js`):** asserts the `.lb-chat-hl` yellow.\n\nI left the host and kick labels unchanged: they already use the typed names from the lobby.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/casing_test.go",
+              "gateway/internal/rooms/regress_test.go",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play_join_test.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "notes": "both packages ok"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "notes": "both print ok"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 27.05,
+            "verdict": "APPROVE",
+            "summary": "I reviewed the diff and found no defects that block approval. I did not re-run the verification commands, which the orchestrator already passed. The gateway now keeps typed callsign case and maps engine-reported names back to roster names. The winner and tie lines carry structured spans that the client renders without innerHTML. I did not read the node test changes in play_join_test.js or play_shell_test.js; I took them from the passing run and the implementor's report.",
+            "acceptance_checks": [
+              {
+                "criterion": "Callsigns keep their typed capitalization in the lobby roster and chat; engine-reported names (post-game scoreboard, winner, bridged in-game chat) are mapped back to the roster's typed names case-insensitively, with fallback; duplicate checks stay case-insensitive.",
+                "passed": true,
+                "evidence": "joinLobby now uses strings.EqualFold, so 'Ben' and 'ben' collide with a 409. launch() stores the typed names in room.matchNames. room.rosterName does an EqualFold lookup and falls back to the engine's name. It is applied to the post-game score rows in endSession (rooms.go:1761), which feed the winner and '- Ben | k 5 d 2' lines, and to bridged engine chat in pollEngineChat (lobby.go:893). casing_test.go covers 'Ben' chat from, the 409 collision, 'ben' to 'Ben', and the 'late' fallback."
+              },
+              {
+                "criterion": "The winner line renders the map name and the winner's callsign (every tied name) in the shell's yellow via structured spans, built without innerHTML; spans persist in history; other lines are unchanged.",
+                "passed": true,
+                "evidence": "publishSummaryLocked builds []chatSpan with hl on the title, the winner, and every tied name, and text is the concatenation of the spans. chatLine.Spans is stored in history and broadcast through publishLineLocked. The '- name | k d' lines still go through publishCueLocked and have no spans. In shell.js appendChat, plain parts become createTextNode and highlighted parts become span.lb-chat-hl with textContent. Lines without spans use body.textContent = line.text. The CSS rule is .lb-chat-hl { color: #ffb020; }. TestSpansSurviveChatHistory and TestTieSpansHighlightEveryTiedName pass."
+              },
+              {
+                "criterion": "Go and node tests cover case mapping, collisions, spans, escaping and history; go test -race ./internal/rooms and the node shell/join suites pass.",
+                "passed": true,
+                "evidence": "The new Go tests are in casing_test.go, and the existing regress_test.go was updated to reflect.DeepEqual because chatLine now holds a slice. The node tests in play_join_test.js and play_shell_test.js were extended, per the implementor's report. The orchestrator verification log shows both the Go race run and the node suites passing."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/lobby.go",
+                "description": "matchNames is only refreshed at launch(). A late joiner admitted mid-match is not in the list, so their engine-reported name falls back to the engine's lowercase form. This matches the spec's fallback for unrostered late joiners.",
+                "required_fix": "Optional: also append admitted late joiners' typed names to matchNames."
+              },
+              {
+                "severity": "minor",
+                "file": "gateway/internal/rooms/casing_test.go",
+                "description": "The Go tests cover malicious names only indirectly. Escaping is tested in the node mocked-DOM harness, which is acceptable.",
+                "required_fix": "None required."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 93.69,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\L-19\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./cmd/dxx-gateway/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 66.51,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t64.675s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/cmd/dxx-gateway\t1.156s"
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 27.18,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 760.98,
+      "blocked_reason": null,
+      "review": "full"
     }
   ]
 }

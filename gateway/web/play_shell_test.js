@@ -370,6 +370,7 @@ assert.ok(!lobbyHtml.includes('lb-copy-invite') && !lobbyHtml.includes('Copy Inv
 assert.ok(/Mission: <span id="lb-map"><\/span><\/p>\s*<button type="button" id="lb-view-level"[^>]*>View Level<\/button>/.test(lobbyHtml), 'View Level sits right below the Mission');
 assert.ok(/function openLevelView\(/.test(js) && !/copyLobbyInvite/.test(js), 'View Level opens the level viewer modal');
 assert.ok(/\.lb-chat-badge\s*\{/.test(css), 'chat badges have styles');
+assert.ok(/\.lb-chat-hl\s*\{[^}]*color:\s*#ffb020/.test(css), 'highlighted chat parts use the shell yellow');
 assert.ok(/post_game/.test(js) && /Start Next Match/.test(js) && /End Room/.test(js), 'shell.js renders the post-game summary and next-match controls');
 assert.ok(/function openInvite\(/.test(js) && /inviteRoomId/.test(js) && /\/\?lobby=/.test(js), 'invite links use /?lobby=<roomId>');
 assert.ok(/line\.badge/.test(js) && /\[Game\]/.test(require('./play/browser.js').chatLabel({from: 'Ace', text: 'gg', badge: 'Game'})),

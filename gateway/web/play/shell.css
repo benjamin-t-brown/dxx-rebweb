@@ -441,6 +441,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
 .lb-chat-time { color: #999; margin-right: 0.5em; }
 .lb-chat-system { color: var(--accent-teal); }
+.lb-chat-hl { color: #ffb020; }
 .lb-chat-badge { color: #ffb020; font-weight: bold; margin-right: 0.5em; }
 .lb-actions { gap: 10px; }
 

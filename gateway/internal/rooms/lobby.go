@@ -449,7 +449,7 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 		return &Error{http.StatusConflict, "the lobby is full"}
 	}
 	for _, o := range lb.members {
-		if o.name == mem.name {
+		if strings.EqualFold(o.name, mem.name) {
 			return &Error{http.StatusConflict, "that callsign is already in this lobby"}
 		}
 	}
@@ -743,6 +743,26 @@ type chatLine struct {
 	Badge string `json:"badge"`
 	// Cue names the sound a system line asks the client to play.
 	Cue string `json:"cue,omitempty"`
+	// Spans optionally splits Text into parts, some highlighted; the parts
+	// concatenate to Text.
+	Spans []chatSpan `json:"spans,omitempty"`
+}
+
+type chatSpan struct {
+	T  string `json:"t"`
+	Hl bool   `json:"hl,omitempty"`
+}
+
+// rosterName maps a name the engine reported back to the typed callsign of the
+// matching match-roster member (the engine lowercases callsigns), or returns
+// the engine's name when nobody matches.  m.mu must be held.
+func (r *room) rosterName(engine string) string {
+	for _, n := range r.matchNames {
+		if strings.EqualFold(n, engine) {
+			return n
+		}
+	}
+	return engine
 }
 
 // chatHistory is a room's ring of accepted chat lines, guarded by Manager.mu.
@@ -762,7 +782,11 @@ func (m *Manager) publishChatLocked(r *room, from, text, badge string) {
 }
 
 func (m *Manager) publishCueLocked(r *room, from, text, badge, cue string) {
-	line := chatLine{TS: m.deps.Now().UnixMilli(), From: from, Text: text, Badge: badge, Cue: cue}
+	m.publishLineLocked(r, chatLine{From: from, Text: text, Badge: badge, Cue: cue})
+}
+
+func (m *Manager) publishLineLocked(r *room, line chatLine) {
+	line.TS = m.deps.Now().UnixMilli()
 	h := &r.chatHistory
 	if len(h.lines) < chatHistorySize {
 		h.lines = append(h.lines, line)
@@ -866,7 +890,7 @@ func (m *Manager) pollEngineChat(r *room, bridge *engineChat) {
 				since = msg.Seq
 				from, text := cleanChat(msg.From), cleanChat(msg.Text)
 				if from != "" && text != "" {
-					m.publishChatLocked(r, from, text, "Game")
+					m.publishChatLocked(r, r.rosterName(from), text, "Game")
 				}
 			}
 			since = max(since, feed.Seq)
@@ -1204,6 +1228,10 @@ func (m *Manager) launch(r *room, lb *lobby) {
 	// identity may reclaim the slot.
 	for _, who := range lb.launchers {
 		m.rememberRosterLocked(r, who)
+	}
+	r.matchNames = r.matchNames[:0]
+	for _, mem := range lb.members {
+		r.matchNames = append(r.matchNames, mem.name)
 	}
 	for _, mem := range lb.members {
 		token := m.joinTokenLocked(r.id, lb, mem)

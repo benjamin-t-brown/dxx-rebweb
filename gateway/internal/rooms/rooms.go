@@ -327,6 +327,9 @@ type room struct {
 	// Chat history follows the room, while the bridge follows its current process.
 	chatHistory chatHistory
 	engineChat  *engineChat
+	// matchNames are the callsigns as typed in the lobby at launch; names the
+	// engine reports (it lowercases them) are mapped back through this list.
+	matchNames []string
 	// wasLive is true once the dedicated server has reported play; a lobby
 	// opened beside the running match shows "playing" only from then on.
 	wasLive                      bool
@@ -1755,7 +1758,7 @@ func (m *Manager) endSession(now time.Time, r *room) {
 	}
 	scores := make([]matchScore, 0, len(*fin.Players))
 	for _, p := range *fin.Players {
-		row := matchScore{Name: cleanChat(*p.Name), Kills: *p.Kills, Deaths: *p.Deaths}
+		row := matchScore{Name: r.rosterName(cleanChat(*p.Name)), Kills: *p.Kills, Deaths: *p.Deaths}
 		if p.Team != nil {
 			row.Team = cleanChat(*p.Team)
 		}
@@ -1816,27 +1819,47 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 		}
 		return a.Name < b.Name
 	})
-	head := "Game complete!"
-	if title := cleanChat(s.MissionTitle); title != "" {
-		if s.LevelCount > 1 && s.Level > 0 {
-			title += fmt.Sprintf(" level %d", s.Level)
+	var spans []chatSpan
+	add := func(t string, hl bool) {
+		if n := len(spans); n > 0 && spans[n-1].Hl == hl {
+			spans[n-1].T += t
+			return
 		}
-		head = "Game on " + title + " complete!"
+		spans = append(spans, chatSpan{T: t, Hl: hl})
+	}
+	if title := cleanChat(s.MissionTitle); title != "" {
+		add("Game on ", false)
+		add(title, true)
+		if s.LevelCount > 1 && s.Level > 0 {
+			add(fmt.Sprintf(" level %d", s.Level), false)
+		}
+		add(" complete!", false)
+	} else {
+		add("Game complete!", false)
 	}
 	switch {
 	case len(rows) == 0:
 	case s.Winner == "Tie":
-		var names []string
+		add(" Tie: ", false)
+		first := true
 		for _, row := range rows {
 			if row.Kills == rows[0].Kills {
-				names = append(names, row.Name)
+				if !first {
+					add(", ", false)
+				}
+				first = false
+				add(row.Name, true)
 			}
 		}
-		head += " Tie: " + strings.Join(names, ", ")
 	case s.Winner != "":
-		head += " Winner: " + s.Winner
+		add(" Winner: ", false)
+		add(s.Winner, true)
 	}
-	m.publishCueLocked(r, "", head, "", "summary")
+	var head strings.Builder
+	for _, sp := range spans {
+		head.WriteString(sp.T)
+	}
+	m.publishLineLocked(r, chatLine{Text: head.String(), Cue: "summary", Spans: spans})
 	for _, row := range rows {
 		m.publishCueLocked(r, "", fmt.Sprintf("- %s | k %d d %d", row.Name, row.Kills, row.Deaths), "", "summary")
 	}

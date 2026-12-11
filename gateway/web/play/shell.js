@@ -2547,7 +2547,20 @@
 			body.textContent = line.from + ': ' + line.text;
 		} else {
 			item.className = 'lb-chat-line lb-chat-system';
-			body.textContent = line.text;
+			if (Array.isArray(line.spans) && line.spans.length) {
+				// Structured parts become text nodes, so a callsign or map title never parses as markup.
+				for (const part of line.spans) {
+					const text = String((part && part.t) || '');
+					if (part && part.hl) {
+						const hl = document.createElement('span');
+						hl.className = 'lb-chat-hl';
+						hl.textContent = text;
+						body.appendChild(hl);
+					} else
+						body.appendChild(document.createTextNode(text));
+				}
+			} else
+				body.textContent = line.text;
 		}
 		item.appendChild(body);
 		log.appendChild(item);

@@ -24,7 +24,7 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	lobbyChat := func(lc *lobbyConn, wireText, cleanText, from string) chatLine {
 		lc.send(fmt.Sprintf(`{"type":"chat","text":%q}`, wireText))
 		want := line(from, cleanText, "")
-		if got := readChatEvent(t, lc.next("chat")); got != want {
+		if got := readChatEvent(t, lc.next("chat")); !reflect.DeepEqual(got, want) {
 			t.Fatalf("lobby chat = %+v, want %+v", got, want)
 		}
 		return want
@@ -67,12 +67,12 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	// two pilot samples so an echo or a replay of the first sample is observable.
 	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":30,"messages":[{"seq":30,"from":" Bolt\u0007 ","text":" in\u0007 game "}]}`)
 	history = append(history, line("Bolt", "in game", "Game"))
-	if got := readChatEvent(t, guest.next("chat")); got != history[len(history)-1] {
+	if got := readChatEvent(t, guest.next("chat")); !reflect.DeepEqual(got, history[len(history)-1]) {
 		t.Fatalf("bridged pilot line = %+v", got)
 	}
 	fakeWrite(t, h, resp.ID, "chat.json", `{"seq":31,"messages":[{"seq":30,"from":"Bolt","text":"in game"},{"seq":31,"from":"Bolt","text":"last pilot line"}]}`)
 	history = append(history, line("Bolt", "last pilot line", "Game"))
-	if got := readChatEvent(t, guest.next("chat")); got != history[len(history)-1] {
+	if got := readChatEvent(t, guest.next("chat")); !reflect.DeepEqual(got, history[len(history)-1]) {
 		t.Fatalf("second pilot line = %+v", got)
 	}
 	const firstHUD = "{\"callsign\":\"Guest\",\"text\":\"from lobby\"}\n"
@@ -88,7 +88,11 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	h.m.reapOnce(now)
 	guest.waitState("post-game", func(ev map[string]any) bool { return ev["post_game"] == true })
 	for _, text := range []string{"Game on Built-in Campaign level 1 complete! Winner: Ace", "- Ace | k 7 d 2", "- Bolt | k 3 d 5"} {
-		history = append(history, chatLine{TS: now.UnixMilli(), Text: text, Cue: "summary"})
+		line := chatLine{TS: now.UnixMilli(), Text: text, Cue: "summary"}
+		if strings.HasPrefix(text, "Game on ") {
+			line.Spans = []chatSpan{{T: "Game on "}, {T: "Built-in Campaign", Hl: true}, {T: " level 1 complete! Winner: "}, {T: "Ace", Hl: true}}
+		}
+		history = append(history, line)
 	}
 	history = append(history, lobbyChat(guest, "between matches", "between matches", "Guest"))
 	checkHUD(firstHUD)
@@ -171,7 +175,7 @@ func TestLobbyChatHistoryBoundAndAdmission(t *testing.T) {
 	}
 	guest.send(`{"type":"chat","text":"after seating"}`)
 	requireChatHistory(t, guest, want)
-	if got := readChatEvent(t, guest.next("chat")); got != (chatLine{TS: millis.Load(), From: "Guest", Text: "after seating"}) {
+	if got := readChatEvent(t, guest.next("chat")); !reflect.DeepEqual(got, chatLine{TS: millis.Load(), From: "Guest", Text: "after seating"}) {
 		t.Fatalf("unexpected first live line: %+v", got)
 	}
 }
