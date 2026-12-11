@@ -25,7 +25,6 @@
 	</div>
 </div>
 
-<div id="launch-toasts"></div>
 
 <div id="launch">
 	<div id="title-bar">
@@ -301,16 +300,19 @@
 						<label>Map / Mission <select id="cg-mission"></select></label>
 						<label id="cg-level-row">Starting Level <select id="cg-level"></select></label>
 						<div id="cg-map-preview" class="map-preview" aria-label="Interactive map preview">
-							<div class="map-preview-head">
-								<span class="map-preview-title" id="cg-map-title">Map Preview</span>
-								<div class="map-preview-tools">
-									<label class="map-preview-legend-toggle"><input id="cg-map-legend-toggle" type="checkbox" checked> Legend</label>
-									<button type="button" id="cg-map-reset" class="map-preview-reset">Reset View</button>
+							<aside id="cg-powerups" class="lv-powerups cg-powerups" aria-label="Powerup totals"><div id="cg-powerups-inner" class="lv-powerups-inner"></div></aside>
+							<div class="map-preview-main cg-map-main">
+								<div class="map-preview-head">
+									<span class="map-preview-title" id="cg-map-title">Map Preview</span>
+									<div class="map-preview-tools">
+										<label class="map-preview-legend-toggle"><input id="cg-map-legend-toggle" type="checkbox"> Legend</label>
+										<button type="button" id="cg-map-reset" class="map-preview-reset">Reset View</button>
+									</div>
 								</div>
+								<canvas id="cg-map-canvas" class="map-preview-canvas" width="560" height="300" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+								<p id="cg-map-status" class="map-preview-status" role="status">Choose a map to preview it.</p>
+								<ul id="cg-map-legend" class="map-preview-legend" hidden></ul>
 							</div>
-							<canvas id="cg-map-canvas" class="map-preview-canvas" width="560" height="300" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
-							<p id="cg-map-status" class="map-preview-status" role="status">Choose a map to preview it.</p>
-							<ul id="cg-map-legend" class="map-preview-legend" hidden></ul>
 						</div>
 					</div>
 				</div>
@@ -360,6 +362,7 @@
 				<button type="button" id="lb-leave" data-bitmap="3">Leave Lobby</button>
 				<button type="button" id="lb-rejoin" data-bitmap="3" hidden>Rejoin Match</button>
 				<button type="button" id="lb-start" data-bitmap="3" hidden>Start Game</button>
+				<button type="button" id="lb-settings" data-bitmap="3">Settings</button>
 				<button type="button" id="lb-cancel" data-bitmap="3" hidden>Cancel Lobby</button>
 			</div>
 		</div>
@@ -380,16 +383,23 @@
 			<button type="button" class="modal-close" data-close="level-modal" aria-label="Close">&times;</button>
 			<h2 data-bitmap="3">Level Viewer</h2>
 			<div id="lv-map-preview" class="map-preview" aria-label="Interactive map preview">
-				<div class="map-preview-head">
-					<span class="map-preview-title" id="lv-map-title">Map Preview</span>
-					<div class="map-preview-tools">
-						<label class="map-preview-legend-toggle"><input id="lv-map-legend-toggle" type="checkbox" checked> Legend</label>
-						<button type="button" id="lv-map-reset" class="map-preview-reset">Reset View</button>
+				<aside id="lv-powerups" class="lv-powerups" aria-label="Powerup totals"><div id="lv-powerups-inner" class="lv-powerups-inner"></div></aside>
+				<div class="map-preview-main lv-main">
+					<div class="map-preview-head">
+						<span class="map-preview-title" id="lv-map-title">Map Preview</span>
+						<div class="map-preview-tools">
+							<label class="map-preview-legend-toggle"><input id="lv-map-legend-toggle" type="checkbox"> Legend</label>
+							<button type="button" id="lv-map-reset" class="map-preview-reset">Reset View</button>
+						</div>
 					</div>
+					<div class="lv-body">
+						<div class="lv-canvas-wrap">
+							<canvas id="lv-map-canvas" class="map-preview-canvas" width="960" height="515" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
+						</div>
+					</div>
+					<p id="lv-map-status" class="map-preview-status" role="status">Loading map preview...</p>
+					<ul id="lv-map-legend" class="map-preview-legend" hidden></ul>
 				</div>
-				<canvas id="lv-map-canvas" class="map-preview-canvas" width="960" height="515" tabindex="0" aria-label="Interactive 3D automap preview: drag to orbit, right-drag to pan, wheel to zoom, double-click to reset"></canvas>
-				<p id="lv-map-status" class="map-preview-status" role="status">Loading map preview...</p>
-				<ul id="lv-map-legend" class="map-preview-legend" hidden></ul>
 			</div>
 			<div class="modal-actions"><button type="button" id="lv-ok" data-bitmap="3">Okay</button></div>
 		</div>
@@ -546,6 +556,15 @@
 				</div>
 			</div>
 		</div>
+</div>
+
+<div id="notice-modal" class="modal" hidden role="alertdialog" aria-modal="true" aria-label="Lobby" aria-describedby="notice-text">
+<div class="modal-box about-box">
+	<button type="button" class="modal-close" data-close="notice-modal" aria-label="Close">&times;</button>
+	<h2 id="notice-title" data-bitmap="3">Lobby</h2>
+	<p id="notice-text"></p>
+	<div class="modal-actions"><button type="button" id="notice-ok" data-bitmap="3">Okay</button></div>
+</div>
 </div>
 
 <script src="/missions.js"></script>

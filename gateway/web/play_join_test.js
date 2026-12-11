@@ -285,8 +285,8 @@ async function liveJoinCheckScenario() {
 	joinButton(shell, 'Live Blocked').listeners.click({stopPropagation() {}});
 	await wait();
 	assert.strictEqual(scripts.length, 0, 'a refused newcomer does not boot the engine');
-	const toast = el('launch-toasts').children[el('launch-toasts').children.length - 1];
-	assert.ok(/wait for the next round/.test(toast.textContent), toast.textContent);
+	assert.strictEqual(el('notice-modal').hidden, false, 'the refusal opens the notice modal');
+	assert.ok(/wait for the next round/.test(el('notice-text').textContent), el('notice-text').textContent);
 
 	// A rostered player is admitted by the same check and boots normally.
 	replies.joinCheck = () => ({status: 200, body: {admitted: true}});
@@ -873,6 +873,88 @@ async function guestLobbyShell(name, beforeShell) {
 	return Object.assign(shell, {ws});
 }
 
+// The Level Viewer's powerup totals panel: rows per label in category order with colour keys, a total, 'No powerups',
+// the loading/error text, and a clean slate after the viewer closes.
+async function levelViewerPowerupPanel() {
+	const pu = (id, key, label) => ({id, key, label, segnum: 0, pos: {x: 0, y: 0, z: 0}});
+	let current = {powerups: [pu(23, 'special', 'Cloak'), pu(13, 'primary', 'Vulcan Cannon'), pu(13, 'primary', 'Vulcan Cannon'),
+		pu(11, 'secondary', 'Concussion x4'), pu(99, 'other', 'Powerup 99'), pu(2, 'defensive', 'Shield Boost')],
+		segments: [], vertices: [], playerStarts: [], energyCenters: [], warnings: []};
+	let fail = null;
+	const shell = await hostedLobbyShell((sandbox) => {
+		sandbox.DxxMapParser.createLevelLoader = () => ({
+			load: async () => { if (fail) throw new Error(fail); return current; },
+			invalidate() {},
+		});
+	});
+	const {el} = shell;
+	await shell.settle();
+	el('lb-view-level').listeners.click();
+	const panel = el('lv-powerups-inner');
+	assert.ok(/Powerups/.test(panel.textContent) && /Loading/.test(panel.textContent), 'the panel follows the loading status: ' + panel.textContent);
+	await shell.settle();
+	const list = panel.children.find((c) => c.className === 'lv-powerups-list');
+	assert.ok(list, 'the panel lists the powerups');
+	assert.deepStrictEqual(list.children.map((li) => li.children[0].textContent + ' ' + li.children[1].textContent),
+		['Concussion x4 1', 'Vulcan Cannon 2', 'Cloak 1', 'Shield Boost 1', 'Powerup 99 1'], 'missiles first, then primaries, then the rest');
+	assert.deepStrictEqual(list.children.map((li) => li.dataset.key), ['secondary', 'primary', 'special', 'defensive', 'other']);
+	assert.ok(list.children.every((li) => li.classes.has('map-preview-legend-item')), 'rows reuse the legend colour markers');
+	assert.strictEqual(panel.children[panel.children.length - 1].textContent, 'Total 6', 'a total line');
+	el('lv-ok').listeners.click();
+	assert.strictEqual(panel.children.length, 0, 'closing the viewer clears the panel');
+	el('lb-view-level').listeners.click();
+	assert.ok(panel.children.some((c) => c.className === 'lv-powerups-list'), 'reopening repaints the same level');
+	el('lv-ok').listeners.click();
+	assert.strictEqual(panel.children.length, 0);
+
+	current = {powerups: [], segments: [], vertices: [], playerStarts: [], energyCenters: [], warnings: []};
+	const empty = await hostedLobbyShell((sandbox) => {
+		sandbox.DxxMapParser.createLevelLoader = () => ({load: async () => current, invalidate() {}});
+	});
+	empty.el('lb-view-level').listeners.click();
+	await empty.settle();
+	assert.ok(/No powerups/.test(empty.el('lv-powerups-inner').textContent), 'an empty level says No powerups');
+
+	fail = 'Retail data missing';
+	const broken = await hostedLobbyShell((sandbox) => {
+		sandbox.DxxMapParser.createLevelLoader = () => ({load: async () => { throw new Error(fail); }, invalidate() {}});
+	});
+	broken.el('lb-view-level').listeners.click();
+	await broken.settle();
+	assert.ok(/Retail data missing/.test(broken.el('lv-powerups-inner').textContent), 'a load error shows in the panel');
+}
+
+// Create Game's Powerups panel: the same rows as the Level Viewer for the selected level, empty once the form closes.
+async function createGamePowerupPanel() {
+	const pu = (id, key, label) => ({id, key, label, segnum: 0, pos: {x: 0, y: 0, z: 0}});
+	const level = {powerups: [pu(23, 'special', 'Cloak'), pu(13, 'primary', 'Vulcan Cannon'), pu(45, 'secondary', 'Earthshaker')],
+		segments: [], vertices: [], playerStarts: [], energyCenters: [], warnings: []};
+	const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}), undefined, undefined, undefined, (sandbox) => {
+		sandbox.DxxMapParser.createLevelLoader = () => ({load: async () => level, invalidate() {}});
+	});
+	const {el} = shell;
+	await shell.settle();
+	await new Promise((r) => setTimeout(r, 20));
+	const panel = el('cg-powerups-inner');
+	assert.strictEqual(panel.children.length, 0, 'the panel is empty before the form opens');
+	el('btn-create').listeners.click();
+	await shell.settle();
+	const list = panel.children.find((c) => c.className === 'lv-powerups-list');
+	assert.ok(list, 'the Create Game panel lists the powerups: ' + panel.textContent);
+	assert.deepStrictEqual(list.children.map((li) => li.children[0].textContent + ' ' + li.children[1].textContent),
+		['Earthshaker 1', 'Vulcan Cannon 1', 'Cloak 1'], 'missiles first, then primaries, then the rest');
+	assert.strictEqual(panel.children[0].textContent, 'Powerups');
+	assert.strictEqual(panel.children[panel.children.length - 1].textContent, 'Total 3');
+	assert.strictEqual(el('cg-map-legend-toggle').checked, false, 'the Create Game legend starts unchecked');
+	assert.strictEqual(el('cg-map-legend').hidden, true, 'and hidden');
+	assert.strictEqual(el('lv-map-legend-toggle').checked, false, 'the Level Viewer legend starts unchecked');
+	el('cg-cancel').listeners.click();
+	assert.strictEqual(el('create-modal').hidden, true);
+	assert.strictEqual(panel.children.length, 0, 'closing the form clears the panel');
+	el('btn-create').listeners.click();
+	assert.ok(panel.children.some((c) => c.className === 'lv-powerups-list'), 'reopening repaints it');
+}
+
 async function lobbyScenarios() {
 	// Create Game waits in the lobby by default: no engine, no fullscreen, and the creator's socket claims the host role.
 	{
@@ -919,6 +1001,7 @@ async function lobbyScenarios() {
 		shell.docListeners.keydown({key: 'Escape', target: {}, preventDefault() {}, stopPropagation() {}});
 		assert.strictEqual(el('level-modal').hidden, true, 'Esc closes only the level viewer');
 		assert.strictEqual(shell.sockets[0].readyState < 2, true, 'the lobby stays connected');
+		assert.strictEqual(el('lv-powerups-inner').children.length, 0, 'the powerup panel is cleared when the viewer closes');
 
 		// The host's Edit Game button reopens the Create Game window on this lobby: the same form, filled in and saved with a PATCH.
 		assert.strictEqual(el('lb-edit').hidden, false, 'the host sees Edit Game');
@@ -1079,14 +1162,31 @@ async function lobbyScenarios() {
 
 	// A kick or a closed lobby ends the window with the gateway's message.
 	{
-		for (const ev of [{type: 'kicked', message: 'The host removed you from the lobby.'}, {type: 'closed', message: 'The lobby was closed.'}]) {
+		for (const ev of [{type: 'kicked', message: 'The host kicked you from the lobby.'}, {type: 'closed', message: 'The host ended the lobby.'}, {type: 'closed', message: 'The lobby was closed.'}]) {
 			const shell = await guestLobbyShell('Lobby Open');
 			shell.ws.open();
 			shell.ws.receive(lobbyState({id: 'room-open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}]}));
 			shell.ws.receive(ev);
 			assert.strictEqual(shell.el('lobby-modal').hidden, true, ev.type + ' closes the window');
-			const toast = shell.el('launch-toasts').children[shell.el('launch-toasts').children.length - 1];
-			assert.strictEqual(toast.textContent, ev.message, ev.type + ' says why');
+			assert.strictEqual(shell.el('notice-modal').hidden, false, ev.type + ' shows the notice modal');
+			assert.strictEqual(shell.el('notice-text').textContent, ev.message, ev.type + ' says why');
+			shell.el('notice-ok').listeners.click();
+			assert.strictEqual(shell.el('notice-modal').hidden, true, 'Okay dismisses the notice');
+		}
+
+		// Presence lines are passive: dimmer class, no chat blip.
+		{
+			const shell = await guestLobbyShell('Lobby Open');
+			shell.ws.open();
+			shell.ws.receive(lobbyState({id: 'room-open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}]}));
+			const log = shell.el('lb-chat-log');
+			const before = log.children.length;
+			shell.ws.receive({type: 'chat', ts: 1, from: '', text: 'Zed joined the lobby.', badge: '', cue: 'presence'});
+			assert.strictEqual(log.children.length, before + 1, 'the presence line is appended');
+			const item = log.children[log.children.length - 1];
+			assert.ok(item.classes.has('lb-chat-presence'), 'it renders in the passive style');
+			shell.ws.receive({type: 'chat', ts: 2, from: 'Host', text: 'hi', badge: ''});
+			assert.ok(!log.children[log.children.length - 1].classes.has('lb-chat-presence'), 'ordinary chat is not passive');
 		}
 	}
 
@@ -1094,9 +1194,41 @@ async function lobbyScenarios() {
 	{
 		const shell = await guestLobbyShell('Lobby Open');
 		shell.ws.drop();
-		const toast = shell.el('launch-toasts').children[shell.el('launch-toasts').children.length - 1];
-		assert.strictEqual(toast.textContent, 'Could not join the lobby.', 'a socket that never sent state is reported');
+		assert.strictEqual(shell.el('notice-modal').hidden, false, 'the failure opens the notice modal');
+		assert.strictEqual(shell.el('notice-text').textContent, 'Could not join the lobby.', 'a socket that never sent state is reported');
 		assert.strictEqual(shell.el('lobby-modal').hidden, true);
+	}
+
+	// A notice raised over the open Create Game form leaves it (and what was typed) in place; Okay dismisses only the notice.
+	{
+		const shell = await guestLobbyShell('Lobby Open');
+		shell.el('btn-create').listeners.click();
+		shell.el('cg-name').value = 'Half Typed';
+		shell.el('notice-modal').hidden = true;
+		shell.ws.drop();
+		assert.strictEqual(shell.el('notice-modal').hidden, false, 'the notice appears');
+		assert.strictEqual(shell.el('create-modal').hidden, false, 'Create Game stays open under the notice');
+		assert.strictEqual(shell.el('cg-name').value, 'Half Typed', 'and keeps what was typed');
+		shell.el('notice-ok').listeners.click();
+		assert.strictEqual(shell.el('notice-modal').hidden, true, 'Okay dismisses the notice');
+		assert.strictEqual(shell.el('create-modal').hidden, false, 'Create Game is still open after Okay');
+		assert.strictEqual(shell.el('cg-name').value, 'Half Typed');
+	}
+
+	// An unlisted game's invite link is shown as text in the notice modal.
+	{
+		const shell = makeShell(Object.assign({}, BASE_CFG, {rooms_enabled: true, rooms: ROOMS}));
+		await shell.settle();
+		await new Promise((r) => setTimeout(r, 20));
+		shell.el('btn-create').listeners.click();
+		shell.replies.rooms = () => ({status: 200, body: {id: 'room-u1', name: 'Hidden', game: 'd2x', ws_url: '/ws/game/room-u1', invite_url: 'https://play.test/?lobby=room-u1'}});
+		shell.el('cg-lobby').checked = false;
+		shell.el('cg-name').value = 'Hidden';
+		await shell.el('create-form').listeners.submit({preventDefault() {}});
+		await shell.settle();
+		assert.strictEqual(shell.el('notice-modal').hidden, false, 'the invite notice opens');
+		assert.ok(shell.el('notice-text').textContent.includes('https://play.test/?lobby=room-u1'), 'the notice shows the URL as text');
+		assert.strictEqual(shell.el('notice-text').innerHTML, undefined, 'it is set as text, not markup');
 	}
 }
 
@@ -1542,7 +1674,7 @@ async function roomExitScenarios() {
 		assert.strictEqual(gone.el('password-modal').hidden, true);
 		assert.strictEqual(gone.sockets.length, 0);
 		assert.deepStrictEqual(gone.navigation, [['replace', '/']]);
-		assert.match(gone.el('launch-toasts').children[0].textContent, /closed/);
+		assert.match(gone.el('notice-text').textContent, /closed/);
 	}
 	const closed = await reenter(200);
 	closed.sockets[0].receive({type: 'closed', message: 'The lobby was closed.'});
@@ -1551,7 +1683,7 @@ async function roomExitScenarios() {
 
 	cached.sockets[0].drop();
 	assert.strictEqual(cached.el('lobby-modal').hidden, true);
-	assert.match(cached.el('launch-toasts').children[0].textContent, /Could not join the lobby/);
+	assert.match(cached.el('notice-text').textContent, /Could not join the lobby/);
 	assert.deepStrictEqual(cached.navigation, [['replace', '/']], 'a refused socket clears the invite in place');
 }
 
@@ -1578,7 +1710,7 @@ async function matchLobbyScenarios() {
 	const state = (shell, host, phase, extra) => shell.sockets[0].receive(Object.assign({type: 'state', name: 'Live Match', game: 'd2x', mode: 'anarchy',
 		level: 1, kill_goal: 0, time_limit: 0, max_players: 8, host: host, state: phase,
 		players: [{slot: 1, name: 'Ace', host: host === 'Ace'}, {slot: 2, name: 'Rival', host: host === 'Rival'}]}, extra || {}));
-	const toasts = (shell) => shell.el('launch-toasts').children.map((c) => c.textContent).join('|');
+	const toasts = (shell) => shell.el('notice-text').textContent;
 
 	// The host's lobby link opens the lobby window on the live room, read-only, with Rejoin.
 	{
@@ -1683,7 +1815,8 @@ async function matchLobbyScenarios() {
 		state(shell, 'Ace', 'playing');
 		shell.sockets[0].receive({type: 'closed', message: 'The lobby was closed.'});
 		assert.strictEqual(shell.el('lobby-modal').hidden, true);
-		assert.ok(/closed/.test(toasts(shell)), toasts(shell));
+		assert.strictEqual(shell.el('notice-modal').hidden, false, 'the notice modal explains');
+		assert.strictEqual(shell.el('notice-text').textContent, 'The lobby was closed.');
 	}
 
 	// An unknown room (404) toasts and opens no window.
@@ -2182,10 +2315,13 @@ async function countdownScenarios() {
 		audio.played.length = 0;
 		say({text: 'Game is starting...'});
 		say({text: 'Game complete! Winner: Host', cue: 'summary'});
-		say({text: '- Host | k 7 d 2', cue: 'summary'});
+		say({text: '- Host | k/d 7/2', cue: 'summary'});
 		assert.deepStrictEqual(audio.played, [], 'the intro and summary lines play no sound');
-		assert.deepStrictEqual(lineText(el).slice(-3), ['Game is starting...', 'Game complete! Winner: Host', '- Host | k 7 d 2'], 'they render without a callsign');
+		assert.deepStrictEqual(lineText(el).slice(-3), ['Game is starting...', 'Game complete! Winner: Host', '- Host | k/d 7/2'], 'they render without a callsign');
 		assert.ok(el('lb-chat-log').children.slice(-3).every((c) => c.classes.has('lb-chat-system')), 'as system lines');
+		audio.played.length = 0;
+		say({text: 'Ace joined the lobby.', cue: 'presence'});
+		assert.deepStrictEqual(audio.played, [], 'a presence line plays no chat blip (the roster diff sounds join1)');
 		audio.played.length = 0;
 		el('lb-chat-log').textContent = '';
 		say({text: 'Countdown cancelled by the host.'});
@@ -2196,14 +2332,14 @@ async function countdownScenarios() {
 		const evil = '<img src=x onerror=1>';
 		const spans = [{t: 'Game on '}, {t: 'Hydros2', hl: true}, {t: ' complete! Tie: '}, {t: 'Ben', hl: true}, {t: ', '}, {t: evil, hl: true}];
 		say({text: 'Game on Hydros2 complete! Tie: Ben, ' + evil, cue: 'summary', spans});
-		say({text: '- Ben | k 5 d 2', cue: 'summary'});
+		say({text: '- Ben | k/d 5/2', cue: 'summary'});
 		const [hlLine, plainLine] = el('lb-chat-log').children;
 		const body = hlLine.children[hlLine.children.length - 1];
 		assert.deepStrictEqual(body.children.filter((c) => c.classes.has('lb-chat-hl')).map((c) => c.textContent), ['Hydros2', 'Ben', evil], 'exactly the highlighted parts carry the class');
 		assert.strictEqual(body.textContent, 'Game on Hydros2 complete! Tie: Ben, ' + evil, 'the rendered text is the plain text, literal');
 		assert.ok(body.children.every((c) => c.tag !== 'img'), 'no element is built from a name');
 		assert.strictEqual(plainLine.children[plainLine.children.length - 1].children.length, 0, 'a line without spans is one text run');
-		assert.strictEqual(plainLine.children[plainLine.children.length - 1].textContent, '- Ben | k 5 d 2');
+		assert.strictEqual(plainLine.children[plainLine.children.length - 1].textContent, '- Ben | k/d 5/2');
 		ws.receive({type: 'chat_history', messages: [{ts: CHAT_TS, from: '', text: 'Game on M complete! Winner: Ben', badge: '', cue: 'summary', spans: [{t: 'Game on '}, {t: 'M', hl: true}, {t: ' complete! Winner: '}, {t: 'Ben', hl: true}]}]});
 		assert.strictEqual(el('lb-chat-log').children[0].children.slice(-1)[0].children.filter((c) => c.classes.has('lb-chat-hl')).length, 2, 'history spans render too');
 		// The roster and chat keep the typed capital.
@@ -2222,6 +2358,29 @@ async function countdownScenarios() {
 		assert.strictEqual(el('lb-wait').textContent, 'Host reconnecting…');
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
 		assert.strictEqual(el('lb-wait').textContent, 'Waiting for host to start...');
+	}
+
+	// A lobby member watching a live match hears game_complete.wav once when it ends; late openers and players in the match do not.
+	{
+		const audio = audioRecorder();
+		const shell = await guestLobbyShell('Lobby Open', audio.install);
+		const {el, ws} = shell;
+		ws.open();
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'postgame', post_game: true}));
+		assert.deepStrictEqual(audio.played, [], 'a window first opened in post-game plays nothing');
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'playing'}));
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'playing'}));
+		assert.ok(!audio.played.includes('game_complete.wav'), 'no sound while the match runs');
+		audio.played.length = 0;
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'postgame', post_game: true}));
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'postgame', post_game: true}));
+		assert.deepStrictEqual(audio.played, ['game_complete.wav'], 'the match end plays game_complete.wav once');
+		// A player whose lobby window is not up (in the engine) hears nothing.
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'playing'}));
+		audio.played.length = 0;
+		el('lobby-modal').hidden = true;
+		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', state: 'postgame', post_game: true}));
+		assert.deepStrictEqual(audio.played, [], 'no lobby window, no sound');
 	}
 
 	// The host's Start button is Cancel Countdown while the gateway counts down, and Cancel releases the gesture.
@@ -2306,7 +2465,7 @@ async function resumeScenarios() {
 		const shell = await boot((sh) => { sh.session.set('dxx.lastRoom', 'open'); sh.replies.joinCheck = () => ({status: 409, body: {error: 'no'}}); });
 		assert.strictEqual(shell.el('resume-modal').hidden, true, 'a refused join shows no prompt');
 		assert.strictEqual(shell.session.has('dxx.lastRoom'), false);
-		assert.strictEqual(shell.el('launch-toasts').children.length, 0, 'and says nothing');
+		assert.strictEqual(shell.el('notice-text').textContent, '', 'and says nothing');
 	}
 	{
 		const shell = await boot((sh) => sh.session.set('dxx.lastRoom', 'gone-room'));
@@ -2359,9 +2518,74 @@ async function resumeScenarios() {
 	}
 }
 
+// L-29: the lobby's Settings button opens the player's Settings & Controls over the lobby.
+async function lobbySettingsScenarios() {
+	const esc = (shell) => shell.docListeners.keydown({key: 'Escape', code: 'Escape', target: {}, preventDefault() {}, stopPropagation() {}});
+	const players = [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}];
+
+	// Present for guests and the host in staging, live and post-game phases.
+	for (const role of ['guest', 'host']) {
+		const shell = role === 'host' ? await hostedLobbyShell() : await guestLobbyShell('Lobby Open');
+		const {el, ws} = shell;
+		ws.open();
+		const base = role === 'host' ? {} : {id: 'room-open', host: 'Host', players};
+		for (const phase of [{state: 'staging'}, {state: 'playing'}, {state: 'postgame', post_game: true}]) {
+			ws.receive(lobbyState(Object.assign({}, base, phase)));
+			assert.notStrictEqual(el('lb-settings').hidden, true, role + ' sees Settings in ' + phase.state);
+		}
+	}
+
+	const shell = await guestLobbyShell('Lobby Open');
+	const {el, ws} = shell;
+	ws.open();
+	ws.receive(lobbyState({id: 'room-open', host: 'Host', players}));
+	el('lb-settings').listeners.click();
+	assert.strictEqual(el('settings-modal').hidden, false, 'Settings opens');
+	assert.ok(el('settings-modal').classes.has('over-lobby'), 'Settings stacks above the lobby');
+	assert.strictEqual(el('lobby-modal').hidden, false, 'the lobby stays open');
+	assert.strictEqual(ws.readyState, 1, 'the lobby socket stays connected');
+	ws.receive({type: 'chat', ts: CHAT_TS, from: 'Host', text: 'still here'});
+	const lines = el('lb-chat-log').children;
+	assert.strictEqual(lines[lines.length - 1].children[1].textContent, 'Host: still here', 'chat keeps updating underneath');
+
+	// Escape and the X close only Settings.
+	esc(shell);
+	assert.strictEqual(el('settings-modal').hidden, true, 'Escape closes Settings');
+	assert.strictEqual(el('lobby-modal').hidden, false, 'Escape never leaves the lobby');
+	assert.strictEqual(ws.readyState, 1);
+	el('lb-settings').listeners.click();
+	for (const btn of shell.sandbox.document.querySelectorAll('.modal-close'))
+		if (btn.dataset && btn.dataset.close === 'settings-modal' && btn.listeners.click)
+			btn.listeners.click();
+	assert.strictEqual(el('lobby-modal').hidden, false, 'closing Settings returns to the lobby');
+
+	// A match start closes Settings before the engine boots.
+	el('lb-settings').listeners.click();
+	ws.receive({type: 'starting', ws_url: '/ws/game/room-open', token: 'tok'});
+	assert.strictEqual(el('settings-modal').hidden, true, 'starting closes Settings');
+	assert.strictEqual(el('lobby-modal').hidden, true);
+	await shell.settle();
+	assert.strictEqual(shell.scripts.length, 1, 'the engine boots');
+
+	// A kick or a closed lobby closes Settings and shows the notice.
+	for (const ev of [{type: 'kicked', message: 'The host kicked you.'}, {type: 'closed', message: 'The lobby was closed.'}]) {
+		const s = await guestLobbyShell('Lobby Open');
+		s.ws.open();
+		s.ws.receive(lobbyState({id: 'room-open', host: 'Host', players}));
+		s.el('lb-settings').listeners.click();
+		s.ws.receive(ev);
+		assert.strictEqual(s.el('settings-modal').hidden, true, ev.type + ' closes Settings');
+		assert.strictEqual(s.el('notice-modal').hidden, false, ev.type + ' shows the notice');
+		assert.strictEqual(s.el('notice-text').textContent, ev.message);
+	}
+}
+
 async function run() {
+	await lobbySettingsScenarios();
 	await listingStreamScenarios();
 	await lobbyScenarios();
+	await levelViewerPowerupPanel();
+	await createGamePowerupPanel();
 	await countdownScenarios();
 	await resumeScenarios();
 	await passwordScenarios();

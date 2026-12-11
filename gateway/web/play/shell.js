@@ -988,7 +988,11 @@
 		syncServerBrowser();
 		document.body.classList.add('in-game');
 		launch.classList.add('hidden');
+		// An open notice (an unlisted game's invite link) outlives the launcher until the player says Okay.
+		const keepNotice = !$('notice-modal').hidden;
 		closeModals();
+		if (keepNotice)
+			$('notice-modal').hidden = false;
 		setBootStatus('Loading…');
 		const args = ['-hogdir', '/data', '-net-smooth-ms', String(Number(store.getItem('dxx.smooth') || 60))]
 			.concat(DxxShareware.engineArgs(game, cachedSizes));
@@ -1185,7 +1189,7 @@
 	// return this player to the persistent post-game lobby.
 	function bootAfterGesture(join, name, room) {
 		if (importing) {
-			lobbyToast(2, 'Wait for the pilot import to finish before launching.');
+			showNotice('Wait for the pilot import to finish before launching.', 'Notice');
 			return;
 		}
 		audioSetup();
@@ -1258,7 +1262,7 @@
 		if (attempt)
 			s = Object.assign({}, s, {room: true, rejoin: attempt});
 		if (importing) {
-			lobbyToast(2, 'Wait for the pilot import to finish before joining.');
+			showNotice('Wait for the pilot import to finish before joining.', 'Join Game');
 			return;
 		}
 		// Choosing a live server supersedes any in-flight protected lobby exchange.
@@ -1285,7 +1289,7 @@
 			if (!check.ok) {
 				if (taken)
 					leaveFullscreen(taken);
-				lobbyToast(1, check.error);
+				showNotice(check.error, 'Join Game');
 				return;
 			}
 		}
@@ -1383,7 +1387,7 @@
 				return;
 			if (st && st.verified)
 				return proceed();
-			lobbyToast(2, 'This game requires a verified Discord login. Redirecting to sign in...');
+			showNotice('This game requires a verified Discord login. Redirecting to sign in...', 'Join Game');
 			location.href = '/auth/discord/login?next=' + encodeURIComponent(location.pathname + location.search);
 		}).catch(proceed);
 	}
@@ -1598,6 +1602,74 @@
 		return levelLoader;
 	}
 
+	// The powerup totals panel left of a map preview (the Level Viewer's and Create Game's).  Each remembers the last
+	// level or message so a reopened window, whose same-level request is not repeated, repaints.
+	const POWERUP_PANELS = {
+		lv: {box: 'lv-powerups-inner', isOpen: function () { return levelViewOpen; },
+			state: {level: null, message: 'Loading map preview...', error: false}},
+		cg: {box: 'cg-powerups-inner', isOpen: function () { return !$('create-modal').hidden; },
+			state: {level: null, message: 'Choose a map to preview it.', error: false}},
+	};
+
+	function renderPowerupPanel(kind, open) {
+		const panel = POWERUP_PANELS[kind];
+		const box = panel && $(panel.box);
+		if (!box)
+			return;
+		box.textContent = '';
+		if (open === undefined)
+			open = panel.isOpen();
+		if (!open)
+			return;
+		const state = panel.state;
+		const title = document.createElement('h3');
+		title.className = 'lv-powerups-title';
+		title.textContent = 'Powerups';
+		box.appendChild(title);
+		const note = function (text, err) {
+			const p = document.createElement('p');
+			p.className = 'lv-powerups-note' + (err ? ' err' : '');
+			p.textContent = text;
+			box.appendChild(p);
+		};
+		if (!state.level || typeof DxxMapParser === 'undefined' || !DxxMapParser.summarizePowerups)
+			return note(state.message, state.error);
+		const summary = DxxMapParser.summarizePowerups(state.level);
+		if (!summary.total)
+			return note('No powerups');
+		const list = document.createElement('ul');
+		list.className = 'lv-powerups-list';
+		for (const group of summary.groups) {
+			for (const row of group.rows) {
+				const li = document.createElement('li');
+				li.className = 'map-preview-legend-item lv-powerup-row';
+				li.dataset.key = group.key;
+				const name = document.createElement('span');
+				name.textContent = row.label;
+				const count = document.createElement('span');
+				count.textContent = String(row.count);
+				li.appendChild(name);
+				li.appendChild(count);
+				list.appendChild(li);
+			}
+		}
+		box.appendChild(list);
+		const total = document.createElement('p');
+		total.className = 'lv-powerups-total';
+		total.textContent = 'Total ' + summary.total;
+		box.appendChild(total);
+	}
+
+	function setPowerupPanel(kind, level, message, error) {
+		const panel = POWERUP_PANELS[kind];
+		if (!panel)
+			return;
+		panel.state.level = level;
+		panel.state.message = message;
+		panel.state.error = !!error;
+		renderPowerupPanel(kind);
+	}
+
 	function attachPreview(kind, elements, view, keepView) {
 		const existing = previewControllers.get(kind);
 		if (existing)
@@ -1649,17 +1721,23 @@
 		const loader = mapLoader();
 		if (!loader) {
 			controller.setMessage('Map preview unavailable; the preview scripts did not load.', 'error');
+			setPowerupPanel(kind, null, 'Map preview unavailable.', true);
 			return;
 		}
-		controller.setBusy('Loading ' + title + (level > 1 ? ' level ' + level : '') + '...');
+		const busy = 'Loading ' + title + (level > 1 ? ' level ' + level : '') + '...';
+		controller.setBusy(busy);
+		setPowerupPanel(kind, null, busy, false);
 		loader.load({game: request.game, mission: request.mission || '', level: level}).then(function (parsed) {
 			if (previewTokens.get(kind) !== token)
 				return;
 			controller.setLevel(parsed);
+			setPowerupPanel(kind, parsed, '', false);
 		}, function (error) {
 			if (previewTokens.get(kind) !== token)
 				return;
-			controller.setMessage(error && error.message || 'This map could not be previewed.', 'error');
+			const message = error && error.message || 'This map could not be previewed.';
+			controller.setMessage(message, 'error');
+			setPowerupPanel(kind, null, message, true);
 		});
 	}
 
@@ -1716,6 +1794,7 @@
 		levelViewOpen = true;
 		$('level-modal').hidden = false;
 		refreshLevelView(st);
+		renderPowerupPanel('lv', true);
 		// The preview now has its displayed size: sync the canvas buffer before the ResizeObserver's first tick.
 		const preview = previewControllers.get('lv');
 		if (preview && typeof preview.render === 'function')
@@ -1725,6 +1804,7 @@
 	function closeLevelView() {
 		levelViewOpen = false;
 		$('level-modal').hidden = true;
+		renderPowerupPanel('lv', false);
 	}
 
 	// The Server Browser details row carries its own preview, with the view the
@@ -1743,7 +1823,7 @@
 		legendLabel.className = 'map-preview-legend-toggle';
 		const legendToggle = document.createElement('input');
 		legendToggle.type = 'checkbox';
-		legendToggle.checked = true;
+		legendToggle.checked = false;
 		const legendText = document.createElement('span');
 		legendText.textContent = 'Legend';
 		legendLabel.appendChild(legendToggle);
@@ -1897,7 +1977,7 @@
 
 	function openCreate() {
 		if (importing) {
-			lobbyToast(2, 'Wait for the pilot import to finish before creating a game.');
+			showNotice('Wait for the pilot import to finish before creating a game.', 'Create Game');
 			return;
 		}
 		if (!roomOptions().browser_retail) {
@@ -1936,6 +2016,7 @@
 		setEditMode(false);
 		$('create-modal').hidden = true;
 		setFormError('cg-error', '');
+		renderPowerupPanel('cg', false);
 	}
 
 	function openEditGame() {
@@ -1968,6 +2049,7 @@
 		$('cg-login-row').hidden = true;
 		setFormError('cg-error', '');
 		$('create-modal').hidden = false;
+		renderPowerupPanel('cg', true);
 	}
 
 	// Saves the edited game: one PATCH carries the map, level and every setting the gateway lets a host change.
@@ -2030,6 +2112,7 @@
 		$('cg-login-row').hidden = !webConfig.login_enabled;
 		setFormError('cg-error', '');
 		openModal('create-modal');
+		renderPowerupPanel('cg', true);
 		// The preview now has its displayed size: sync the canvas buffer before the ResizeObserver's first tick.
 		const preview = previewControllers.get('cg');
 		if (preview && typeof preview.render === 'function')
@@ -2087,7 +2170,7 @@
 				openLobbyWindow(room, room.token, room.host_token);
 			} else {
 				if (room.invite_url)
-					lobbyToast(2, 'Unlisted game. Share this invite link: ' + room.invite_url);
+					showNotice('Unlisted game. Share this invite link: ' + room.invite_url, 'Create Game');
 				// Fullscreen waits for the room to exist, so a refused create never flashes it.  A lobby takes none: its host's Start click does.
 				gestureSetup(launchFullscreen());
 				bootAfterGesture(DxxBrowser.joinUrl({ws_url: room.ws_url}, location, room.token), room.name, {id: room.id, gatewayRoom: true});
@@ -2104,8 +2187,6 @@
 
 	// The lobby window this page shows, if any.  While it is open, its socket is the only game connection, and the
 	// engine has not booted.  The host's Start (or the server's starting event) leaves the lobby and boots.
-	const lobbyToast = DxxVote.createToaster(document, $('launch-toasts'));
-
 	function clearLobbyLink() {
 		try { history.replaceState(null, '', '/'); } catch (e) { /* no history API */ }
 	}
@@ -2116,7 +2197,7 @@
 			endLobby(message, 2);
 			return;
 		}
-		lobbyToast(2, message);
+		showNotice(message, 'Lobby');
 		clearLobbyLink();
 	}
 
@@ -2175,6 +2256,8 @@
 					resumeLobbyId = null;
 					resumeRememberedRoom(8);
 				}
+				if (lobby.closing)
+					return;
 				endLobby(lobby.seen ? 'The lobby connection closed.' : 'Could not join the lobby.', 2);
 			}
 		};
@@ -2207,7 +2290,9 @@
 			if (nearBottom)
 				log.scrollTop = log.scrollHeight;
 			// A countdown line carries its own sound instead of the chat blip; history replays never sound.
-			if (ev.cue === 'countdown')
+			if (ev.cue === 'presence') {
+				// Joins and leaves sound from the roster diff, so the line itself is silent.
+			} else if (ev.cue === 'countdown')
 				playLobbySound('countdown');
 			else if (ev.cue === 'go') {
 				playLobbySound('game_start');
@@ -2238,8 +2323,28 @@
 			if (ev.type === 'closed')
 				saveRoomPassword(lobby.id, '');
 			forgetRoom();
-			endLobby(ev.message, 1);
+			endLobby('');
+			showLobbyNotice(ev.message);
 		}
+	}
+
+	// The lobby ended on this member (kicked, or the room closed): say why in a modal, not a toast.
+	// Shows a shell (out-of-game) notice on top of whatever is open: other modals stay in place, and only the notice is
+	// dismissed.  A second notice replaces the text of the open one.
+	function showNotice(message, heading) {
+		const h = String(heading || 'Notice');
+		$('notice-title').textContent = h;
+		$('notice-modal').setAttribute('aria-label', h);
+		$('notice-text').textContent = String(message || '');
+		$('notice-modal').hidden = false;
+	}
+
+	function showLobbyNotice(message) {
+		showNotice(message, 'Lobby');
+	}
+
+	function closeNotice() {
+		$('notice-modal').hidden = true;
 	}
 
 	// Forgets a host token the gateway rejected, so no later exit or invite relies on it.
@@ -2261,13 +2366,14 @@
 			closeEditGame();
 		if (levelViewOpen)
 			closeLevelView();
+		closeLobbySettings();
 		$('lobby-modal').hidden = true;
 		try {
 			if (lobby.ws && lobby.ws.readyState <= 1)
 				lobby.ws.close(1000, 'left the lobby');
 		} catch (e) { /* already closing */ }
 		if (message)
-			lobbyToast(severity || 1, message);
+			showNotice(message, 'Lobby');
 		// A match lobby reached by leaving the game was opened with ?lobby= in the URL; once it is left or its room
 		// is gone, that link must not reopen it on a reload.
 		clearLobbyLink();
@@ -2330,7 +2436,10 @@
 		// A pending Start belongs to the phase it was clicked in.
 		if (lobby.phase !== st.state) {
 			const wasJoinable = canRejoinMatch(lobby);
+			const matchEnded = lobby.phase === 'playing' && st.state === 'postgame';
 			lobby.phase = st.state;
+			if (matchEnded)
+				playLobbySound('game_complete');
 			$('lb-start').disabled = false;
 			if (!wasJoinable || !canRejoinMatch(lobby))
 				cancelRejoin(lobby);
@@ -2468,12 +2577,15 @@
 
 	async function cancelLobby() {
 		const lobby = lobbyView;
+		// The gateway may close this socket before the reply arrives; that is not a lost connection.
+		lobby.closing = true;
 		if (await hostAction('POST', '/close')) {
 			saveRoomPassword(lobby.id, '');
 			forgetRoom();
 			if (lobby === lobbyView)
 				endLobby('');
-		}
+		} else
+			lobby.closing = false;
 	}
 
 	function sendLobbyChat() {
@@ -2492,7 +2604,7 @@
 
 	// Lobby sound cues: chat lines, joins and leaves play only while the lobby window is up and the engine is not
 	// running, so nothing sounds over the game itself.
-	const LOBBY_SOUNDS = {chat1: null, join1: null, leave1: null, countdown: null, game_start: null};
+	const LOBBY_SOUNDS = {chat1: null, join1: null, leave1: null, countdown: null, game_start: null, game_complete: null};
 
 	function playLobbySound(name) {
 		if (booted || !lobbyView || $('lobby-modal').hidden)
@@ -2546,7 +2658,7 @@
 		if (line.from) {
 			body.textContent = line.from + ': ' + line.text;
 		} else {
-			item.className = 'lb-chat-line lb-chat-system';
+			item.className = line.cue === 'presence' ? 'lb-chat-line lb-chat-system lb-chat-presence' : 'lb-chat-line lb-chat-system';
 			if (Array.isArray(line.spans) && line.spans.length) {
 				// Structured parts become text nodes, so a callsign or map title never parses as markup.
 				for (const part of line.spans) {
@@ -2568,13 +2680,20 @@
 
 	/* ---- modals, settings & controls ---- */
 
-	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal','replays-modal', 'invite-modal', 'resume-modal'];
+	const MODALS = ['settings-modal', 'password-modal', 'create-modal', 'callsign-modal', 'data-modal', 'about-modal','replays-modal', 'invite-modal', 'resume-modal', 'notice-modal'];
 	function openModal(id) {
 		for (const m of MODALS)
 			$(m).hidden = m !== id;
+		if (id !== 'create-modal')
+			renderPowerupPanel('cg', false);
 	}
 	// The X and Esc: while the invite window is open they cancel it; while the lobby editor or the Level Viewer is open they close only it, never the lobby underneath.
 	function dismissModal() {
+		// A notice sits over whatever the user was doing: its X and Esc close only the notice.
+		if (!$('notice-modal').hidden) {
+			closeNotice();
+			return;
+		}
 		// The Rejoin password prompt sits over the open match lobby: its X closes only the prompt.
 		if (pendingServer && pendingServer.rejoin && !$('password-modal').hidden) {
 			cancelRejoin(pendingServer.rejoin.lobby);
@@ -2584,6 +2703,8 @@
 			cancelInvite();
 			return;
 		}
+		if (lobbyView && closeLobbySettings())
+			return;
 		if (levelViewOpen) {
 			closeLevelView();
 			return;
@@ -2596,11 +2717,30 @@
 		closeModals();
 	}
 
+	// The lobby's Settings button opens the player's Settings & Controls over the open lobby; closing it returns there.
+	function openLobbySettings() {
+		syncSettingsForm();
+		openModal('settings-modal');
+		$('settings-modal').classList.add('over-lobby');
+	}
+
+	// Returns true when the Settings window was open over the lobby and is now closed.
+	function closeLobbySettings() {
+		const modal = $('settings-modal');
+		if (!modal.classList.contains('over-lobby'))
+			return false;
+		modal.classList.remove('over-lobby');
+		stopListening();
+		modal.hidden = true;
+		return true;
+	}
+
 	function closeModals() {
 		if (lobbyView)
 			endLobby('');
 		for (const m of MODALS)
 			$(m).hidden = true;
+		renderPowerupPanel('cg', false);
 	}
 
 	function persist() {
@@ -3783,6 +3923,7 @@
 	$('create-form').addEventListener('submit', submitCreate);
 	$('lb-leave').addEventListener('click', function () { forgetRoom(); endLobby(''); });
 	$('lb-edit').addEventListener('click', openEditGame);
+	$('lb-settings').addEventListener('click', openLobbySettings);
 	$('cg-cancel').addEventListener('click', dismissModal);
 	$('lb-cancel').addEventListener('click', cancelLobby);
 	$('lb-start').addEventListener('click', startLobby);
@@ -3833,6 +3974,7 @@
 	$('btn-settings').addEventListener('click', function () { syncSettingsForm(); openModal('settings-modal'); });
 	$('btn-about').addEventListener('click', function () { openModal('about-modal'); });
 	$('about-ok').addEventListener('click', closeModals);
+	$('notice-ok').addEventListener('click', closeNotice);
 	$('resume-join').addEventListener('click', function () {
 		const s = resumeListing;
 		resumeListing = null;
@@ -3857,6 +3999,10 @@
 	// Clicking the backdrop closes a modal, except the Settings, Create Game, password and Game Data windows: only their X
 	// (or OK) closes them, so a half-filled form, an edit in progress or a running install is not lost.
 	for (const id of MODALS) {
+		if (id === 'notice-modal') {
+			$(id).addEventListener('click', function (e) { if (e.target === $(id)) closeNotice(); });
+			continue;
+		}
 		if (id === 'settings-modal' || id === 'create-modal' || id === 'password-modal' || id === 'data-modal' || id === 'invite-modal' || id === 'resume-modal')
 			continue;
 		$(id).addEventListener('click', function (e) { if (e.target === $(id)) { stopListening(); closeModals(); } });
@@ -3927,7 +4073,7 @@
 				if (r.status === 404)
 					closedRoom(id, message);
 				else {
-					lobbyToast(2, message);
+					showNotice(message, 'Invite');
 					clearLobbyLink();
 				}
 				return;
@@ -3953,7 +4099,7 @@
 				}
 			});
 		} catch (e) {
-			lobbyToast(2, 'Could not open that invite link.');
+			showNotice('Could not open that invite link.', 'Invite');
 		}
 	}
 

@@ -67,7 +67,7 @@
 			10: ['secondary', 'Missile'], 11: ['secondary', 'Missile x4'], 12: ['special', 'Quad Fire'],
 			13: ['primary', 'Vulcan Cannon'], 14: ['primary', 'Spreadfire'], 15: ['primary', 'Plasma'],
 			16: ['primary', 'Fusion'], 17: ['secondary', 'Proximity Bomb'], 18: ['secondary', 'Homing Missile'],
-			19: ['secondary', 'Homing Missile x4'], 20: ['secondary', 'Smart Bomb'], 21: ['primary', 'Mega Missile'],
+			19: ['secondary', 'Homing Missile x4'], 20: ['secondary', 'Smart Bomb'], 21: ['secondary', 'Mega Missile'],
 			22: ['defensive', 'Vulcan Ammo'], 23: ['special', 'Cloak'], 24: ['special', 'Turbo'],
 			25: ['special', 'Invulnerability'], 27: ['special', 'Megawow'],
 		},
@@ -78,7 +78,7 @@
 			10: ['secondary', 'Concussion Missile'], 11: ['secondary', 'Concussion x4'], 12: ['special', 'Quad Fire'],
 			13: ['primary', 'Vulcan Cannon'], 14: ['primary', 'Spreadfire'], 15: ['primary', 'Plasma'],
 			16: ['primary', 'Fusion'], 17: ['secondary', 'Proximity Bomb'], 18: ['secondary', 'Homing Missile'],
-			19: ['secondary', 'Homing Missile x4'], 20: ['secondary', 'Smart Bomb'], 21: ['primary', 'Mega Missile'],
+			19: ['secondary', 'Homing Missile x4'], 20: ['secondary', 'Smart Bomb'], 21: ['secondary', 'Mega Missile'],
 			22: ['defensive', 'Vulcan Ammo'], 23: ['special', 'Cloak'], 24: ['special', 'Turbo'],
 			25: ['special', 'Invulnerability'], 27: ['special', 'Megawow'],
 			28: ['primary', 'Gauss Cannon'], 29: ['primary', 'Helix'], 30: ['primary', 'Phoenix'],
@@ -96,6 +96,54 @@
 		const table = POWERUP_LABELS[game] || POWERUP_LABELS.d2;
 		const found = table[id];
 		return {key: found ? found[0] : 'other', label: found ? found[1] : 'Powerup ' + id};
+	}
+
+	// Powerup placements of a parsed level as one row per label, grouped by category in the Level Viewer's order and
+	// sorted by label within a group.  Counts are the level file's placements (level.powerups), nothing more.
+	const POWERUP_GROUP_ORDER = ['secondary', 'primary', 'special', 'defensive', 'key', 'other'];
+
+	// Most powerful first (the game's weapon-slot order reversed), each 4-pack right after its single.  Keyed by
+	// powerup id per game; ids outside a list follow it, alphabetically.
+	const POWERUP_RANK = {
+		d1: {
+			secondary: [21, 20, 17, 18, 19, 10, 11],
+			primary: [16, 15, 14, 13, 3],
+		},
+		d2: {
+			secondary: [45, 21, 43, 44, 42, 40, 41, 20, 38, 39, 17, 18, 19, 10, 11],
+			primary: [31, 30, 29, 28, 32, 16, 15, 14, 13, 3],
+		},
+	};
+
+	function summarizePowerups(level) {
+		const byKey = new Map(POWERUP_GROUP_ORDER.map(function (key) { return [key, new Map()]; }));
+		const game = level && level.game === 'd1' ? 'd1' : 'd2';
+		let total = 0;
+		for (const p of (level && level.powerups) || []) {
+			const key = p && byKey.has(p.key) ? p.key : 'other';
+			const label = p && p.label ? String(p.label) : 'Powerup ' + (p && p.id);
+			const rows = byKey.get(key);
+			const row = rows.get(label) || {label: label, count: 0, id: p && p.id};
+			row.count++;
+			rows.set(label, row);
+			total++;
+		}
+		const groups = [];
+		for (const key of POWERUP_GROUP_ORDER) {
+			const ranks = POWERUP_RANK[game][key] || [];
+			const rankOf = function (row) {
+				const i = ranks.indexOf(row.id);
+				return i < 0 ? ranks.length : i;
+			};
+			const rows = Array.from(byKey.get(key).values())
+				.sort(function (a, b) {
+					return rankOf(a) - rankOf(b) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
+				})
+				.map(function (r) { return {label: r.label, count: r.count}; });
+			if (rows.length)
+				groups.push({key: key, count: rows.reduce(function (n, r) { return n + r.count; }, 0), rows: rows});
+		}
+		return {total: total, groups: groups};
 	}
 
 	function warn(level, message) {
@@ -908,6 +956,7 @@
 		stockLevelName: stockLevelName,
 		stockGameHog: stockGameHog,
 		powerupInfo: powerupInfo,
+		summarizePowerups: summarizePowerups,
 		readDataFile: readDataFile,
 		createLevelLoader: createLevelLoader,
 		OBJECT_TYPE_NAMES: OBJECT_TYPE_NAMES,

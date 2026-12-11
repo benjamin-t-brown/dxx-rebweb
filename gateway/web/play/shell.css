@@ -208,9 +208,11 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* Mission Select fills the right column: its fields keep their height and the preview takes the rest. */
 .cg-right { display: flex; flex-direction: column; overflow-y: auto; }
 .cg-right > label, .cg-right .mission-filter { flex: 0 0 auto; }
-#cg-map-preview { flex: 1 1 auto; min-height: 140px; display: flex; flex-direction: column; }
+#cg-map-preview { flex: 1 1 auto; min-height: 140px; display: flex; flex-direction: row; gap: 8px; }
+#cg-map-preview .cg-map-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #cg-map-preview .map-preview-head, #cg-map-preview .map-preview-status, #cg-map-preview .map-preview-legend { flex: 0 0 auto; }
 #cg-map-preview .map-preview-canvas { flex: 1 1 0; min-height: 80px; max-height: none; height: auto; aspect-ratio: auto; }
+#cg-map-preview .cg-powerups { flex: 0 0 170px; }
 .cg-footer { flex: 0 0 auto; display: flex; align-items: center; gap: 16px; padding-top: 8px; border-top: 1px solid #555; }
 .cg-footer #cg-error { flex: 1 1 auto; margin: 0; }
 .cg-footer .modal-actions { flex: 0 0 auto; margin: 0 0 0 auto; gap: 10px; }
@@ -226,6 +228,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 	.cg-col, .cg-right { display: block; min-height: 0; overflow: visible; }
 	.cg-footer { margin-top: 10px; }
 	#cg-map-preview { display: block; min-height: 0; }
+	#cg-map-preview .cg-map-main { display: block; }
+	#cg-map-preview .cg-powerups { margin-bottom: 6px; }
 	#cg-map-preview .map-preview-canvas { display: block; flex: none; height: auto; aspect-ratio: 28 / 15; max-height: 46vh; }
 }
 .cs-box { width: min(420px, 100%); }
@@ -371,9 +375,38 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 /* View Level: a roomy window over the lobby for the interactive map preview. */
 .lv-box { width: min(1100px, 100%); }
 #level-modal { z-index: 46; }
+/* The viewer is a height-bounded column (title, preview, Okay): the box never scrolls.  The preview takes what is left,
+   the map shrinks to fit it at 28:15 (container units: as large as fits the width and the height), and the legend and
+   the powerup panel scroll internally. */
+#level-modal .lv-box { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+#level-modal .lv-box > h2, #level-modal .lv-box > .modal-actions { flex: 0 0 auto; }
+#level-modal #lv-map-preview { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: row; gap: 8px; margin-bottom: 0; }
+#level-modal .lv-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#level-modal .map-preview-head, #level-modal .map-preview-status { flex: 0 0 auto; }
+#level-modal .map-preview-legend { flex: 0 1 auto; min-height: 0; max-height: 4.6em; overflow-y: auto; }
+.lv-body { flex: 1 1 min(65vh, 460px); min-height: 120px; display: flex; }
+.lv-canvas-wrap { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto; align-self: stretch; container-type: size; display: flex; align-items: center; justify-content: center; }
+#level-modal .lv-canvas-wrap .map-preview-canvas { flex: none; width: min(100cqw, 100cqh * 28 / 15); height: auto; max-width: 100%; max-height: none; aspect-ratio: 28 / 15; }
+.lv-powerups { position: relative; flex: 0 0 220px; min-height: 0; border: 1px solid #333; background: #04070c; }
+.lv-powerups-inner { position: absolute; inset: 0; overflow-y: auto; padding: 6px 8px; font-size: 14px; color: #ccc; }
+.lv-powerups-title { margin: 0 0 4px; color: var(--accent-teal); font: normal 18px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
+.lv-powerups-list { margin: 0; padding: 0; list-style: none; }
+.lv-powerups-list .map-preview-legend-item { display: flex; justify-content: space-between; gap: 8px; padding-left: 14px; cursor: default; }
+.lv-powerups-total { margin: 4px 0 0; padding-top: 4px; border-top: 1px solid #333; color: #fff; }
+.lv-powerups-note { margin: 0; color: #888; }
+.lv-powerups-note.err { color: #f66; }
+@media (max-width: 800px) {
+	#level-modal #lv-map-preview { flex-direction: column; gap: 0; }
+	.lv-powerups { margin-bottom: 6px; }
+	.lv-powerups { flex: 0 0 auto; }
+	.lv-powerups-inner { position: static; max-height: 5.5em; }
+	.lv-powerups-list { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+	.lv-powerups-list .map-preview-legend-item { display: block; }
+	.lv-body { flex-basis: 46vh; }
+	.lv-canvas-wrap { flex: 1 1 0; min-height: 0; height: auto; }
+}
 /* A protected Rejoin asks for its password over the open match lobby. */
 #password-modal { z-index: 44; }
-#level-modal .map-preview-canvas { max-height: 65vh; }
 .lb-info { position: relative; flex: 0 0 auto; display: grid; grid-template-columns: 1fr 300px; gap: 24px; padding: 0 0 8px; border-bottom: 1px solid #555; }
 .lb-info-main { min-width: 0; }
 .lb-info-map { display: flex; flex-direction: column; align-items: flex-start; }
@@ -384,6 +417,28 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-sep { height: 0; margin: 8px 0; border: 0; border-top: 1px solid #555; }
 .lb-sep[hidden] { display: none; }
 #create-modal.editing { z-index: 45; }
+#settings-modal.over-lobby { z-index: 47; }
+#notice-modal { z-index: 55; }
+/* The notice lives outside #launch so it still shows once the launcher is hidden (booting the game), so it repeats the launcher's bitmap-font styling. */
+#notice-modal [data-bitmap] {
+	font-family: 'DescMenu', 'NotoSans', sans-serif; font-size: 28px;
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%);
+	-webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+	filter: drop-shadow(0 2px 1px #000);
+}
+#notice-modal button[data-bitmap] {
+	position: relative; margin: 0; padding: 4px 12px; border: none; cursor: pointer;
+	line-height: 1.2; text-transform: uppercase; letter-spacing: 0.04em;
+	background-image: linear-gradient(to bottom, #f2f4f8 0%, #a4a9b4 50%, #565a64 100%), linear-gradient(to bottom, #3a3a3a, #000);
+	-webkit-background-clip: text, padding-box; background-clip: text, padding-box;
+}
+#notice-modal button[data-bitmap]:enabled:hover, #notice-modal button[data-bitmap]:enabled:focus-visible {
+	background-image: linear-gradient(to bottom, #fff570 0%, #ffaa18 50%, #d44a00 100%), linear-gradient(to bottom, #3a3a3a, #000);
+}
+#notice-modal button[data-bitmap]:focus { outline: none; }
+#notice-modal button[data-bitmap]:focus-visible { outline: 1px dotted #ccc; outline-offset: 2px; }
+#notice-modal .modal-box h2[data-bitmap] { font-size: clamp(24px, 6vw, 46px); text-transform: uppercase; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+#notice-text { overflow-wrap: anywhere; user-select: text; }
 .lb-title { font-size: 20px; }
 .lb-columns { display: grid; grid-template-columns: 1fr 4fr; grid-template-rows: minmax(0, 1fr); gap: 24px; flex: 1 1 auto; min-height: 0; padding-top: 8px; }
 .lb-people, .lb-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -438,12 +493,16 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-chat-log { flex: 1 1 0; min-height: 3em; overflow-y: auto; padding: 6px; border: 1px solid #333; background: #050505; color: #ccc; font-size: 16px; }
 #lb-chat-form { flex: 0 0 auto; margin-top: 6px; }
 #lb-chat-input { font-size: 16px; }
+/* .lb-people/.lb-chat are overflow:hidden, which clips an outline drawn outside the border box (right and bottom
+   edges of the full-width inputs); draw the focus highlight inside the box instead. */
+#lb-host-controls select:focus, #lb-host-controls input:focus, #lb-chat-form input:focus { outline: 2px solid #ffb020; outline-offset: -2px; }
 .lb-chat-line { margin: 0 0 3px; word-break: break-word; }
 .lb-chat-time { color: #999; margin-right: 0.5em; }
 .lb-chat-system { color: var(--accent-teal); }
+.lb-chat-system.lb-chat-presence { color: #8a98a0; font-style: italic; }
 .lb-chat-hl { color: #ffb020; }
 .lb-chat-badge { color: #ffb020; font-weight: bold; margin-right: 0.5em; }
-.lb-actions { gap: 10px; }
+.lb-actions { gap: 10px; flex-wrap: wrap; }
 
 /* Interactive Automap-style map preview (Create Game, Lobby, Server Browser details) */
 .map-preview { margin: 8px 0; padding: 6px; border: 1px solid #444; background: #050505; }
@@ -491,8 +550,6 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .vote-bar { grid-area: b; display: block; height: 6px; background: #222; margin-top: 3px; }
 .vote-fill { display: block; height: 100%; background: linear-gradient(to right, #d44a00, #ffaa18); transition: width 0.3s; }
 #toasts { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 14; display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
-/* Launcher notices (lobby, room closed) sit above the launcher and its modals; in-game ones stay in #viewport. */
-#launch-toasts { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
 .toast { background: rgba(0, 0, 0, 0.8); border: 1px solid #666; color: #eee; padding: 5px 12px; }
 .toast.sev1 { border-color: #db4; } .toast.sev2 { border-color: #f66; color: #fcc; }
 #mission-overlay { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 13; min-width: 260px; background: rgba(0, 0, 0, 0.75); border: 1px solid #555; padding: 6px 12px; text-align: center; color: #ddd; pointer-events: none; }

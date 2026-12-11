@@ -49,6 +49,7 @@ assert.ok(tableRule && tableRule.split('{')[1].includes('table-layout: fixed'), 
 assert.ok(!/col-rtt|\.rtt-/.test(css), 'no RTT styles remain');
 assert.ok(/#server-table col\.col-name[^{]*\{[^}]*width:\s*32%/.test(css), 'the name column takes a percentage share');
 assert.ok(/#server-table col\.col-join[^{]*\{[^}]*width:\s*14%/.test(css), 'the Join column has a fixed width');
+assert.ok(/#lb-chat-form input:focus\s*\{[^}]*outline-offset:\s*-/.test(css), 'the lobby chat input focus highlight is drawn inside its box so .lb-chat overflow cannot clip it');
 assert.ok(!/col-spec|>Spec</.test(main) && !/col-spec/.test(css), 'the server table has no spectator column');
 assert.ok(/#server-table td\.col-join\s*\{[^}]*text-align:\s*left[^}]*overflow:\s*visible/.test(css) && /td\.col-join button\.join\s*\{[^}]*max-width:\s*4\.5rem/.test(css) && !/spectate/i.test(css), 'Join is the same fixed size at the left of its cell, and no spectate rule remains');
 assert.ok(!/#server-table\s*\{[^}]*min-width/.test(css) && !/#servers\s*\{[^}]*overflow-x:\s*auto/.test(css) && /#server-table\s*\{[^}]*table-layout:\s*fixed/.test(css), 'the server table fits its container and never scrolls horizontally');
@@ -314,7 +315,7 @@ assert.ok(/<input id="cg-unlisted" type="checkbox">\s*Unlisted: join only by inv
 assert.ok(/id="cg-login-row"[^>]*\bhidden\b/.test(cgModal), 'the Discord login choice starts hidden when login is off');
 assert.ok(/id="lobby-modal" class="modal" hidden/.test(html), 'the Game Lobby window starts hidden');
 const lobbyHtml = html.slice(at('id="lobby-modal"'), at('<script src="/missions.js">'));
-for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start'])
+for (const id of ['lb-name', 'lb-game', 'lb-mode', 'lb-map', 'lb-rules', 'lb-wait', 'lb-count', 'lb-roster', 'lb-invite-row', 'lb-invite', 'lb-chat-log', 'lb-chat-form', 'lb-chat-input', 'lb-error', 'lb-leave', 'lb-cancel', 'lb-start', 'lb-settings'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'Game Lobby has #' + id);
 assert.ok(/<h2 data-bitmap="3">Game Lobby - <span id="lb-name"><\/span><\/h2>/.test(lobbyHtml), 'Game Lobby title uses the Descent font');
 for (const label of ['Leave Lobby', 'Cancel Lobby', 'Start Game', 'Waiting for host to start...', 'Mission:', 'Rules:'])
@@ -328,7 +329,9 @@ assert.ok(/\.lb-chat-system\s*\{[^}]*var\(--accent-teal\)/.test(css), 'countdown
 for (const name of ['countdown', 'game_start'])
 	assert.ok(fs.statSync(path.join(__dirname, 'play', 'assets', 'sounds', name + '.wav')).size > 1000, name + '.wav ships with the shell');
 assert.ok(/id="lb-cancel"[^>]*\bhidden\b/.test(lobbyHtml), 'Cancel Lobby also starts hidden');
-const viewportHtml = html.slice(at('<div id="viewport">'), at('<div id="launch-toasts">'));
+assert.ok(html.includes('id="resume-modal" class="modal"') && !html.includes('launch-toasts'), 'resume-modal attribute spacing fixed; the bottom launch toasts are gone');
+assert.ok(at('<div id="notice-modal"') > html.indexOf('\n</div>', at('<div id="launch"')), 'the notice modal sits outside #launch so it still shows when the launcher is hidden by boot()');
+const viewportHtml = html.slice(at('<div id="viewport">'), at('<div id="launch"'));
 assert.ok(viewportHtml.indexOf('id="toasts"') > 0 && viewportHtml.indexOf('id="toasts"') < viewportHtml.indexOf('\n</div>'),
 	'in-game toasts stay inside the fullscreen viewport');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
@@ -2418,6 +2421,75 @@ async function mapParserChecks() {
 	assert.strictEqual(DxxMapParser.powerupInfo('d1', 25).key, 'special', 'invulnerability is a special');
 	assert.strictEqual(DxxMapParser.powerupInfo('d2', 45).label, 'Earthshaker');
 
+	// Level Viewer powerup totals: grouped by category (secondary, primary, special, defensive, key, other), most powerful first in
+	// the weapon groups (4-packs right after their single, unknown ids last), alphabetical elsewhere.
+	{
+		const sum = (game, ids) => DxxMapParser.summarizePowerups({powerups: ids.map((id) => Object.assign({id}, DxxMapParser.powerupInfo(game, id)))});
+		const flat = (s) => s.groups.map((g) => g.key + ':' + g.rows.map((r) => r.label + '=' + r.count).join(','));
+		assert.deepStrictEqual(flat(sum('d1', [13, 13, 3, 23, 2, 4, 11])),
+			['secondary:Missile x4=1', 'primary:Vulcan Cannon=2,Laser=1', 'special:Cloak=1', 'defensive:Shield Boost=1', 'key:Blue Key=1']);
+		assert.strictEqual(sum('d1', [13, 13, 3, 23, 2, 4, 11]).total, 7);
+		assert.deepStrictEqual(flat(sum('d2', [28, 45, 45, 7, 999, 999])),
+			['secondary:Earthshaker=2', 'primary:Gauss Cannon=1', 'special:Hoard Orb=1', 'other:Powerup 999=2']);
+		assert.strictEqual(sum('d2', [28, 45, 45, 7, 999, 999]).groups[3].count, 2);
+		const order = (game, ids, g) => sum(game, ids).groups.find((x) => x.key === g).rows.map((r) => r.label);
+		assert.deepStrictEqual(order('d2', [11, 10, 19, 18, 17, 39, 38, 20, 41, 40, 42, 44, 43, 21, 45], 'secondary'),
+			['Earthshaker', 'Mega Missile', 'Mercury Missile', 'Mercury x4', 'Smart Mine', 'Guided Missile', 'Guided x4', 'Smart Bomb', 'Flash Missile',
+				'Flash x4', 'Proximity Bomb', 'Homing Missile', 'Homing Missile x4', 'Concussion Missile', 'Concussion x4'], 'D2 missiles by power');
+		assert.deepStrictEqual(order('d2', [3, 13, 14, 15, 16, 32, 28, 29, 30, 31], 'primary'),
+			['Omega', 'Phoenix', 'Helix', 'Gauss Cannon', 'Super Laser', 'Fusion', 'Plasma', 'Spreadfire', 'Vulcan Cannon', 'Laser'], 'D2 primaries by power');
+		assert.deepStrictEqual(order('d1', [11, 10, 19, 18, 17, 20, 21], 'secondary'),
+			['Mega Missile', 'Smart Bomb', 'Proximity Bomb', 'Homing Missile', 'Homing Missile x4', 'Missile', 'Missile x4'], 'D1 missiles by power');
+		assert.deepStrictEqual(order('d1', [3, 13, 14, 15, 16], 'primary'), ['Fusion', 'Plasma', 'Spreadfire', 'Vulcan Cannon', 'Laser'], 'D1 primaries by power');
+		// Mission-defined ids follow the listed ones, alphabetically.
+		const withUnknown = DxxMapParser.summarizePowerups({game: 'd2', powerups: [
+			{id: 90, key: 'secondary', label: 'Zed'}, {id: 91, key: 'secondary', label: 'Alpha'}, {id: 10, key: 'secondary', label: 'Concussion Missile'}]});
+		assert.deepStrictEqual(withUnknown.groups[0].rows.map((r) => r.label), ['Concussion Missile', 'Alpha', 'Zed']);
+		// Mega Missile is a secondary weapon in both games.
+		assert.strictEqual(DxxMapParser.powerupInfo('d1', 21).key, 'secondary');
+		assert.strictEqual(DxxMapParser.powerupInfo('d2', 21).key, 'secondary');
+		assert.deepStrictEqual(DxxMapParser.summarizePowerups({powerups: []}), {total: 0, groups: []}, 'an empty level has no rows');
+		assert.deepStrictEqual(DxxMapParser.summarizePowerups({}), {total: 0, groups: []}, 'a level without powerups has no rows');
+		assert.deepStrictEqual(DxxMapParser.summarizePowerups(d2).groups.map((g) => g.rows.reduce((n, r) => n + r.count, 0)).reduce((a, b) => a + b, 0),
+			d2.powerups.length, 'counts match the parsed level placements');
+	}
+
+	// Level Viewer layout: a height-bounded flex column; the box never scrolls and the map shrinks to fit at 28:15.
+	{
+		const rule = (sel) => {
+			for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^{}]*)\}/g))
+				if (m[1].split(',').some((s) => s.trim() === sel))
+					return m[2];
+			return '';
+		};
+		const box = rule('#level-modal .lv-box');
+		assert.ok(/overflow:\s*hidden/.test(box) && /max-height:\s*100%/.test(box) && /flex-direction:\s*column/.test(box), 'the Level Viewer box does not scroll');
+		assert.ok(/min-height:\s*0/.test(rule('#level-modal #lv-map-preview')) && /flex:\s*1 1 auto/.test(rule('#level-modal #lv-map-preview')), 'the preview region shrinks');
+		assert.ok(/min-height:\s*120px/.test(rule('.lv-body')) && /flex:\s*1 1 min\(65vh/.test(rule('.lv-body')), 'the map row shrinks from a 65vh basis to a 120px floor');
+		const canvasRule = rule('#level-modal .lv-canvas-wrap .map-preview-canvas');
+		assert.ok(/100cqh/.test(canvasRule) && /100cqw/.test(canvasRule) && /aspect-ratio:\s*28 \/ 15/.test(canvasRule), 'the canvas is limited by both width and height at 28:15');
+		assert.ok(/container-type:\s*size/.test(rule('.lv-canvas-wrap')) && /min-height:\s*0/.test(rule('.lv-canvas-wrap')) && /height:\s*auto/.test(rule('.lv-canvas-wrap')), 'the map area is a size container that takes the height left (no fixed height)');
+		assert.ok(/overflow-y:\s*auto/.test(rule('.lv-powerups-inner')) && /overflow-y:\s*auto/.test(rule('#level-modal .map-preview-legend')), 'the panel and legend scroll internally');
+		assert.ok(/@media \(max-width: 800px\) \{\s*#level-modal #lv-map-preview \{ flex-direction: column/.test(css), 'the panel stacks above the map on narrow screens');
+		assert.ok(html.indexOf('id="lv-powerups"') < html.indexOf('id="lv-map-canvas"'), 'the panel sits left of (before) the map');
+		// The panel is its own left column from the top of the preview; the head row (title and tools) sits in the map column.
+		assert.ok(/flex-direction:\s*row/.test(rule('#level-modal #lv-map-preview')), 'the preview is two columns');
+		const iPanel = html.indexOf('id="lv-powerups"'), iMain = html.indexOf('lv-main'), iTitle = html.indexOf('id="lv-map-title"');
+		const iReset = html.indexOf('id="lv-map-reset"'), iCanvas = html.indexOf('id="lv-map-canvas"');
+		assert.ok(iPanel < iMain && iMain < iTitle && iTitle < iReset && iReset < iCanvas, 'the title and tools are in the map column, above the canvas');
+		assert.ok(/<\/aside>\s*<div class="map-preview-main lv-main">\s*<div class="map-preview-head">/.test(html), 'the head row opens the map column');
+		assert.ok(/var\(--accent-teal\)/.test(rule('.lv-powerups-title')) && !/#ffb020/i.test(rule('.lv-powerups-title')), 'the Powerups title is cyan');
+		// Create Game: the same two-column preview with a narrow panel.
+		assert.ok(/<aside id="cg-powerups"[^>]*><div id="cg-powerups-inner"/.test(html), 'Create Game has the Powerups panel');
+		assert.ok(html.indexOf('id="cg-powerups"') < html.indexOf('id="cg-map-title"') && html.indexOf('id="cg-map-title"') < html.indexOf('id="cg-map-canvas"'), 'its head sits in the map column');
+		assert.ok(/flex:\s*0 0 170px/.test(rule('#cg-map-preview .cg-powerups')), 'Create Game has a narrow panel column');
+		// Every legend starts unchecked, and the lobby buttons end with Settings then the host's Cancel Lobby / End Room.
+		assert.ok(!/type="checkbox" checked> Legend/.test(html) && /id="lv-map-legend-toggle" type="checkbox">/.test(html) && /id="cg-map-legend-toggle" type="checkbox">/.test(html), 'the legend toggles start unchecked');
+		const actions = html.slice(html.indexOf('class="modal-actions lb-actions"'));
+		const ids = Array.from(actions.slice(0, actions.indexOf('</div>')).matchAll(/id="(lb-[a-z]+)"/g), (m) => m[1]);
+		assert.deepStrictEqual(ids, ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'Cancel Lobby / End Room is the far-right lobby button, Settings just left of it');
+	}
+
 	// Bounds safety: every truncation either parses or raises a friendly parse
 	// error; no RangeError, TypeError or infinite loop escapes.
 	const whole = buildLevel({game: 'd2'});
@@ -2717,6 +2789,12 @@ async function mapShellChecks() {
 		const previewLegend = box.children.find((c) => /map-preview-legend/.test(c.className || ''));
 		assert.ok(previewLegend && previewLegend.children.length >= 4, 'the drawer legend lists the landmarks');
 		assert.ok(previewLegend.children.some((c) => c.dataset.key === 'players'), 'player starts are in the drawer legend');
+		assert.strictEqual(previewLegend.hidden, true, 'the drawer legend starts hidden');
+		const drawerToggle = box.children[0].children[1].children[0].children[0];
+		assert.strictEqual(drawerToggle.checked, false, 'the drawer Legend checkbox starts unchecked');
+		drawerToggle.checked = true;
+		drawerToggle.listeners.change();
+		assert.strictEqual(previewLegend.hidden, false, 'turning the legend on shows it');
 	} finally {
 		sandbox.indexedDB = previousIdb;
 	}
@@ -3939,7 +4017,7 @@ setImmediate(async () => {
 			const kickButtons = () => el('lb-roster').children.filter((li) => li.children.some((c) => c.className === 'lb-kick')).length;
 			const liveListing = {state: 'playing', players: 2, name: 'Match', ws_url: '/ws/game/s', player_list: [{slot: 1, name: 'Rival'}]};
 			const settle = async () => { for (let i = 0; i < 6; i++) await turn(); };
-			const toastTexts = () => el('launch-toasts').children.map((c) => c.textContent).join('|');
+			const toastTexts = () => (el('notice-modal').hidden ? '' : el('notice-text').textContent);
 			sessionMap.set(hostKey, 'host-secret');
 			await bootAsHost('s');
 			// Host leaves while the room is live: the engine's files flush, pointer lock and fullscreen are released, and the page

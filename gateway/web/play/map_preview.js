@@ -150,7 +150,7 @@
 			view: view,
 			message: 'No map selected.',
 			busy: false,
-			legendVisible: true,
+			legendVisible: false,
 			groupsOff: new Set(),
 			markers: [],
 			counts: {},
