@@ -2487,8 +2487,8 @@ async function mapParserChecks() {
 		assert.ok(!/type="checkbox" checked> Legend/.test(html) && /id="lv-map-legend-toggle" type="checkbox">/.test(html) && /id="cg-map-legend-toggle" type="checkbox">/.test(html), 'the legend toggles start unchecked');
 		const actions = html.slice(html.indexOf('class="modal-actions lb-actions"'));
 		const ids = Array.from(actions.slice(0, actions.indexOf('</div>')).matchAll(/id="(lb-[a-z]+)"/g), (m) => m[1]);
-		assert.deepStrictEqual(ids, ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'Cancel Lobby / End Room is the far-right lobby button, Settings just left of it (guests get Leave Lobby moved last at runtime)');
-			assert.ok(/bar\.appendChild\(leaveBtn\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.js'), 'utf8')), 'renderLobby moves Leave Lobby last for guests');
+		assert.deepStrictEqual(ids, ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'Leave Lobby is last (far right) even while connecting; Cancel Lobby / End Room sits just before it, Settings before that');
+			assert.ok(/bar\.appendChild\(leaveBtn\)/.test(fs.readFileSync(path.join(__dirname, 'play', 'shell.js'), 'utf8')), 'renderLobby keeps Leave Lobby last');
 	}
 
 	// Bounds safety: every truncation either parses or raises a friendly parse
@@ -3910,6 +3910,20 @@ setImmediate(async () => {
 		assert.strictEqual(el('boot-art').src, '/assets/d2-earthshaker.gif', 'a D2 join shows the Earthshaker GIF');
 		assert.ok(/#boot-overlay\s*\{[^}]*pointer-events:\s*none/.test(css), 'the overlay never takes the pointer');
 		M.dxxGameplayActive = false;
+		// Singleplayer: the title screens and menu come before any level, so the overlay hides once the engine runs.
+		sandbox.Module.onAbort('x');
+		scripts[scripts.length - 1].onerror();
+		const spBefore = scripts.length;
+		sandbox.DxxShell.start(false, '');
+		await settle();
+		assert.strictEqual(scripts.length, spBefore + 1, 'singleplayer boots the engine');
+		const SP = sandbox.Module;
+		assert.ok(!SP.arguments.includes('-notitles'), 'singleplayer keeps the title screens');
+		assert.strictEqual(overlay.hidden, false, 'Loading shows while the engine downloads');
+		assert.strictEqual(status.text, 'Loading…');
+		SP.postRun[0]();
+		assert.strictEqual(SP.dxxGameplayActive, false);
+		assert.strictEqual(overlay.hidden, true, 'a running singleplayer engine uncovers the menus');
 		sandbox.Module = M;
 	}
 	// Engine exit reloads back to the server browser; abort must not.

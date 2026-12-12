@@ -885,6 +885,7 @@
 	}
 
 	function onEngineExit() {
+		disarmFirstClickFullscreen();
 		const room = bootRoom;
 		if (!room || !room.id || !room.gatewayRoom) {
 			reloadToBrowser();
@@ -1035,12 +1036,12 @@
 			arguments: args,
 			print: append,
 			printErr: append,
-			onAbort: function (what) { hideBootOverlay(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
+			onAbort: function (what) { hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
 			onExit: function (code) { hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
 			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.
 			dxxDataFiles: [],
 			dxxOnDataProgress: function (p) { append('data ' + p.path + ' ' + p.received + '/' + p.total); },
-			dxxOnDataError: function (e) { hideBootOverlay(); window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
+			dxxOnDataError: function (e) { hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
 			dxxOnPointerLockChange: function (locked) { pointerLocked = !!locked; document.body.classList.toggle('pointer-locked', !!locked); updateHint(); },
 			dxxOnFocusChange: function (wanted) { captureWanted = !!wanted; updateHint(); },
 			dxxOnVoteState: function (s) { vote.update(s); },
@@ -1056,6 +1057,9 @@
 				window.dxxRunning = true;
 				canvas.focus();
 				watchBootRoom();
+				// Singleplayer shows title screens and menus before any level; the engine is presenting frames now.
+				if (!opts.join)
+					hideBootOverlay();
 				if (opts.join) {
 					if (!gameplayActive)
 						setBootStatus('Connecting…');
@@ -1081,6 +1085,7 @@
 		script.src = gameAssets.js || ((webConfig.game_base || '/game') + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js');
 		script.onerror = function () {
 			hideBootOverlay();
+			disarmFirstClickFullscreen();
 			window.dxxFatal = 'cannot load ' + script.src;
 			append(window.dxxFatal);
 			booted = false;
@@ -1107,6 +1112,8 @@
 		if (document.fullscreenElement !== viewport)
 			for (const r of fullscreenRequests)
 				r.granted = false;
+		else
+			disarmFirstClickFullscreen();
 	});
 	function releaseDeferredFullscreen() {
 		const deferred = fullscreenRequests.filter(function (r) { return r.deferred; });
@@ -1169,6 +1176,36 @@
 		try { const k = navigator.keyboard; swallow(k && k.lock && k.lock()); } catch (e) {}
 		return request;
 	}
+	// A lobby-started match boots long after the Start click, so its fullscreen waits for the first click in the
+	// game area.  The capture-phase listener runs in the same gesture as the engine's click -> pointer lock.
+	let armedFullscreen = null;
+	function disarmFirstClickFullscreen() {
+		if (!armedFullscreen)
+			return;
+		const armed = armedFullscreen;
+		armedFullscreen = null;
+		document.body.classList.remove('fullscreen-wanted');
+		const hint = $('capture-hint');
+		if (hint)
+			hint.textContent = armed.hint;
+	}
+	function armFirstClickFullscreen() {
+		disarmFirstClickFullscreen();
+		if (!launchFullscreen())
+			return;
+		const hint = $('capture-hint');
+		armedFullscreen = {hint: hint ? hint.textContent : ''};
+		if (hint)
+			hint.textContent = 'Click to go fullscreen';
+		document.body.classList.add('fullscreen-wanted');
+	}
+	viewport.addEventListener('click', function () {
+		if (!armedFullscreen)
+			return;
+		disarmFirstClickFullscreen();
+		if (launchFullscreen())
+			gestureSetup(true);
+	}, true);
 	function audioSetup() {
 		try {
 			const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -1194,7 +1231,7 @@
 	// Boots straight into a server URL once the gesture setup has run.  name is the server's display name, which the
 	// game's join screen shows instead of an address.  room identifies the gateway room, so a finished match can
 	// return this player to the persistent post-game lobby.
-	function bootAfterGesture(join, name, room) {
+	function bootAfterGesture(join, name, room, armFullscreen) {
 		if (importing) {
 			showNotice('Wait for the pilot import to finish before launching.', 'Notice');
 			return;
@@ -1225,6 +1262,8 @@
 			if (lobbyView)
 				endLobby('');
 			boot({join: join, joinName: name || ''});
+			if (armFullscreen && booted)
+				armFirstClickFullscreen();
 		});
 	}
 
@@ -2429,7 +2468,7 @@
 		endLobby('');
 		dataStillReady(lobby.reqGame).then(function (ready) {
 			if (ready)
-				bootAfterGesture(url, lobby.name, {id: lobby.id, gatewayRoom: true});
+				bootAfterGesture(url, lobby.name, {id: lobby.id, gatewayRoom: true}, true);
 		});
 	}
 
@@ -2481,15 +2520,10 @@
 		$('lb-start').hidden = !host || readOnly;
 		$('lb-cancel').hidden = !host || readOnly;
 		$('lb-leave').hidden = host && !readOnly;
-		// Guests get Leave Lobby far right (after Settings); the host's row keeps it first. Reordering the DOM keeps tab order visual.
+		// Leave Lobby is always the far-right button whenever it is shown (the host never sees it with Cancel Lobby). Keeping it last in the DOM keeps tab order visual.
 		const leaveBtn = $('lb-leave'), bar = leaveBtn.parentNode;
-		if (bar) {
-			if (host) {
-				if (bar.firstChild !== leaveBtn) bar.insertBefore(leaveBtn, bar.firstChild);
-			} else if (bar.lastChild !== leaveBtn) {
-				bar.appendChild(leaveBtn);
-			}
-		}
+		if (bar && bar.lastElementChild !== leaveBtn)
+			bar.appendChild(leaveBtn);
 		$('lb-rejoin').hidden = !readOnly;
 		$('lb-start').textContent = st.post_game ? 'Start Next Match' : 'Start Game';
 		// The gateway runs the countdown: its state tells the host (also one who just reconnected) to offer Cancel.
@@ -2561,30 +2595,22 @@
 			}
 			return;
 		}
-		// The Start click is the gesture: fullscreen and audio are requested here.  The engine boots when the
-		// starting event arrives over the socket, after the gateway's countdown.
-		const taken = gestureSetup(launchFullscreen());
+		// The Start click is the audio gesture.  Fullscreen waits for the first click in the game once it boots (see
+		// armFirstClickFullscreen), so the black canvas does not cover the lobby during the gateway's countdown.
 		audioSetup();
-		lobby.taken = taken;
 		$('lb-start').disabled = true;
 		const res = await hostAction('POST', '/start');
 		if (!res && lobby === lobbyView)
 			releaseStart(lobby);
-		else if (!res)
-			leaveFullscreen(taken);
 	}
 
-	// Puts the Start button back and gives up the fullscreen gesture taken at the Start click.
+	// Puts the Start button back.
 	function releaseStart(lobby) {
-		const taken = lobby.taken;
-		lobby.taken = undefined;
 		lobby.launching = false;
 		lobby.cdActive = false;
 		// No countdown runs any more, whatever the last state frame said; the next frame confirms it.
 		if (lobby.state)
 			lobby.state = Object.assign({}, lobby.state, {countdown: false});
-		if (taken !== undefined)
-			leaveFullscreen(taken);
 		if (lobby === lobbyView) {
 			$('lb-start').disabled = false;
 			renderLobby();
@@ -2785,6 +2811,7 @@
 	function setLaunchFullscreen(on) {
 		store.setItem('dxx.joinFullscreen', on ? '1' : '0');
 		$('join-fullscreen').checked = on;
+		$('lb-fullscreen').checked = on;
 		$('set-launch').value = on ? 'fullscreen' : 'windowed';
 	}
 
@@ -3938,6 +3965,8 @@
 	});
 	$('create-form').addEventListener('submit', submitCreate);
 	$('lb-leave').addEventListener('click', function () { forgetRoom(); endLobby(''); });
+	// Short phones collapse the roster to its heading (with the count); tapping the heading opens it.
+	$('lb-people-head').addEventListener('click', function () { $('lb-people-head').parentNode.classList.toggle('open'); });
 	$('lb-edit').addEventListener('click', openEditGame);
 	$('lb-settings').addEventListener('click', openLobbySettings);
 	$('cg-cancel').addEventListener('click', dismissModal);
@@ -4055,6 +4084,8 @@
 	// Joining is fullscreen unless the user has explicitly chosen windowed.
 	$('join-fullscreen').checked = launchFullscreen();
 	$('join-fullscreen').addEventListener('change', function () { setLaunchFullscreen($('join-fullscreen').checked); });
+	$('lb-fullscreen').checked = launchFullscreen();
+	$('lb-fullscreen').addEventListener('change', function () { setLaunchFullscreen($('lb-fullscreen').checked); });
 	$('s-callsign').value = callsign();
 	updateCallsignMessage();
 	$('s-callsign').addEventListener('input', function () { setCallsign($('s-callsign').value); });

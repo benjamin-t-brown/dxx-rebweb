@@ -44,7 +44,7 @@ body:not(.in-game) #transport-hud { display: none; }
 	padding: 7px 12px; background: rgba(0, 0, 0, 0.72); border: 1px solid #666; color: #eee;
 	pointer-events: none; white-space: nowrap;
 }
-body.capture-wanted #capture-hint { display: block; }
+body.capture-wanted #capture-hint, body.fullscreen-wanted #capture-hint { display: block; }
 
 /* Launch screen: multiplayer-first server browser with a compact top bar. */
 #launch {
@@ -57,7 +57,7 @@ body.capture-wanted #capture-hint { display: block; }
 .title-icon { width: 32px; height: 32px; }
 .title-text { color: #fff; font: normal 20px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 8px 16px; border-bottom: 1px solid #333; background: #0a0a0a; }
-#game-tabs { display: flex; gap: 22px; flex: 1 1 0; min-width: 322px; }
+#game-tabs { display: flex; gap: 22px; flex: 1 1 0; min-width: 362px; }
 #mode-tabs { display: flex; gap: 6px; }
 /* Mode tabs are plain Noto Sans text (not the Descent face, no button chrome); the selected one is underlined. */
 .mode-tab { padding: 4px 6px; font-size: 14px; color: #aaa; background: none; border: none; cursor: pointer; text-underline-offset: 4px; text-decoration-thickness: 2px; }
@@ -72,8 +72,8 @@ body.capture-wanted #capture-hint { display: block; }
 .topbar-sep { align-self: center; width: 1px; height: 16px; background: #555; }
 #about-link { color: #6cf; }
 #topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; }
-/* Fixed width, so the tabs never shrink with the page and wrap their text. */
-.game-tab { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 150px; width: 150px; white-space: nowrap; }
+/* Sized to the label with an equal floor, so the tabs never shrink and wrap, and the label is never clipped. */
+.game-tab { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto; width: auto; min-width: 170px; white-space: nowrap; }
 .tab-icon { height: 24px; width: auto; }
 /* Game data panel, right of Settings: Game Data opens the modal; the status line only appears while no usable data is cached. */
 #data-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -341,6 +341,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #f-text { flex: 1 1 180px; }
 .fs-join { color: #aaa; display: flex; align-items: center; gap: 4px; }
+.lb-actions .lb-fullscreen { margin-right: auto; font-family: 'NotoSans', sans-serif; }
 /* Fixed layout with percentage columns: the table always fits its container and never scrolls sideways.  Name, mode and
    map wrap (or break long words) instead of ellipsising.  On narrow screens the text
    shrinks rather than the table growing. */
@@ -355,8 +356,8 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-table td.col-join button { margin: 0; box-sizing: border-box; text-align: center; }
 #server-table td.col-join button.join { width: 100%; max-width: 4.5rem; padding-left: 2px; padding-right: 2px; }
 @media (max-width: 640px) {
-	#server-table td { font-size: 14px; }
-	#server-table td.col-join button.join { font-size: 14px; }
+	#server-table td { font-size: var(--fs-small); }
+	#server-table td.col-join button.join { font-size: var(--fs-label); }
 }
 #server-table th { text-align: center; color: var(--accent-teal); font: normal 12px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
 #server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; white-space: normal; overflow-wrap: anywhere; }
@@ -365,6 +366,66 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #server-body tr.server:hover { background: #161616; }
 #server-body tr.roster td { color: #ffb020; padding-left: 24px; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
 #server-status { color: #888; margin-top: 6px; }
+
+/* Mobile pass 1: phone portrait.  One-line title, compact header rows, and server rows as cards (name, "mode · map",
+   players and a big Join).  Words wrap at word boundaries only. */
+@media (max-width: 640px) {
+	#title-bar { padding: 2px 10px; gap: 8px; min-width: 0; }
+	.title-icon { width: 20px; height: 20px; flex: 0 0 auto; }
+	.title-text { font-size: var(--fs-title); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#topbar { gap: 0 8px; padding: 2px 10px; }
+	#game-tabs { gap: 8px; flex: 1 1 100%; min-width: 0; }
+	.game-tab { flex: 1 1 0; width: auto; min-width: 0; min-height: 36px; }
+	#launch #game-tabs button[data-bitmap="2"] { font-size: var(--fs-label); letter-spacing: 0.02em; gap: 4px; padding: 2px 4px; }
+	.tab-icon { height: calc(var(--fs-label) * 1.4); }
+	#topbar-actions { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; }
+	.mode-tab, .about-link { min-height: 32px; }
+	#settings-row { flex-wrap: wrap; gap: 0 8px; padding: 4px 10px; }
+	#launch #settings-row button[data-bitmap] { font-size: var(--fs-row); letter-spacing: 0.02em; min-height: 36px; padding: 2px 5px; }
+	#data-panel { display: contents; }
+	#data-status { flex: 1 1 100%; font-size: var(--fs-small); order: 5; margin: 0; }
+	#settings-row { align-items: flex-start; }
+	#callsign-row { padding: 2px 10px; }
+	#callsign-field, #callsign-field label { width: 100%; }
+	#callsign-field label { display: flex; align-items: center; gap: 8px; box-sizing: border-box; }
+	#launch #s-callsign { flex: 1 1 auto; width: auto; min-width: 0; }
+	#launch input:not([type="checkbox"]), #launch select { font-size: 16px; min-height: 36px; box-sizing: border-box; }
+	#servers { padding: 6px 10px; }
+	#servers h2 { display: none; }
+	#server-filters { gap: 4px; margin-bottom: 4px; }
+	#f-text { flex: 1 1 100%; min-width: 0; }
+	#f-mode, #f-players { flex: 1 1 0; min-width: 0; }
+	.fs-join { flex: 1 1 100%; min-height: 24px; }
+	#server-table, #server-table tbody { display: block; width: 100%; }
+	#server-table colgroup, #server-table thead { display: none; }
+	#server-body tr.server > td { width: auto; }
+	#server-table td { overflow-wrap: break-word; word-break: normal; border-bottom: none; padding: 0; text-align: left; }
+	#server-body tr.server {
+		display: grid; grid-template-columns: auto minmax(0, 1fr) auto clamp(3.6rem, 18vw, 5rem); align-items: center; column-gap: 8px;
+		padding: 8px 4px; border-bottom: 1px solid #222;
+	}
+	#server-table td.col-name { grid-column: 1 / 3; grid-row: 1; font-size: var(--fs-body); color: #fff; }
+	#server-table td.col-mode { grid-column: 1; grid-row: 2; color: #999; font-size: var(--fs-small); }
+	#server-table td.col-mode::after { content: ' \00b7'; }
+	#server-table td.col-map { grid-column: 2; grid-row: 2; color: #999; font-size: var(--fs-small); }
+	#server-table td.col-players { grid-column: 3; grid-row: 1 / 3; color: #ccc; white-space: nowrap; text-align: right; }
+	#server-table td.col-join { grid-column: 4; grid-row: 1 / 3; align-self: stretch; display: flex; align-items: center; }
+	#server-table td.col-join button.join { width: 100%; max-width: none; min-height: 36px; height: 100%; max-height: 48px; font-size: var(--fs-label); }
+	#server-body tr.roster { display: block; padding: 4px 4px 8px; border-bottom: 1px solid #222; }
+	#server-body tr.roster td { display: block; padding: 0; overflow-wrap: break-word; }
+}
+/* Phone landscape: no title bar, tight paddings, so the first server row shows above the fold. */
+@media (max-height: 500px) {
+	#title-bar { display: none; }
+	#topbar { padding: 2px 16px; gap: 2px 16px; }
+	#settings-row { padding: 4px 16px; }
+	#callsign-row { padding: 4px 16px; }
+	#servers { padding: 6px 16px; }
+	#servers h2 { display: none; }
+	#server-filters { margin-bottom: 4px; }
+	#footer-note { display: none; }
+	#server-table td { overflow-wrap: break-word; }
+}
 
 /* Staging lobby: the LOBBY badge in the server table, the Create Game "wait in lobby" checkbox, and the Game Lobby window. */
 .server-lobby { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid #6af; color: #8cf; font-size: 11px; white-space: nowrap; vertical-align: 1px; }
@@ -612,3 +673,143 @@ body.replay-open { overflow: hidden; }
 #boot-status { font: normal 22px/1.2 'DescentSmall', 'NotoSans', sans-serif; color: var(--accent-teal); text-align: center; padding: 0 16px; max-width: 100%; box-sizing: border-box; }
 #boot-art { width: 112px; height: 112px; max-width: 40vw; object-fit: contain; image-rendering: pixelated; }
 @media (max-width: 480px) { #boot-status { font-size: 18px; } }
+
+/* Mobile pass 2 (L-36): every modal fits phones (portrait <= 640px wide, landscape <= 500px tall).  Slimmer chrome (more
+   room for content), a 40x40 close button, no sideways overflow (label + control rows wrap, footer buttons share the width),
+   16px inputs at least 36px tall, and heights in dvh so the mobile address bar never hides a footer.  Desktop is untouched. */
+@media (max-width: 640px), (max-height: 500px) {
+	.modal { height: 100vh; height: 100dvh; padding: 6px; }
+	.modal-box { border-width: 5px; padding: 12px; }
+	.modal-box h2 { margin: 0 0 6px; }
+	#launch .modal-box h2[data-bitmap], #notice-modal .modal-box h2[data-bitmap] { font-size: var(--fs-heading); letter-spacing: 0.02em; line-height: 1.15; padding-right: 36px; }
+	.modal-close { top: 0; right: 0; width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; line-height: 1; }
+	.lb-box .modal-close { top: 0; }
+	.modal button[data-bitmap] { min-height: 36px; }
+	.modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), .modal select { font-size: 16px; min-height: 36px; box-sizing: border-box; }
+	.modal-actions { flex-wrap: wrap; }
+	.map-preview-head { flex-wrap: wrap; }
+	.map-preview-reset { min-height: 36px; padding: 1px 10px; }
+	/* Create Game, Join Lobby: the footer buttons share the width instead of a fixed 10rem each. */
+	#launch .cg-footer .modal-actions button, #launch .iv-actions button { flex: 1 1 0; min-width: 0; width: auto; box-sizing: border-box; font-size: var(--fs-label); letter-spacing: 0.02em; }
+	.cg-footer .modal-actions, .iv-actions { flex: 1 1 100%; width: 100%; gap: 8px; margin-left: 0; }
+	.cg-footer { flex-wrap: wrap; gap: 4px 8px; }
+	.cg-footer #cg-error { flex: 1 1 100%; }
+	/* Game Data: Clear Game Data and Okay wrap rather than overflow. */
+	.data-actions { flex-wrap: wrap; gap: 8px; }
+	.data-box h3 { margin: 14px 0 8px; }
+	.data-section { margin-top: 12px; padding: 8px; }
+	.dropzone { padding: 14px 8px; }
+	/* Settings: the box fills the screen; label + control rows wrap (the control drops under its label). */
+	.set-box { height: 100%; max-height: 100%; }
+	.set-pane label { flex-wrap: wrap; }
+	.set-pane label select, .set-pane label input.order-input, .set-pane label input:not([type]) { flex: 1 1 100%; width: auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
+	.set-pane input[type=range] { flex: 1 1 120px; min-width: 0; }
+	.pilot-actions button[data-bitmap] { flex: 1 1 auto; max-width: 100%; white-space: normal; }
+	#launch .modal button[data-bitmap="2"], #notice-modal button[data-bitmap] { font-size: var(--fs-label); letter-spacing: 0.02em; }
+	#settings-tabs { flex-wrap: wrap; overflow-x: visible; gap: 2px 4px; }
+	#settings-tabs .set-tab { flex: 1 1 auto; min-height: 36px; font-size: var(--fs-label); letter-spacing: 0.01em; padding: 2px 6px; }
+	.set-scroll { max-width: 100%; }
+	/* Join Lobby: the body scrolls, Join and Cancel stay pinned below it. */
+	.iv-box { display: flex; flex-direction: column; overflow: hidden; max-height: 100%; }
+	.iv-box > h2 { flex: 0 0 auto; }
+	.iv-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 2px; }
+	.iv-box .iv-actions { flex: 0 0 auto; width: auto; align-self: stretch; }
+	.iv-box label { flex-wrap: wrap; }
+	.iv-box label input { flex: 1 1 100%; width: auto; min-width: 0; box-sizing: border-box; }
+	/* Create Game: the footer is pinned, a single column scrolls above it. */
+	#create-modal .cg-box { height: 100%; max-height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+}
+/* Narrow: Create Game is one scrolling column, Level Viewer and Lobby are re-flowed for a tall, thin screen. */
+@media (max-width: 640px), (max-width: 800px) and (max-height: 500px) {
+	.cg-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+	.cg-columns { display: block; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+	.cg-footer { flex: 0 0 auto; margin-top: 6px; }
+}
+@media (max-width: 640px) {
+	#create-modal .cg-header label { flex-direction: column; align-items: stretch; gap: 2px; }
+	#create-modal .cg-header input { flex: 0 0 auto; width: 100%; }
+	.mission-filter { flex-direction: column; gap: 0; }
+	.mission-filter > label { flex: 0 0 auto; }
+	.pw-box, .cs-box, .about-box, .data-box { width: 100%; }
+	/* Level Viewer: the map takes the full width at 28:15; the legend and the powerup panel sit below it. */
+	#level-modal .lv-box { overflow-y: auto; }
+	#level-modal #lv-map-preview { display: flex; flex-direction: column; flex: 0 0 auto; gap: 0; padding: 0; border: 0; background: none; }
+	#level-modal .lv-main { display: block; order: 1; }
+	#level-modal .lv-powerups { order: 2; }
+	.lv-body { display: block; flex: none; min-height: 0; }
+	.lv-canvas-wrap { display: block; container-type: normal; height: auto; }
+	#level-modal .lv-canvas-wrap .map-preview-canvas { width: 100%; height: auto; max-height: none; }
+	#level-modal .map-preview-legend { max-height: 4.6em; }
+	.lv-powerups { margin: 6px 0 0; }
+	.lv-powerups-inner { max-height: 6em; }
+}
+/* Lobby on phones: the game info becomes a compact wrapping block (no small map canvas; View Level stays), and the footer
+   buttons share the width.  Portrait: the roster shows three lines and the chat gets the rest. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+	.lb-box { max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); padding: 8px 10px; }
+	.lb-info { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding-bottom: 4px; }
+	.lb-info-main, .lb-info-map { display: contents; }
+	.lb-info .lb-line { margin: 0; max-width: none; }
+	.lb-invite { order: 0; flex: 1 1 100%; margin: 0; }
+	.lb-info #lb-edit { order: 1; margin: 0; }
+	.lb-info #lb-view-level { order: 1; margin: 0; }
+	.lb-sep { display: none; }
+	.lb-info-main .lb-line { order: 2; }
+	.lb-info-map .lb-line { order: 3; }
+	.lb-info .lb-wait { order: 4; flex: 1 1 100%; margin: 0; }
+	.lb-map-canvas { display: none; }
+	.lb-info { font-size: var(--fs-body); }
+	#launch .lb-box h2[data-bitmap] { font-size: var(--fs-heading); }
+	.lb-actions { gap: 6px; }
+	.lb-actions .lb-fullscreen { flex: 1 1 100%; font-size: var(--fs-body); }
+	#launch .lb-box .lb-actions button[data-bitmap] { flex: 1 1 0; min-width: 0; font-size: var(--fs-label); letter-spacing: 0.02em; padding: 2px 4px; white-space: normal; line-height: 1.1; text-align: center; }
+}
+/* Phones: the Fullscreen checkbox rides on the Chat heading row (right-aligned) instead of taking its own row above the
+   buttons; the heading row is padded to the label's 36px hit area.  Without anchor positioning it keeps its own row. */
+@supports (anchor-name: --a) {
+	@media (max-width: 640px) {
+		.lb-box { position: relative; }
+		.lb-chat h3 { anchor-name: --lb-chat-head; min-height: 36px; box-sizing: border-box; margin-bottom: 0; }
+		.lb-actions .lb-fullscreen { position: absolute; position-anchor: --lb-chat-head; top: anchor(top); right: 10px; height: 36px; margin: 0; flex: none; box-sizing: border-box; }
+	}
+}
+@media (max-width: 640px) {
+	.lb-columns { grid-template-rows: auto minmax(0, 1fr); gap: 4px; }
+	#lb-roster { flex: 0 0 auto; max-height: 94px; min-height: 0; margin-bottom: 4px; }
+	#launch .lb-box .lb-actions button[data-bitmap] { flex: 1 1 30%; font-size: var(--fs-label); }
+}
+/* Short portrait phones: the roster is collapsed to its heading and count (tap Players to open it). */
+@media (max-width: 640px) and (max-height: 680px) {
+	.lb-people:not(.open) #lb-roster { display: none; }
+	.lb-people h3 { cursor: pointer; }
+	.lb-people h3::after { content: ' +'; color: #aaa; }
+	.lb-people.open h3::after { content: ' -'; }
+	.lb-columns { grid-template-rows: auto minmax(0, 1fr); }
+}
+
+/* L-41 phone type scale: one fluid set of sizes (viewport-width driven) replaces the fixed px values above, so text, DescMenu
+   tabs/buttons, modal titles and the footer notice shrink together on 300px phones and grow smoothly up to 640px.  Hit areas
+   stay >= 36px through min-height, not font size.  Inputs and selects keep 16px (iOS Safari zooms the page when a focused
+   input is below 16px) and lobby chat stays >= 16px; placeholders may be smaller. */
+@media (max-width: 640px) {
+	:root {
+		--fs-body: clamp(12px, 3.6vw, 16px);
+		--fs-small: clamp(11px, 3.1vw, 14px);
+		--fs-label: clamp(12px, 3.9vw, 17px);
+		--fs-heading: clamp(14px, 4.6vw, 22px);
+		--fs-title: clamp(12px, 3.8vw, 16px);
+		--fs-row: clamp(10px, 3.1vw, 16px); /* the Settings / Game Data / Create Game row must fit one line at 300px */
+	}
+	html, body, #launch { font-size: var(--fs-body); }
+	.mode-tab, .about-link, #lb-view-level, .lb-invite, .lb-invite .link-btn, .map-preview-legend-toggle, .map-preview-reset,
+	.map-preview-status, .map-preview-legend, .lv-powerups-inner, .rp-help { font-size: var(--fs-small); }
+	#launch-note, #server-status { font-size: var(--fs-small); }
+	#servers h2, .data-box h3, .lb-title, .lb-chat h3, .lb-people h3, .map-preview-title, .lv-powerups-title { font-size: var(--fs-heading); }
+	.modal-box h2 { font-size: var(--fs-heading); }
+	.modal-box, .set-pane, .set-pane label, .cg-box label, .data-box p, .pw-box label, .iv-box label { font-size: var(--fs-body); }
+	#tab-controls .set-subhead { font-size: var(--fs-small); }
+	.modal-box input::placeholder { font-size: var(--fs-small); }
+	#footer-note { padding: 4px 10px; font-size: var(--fs-small); line-height: 1.25; }
+	#footer-note .fn-long { display: none; }
+	#notice-modal [data-bitmap] { font-size: var(--fs-label); }
+}

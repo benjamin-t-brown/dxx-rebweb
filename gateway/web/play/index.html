@@ -95,7 +95,7 @@
 		<p id="launch-note">Fullscreen enables full browser keyboard capture, including Ctrl+W, Alt+F1-F11 and a short tap of Esc. Windowed leaves the browser's shortcuts alone.<br><br>F11 toggles Fullscreen at any time. The ` (backtick / ~) key is reserved as the browser-safe alternative to ESC for opening and closing the in-game menu, so campaign play and the classic in-game menus stay available.</p>
 	</section>
 
-	<footer id="footer-note">This site is free software licensed under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU GPL v3</a>, like DXX-Rebirth. <a href="https://github.com/benjamin-t-brown/dxx-rebweb" target="_blank" rel="noopener noreferrer">Source code</a>. dxx.revirtualis.com provided via the <a href="https://revirtualis.net" target="_blank" rel="noopener noreferrer">Revirtualis Network</a>.</footer>
+	<footer id="footer-note"><span class="fn-long">This site is free software licensed under the </span><a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU GPL v3</a><span class="fn-long">, like DXX-Rebirth</span>. <a href="https://github.com/benjamin-t-brown/dxx-rebweb" target="_blank" rel="noopener noreferrer">Source code</a>. <span class="fn-long">dxx.revirtualis.com provided via the </span><a href="https://revirtualis.net" target="_blank" rel="noopener noreferrer">Revirtualis Network</a>.</footer>
 
 	<div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="Settings and Controls">
 		<div class="modal-box set-box">
@@ -153,25 +153,25 @@
 					<label><input id="set-pitchlock-coop" type="checkbox"> Multi Coop (if host allows)</label>
 					<label><input id="set-pitchlock-anarchy" type="checkbox"> Multi Anarchy (if host allows)</label>
 					<div class="set-subhead">Mouse Axes</div>
-					<table id="mouse-axis-table" class="set-table">
+					<div class="set-scroll"><table id="mouse-axis-table" class="set-table">
 						<thead><tr><th>Axis</th><th>Mouse Axis</th><th>Sensitivity</th><th>Invert</th></tr></thead>
 						<tbody id="mouse-axis-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Mouse Buttons</div>
-					<table id="mouse-button-table" class="set-table">
+					<div class="set-scroll"><table id="mouse-button-table" class="set-table">
 						<thead><tr><th>Action</th><th>Button</th></tr></thead>
 						<tbody id="mouse-button-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Mouse Weapon Buttons</div>
-					<table id="mouse-weapon-table" class="set-table">
+					<div class="set-scroll"><table id="mouse-weapon-table" class="set-table">
 						<thead><tr><th>Weapon</th><th>Button</th></tr></thead>
 						<tbody id="mouse-weapon-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Mouse Overrun Buffer</div>
-					<table id="mouse-overrun-table" class="set-table">
+					<div class="set-scroll"><table id="mouse-overrun-table" class="set-table">
 						<thead><tr><th>Axis</th><th>Overrun</th></tr></thead>
 						<tbody id="mouse-overrun-body"></tbody>
-					</table>
+					</table></div>
 					<label><input id="set-mousefsindicator" type="checkbox"> Show Mouse FlightSim Indicator</label>
 					<div class="set-subhead">Keyboard Sensitivity</div>
 					<label>Turn L/R <input id="set-kbturn" type="range" min="0" max="16" step="1"> <output id="out-kbturn"></output></label>
@@ -180,25 +180,25 @@
 					<label>Slide U/D <input id="set-kbslideud" type="range" min="0" max="16" step="1"> <output id="out-kbslideud"></output></label>
 					<label>Bank L/R <input id="set-kbbank" type="range" min="0" max="16" step="1"> <output id="out-kbbank"></output></label>
 					<div class="set-subhead">Joystick Buttons</div>
-					<table id="joystick-button-table" class="set-table">
+					<div class="set-scroll"><table id="joystick-button-table" class="set-table">
 						<thead><tr><th>Action</th><th>Primary</th><th>Alternate</th></tr></thead>
 						<tbody id="joystick-button-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Joystick Weapon Buttons</div>
-					<table id="joystick-weapon-table" class="set-table">
+					<div class="set-scroll"><table id="joystick-weapon-table" class="set-table">
 						<thead><tr><th>Weapon</th><th>Button</th></tr></thead>
 						<tbody id="joystick-weapon-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Joystick Axes</div>
-					<table id="joystick-axis-table" class="set-table">
+					<div class="set-scroll"><table id="joystick-axis-table" class="set-table">
 						<thead><tr><th>Axis</th><th>Joystick Axis</th><th>Invert</th></tr></thead>
 						<tbody id="joystick-axis-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Joystick Tuning</div>
-					<table id="joystick-tuning-table" class="set-table">
+					<div class="set-scroll"><table id="joystick-tuning-table" class="set-table">
 						<thead><tr><th>Axis</th><th>Sensitivity</th><th>Deadzone</th><th>Linearity</th><th>Speed</th></tr></thead>
 						<tbody id="joystick-tuning-body"></tbody>
-					</table>
+					</table></div>
 					<div class="set-subhead">Key Bindings</div>
 					<div class="set-scroll"><table id="key-table"><thead><tr><th>Action</th><th>Primary</th><th>Alternate</th><th></th></tr></thead><tbody id="key-body"></tbody></table></div>
 					<div id="key-hint">Click a key, then press the new key. Esc cancels. Right-click a key to clear it. ` / ~ and F12 are reserved.</div>
@@ -346,7 +346,7 @@
 			</section>
 			<div class="lb-columns">
 				<section class="lb-people" aria-label="Players">
-					<h3>Players <span id="lb-count"></span></h3>
+					<h3 id="lb-people-head">Players <span id="lb-count"></span></h3>
 					<ul id="lb-roster"></ul>
 				</section>
 				<section class="lb-chat" aria-label="Chat">
@@ -359,11 +359,12 @@
 			</div>
 			<div id="lb-error" class="field-msg" role="alert"></div>
 			<div class="modal-actions lb-actions">
-				<button type="button" id="lb-leave" data-bitmap="3">Leave Lobby</button>
+				<label class="fs-join lb-fullscreen"><input id="lb-fullscreen" type="checkbox"> Fullscreen After First Click</label>
 				<button type="button" id="lb-rejoin" data-bitmap="3" hidden>Rejoin Match</button>
 				<button type="button" id="lb-start" data-bitmap="3" hidden>Start Game</button>
 				<button type="button" id="lb-settings" data-bitmap="3">Settings</button>
 				<button type="button" id="lb-cancel" data-bitmap="3" hidden>Cancel Lobby</button>
+				<button type="button" id="lb-leave" data-bitmap="3">Leave Lobby</button>
 			</div>
 		</div>
 	</div>
@@ -494,6 +495,7 @@
 		<div class="modal-box data-box iv-box">
 			<button type="button" class="modal-close" data-close="invite-modal" aria-label="Close">&times;</button>
 			<h2 data-bitmap="3">Join Lobby</h2>
+			<div class="iv-body">
 			<p id="iv-lobby"></p>
 			<section id="iv-callsign-section" class="data-section" aria-label="Callsign">
 				<label>Callsign <input id="iv-callsign" placeholder="Enter a callsign" maxlength="20" autocomplete="off" spellcheck="false" aria-describedby="iv-callsign-msg"></label>
@@ -512,6 +514,7 @@
 					<div id="iv-data-detail" class="field-msg" role="status"></div>
 				</div>
 			</section>
+			</div>
 			<div class="modal-actions iv-actions">
 				<button type="button" id="iv-join" data-bitmap="3" disabled>Join</button>
 				<button type="button" id="iv-cancel" data-bitmap="3">Cancel</button>

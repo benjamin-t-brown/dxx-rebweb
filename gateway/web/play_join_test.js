@@ -43,6 +43,7 @@ class El {
 		return c;
 	}
 	get firstChild() { return this.children[0] || null; }
+	get lastElementChild() { return this.children[this.children.length - 1] || null; }
 	get lastChild() { return this.children[this.children.length - 1] || null; }
 	append(...cs) { cs.forEach((c) => this.children.push(c)); }
 	add(o) { this.options.push(o); }
@@ -69,7 +70,7 @@ function makeShell(cfg, pathname, data, search, beforeShell) {
 	const els = {};
 	const el = (id) => els[id] || (els[id] = new El(id));
 	// The lobby's bottom row, in index.html order, so renderLobby can reorder it.
-	for (const id of ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel']) el('lb-actions').appendChild(el(id));
+for (const id of ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave']) el('lb-actions').appendChild(el(id));
 	el('multiplayer-tab').classes.add('mode-tab');
 	el('multiplayer-tab').dataset.mode = 'multiplayer';
 	const net = [];
@@ -1075,8 +1076,9 @@ async function lobbyScenarios() {
 			return {status: 200, body: {id: 'room-l1', ws_url: '/ws/game/room-l1'}};
 		};
 		el('lb-start').listeners.click();
-		assert.strictEqual(stub.fullscreen, 1, 'the host Start click requests fullscreen');
+		assert.strictEqual(stub.fullscreen, 0, 'the host Start click does not request fullscreen');
 		await shell.settle();
+		assert.strictEqual(el('lobby-modal').hidden, false, 'the lobby stays visible during the countdown');
 		assert.deepStrictEqual(seen, [{url: '/api/rooms/room-l1/start', method: 'POST', token: 'host-tok', body: undefined}]);
 		assert.strictEqual(scripts.length, 0, 'nothing boots until the starting event');
 		ws.receive({type: 'starting', ws_url: '/ws/game/room-l1', token: ''});
@@ -1087,9 +1089,57 @@ async function lobbyScenarios() {
 		shell.sandbox.Module.dxxWebConnectServer = (u) => { shell.joined = (shell.joined || []).concat([u]); return true; };
 		shell.sandbox.Module.postRun[0]();
 		assert.deepStrictEqual(shell.joined, ['wss://play.test/ws/game/room-l1'], 'the engine joins the started server, with no token');
+			// Fullscreen waits for the first click in the game area after the boot, and happens once.
+			assert.strictEqual(stub.fullscreen, 0, 'the starting boot requests no fullscreen');
+			assert.strictEqual(el('capture-hint').textContent, 'Click to go fullscreen', 'a hint says to click');
+			el('viewport').listeners.click();
+			assert.strictEqual(stub.fullscreen, 1, 'the first click goes fullscreen');
+			el('viewport').listeners.click();
+			assert.strictEqual(stub.fullscreen, 1, 'a second click does not');
 	}
 
-	// A refused Start shows the reason, releases fullscreen, and boots nothing.
+	// A guest's lobby-started boot arms the same way; Join fullscreen off arms nothing; engine exit disarms.
+	for (const variant of ['on', 'off', 'exit']) {
+		const shell = await hostedLobbyShell();
+		const {el, scripts, stub, ws} = shell;
+		if (variant === 'off') {
+			el('lb-fullscreen').checked = false;
+			el('lb-fullscreen').listeners.change();
+		}
+		ws.receive({type: 'starting', ws_url: '/ws/game/room-l1', token: 'guest-tok'});
+		await shell.settle();
+		assert.strictEqual(scripts.length, 1, 'the lobby-started match boots');
+		assert.strictEqual(stub.fullscreen, 0);
+		if (variant === 'exit') {
+			shell.sandbox.Module.onExit(0);
+			el('viewport').listeners.click();
+			assert.strictEqual(stub.fullscreen, 0, 'engine exit disarms');
+			continue;
+		}
+		el('viewport').listeners.click();
+		assert.strictEqual(stub.fullscreen, variant === 'on' ? 1 : 0, 'the first click follows Join fullscreen');
+	}
+
+	// The lobby checkbox, Join fullscreen and Settings' launch mode are one setting.
+	{
+		const shell = await hostedLobbyShell();
+		const {el, store} = shell;
+		assert.strictEqual(el('lb-fullscreen').checked, true);
+		el('lb-fullscreen').checked = false;
+		el('lb-fullscreen').listeners.change();
+		assert.strictEqual(el('join-fullscreen').checked, false);
+		assert.strictEqual(el('set-launch').value, 'windowed');
+		assert.strictEqual(store.get('dxx.joinFullscreen'), '0');
+		el('join-fullscreen').checked = true;
+		el('join-fullscreen').listeners.change();
+		assert.strictEqual(el('lb-fullscreen').checked, true);
+		el('set-launch').value = 'windowed';
+		el('set-launch').listeners.input();
+		assert.strictEqual(el('lb-fullscreen').checked, false);
+		assert.strictEqual(el('join-fullscreen').checked, false);
+	}
+
+	// A refused Start shows the reason and boots nothing.
 	{
 		const shell = await hostedLobbyShell();
 		const {el, scripts, stub} = shell;
@@ -1097,7 +1147,7 @@ async function lobbyScenarios() {
 		el('lb-start').listeners.click();
 		await shell.settle();
 		assert.strictEqual(el('lb-error').textContent, 'only the lobby host can do that', 'the refusal shows inline');
-		assert.ok(stub.exits >= 1, 'fullscreen is released after a refused Start');
+		assert.strictEqual(stub.fullscreen, 0, 'a refused Start never took fullscreen');
 		assert.strictEqual(el('lb-start').disabled, false, 'Start can be tried again');
 		assert.strictEqual(scripts.length, 0);
 		assert.strictEqual(el('lobby-modal').hidden, false, 'the host stays in the lobby');
@@ -1144,15 +1194,16 @@ async function lobbyScenarios() {
 		assert.strictEqual(el('lb-leave').hidden, false, 'a guest has Leave Lobby');
 		assert.strictEqual(el('lb-wait').hidden, false, 'a guest waits for the host');
 		const rowOrder = () => el('lb-actions').children.map((c) => c.id);
-		assert.deepStrictEqual(rowOrder(), ['lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'a guest has Leave Lobby far right, after Settings');
+		assert.deepStrictEqual(rowOrder(), ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'a guest has Leave Lobby far right, after Settings');
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Ace', max_players: 4,
 			players: [{slot: 1, name: 'Host', host: false}, {slot: 2, name: 'Ace', host: true}]}));
 		ws.receive({type: 'host_token', token: 'promoted-tok'});
-		assert.deepStrictEqual(rowOrder(), ['lb-leave', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel'], 'a promoted guest switches to the host order');
+		assert.deepStrictEqual(rowOrder(), ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'a promoted host keeps Leave Lobby far right');
+		assert.strictEqual(el('lb-leave').hidden, true, 'a staging host has no Leave button');
 		ws.receive({type: 'host_token', token: ''});
 		ws.receive(lobbyState({id: 'room-open', name: 'Lobby Open', host: 'Host', max_players: 4,
 			players: [{slot: 1, name: 'Host', host: true}, {slot: 2, name: 'Ace', host: false}]}));
-		assert.deepStrictEqual(rowOrder(), ['lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'and back to the guest order');
+		assert.deepStrictEqual(rowOrder(), ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-cancel', 'lb-leave'], 'and back to the guest order');
 		assert.strictEqual(el('lb-roster').children[0].children.length, 0, 'a guest sees no Kick buttons');
 		assert.ok(el('lb-roster').children[1].textContent.includes('Ace [you]'));
 		assert.ok(el('lb-map').textContent.includes('Built-in Campaign'), 'the guest reads the map');
@@ -1770,6 +1821,8 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lobby-modal').hidden, false, 'the lobby window is open at once');
 		assert.strictEqual(el('lb-start').hidden, true, 'Start stays hidden before the first state frame');
 		assert.strictEqual(el('lb-cancel').hidden, true, 'Cancel stays hidden before the first state frame');
+		assert.strictEqual(el('lb-leave').hidden, false, 'Leave Lobby shows while connecting');
+		assert.deepStrictEqual(el('lb-actions').children.filter((c) => !c.hidden).map((c) => c.id).slice(-2), ['lb-settings', 'lb-leave'], 'while connecting Leave Lobby is far right, Settings directly before it');
 		sockets[0].open();
 		assert.deepStrictEqual(sockets[0].sent, [{type: 'auth', host_token: 'host-secret'}], 'the host reclaims its role');
 		state(shell, 'Ace', 'playing');
@@ -1778,6 +1831,7 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lb-cancel').hidden, true, 'the host cannot end the room');
 		assert.strictEqual(el('lb-rejoin').hidden, false, 'Rejoin is offered');
 		assert.strictEqual(el('lb-leave').hidden, false);
+		assert.deepStrictEqual(el('lb-actions').children.filter((c) => !c.hidden).map((c) => c.id).slice(-2), ['lb-settings', 'lb-leave'], 'the playing host has Leave Lobby far right after Settings');
 		assert.strictEqual(el('lb-invite-row').hidden, false, 'the invite is shown');
 		assert.strictEqual(el('lb-roster').children.length, 2, 'the roster is shown');
 		assert.ok(/in progress/.test(el('lb-wait').textContent));
@@ -2033,7 +2087,7 @@ async function matchLobbyScenarios() {
 		assert.strictEqual(el('lobby-modal').hidden, false, 'the same lobby stays open');
 	}
 	// A fullscreen request may finish after the lobby has canceled Rejoin.
-	for (const mode of ['none', 'start', 'refused', 'rejected']) {
+for (const mode of ['none', 'start', 'rejected']) {
 		const startNextMatch = mode !== 'none';
 		let releaseSettings;
 		const shell = await page({hostToken: 'host-secret', listing: {password_required: true},
@@ -2060,48 +2114,20 @@ async function matchLobbyScenarios() {
 		if (startNextMatch) {
 			// A rejected newer request cannot own the fullscreen an older canceled request enters later.
 			viewport.requestFullscreen = mode === 'rejected' ? () => Promise.reject(new Error('denied')) : requestFullscreen;
-			if (mode === 'refused') {
-				const inner = sandbox.fetch;
-				sandbox.window.fetch = sandbox.fetch = (u, o) => (u.endsWith('/start') ? Promise.resolve({ok: false, status: 422, json: async () => ({error: 'refused'}), text: async () => '{"error":"refused"}'}) : inner(u, o));
-			}
-			await el('lb-start').listeners.click();
+			await el('launch-fullscreen').listeners.click();
 			if (mode === 'start')
-				assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'Start Next Match owns fullscreen');
+				assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'a newer launch owns fullscreen');
 		}
 		const exits = stub.exits;
 		finishFullscreen();
 		releaseSettings(null);
 		await shell.settle();
-		assert.strictEqual(scripts.length, 0, 'the canceled Rejoin cannot boot');
-		assert.strictEqual(el('lobby-modal').hidden, false);
+		// The newer launch is its own boot; only the canceled Rejoin must not add a second one.
+		assert.strictEqual(scripts.length, startNextMatch ? 1 : 0, 'the canceled Rejoin cannot boot');
+		assert.strictEqual(el('lobby-modal').hidden, startNextMatch);
 		assert.strictEqual(sandbox.document.fullscreenElement, mode === 'start' ? viewport : null,
 			'a late Rejoin request releases fullscreen unless a live newer launch owns it');
-		if (mode !== 'refused')
 			assert.strictEqual(stub.exits, exits + (mode === 'start' ? 0 : 1));
-	}
-	// A Start refused after the player has launched something else must not take that launch's fullscreen away.
-	{
-		const shell = await page({hostToken: 'host-secret'});
-		const {el, sockets, sandbox, stub} = shell;
-		sockets[0].open();
-		state(shell, 'Ace', 'playing');
-		state(shell, 'Ace', 'postgame', {post_game: true});
-		const inner = sandbox.fetch;
-		let refuse;
-		sandbox.window.fetch = sandbox.fetch = (u, o) => (u.endsWith('/start')
-			? new Promise((resolve) => { refuse = () => resolve({ok: false, status: 422, json: async () => ({error: 'refused'}), text: async () => '{"error":"refused"}'}); })
-			: inner(u, o));
-		const starting = el('lb-start').listeners.click();
-		assert.ok(refuse, 'Start is waiting on the gateway');
-		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'Start took fullscreen');
-		await el('launch-fullscreen').listeners.click();
-		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'the newer launch holds fullscreen');
-		const exits = stub.exits;
-		refuse();
-		await starting;
-		await shell.settle();
-		assert.strictEqual(sandbox.document.fullscreenElement, el('viewport'), 'the old refusal leaves the newer launch in fullscreen');
-		assert.strictEqual(stub.exits, exits);
 	}
 	// Three requests: canceled A enters fullscreen while C is pending; superseded B rejects first, which must not
 	// clear A's deferred release, so C's later rejection still lets go of fullscreen.
@@ -2126,7 +2152,7 @@ async function matchLobbyScenarios() {
 		let rejectB;
 		let rejectC;
 		viewport.requestFullscreen = () => new Promise((resolve, reject) => { rejectB = reject; });
-		await el('lb-start').listeners.click();
+		await el('launch-fullscreen').listeners.click();
 		assert.ok(rejectB, 'request B is in flight');
 		viewport.requestFullscreen = () => new Promise((resolve, reject) => { rejectC = reject; });
 		await el('launch-fullscreen').listeners.click();
@@ -2171,7 +2197,6 @@ async function matchLobbyScenarios() {
 		state(shell, 'Ace', 'postgame', {post_game: true});
 		for (let i = 0; i < 20; i++) {
 			viewport.requestFullscreen = () => Promise.reject(new Error('denied'));
-			await el('lb-start').listeners.click();
 			await el('launch-fullscreen').listeners.click();
 			await shell.settle();
 		}
@@ -2208,7 +2233,6 @@ async function matchLobbyScenarios() {
 		assert.ok(finishA, 'request A is in flight');
 		state(shell, 'Ace', 'postgame', {post_game: true});
 		viewport.requestFullscreen = requestFullscreen;
-		await el('lb-start').listeners.click();
 		await el('launch-fullscreen').listeners.click();
 		await shell.settle();
 		assert.strictEqual(sandbox.document.fullscreenElement, viewport, 'the newer launch was granted fullscreen');
@@ -2441,17 +2465,16 @@ async function countdownScenarios() {
 			return url.endsWith('/start') ? {status: 202, body: {countdown: 3}} : {status: 200, body: {cancelled: true}};
 		};
 		el('lb-start').listeners.click();
-		assert.strictEqual(stub.fullscreen, 1, 'the Start click takes the fullscreen gesture');
+		assert.strictEqual(stub.fullscreen, 0, 'the Start click takes no fullscreen');
 		await shell.settle();
 		assert.strictEqual(el('lb-start').disabled, true, 'Start waits for the countdown state');
 		ws.receive(lobbyState({countdown: true}));
 		assert.strictEqual(el('lb-start').textContent, 'Cancel Countdown');
 		assert.strictEqual(el('lb-start').disabled, false, 'Cancel Countdown is enabled');
-		const exits = stub.exits;
 		await el('lb-start').listeners.click();
 		await shell.settle();
 		assert.deepStrictEqual(seen.slice(1), [{url: '/api/rooms/room-l1/start/cancel', method: 'POST', token: 'host-tok'}], 'the button calls the cancel endpoint');
-		assert.ok(stub.exits > exits, 'cancel releases the fullscreen gesture');
+		assert.strictEqual(stub.fullscreen, 0, 'no fullscreen was taken or released');
 		assert.strictEqual(el('lb-start').textContent, 'Start Game');
 		assert.strictEqual(el('lb-start').disabled, false);
 		ws.receive(lobbyState({}));
