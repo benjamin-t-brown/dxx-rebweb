@@ -7486,6 +7486,222 @@
         }
       ],
       "total_duration_sec": 570.78
+    },
+    {
+      "id": "M-01",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "Phone Mode in the Web Shell: Detect Phones, Translucent Rotate Prompt Over the Running Game in Portrait, Status Bar HUD by Default",
+      "description": "Phase design (user, 2026-12-12; approved mockup https://claude.ai/artifact/9xDroyyh2pnsvRJdVDnYa4, artboards 'In game: phone landscape' and 'Portrait'): phones play in landscape. In portrait the game keeps rendering behind a translucent rotate prompt. Left stick: forward/back and slide left/right, analog. Slide Up and Slide Down buttons below the left stick. Top-left and top-right corner zones: hold to bank left/right. Right stick: look (pitch/turn), joystick style, so holding it off-centre keeps turning at a rate set by the deflection. Fire Primary (big) and Fire Secondary below the right stick. Afterburner button left of the right stick. Menu (Esc) bottom middle above the status bar. The HUD is the game's own status bar, drawn compact and centred between the sticks, and tapping its primary or secondary weapon box cycles that weapon. Controls fade to about 35% opacity when untouched. No gyro aiming. Flare, bomb and rear view are omitted for now. Automap is an item in the Esc menu. Gamepad support is backlog GP-01. \nScope (shell side, gateway/web/play):\n  1. Phone detection. When the primary pointer is coarse (matchMedia('(pointer: coarse)')) and the screen's short side is <= 540 CSS px, set body.phone. Put the decision in one small function, testable with mocked matchMedia and screen, and re-evaluate it on resize and orientationchange. Desktop (fine pointer) never gets body.phone.\n  1b. Touch mode, one shared signal (user, 2026-12-12: 'these extra options should only show up if we detect the user is on a phone, likely if we play by tap instead of click'). Maintain Module.dxxTouchMode (and body.touch-mode) = body.phone OR the most recent pointerdown on the page/canvas had pointerType 'touch'. A later mouse pointerdown on a non-phone turns it back off. Set it before the engine boots, and keep it live afterwards. Everything phone-only in this phase (M-04's controls, M-05's Automap menu item and touch save-name field) is gated on this one signal; nothing reads matchMedia on its own. Give the engine a cheap way to read it (for example an exported setter dxx_web_set_touch_mode(bool) called on every change, or EM_ASM reading Module.dxxTouchMode). Coordinate the name with M-05.\n  2. Rotate prompt. While a game is booted (body.in-game) on a phone in portrait, show #rotate-overlay as drawn in the Portrait artboard. It is a full-screen translucent scrim (about rgba(0,0,0,0.62), with a light blur if cheap), with a centred card containing the rotate icon, 'Rotate your phone', a one-line explanation and 'The match keeps running behind this. Your ship holds still until you rotate.' The canvas keeps rendering underneath: do not pause the engine or hide the canvas. Set a flag (Module.dxxTouchSuspended = true, or the bridge M-02 defines) so touch input is neutral while it shows. Hide it on rotating to landscape. The launcher, server browser and lobby are never blocked in portrait.\n  3. Status bar by default. On phones the engine should start in the status-bar HUD (cockpit_mode_t::status_bar), not the cockpit or full-screen HUD. Find how shell Settings reach the engine (DxxSettings.toEngine / Module.dxxWebSettings and the HUD & Cockpit tab). Default to status bar on a phone unless the player has explicitly chosen a cockpit mode in Settings on this device. Do not change desktop defaults.\n  4. On phones, skip pointer lock (pre.js requests it on canvas click; it is meaningless for touch) and hide the 'Click to capture mouse' hint. L-38's fullscreen-on-first-tap may stay. After a fullscreen grant, try screen.orientation.lock('landscape') and swallow refusals (iOS has none).\nTests: Node tests for the detection function (coarse/fine pointer, sizes, rotation) and for overlay show/hide with the suspend flag. A headless check at 390x844 shows the overlay in game and at 844x390 hides it. Desktop 1280x800 never shows it.\nHeadless only (AGENTS.md): Chrome --headless=new --mute-audio -no-grab, pointer lock, fullscreen and keyboard.lock stubbed, 127.0.0.1 only. Use phone emulation (Emulation.setDeviceMetricsOverride mobile:true, Emulation.setTouchEmulationEnabled, Input.dispatchTouchEvent for multi-touch). Kill Chrome and any server on every exit path. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/index.html",
+        "gateway/web/play/settings.js",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/pre_test.js",
+        "scratch/verify_phone_mode.mjs"
+      ],
+      "acceptance_criteria": [
+        "Phones (coarse pointer, short side <= 540px) get body.phone and desktop never does; this is re-evaluated on rotation.",
+        "In game on a phone in portrait, a translucent rotate prompt covers the still-rendering game and touch input is neutral; in landscape it is gone; menus outside the game are never blocked.",
+        "Phones start in the status-bar HUD unless the player chose a cockpit mode on that device; desktop defaults unchanged.",
+        "No pointer lock or capture hint on phones; orientation lock is attempted after fullscreen and refusals are harmless; tests and the headless check pass.",
+        "Module.dxxTouchMode / body.touch-mode is true on phones or after a touch tap, false on desktop mouse use, kept live, and readable by the engine; Node tests cover the transitions."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js && node gateway/web/pre_test.js",
+        "node scratch/verify_phone_mode.mjs",
+        "node scratch/verify_mobile_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Shell state across orientation, settings defaults and pre.js pointer-lock behaviour; reviewer must guard desktop behaviour."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "M-02",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "Engine Touch Input Bridge: Analog Axes and Held Buttons From the Web Shell Into the Ship's Controls",
+      "description": "Phase design (user, 2026-12-12; approved mockup https://claude.ai/artifact/9xDroyyh2pnsvRJdVDnYa4, artboards 'In game: phone landscape' and 'Portrait'): phones play in landscape. In portrait the game keeps rendering behind a translucent rotate prompt. Left stick: forward/back and slide left/right, analog. Slide Up and Slide Down buttons below the left stick. Top-left and top-right corner zones: hold to bank left/right. Right stick: look (pitch/turn), joystick style, so holding it off-centre keeps turning at a rate set by the deflection. Fire Primary (big) and Fire Secondary below the right stick. Afterburner button left of the right stick. Menu (Esc) bottom middle above the status bar. The HUD is the game's own status bar, drawn compact and centred between the sticks, and tapping its primary or secondary weapon box cycles that weapon. Controls fade to about 35% opacity when untouched. No gyro aiming. Flare, bomb and rear view are omitted for now. Automap is an item in the Esc menu. Gamepad support is backlog GP-01. \nScope (engine + pre.js): give the shell one narrow, explicit way to drive the ship, instead of synthesizing keyboard or mouse events.\n  1. Exported C functions (EMSCRIPTEN_KEEPALIVE, next to the existing dxx_web_* exports in common/arch/sdl/event.cpp, or a new common/arch/sdl/touch_input.cpp):\n     - dxx_web_touch_axes(forward, slide_lr, slide_ud, pitch, heading, bank): floats in [-1, 1], clamped, with NaN treated as 0.\n     - dxx_web_touch_buttons(mask): a bitmask for fire primary, fire secondary and afterburner (held state).\n     - dxx_web_touch_cycle(which): 0 cycles primary, 1 cycles secondary, via the same code path as the cycle-primary/secondary keys.\n     - dxx_web_touch_menu(): raises the in-game Esc menu, the same as KEY_ESC through HandleSystemKey in similar/main/gamecntl.cpp ~817.\n     - dxx_web_touch_reset(): zeroes everything. Call it on suspend, on blur, when a menu opens and on death.\n  2. In similar/main/kconfig.cpp, where Controls.*_time fields are read (~1917 onward: forward_thrust_time, sideways_thrust_time, vertical_thrust_time, pitch_time, heading_time, bank_time, and the fire/afterburner state), add the touch axes like a joystick axis. Scale each axis by frame time so a full deflection equals a full joystick deflection (joystick style: holding the look axis keeps turning, at a rate proportional to deflection). Apply a small dead zone in the engine as well (0.08). Keep the mapping maths in a pure header function (the common/main/marker_slots.h pattern) with a Boost unit test in common/unittest/ covering clamping, the dead zone, NaN and scaling. Keyboard, mouse and joystick input are unchanged and add on top.\n  3. Report UI state so the shell can hide controls: call Module.dxxOnTouchContext(state) from the engine when it enters or leaves gameplay, an in-game menu (newmenu or messagebox) or the automap, with state one of 'flight', 'menu' or 'automap'. pre.js forwards it to the shell, and the shell may ignore it until M-04.\n  4. pre.js: wrap the exports (Module.dxxTouch = {axes, buttons, cycle, menu, reset}) so the shell never calls ccall directly, and expose a no-op before the runtime is ready.\nWorks in single player and multiplayer (inputs go through Controls like any input, so no netcode changes). The dedicated build must still compile; guard web-only code with __EMSCRIPTEN__. Tests: the Boost test above. A pre_test.js case for the wrapper. A headless WASM check (extend scratch/verify_wasm_headless.mjs or add scratch/verify_touch_input.mjs, reusing its data and launch setup) that starts a level, drives dxx_web_touch_axes(forward=1) for about 1s, and asserts the player object moved forward (expose a debug read of the player position under __EMSCRIPTEN__ if needed). It also asserts heading changes while the look axis is held and stops when released, and that fire with mask bit 0 fires the primary.\nHeadless only (AGENTS.md): Chrome --headless=new --mute-audio -no-grab, pointer lock, fullscreen and keyboard.lock stubbed, 127.0.0.1 only. Use phone emulation (Emulation.setDeviceMetricsOverride mobile:true, Emulation.setTouchEmulationEnabled, Input.dispatchTouchEvent for multi-touch). Kill Chrome and any server on every exit path. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "common/arch/sdl/event.cpp",
+        "common/arch/sdl/touch_input.cpp",
+        "common/main/touch_input.h",
+        "common/unittest/touch_input.cpp",
+        "similar/main/kconfig.cpp",
+        "similar/main/gamecntl.cpp",
+        "similar/main/automap.cpp",
+        "similar/main/newmenu.cpp",
+        "contrib/emscripten/pre.js",
+        "gateway/web/pre_test.js",
+        "SConstruct",
+        "scratch/verify_touch_input.mjs",
+        "scratch/verify_wasm_headless.mjs"
+      ],
+      "acceptance_criteria": [
+        "Exported touch functions set analog forward/slide/vertical/pitch/heading/bank and held fire/afterburner, cycle weapons, open the Esc menu and reset, through Controls like any input device.",
+        "Full deflection matches a full joystick deflection, holding the look axis keeps turning (joystick style), a dead zone and clamping apply, and keyboard/mouse/joystick still work.",
+        "The engine reports flight/menu/automap context to the shell.",
+        "The Boost unit test, pre_test and a headless WASM check proving movement, turning and firing all pass; the dedicated and test builds compile."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js && node gateway/web/pre_test.js",
+        "node scratch/verify_touch_input.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Engine control pipeline changes with frame-time scaling and a new JS boundary; needs careful review for regressions in existing input devices and multiplayer."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "M-03",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "Compact Status Bar for Phones: the Game's Own Status Bar at True Proportions, Centred, Over a Full-Screen 3D View, With Weapon-Box Rects Exported",
+      "description": "Phase design (user, 2026-12-12; approved mockup https://claude.ai/artifact/9xDroyyh2pnsvRJdVDnYa4, artboards 'In game: phone landscape' and 'Portrait'): phones play in landscape. In portrait the game keeps rendering behind a translucent rotate prompt. Left stick: forward/back and slide left/right, analog. Slide Up and Slide Down buttons below the left stick. Top-left and top-right corner zones: hold to bank left/right. Right stick: look (pitch/turn), joystick style, so holding it off-centre keeps turning at a rate set by the deflection. Fire Primary (big) and Fire Secondary below the right stick. Afterburner button left of the right stick. Menu (Esc) bottom middle above the status bar. The HUD is the game's own status bar, drawn compact and centred between the sticks, and tapping its primary or secondary weapon box cycles that weapon. Controls fade to about 35% opacity when untouched. No gyro aiming. Flare, bomb and rear view are omitted for now. Automap is an item in the Esc menu. Gamepad support is backlog GP-01. \nScope (engine): today the status bar (cockpit_mode_t::status_bar in similar/main/gauges.cpp, gauges laid out in 320x200 space, SB_* defines ~168-330, gauge_boxes ~673) is stretched to the full screen width, and the 3D view shrinks to sit above it. On a 844x390 phone it would run under both thumb sticks.\n  1. Add a compact presentation of the same status bar, enabled by a web setting from the shell (Module.dxxWebSettings, for example statusBarCompact: true, set by M-01's phone default or a later setting). Draw the status bar art and gauges with uniform scale (no horizontal stretch), so the bar is about 13% of screen height, keeping the 320x200 art's proportions. Centre it horizontally at the bottom. Then render the 3D view full screen behind it (the bar overlays the view instead of shrinking it). Keep all existing gauges (energy, shield, afterburner in D2, weapon boxes with names and ammo, keys, lives, score) as they are today, just placed and scaled differently. The non-compact status bar, cockpit and full-screen HUD are unchanged.\n  2. Export the on-screen rectangles of the primary and secondary weapon boxes in CSS pixels, accounting for canvas scale and devicePixelRatio. Call Module.dxxOnStatusBarLayout({primary:{x,y,w,h}, secondary:{x,y,w,h}}) whenever the layout changes (resize, mode change), and null when the status bar is not shown. M-04 hit-tests taps against these.\n  3. HUD messages and the reticle stay clear of the compact bar.\nTests: a pure layout function (the 320x200 boxes mapped to screen rects for a screen size and scale) in a header, with a Boost unit test for 844x390, 932x430 and 1280x720. A headless WASM check (scratch/verify_compact_statusbar.mjs) in compact mode at 844x390: the reported rects are inside the canvas, centred (the bar's midpoint within 2px of the canvas midpoint), the bar is <= 60% of the canvas width, and the 3D view still fills the top of the screen (sample canvas pixels above the bar). Save a screenshot for the reviewer.\nHeadless only (AGENTS.md): Chrome --headless=new --mute-audio -no-grab, pointer lock, fullscreen and keyboard.lock stubbed, 127.0.0.1 only. Use phone emulation (Emulation.setDeviceMetricsOverride mobile:true, Emulation.setTouchEmulationEnabled, Input.dispatchTouchEvent for multi-touch). Kill Chrome and any server on every exit path. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "similar/main/gauges.cpp",
+        "common/main/gauges.h",
+        "similar/main/game.cpp",
+        "similar/main/render.cpp",
+        "common/main/statusbar_layout.h",
+        "common/unittest/statusbar_layout.cpp",
+        "SConstruct",
+        "contrib/emscripten/pre.js",
+        "scratch/verify_compact_statusbar.mjs"
+      ],
+      "acceptance_criteria": [
+        "A compact status-bar mode draws the game's own status bar at true proportions, centred at the bottom, over a full-screen 3D view; other HUD modes are unchanged.",
+        "Weapon-box rectangles are reported to the shell in CSS pixels on every layout change.",
+        "A Boost unit test for the layout maths and a headless WASM check (centred, <= 60% width, 3D view full height, rects inside the canvas) pass; all builds compile."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "node scratch/verify_compact_statusbar.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Renderer and gauge layout changes in long-lived C++ code with multires gauge graphics; needs a strong implementor and reviewer."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "M-05",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "In-Game Menu on Phones: Automap Entry, and Save/Load Game Usable by Touch (Save Names Without a Hardware Keyboard)",
+      "description": "Phase design (user, 2026-12-12; approved mockup https://claude.ai/artifact/9xDroyyh2pnsvRJdVDnYa4, artboards 'In game: phone landscape' and 'Portrait'): phones play in landscape. In portrait the game keeps rendering behind a translucent rotate prompt. Left stick: forward/back and slide left/right, analog. Slide Up and Slide Down buttons below the left stick. Top-left and top-right corner zones: hold to bank left/right. Right stick: look (pitch/turn), joystick style, so holding it off-centre keeps turning at a rate set by the deflection. Fire Primary (big) and Fire Secondary below the right stick. Afterburner button left of the right stick. Menu (Esc) bottom middle above the status bar. The HUD is the game's own status bar, drawn compact and centred between the sticks, and tapping its primary or secondary weapon box cycles that weapon. Controls fade to about 35% opacity when untouched. No gyro aiming. Flare, bomb and rear view are omitted for now. Automap is an item in the Esc menu. Gamepad support is backlog GP-01. \nScope: the user wants the automap reachable from the Menu button on phones. similar/main/gamecntl.cpp ~817-845 builds the Emscripten Game Menu with nm_messagebox_str (Resume, Options, [Save Game, Load Game], Enter/Exit Fullscreen, Abort Game). Add an 'Automap' item after Resume in the __EMSCRIPTEN__ branch, for D1 and D2. It opens the automap through the same path as the automap key, including the existing multiplayer restriction (~2381: no automap when the control centre is destroyed with under 10 seconds left; follow that code). Keep the choice-index arithmetic (abort_choice, fullscreen) correct for both the allow_saveload and the multiplayer variants. Leaving the automap with Esc returns to flight as today (M-04's Menu button sends Esc).\nTests: a headless WASM check (extend scratch/verify_wasm_headless.mjs's escape-menu section) that opens the Game Menu, picks Automap, sees the automap context (or the automap flag), and presses Esc back to flight, in single player. Resume, Options and the fullscreen item still work.\nHeadless only (AGENTS.md): Chrome --headless=new --mute-audio -no-grab, pointer lock, fullscreen and keyboard.lock stubbed, 127.0.0.1 only. Use phone emulation (Emulation.setDeviceMetricsOverride mobile:true, Emulation.setTouchEmulationEnabled, Input.dispatchTouchEvent for multi-touch). Kill Chrome and any server on every exit path. Do not commit.\nSave/Load (user, 2026-12-12: 'we'll also need to add save/load game from that menu as well'). The Game Menu already offers Save Game... and Load Game when allow_saveload (single player, or the co-op host; gamecntl.cpp ~820). They must work by touch on phones:\n  - Load Game: choosing a slot is a list pick. Make sure a tap selects and confirms a slot (through SDL touch-to-mouse in newmenu), and that Esc/back leaves it.\n  - Save Game: the engine asks for a save description typed on the keyboard, and a phone shows no soft keyboard for the canvas. While the engine is in that text entry (newmenu input item) on a touch device, the engine signals Module.dxxOnTextEntry({active:true, initial, maxLength}). The shell then shows a small native text field above the canvas, prefilled with the engine's default description, which opens the phone keyboard. Its value is sent back with an exported dxx_web_text_entry_commit(string) (Enter/OK) or dxx_web_text_entry_cancel(), and the engine finishes the save exactly as if it had been typed. Respect the engine's max description length. This is web-only (__EMSCRIPTEN__), and desktop keyboard entry is unchanged.\nExtend the headless WASM check: in single player, open the Game Menu, Save Game, pick a slot, commit a name through the hook and confirm the save exists. Then open Load Game, pick that slot and confirm it loads. Do this with touch emulation (tap), at 844x390 mobile.\nPhone-only (user, 2026-12-12: 'these extra options should only show up if we detect the user is on a phone ... play by tap instead of click'). The Automap menu item and the touch save-name text field appear only when touch mode is on (M-01's Module.dxxTouchMode, read through the engine hook M-01 provides). On desktop with a mouse, the Game Menu is exactly as today (Resume, Options, [Save, Load], Fullscreen, Abort), and saving keeps keyboard entry. Save Game and Load Game themselves are unchanged and still appear wherever allow_saveload permits. The choice-index arithmetic must be right with and without the Automap item. The headless check covers both: no Automap item in mouse mode, and the Automap item plus the touch name field in touch mode.",
+      "depends_on": [
+        "M-01"
+      ],
+      "target_files": [
+        "common/arch/sdl/event.cpp",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/pre_test.js",
+        "scratch/verify_wasm_headless.mjs",
+        "similar/main/gamecntl.cpp",
+        "similar/main/newmenu.cpp",
+        "similar/main/state.cpp"
+      ],
+      "acceptance_criteria": [
+        "The web build's Game Menu has an Automap item (D1 and D2) that opens the automap, obeying the existing multiplayer restriction, and Esc returns to flight.",
+        "The other Game Menu items keep working, and the headless check passes; all builds compile.",
+        "On a touch device, Save Game from the Game Menu can be completed: a native text field opens the phone keyboard for the save name (prefilled) and the save is written; Load Game slots can be picked by tap and load.",
+        "Desktop save/load and keyboard text entry are unchanged.",
+        "The Automap item and touch save-name field appear only in touch mode (M-01's signal); with a mouse on desktop the Game Menu and save naming are exactly as before."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "node scratch/verify_wasm_headless.mjs",
+        "node gateway/web/play_shell_test.js && node gateway/web/pre_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Now spans the newmenu text-entry path, a new engine/shell text bridge and save/load state code; needs strong roles."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "M-04",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "Touch Controls Overlay: Sticks, Bank Corners, Fire, Burner, Slide Up/Down, Menu and Tap-to-Cycle on the Status Bar",
+      "description": "Phase design (user, 2026-12-12; approved mockup https://claude.ai/artifact/9xDroyyh2pnsvRJdVDnYa4, artboards 'In game: phone landscape' and 'Portrait'): phones play in landscape. In portrait the game keeps rendering behind a translucent rotate prompt. Left stick: forward/back and slide left/right, analog. Slide Up and Slide Down buttons below the left stick. Top-left and top-right corner zones: hold to bank left/right. Right stick: look (pitch/turn), joystick style, so holding it off-centre keeps turning at a rate set by the deflection. Fire Primary (big) and Fire Secondary below the right stick. Afterburner button left of the right stick. Menu (Esc) bottom middle above the status bar. The HUD is the game's own status bar, drawn compact and centred between the sticks, and tapping its primary or secondary weapon box cycles that weapon. Controls fade to about 35% opacity when untouched. No gyro aiming. Flare, bomb and rear view are omitted for now. Automap is an item in the Esc menu. Gamepad support is backlog GP-01. \nScope (shell): build the on-screen controls from the mockup's landscape artboard as an HTML layer (#touch-controls) over the canvas, shown only on body.phone in landscape while the engine reports the 'flight' context (M-02). Hide it in 'menu' and 'automap' contexts, so taps reach the game's menus (check that tapping Descent menu items works through SDL's touch-to-mouse; fix the shell side if it does not).\n  1. Multi-touch with Pointer Events (pointerId tracking, setPointerCapture, touch-action:none on the layer). Every control works at the same time as the others: move + look + fire + burner together.\n  2. Sticks, joystick style. The left stick (MOVE) maps vertical to forward/back and horizontal to slide left/right. The right stick (LOOK) maps vertical to pitch and horizontal to heading. Each stick is a fixed base with a knob that follows the finger, clamped to the base radius. The output is the knob offset over the radius, after a 12% dead zone and a gentle response curve. Releasing it returns to centre and outputs 0. Send the axes via Module.dxxTouch.axes once per animation frame while any input is active.\n  3. Hold controls. Slide Up and Slide Down below the left stick set slide_ud to +1/-1. The top-left and top-right corner zones (about 132x84) set bank to -1/+1. Fire Primary, Fire Secondary and Burner set the button mask while held.\n  4. Taps. Menu (bottom middle, above the status bar) calls Module.dxxTouch.menu(). A tap inside the primary or secondary weapon-box rect reported by Module.dxxOnStatusBarLayout (M-03) calls cycle(0) or cycle(1). A tap is short (< 300ms, < 10px movement) and must not start a stick.\n  5. Opacity. All controls drop to about 35% opacity after about 2.5s without a touch and return to full on any touch (CSS transition).\n  6. Safety. Reset all input (Module.dxxTouch.reset) on pointercancel, blur, visibilitychange, the rotate prompt (M-01), context changes and engine exit. Respect env(safe-area-inset-*) for notches. Control sizes match the mockup at 844x390 and scale with viewport height on other phones (for example 360x780 and 430x932 landscape).\nTests: Node tests for the stick maths (dead zone, clamping, curve), tap-vs-drag classification, rect hit-testing and multi-pointer bookkeeping. scratch/verify_touch_controls.mjs, headless with WASM: at 844x390 with touch emulation, dispatch multi-touch to hold MOVE forward and LOOK right while holding Fire Primary, then assert the engine saw the axes and the mask (a debug read). It also checks that a tap on the reported primary rect cycles the primary weapon, that the layer hides in the Esc menu and reappears on Resume, that it is invisible at 1280x800 desktop, and that it is absent in portrait (rotate prompt). Save screenshots at 844x390 for the reviewer to compare with the mockup.\nHeadless only (AGENTS.md): Chrome --headless=new --mute-audio -no-grab, pointer lock, fullscreen and keyboard.lock stubbed, 127.0.0.1 only. Use phone emulation (Emulation.setDeviceMetricsOverride mobile:true, Emulation.setTouchEmulationEnabled, Input.dispatchTouchEvent for multi-touch). Kill Chrome and any server on every exit path. Do not commit.",
+      "depends_on": [
+        "M-01",
+        "M-02",
+        "M-03",
+        "M-05"
+      ],
+      "target_files": [
+        "gateway/web/play/shell.js",
+        "gateway/web/play/touch_controls.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/index.html",
+        "contrib/emscripten/pre.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/touch_controls_test.js",
+        "scratch/verify_touch_controls.mjs"
+      ],
+      "acceptance_criteria": [
+        "On a phone in landscape during flight, the mockup's controls appear: MOVE and LOOK sticks (joystick style), Slide Up/Down, bank corners, Fire Primary/Secondary, Burner and Menu. All work simultaneously via multi-touch.",
+        "Tapping the status bar's primary or secondary weapon box cycles that weapon; Menu opens the Game Menu; the controls hide in menus and the automap and come back in flight.",
+        "Controls fade to ~35% after ~2.5s untouched; all input resets on cancel/blur/rotation/exit; notch safe areas respected; nothing shows on desktop.",
+        "Node unit tests and the headless WASM touch check pass, with screenshots matching the mockup's layout."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js && node gateway/web/pre_test.js",
+        "node gateway/web/touch_controls_test.js",
+        "node scratch/verify_touch_controls.mjs",
+        "node scratch/verify_mobile_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "The user-facing core of the phase: multi-touch state machine wired to new engine hooks; regressions and feel matter, so both roles should be strong."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
     }
   ]
 }

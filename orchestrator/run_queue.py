@@ -34,6 +34,7 @@ ORCH_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ORCH_DIR.parent
 DEFAULT_QUEUE_PATH = ORCH_DIR / "queue.json"
 DEFAULT_BACKLOG_PATH = ORCH_DIR / "backlog.json"
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_MODELS_PATH = ORCH_DIR / "models.json"
 SCHEMAS_DIR = ORCH_DIR / "schemas"
 RUNS_DIR = ORCH_DIR / "runs"
@@ -234,9 +235,11 @@ def resolve_model(
     smart_override: str | None = None,
     competent_override: str | None = None,
     role_override: str | None = None,
+    effort_override: str | None = None,
 ) -> ResolvedModel:
     """role_override (--implementor-model / --reviewer-model) wins for every tier; the
-    tier overrides only touch their own tier."""
+    tier overrides only touch their own tier.  effort_override (--implementor-effort /
+    --reviewer-effort) replaces the tier's effort, including codex's model_reasoning_effort."""
     runner_norm = normalize_runner_name(runner_choice)
     known = set(models_cfg.get("tiers", {})) or {"smart", "competent"}
     if tier not in known:
@@ -263,13 +266,21 @@ def resolve_model(
     elif tier == "competent" and competent_override:
         model = competent_override
 
+    effort = tier_cfg.get("effort")
+    config_overrides = list(tier_cfg.get("config_overrides", []))
+    if effort_override:
+        effort = effort_override
+        config_overrides = [o for o in config_overrides if not o.startswith("model_reasoning_effort=")]
+        if actual_runner == "codex":
+            config_overrides.append(f'model_reasoning_effort="{effort_override}"')
+
     return ResolvedModel(
         runner=actual_runner,
         executable=runner_cfg.get("executable", actual_runner),
         tier=tier,
         model=model,
-        effort=tier_cfg.get("effort"),
-        config_overrides=list(tier_cfg.get("config_overrides", [])),
+        effort=effort,
+        config_overrides=config_overrides,
     )
 
 
@@ -1312,6 +1323,8 @@ def run_single_task(
     competent_override: str | None = None,
     impl_model_override: str | None = None,
     rev_model_override: str | None = None,
+    impl_effort_override: str | None = None,
+    rev_effort_override: str | None = None,
     timeout_sec: int = 1800,
     yolo: bool = False,
     dry_run: bool = False,
@@ -1342,6 +1355,7 @@ def run_single_task(
         smart_override,
         competent_override,
         role_override=impl_model_override,
+        effort_override=impl_effort_override,
     )
     rev_model = resolve_model(
         models_cfg,
@@ -1350,6 +1364,7 @@ def run_single_task(
         smart_override,
         competent_override,
         role_override=rev_model_override,
+        effort_override=rev_effort_override,
     )
 
     max_attempts = int(task.get("max_attempts", queue_data.get("defaults", {}).get("max_attempts", 3)))
@@ -1783,6 +1798,7 @@ def cmd_next(args: argparse.Namespace) -> int:
         args.smart_model,
         args.competent_model,
         role_override=args.implementor_model,
+        effort_override=args.implementor_effort,
     )
     rev_model = resolve_model(
         models_cfg,
@@ -1791,6 +1807,7 @@ def cmd_next(args: argparse.Namespace) -> int:
         args.smart_model,
         args.competent_model,
         role_override=args.reviewer_model,
+        effort_override=args.reviewer_effort,
     )
     impl_cmd = build_cli_command(impl_model, models_cfg, "implementor", IMPLEMENTOR_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
     rev_cmd = build_cli_command(rev_model, models_cfg, "reviewer", REVIEWER_SCHEMA_PATH, REPO_ROOT, args.yolo, allow_computer_use=args.allow_computer_use)
@@ -1851,6 +1868,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             competent_override=args.competent_model,
             impl_model_override=args.implementor_model,
             rev_model_override=args.reviewer_model,
+            impl_effort_override=args.implementor_effort,
+            rev_effort_override=args.reviewer_effort,
             timeout_sec=args.timeout,
             yolo=args.yolo,
             dry_run=args.dry_run,
@@ -2062,6 +2081,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         p.add_argument("--competent-model", default=None, help="Override exact model name for 'competent' tier")
         p.add_argument("--implementor-model", default=None, help="Override exact model name for implementor role (any tier)")
         p.add_argument("--reviewer-model", default=None, help="Override exact model name for reviewer role (any tier)")
+        p.add_argument("--implementor-effort", default=None, choices=EFFORT_LEVELS, help="Override reasoning effort for implementor role (any tier)")
+        p.add_argument("--reviewer-effort", default=None, choices=EFFORT_LEVELS, help="Override reasoning effort for reviewer role (any tier)")
         p.add_argument("--task", default=None, help="Specific task ID to run/inspect (e.g. P1-01)")
         p.add_argument(
             "--yolo",

@@ -95,6 +95,22 @@ class TestQueueOrchestrator(unittest.TestCase):
         errors = rq.validate_queue(q, self.models_cfg)
         self.assertTrue(any("cycle" in e.lower() for e in errors))
 
+    def test_role_effort_override(self) -> None:
+        codex = rq.resolve_model(self.models_cfg, "codex", "smart", effort_override="medium")
+        self.assertEqual(codex.effort, "medium")
+        self.assertEqual([o for o in codex.config_overrides if o.startswith("model_reasoning_effort=")], ['model_reasoning_effort="medium"'])
+        cmd = rq.build_cli_command(codex, self.models_cfg, "implementor", rq.IMPLEMENTOR_SCHEMA_PATH, rq.REPO_ROOT)
+        self.assertIn('model_reasoning_effort="medium"', cmd)
+        self.assertNotIn('model_reasoning_effort="high"', cmd)
+
+        agy = rq.resolve_model(self.models_cfg, "agy", "smart", role_override="gemini-4-neon-medium", effort_override="medium")
+        cmd = rq.build_cli_command(agy, self.models_cfg, "reviewer", rq.REVIEWER_SCHEMA_PATH, rq.REPO_ROOT)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-4-neon-medium")
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
+
+        plain = rq.resolve_model(self.models_cfg, "codex", "smart")
+        self.assertIn('model_reasoning_effort="high"', plain.config_overrides)
+
     def test_runner_model_resolution_and_agv_alias(self) -> None:
         agv_smart = rq.resolve_model(self.models_cfg, "agv", "smart")
         agy_smart = rq.resolve_model(self.models_cfg, "agy", "smart")

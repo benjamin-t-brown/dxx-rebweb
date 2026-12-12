@@ -1,5 +1,37 @@
 {
   "version": 1,
   "project": "dxx-rebirth-dedicated",
-  "tasks": []
+  "tasks": [
+    {
+      "id": "GP-01",
+      "phase": "Backlog: Gamepad support (phone and desktop)",
+      "title": "Bluetooth/USB Gamepads Fly the Ship in the Web Client (Phone and Desktop), With a Sensible Default Mapping",
+      "description": "User decision (2026-12-12), while planning the phone-controls phase: 'dont need to support bluetooth gamepad yet we can put that on the backlog'. Browsers expose controllers through the Gamepad API, and Emscripten's SDL2 maps them to SDL joysticks/game controllers, so DXX-Rebirth's own joystick support may already work in the WASM build. First verify what works today (headless: mock navigator.getGamepads in a harness), then make a connected gamepad usable without visiting the controls menu. Use a default mapping like the one in the Descent2-DS project (https://github.com/SergeShack/Descent2-DS): left stick throttle and slide left/right, right stick turn and pitch, R1/L1 fire primary/secondary, R2/L2 bank right/left, A afterburner, B/X slide up/down, Y bomb, D-pad down flare, Select automap, Start menu. On phones a connected gamepad should hide the on-screen touch controls (phone-controls phase) and bring them back when it disconnects. Refine scope, targets and verification when promoting.",
+      "depends_on": [],
+      "target_files": [
+        "contrib/emscripten/pre.js",
+        "gateway/web/play/shell.js",
+        "common/arch/sdl/joy.cpp"
+      ],
+      "acceptance_criteria": [
+        "A standard-mapping gamepad flies the ship in D1 and D2 (move, slide all axes, turn/pitch, bank, fire both, afterburner, weapon cycling, menu) without configuring controls.",
+        "On phones, connecting a gamepad hides the touch controls and disconnecting restores them.",
+        "Headless tests with a mocked Gamepad API cover connect, mapping and disconnect."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Crosses the browser Gamepad API, Emscripten SDL and the engine's joystick code; scope to be refined at promotion."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    }
+  ]
 }
