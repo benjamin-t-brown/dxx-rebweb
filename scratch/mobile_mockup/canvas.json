@@ -6,13 +6,13 @@
   "pages": [],
   "boards": {
     "Main.dc.html": {"x": 0, "y": 0, "w": 844, "h": 390, "title": "In game: phone landscape (844×390)", "radius": 36},
-    "Portrait.dc.html": {"x": 924, "y": 0, "w": 390, "h": 844, "title": "Portrait: rotate prompt (390×844)", "radius": 36}
+    "Portrait.dc.html": {"x": 924, "y": 0, "w": 390, "h": 844, "title": "In game: phone portrait (390×844)", "radius": 36}
   },
   "order": ["Main.dc.html", "Portrait.dc.html"],
   "notes": {
     "controls": {
       "x": 0, "y": 470, "w": 400, "size": "s", "fill": "teal",
-      "text": "Controls (landscape)\n• Left stick: forward / back (vertical), slide left / right (horizontal). Analog: the further you push, the faster.\n• Below the left stick: Slide Up and Slide Down (hold).\n• Top-left / top-right corners: hold to bank left / bank right.\n• Right stick: look (pitch / turn), like the mouse.\n• Under the right stick: Fire Primary (big) and Fire Secondary. Hold to keep firing.\n• Burner (left of the right stick): hold for afterburner.\n• Bottom middle: Menu (Esc), above the game's own status bar, condensed. Tap its primary box to cycle primaries, its secondary box to cycle secondaries.\n• HUD: status bar only (no cockpit art, no full-screen HUD)."
+      "text": "Controls (landscape)\n• Left stick: forward / back (vertical), slide left / right (horizontal). Analog: the further you push, the faster.\n• Below the left stick: Slide Up and Slide Down (hold).\n• Top-left / top-right corners: hold to bank left / bank right.\n• Right stick: look (pitch / turn), like the mouse.\n• Under the right stick: Fire Primary (big) and Fire Secondary. Hold to keep firing.\n• D1 has no afterburner: Burner is hidden in D1.\n• Burner (left of the right stick): hold for afterburner.\n• Top middle: Menu (Esc), between the bank corners. Bottom middle: the game's own status bar, condensed. Tap its primary box to cycle primaries, its secondary box to cycle secondaries.\n• HUD: status bar only (no cockpit art, no full-screen HUD)."
     },
     "open": {
       "x": 444, "y": 470, "w": 400, "size": "s", "fill": "orange",
@@ -24,7 +24,7 @@
     },
     "portrait": {
       "x": 924, "y": 924, "w": 390, "size": "s", "fill": "blue",
-      "text": "Portrait: the game keeps rendering behind a translucent scrim with the rotate prompt on top; touch controls are hidden and the ship holds still until the phone is turned. The server browser and lobby still work in portrait (the mobile pass); only the running game needs landscape."
+      "text": "Portrait (replaces the rotate prompt): the game window is full width at the top (4:3) with the game's compact status bar along its bottom edge (tap a weapon box to cycle). The controls sit below it, condensed: Bank L / Menu / Bank R on top, MOVE and LOOK sticks, Burner between them (D2 only), Up/Down under MOVE, Fire Primary/Secondary under LOOK. Rotating switches layouts live."
     }
   },
   "designSystems": []

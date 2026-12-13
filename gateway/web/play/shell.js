@@ -334,9 +334,9 @@
 	const viewport = $('viewport');
 	const canvas = $('canvas');
 	const launch = $('launch');
-	const rotateOverlay = $('rotate-overlay');
+	const playSurface = $('play-surface');
 	const touchControls = window.DxxTouchControls.create($('touch-controls'), window, document, () => window.Module?.dxxTouch);
-	let touchEngine;
+	let touchEngine, portraitWidth, portraitHeight;
 	let lastPointerWasTouch = false;
 	let automaticPhoneCockpit;
 
@@ -351,17 +351,29 @@
 		classes.toggle('phone', phone);
 		const touchMode = phone || lastPointerWasTouch;
 		classes.toggle('touch-mode', touchMode);
-		const suspended = phone && classes.contains('in-game') && window.innerHeight > window.innerWidth;
-		rotateOverlay.hidden = !suspended;
+		const portrait = phone && classes.contains('in-game') && window.innerHeight > window.innerWidth;
+		classes.toggle('portrait-play', portrait);
+		const width = portrait ? window.innerWidth : undefined;
+		const height = portrait ? window.innerHeight : undefined;
+		if (width !== portraitWidth || height !== portraitHeight) {
+			portraitWidth = width;
+			portraitHeight = height;
+			if (portrait) {
+				const layout = window.DxxTouchControls.portraitLayout(width, height);
+				playSurface.style.setProperty('--portrait-game-height', layout.gameHeight + 'px');
+				playSurface.style.setProperty('--portrait-unit', layout.unit + 'px');
+				playSurface.style.setProperty('--portrait-offset', layout.offset + 'px');
+			}
+			touchControls.resetLayout();
+			// Allow the next engine frame to publish the rectangles even if the
+			// panel reflowed without changing the canvas bounds.
+			window.Module?.dxxSetStatusBarLayout?.(null);
+		}
 		const engine = window.Module;
 		if (engine) {
 			const changed = engine.dxxTouchMode !== touchMode;
 			// The WASM input and menu code can read these directly with EM_ASM.
 			engine.dxxTouchMode = touchMode;
-			if (engine.dxxSetTouchSuspended)
-				engine.dxxSetTouchSuspended(suspended);
-			else
-				engine.dxxTouchSuspended = suspended;
 			if (changed && engine.dxxOnTouchModeChange)
 				engine.dxxOnTouchModeChange(touchMode);
 		}
@@ -371,7 +383,7 @@
 	function updateTouchControls() {
 		const classes = document.body.classList;
 		touchControls.setVisible(classes.contains('phone') && classes.contains('in-game') &&
-			rotateOverlay.hidden && touchEngine?.dxxTouchContext === 'flight');
+			touchEngine?.dxxTouchContext === 'flight', touchEngine?.dxxGame);
 	}
 
 	function stopTouchControls() {
@@ -1110,7 +1122,7 @@
 			},
 			dxxWebSettings: engineSettings,
 			dxxViewportElement: viewport,
-			dxxFullscreenTarget: viewport,
+			dxxFullscreenTarget: playSurface,
 			arguments: args,
 			print: append,
 			printErr: append,
@@ -1192,19 +1204,13 @@
 		return !r.canceled && !r.rejected && (!r.settled || r.granted);
 	}
 	document.addEventListener('fullscreenchange', function () {
-		if (document.fullscreenElement !== viewport) {
+		if (document.fullscreenElement !== playSurface) {
 			for (const r of fullscreenRequests)
 				r.granted = false;
 			return;
 		}
 		disarmFirstClickFullscreen();
 		updatePhoneMode();
-		const orientation = window.screen && window.screen.orientation;
-		if (document.body.classList.contains('phone') && orientation && orientation.lock) {
-			try {
-				Promise.resolve(orientation.lock('landscape')).catch(function () {});
-			} catch (e) { /* Unsupported or disallowed by the browser. */ }
-		}
 	});
 	function releaseDeferredFullscreen() {
 		const deferred = fullscreenRequests.filter(function (r) { return r.deferred; });
@@ -1214,7 +1220,7 @@
 			const live = fullscreenRequests.some(function (r) { return r.seq > d.seq && holdsFullscreen(r); });
 			if (!live)
 				d.deferred = false;
-			if (!live && document.fullscreenElement === viewport)
+			if (!live && document.fullscreenElement === playSurface)
 				leaveFullscreen();
 		}
 	}
@@ -1241,7 +1247,7 @@
 			attempt.fullscreen = request;
 		const swallow = function (p) { if (p && p.catch) p.catch(function () {}); };
 		try {
-			const pending = viewport.requestFullscreen && viewport.requestFullscreen();
+			const pending = playSurface.requestFullscreen && playSurface.requestFullscreen();
 			if (!pending)
 				request.settled = true;
 			else {
@@ -1250,7 +1256,7 @@
 					request.granted = true;
 					// The browser may enter fullscreen after the request was canceled or its launch refused.  A newer
 					// request that was rejected or canceled, or whose grant the user exited, does not own it.
-					if (request.canceled && document.fullscreenElement === viewport) {
+					if (request.canceled && document.fullscreenElement === playSurface) {
 						const live = fullscreenRequests.some(function (r) { return r.seq > request.seq && holdsFullscreen(r); });
 						if (live)
 							request.deferred = true;
@@ -1290,7 +1296,7 @@
 			hint.textContent = 'Click to go fullscreen';
 		document.body.classList.add('fullscreen-wanted');
 	}
-	viewport.addEventListener('click', function () {
+	playSurface.addEventListener('click', function () {
 		if (!armedFullscreen)
 			return;
 		disarmFirstClickFullscreen();

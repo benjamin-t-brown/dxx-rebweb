@@ -325,12 +325,18 @@ const phoneMenuCheck = {
 		viewport.content = 'width=device-width, initial-scale=1';
 		document.head.append(viewport);
 	});`,
-	async run({cdp, ev, sendKey, assert, game}) {
+	async run({cdp, ev, sendKey, assert, game, mouseMenu, screenshotDigest}) {
 		const context = name => waitUntil(() => ev(`Module.dxxTouchContext === "${name}"`), 5000);
 		const escape = () => sendKey('Escape', 'Escape', 27);
 		const tap = async (x, y) => {
-			await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
-			await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+			if (mouseMenu) {
+				await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+				await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
+				await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+			} else {
+				await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+				await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+			}
 			await wait(300);
 		};
 		const openMenu = async () => {
@@ -353,7 +359,51 @@ const phoneMenuCheck = {
 			})()`);
 			await tap(x, y);
 		};
-		await ev('Module.dxxTouchMode = true');
+		await waitUntil(() => ev('!!document.querySelector("#launch-fullscreen")'), 10_000);
+		await ev(`(() => {
+			Module.dxxTouchMode = ${!mouseMenu};
+			Module.arguments.push('-pilot', 'smoke', '-no-grab', '-notitles', '-nomovies', '-nosound');
+			// Give the built-in mission a second entry so the mission list opens.
+			Module.preRun = [() => Module.FS.mkdirTree('/data/missions')];
+			Module.dxxDataFiles.push({
+				url: 'data:text/plain,' + encodeURIComponent('name = Test Mission\\ntype = normal\\nnum_levels = 1\\nunused.rdl\\n'),
+				path: '/data/missions/test.' + ${JSON.stringify(game === 'd1' ? 'msn' : 'mn2')},
+			});
+		})()`);
+		await tapElement('#launch-fullscreen');
+		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
+		assert('boot', !await ev('window.dxxFatal'), String(await ev('window.dxxFatal')));
+		await waitUntil(() => ev('(window.dxxFrames || 0) >= 5'), 10_000);
+		assert('phone_fullscreen_launch', await ev('document.fullscreenElement?.id === "play-surface"'));
+		await tap(380, 166); // New Game
+		await tap(380, 178); // First mission, the built-in demo
+		const sliderX = game === 'd1' ? 480 : 534;
+		const start = {x: 360, y: 245};
+		if (mouseMenu) {
+			await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...start});
+			await wait(300);
+			const levelMenu = await screenshotDigest();
+			await tap(start.x, start.y);
+			assert('mouse_level_menu_has_no_start_game', await screenshotDigest() === levelMenu);
+			await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: sliderX, y: 240});
+			await wait(300);
+			const beforeSlider = await screenshotDigest();
+			await tap(sliderX, 240);
+			const afterSlider = await screenshotDigest();
+			assert('mouse_level_slider_still_changes', afterSlider !== beforeSlider);
+			await sendKey('Enter', 'Enter', 13);
+			assert('mouse_level_menu_enter_still_confirms', await screenshotDigest() !== afterSlider);
+			return;
+		}
+		await tap(sliderX, 235); // Level 2 slider mark
+		await tap(start.x, start.y);
+		await tap(390, 184); // Difficulty
+		if (game === 'd1') {
+			assert('phone_briefing_waits_for_tap', !await ev('!!Module.dxxGameplayActive'));
+			for (let i = 0; i < 12 && !await ev('!!Module.dxxGameplayActive'); ++i)
+				await tap(420, 190);
+		}
+		assert('phone_tap_only_gameplay', await waitUntil(() => ev('!!Module.dxxGameplayActive'), 5000));
 		await context('flight');
 		assert('phone_menu_viewport', await ev('innerWidth === 844 && innerHeight === 390 && navigator.maxTouchPoints > 0'));
 
@@ -379,11 +429,11 @@ const phoneMenuCheck = {
 		await openMenu();
 		await tap(gameMenu.x, gameMenu.fullscreen);
 		await context('flight');
-		assert('phone_menu_fullscreen', await ev('document.fullscreenElement?.id === "viewport"'));
+		assert('phone_menu_exit_fullscreen', await ev('!document.fullscreenElement'));
 		await openMenu();
 		await tap(gameMenu.x, gameMenu.fullscreen);
 		await context('flight');
-		assert('phone_menu_exit_fullscreen', await ev('!document.fullscreenElement'));
+		assert('phone_menu_fullscreen', await ev('document.fullscreenElement?.id === "play-surface"'));
 
 		const savedPosition = await position();
 		await openMenu();
@@ -393,7 +443,7 @@ const phoneMenuCheck = {
 			const f = document.querySelector('${field}');
 			return f && {value: f.value, max: f.maxLength, focused: document.activeElement === f};
 		})()`);
-		assert('phone_save_name_prefilled_and_focused', input?.value === 'Level 1' && input.focused && input.max === 19, JSON.stringify(input));
+		assert('phone_save_name_prefilled_and_focused', input?.value === 'Level 2' && input.focused && input.max === 19, JSON.stringify(input));
 		await tapElement('.dxx-text-entry button[type=button]');
 		assert('phone_save_cancel', !await hasNameField() && (await saveFiles()).length === 0);
 		await tap(slot.x, slot.save);
@@ -425,7 +475,7 @@ const phoneMenuCheck = {
 	},
 };
 
-async function runGameCheck(browser, port, origin, game, noGrab = false, touchOnly = false, phoneCheck) {
+async function runGameCheck(browser, port, origin, game, noGrab = false, touchOnly = false, phoneCheck, mouseMenu = false) {
 	/* Each game/flag combination gets a private origin storage context.  This
 	 * prevents the prior Alt+F2 pass from leaving a save that invalidates the
 	 * next pass's empty-save Alt+F3 assertion.
@@ -519,14 +569,21 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 				screenWidth: 844, screenHeight: 390,
 				screenOrientation: {type: 'landscapePrimary', angle: 90},
 			});
-			await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+			if (!mouseMenu)
+				await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 		}
 		const args = `-notitles,-nomovies,-nosound${noGrab ? ',-no-grab' : ''}`;
 		const url = phoneCheck?.shell ?
 			`${origin}/?mode=singleplayer&game=${game}` :
+			phoneCheck === phoneMenuCheck ?
+			`${origin}/contrib/emscripten/dev.html?game=${game}` :
 			`${origin}/contrib/emscripten/dev.html?game=${game}&dev=1&args=${args}`;
 		await cdp.send('Page.navigate', { url });
 
+		if (phoneCheck === phoneMenuCheck) {
+			await phoneCheck.run({cdp, ev, sendKey, assert, game, mouseMenu, screenshotDigest});
+			return results;
+		}
 		if (phoneCheck?.shell) {
 			await waitUntil(() => ev('!!window.DxxShell'), 10_000);
 			await phoneCheck.shell.boot({ev, game});
@@ -699,7 +756,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 		})()`);
 		assert(
 			'fullscreen_keyboard_lock',
-			fsCheck.fullscreen === 'viewport' && fsCheck.lockCount >= 1 && fsCheck.hasEscape && fsCheck.hasCtrlL && fsCheck.hasKeyW && fsCheck.hasF11 && !fsCheck.hasF12,
+			fsCheck.fullscreen === 'play-surface' && fsCheck.lockCount >= 1 && fsCheck.hasEscape && fsCheck.hasCtrlL && fsCheck.hasKeyW && fsCheck.hasF11 && !fsCheck.hasF12,
 			JSON.stringify(fsCheck),
 		);
 		if (!noGrab) {
@@ -722,9 +779,9 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 		await ev(`document.getElementById('canvas').focus()`);
 		const f11On = await f11();
 		const f11Last = f11On.locks.filter(l => l && l.length).pop() || [];
-		assert('f11_enters_js_fullscreen', f11On.prevented && f11On.fs === 'viewport' && f11Last.includes('Escape') && f11Last.includes('KeyW') && !f11Last.includes('F12'), JSON.stringify(f11On));
+		assert('f11_enters_js_fullscreen', f11On.prevented && f11On.fs === 'play-surface' && f11Last.includes('Escape') && f11Last.includes('KeyW') && !f11Last.includes('F12'), JSON.stringify(f11On));
 		const f11Shift = await f11({ shiftKey: true });
-		assert('shift_f11_does_not_toggle', f11Shift.fs === 'viewport', JSON.stringify(f11Shift));
+		assert('shift_f11_does_not_toggle', f11Shift.fs === 'play-surface', JSON.stringify(f11Shift));
 		const f11Off = await f11();
 		assert('f11_exits_js_fullscreen', f11Off.prevented && f11Off.fs === null, JSON.stringify(f11Off));
 		const f11Shift2 = await f11({ shiftKey: true });
@@ -923,7 +980,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 					assert('escape_unlock_first_immediate', state.latency !== null && state.latency < 120, JSON.stringify(state));
 					assert('pause_menu_hides_hint', await ev('getComputedStyle(document.getElementById("capture-hint")).display === "none"'), 'the pause menu hides the hint');
 					await sendAltCombo('Enter', 'Enter', 13);
-					assert('pause_menu_fullscreen', await ev('document.fullscreenElement?.id === "viewport"'), 'Alt+Enter requests fullscreen from the pause menu');
+					assert('pause_menu_fullscreen', await ev('document.fullscreenElement?.id === "play-surface"'), 'Alt+Enter requests fullscreen from the pause menu');
 					await sendAltCombo('Enter', 'Enter', 13);
 					assert('pause_menu_fullscreen_exit', await ev('!document.fullscreenElement'), 'Alt+Enter exits fullscreen from the pause menu');
 				}
@@ -1042,7 +1099,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 			await wait(300);
 		};
 		await escapeMenuToggleFullscreen();
-		assert('escape_menu_fullscreen_enter', await ev('document.fullscreenElement?.id === "viewport" && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Fullscreen item requests fullscreen');
+		assert('escape_menu_fullscreen_enter', await ev('document.fullscreenElement?.id === "play-surface" && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Fullscreen item requests fullscreen');
 		await escapeMenuToggleFullscreen();
 		assert('escape_menu_fullscreen_exit', await ev('!document.fullscreenElement && Module.dxxGameplayActive && !window.dxxFatal'), 'Escape menu Exit Fullscreen item leaves fullscreen');
 		// Options (index 1) -> Reset Web Data... asks inside the game, then calls the
@@ -1185,9 +1242,9 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 			return { prevented: e.defaultPrevented, fs: document.fullscreenElement?.id || null };
 		})()`);
 		const lf1 = await launchF11({});
-		assert('launch_f11_enters_fullscreen', lf1.prevented && lf1.fs === 'viewport', JSON.stringify(lf1));
+		assert('launch_f11_enters_fullscreen', lf1.prevented && lf1.fs === 'play-surface', JSON.stringify(lf1));
 		const lf2 = await launchF11({ shiftKey: true });
-		assert('launch_shift_f11_ignored', !lf2.prevented && lf2.fs === 'viewport', JSON.stringify(lf2));
+		assert('launch_shift_f11_ignored', !lf2.prevented && lf2.fs === 'play-surface', JSON.stringify(lf2));
 		const lf3 = await launchF11({});
 		assert('launch_f11_exits_fullscreen', lf3.prevented && lf3.fs === null, JSON.stringify(lf3));
 		await ev(`document.getElementById('launch-fullscreen').click()`);
@@ -1200,7 +1257,7 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 			devToggleVisible: getComputedStyle(document.getElementById('dev-toggle')).display !== 'none',
 			oldButtons: ['dev-fullscreen', 'dev-fullscreen-hint', 'dev-reset'].some(i => !!document.getElementById(i)),
 		})`);
-		assert('launch_fullscreen_boots', !after.fatal && after.fullscreen === 'viewport' && after.kbdLocks >= 1 && after.launchHidden, JSON.stringify(after));
+		assert('launch_fullscreen_boots', !after.fatal && after.fullscreen === 'play-surface' && after.kbdLocks >= 1 && after.launchHidden, JSON.stringify(after));
 		assert('launch_no_corner_buttons_in_play', !after.devToggleVisible && !after.oldButtons, JSON.stringify(after));
 	} finally {
 		cdp.close();
@@ -1275,6 +1332,9 @@ export async function main(touchOnly = false, phoneCheck) {
 			const noGrab = await runGameCheck(browser, port, origin, g, true);
 			all.push(noGrab);
 			console.log(`PASS [${g} -no-grab]:`, noGrab.checks.map(c => c.name).join(', '));
+			const mouse = await runGameCheck(browser, port, origin, g, true, true, phoneMenuCheck, true);
+			all.push(mouse);
+			console.log(`PASS [${g} mouse level menu]:`, mouse.checks.map(c => c.name).join(', '));
 			const phone = await runGameCheck(browser, port, origin, g, true, true, phoneMenuCheck);
 			all.push(phone);
 			console.log(`PASS [${g} phone menus]:`, phone.checks.map(c => c.name).join(', '));

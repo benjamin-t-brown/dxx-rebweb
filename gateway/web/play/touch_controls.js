@@ -1,6 +1,15 @@
 (function () {
 	'use strict';
 
+	// The reference panel has 370px of controls and a 551.5px slot below the game.
+	function portraitLayout(width, height) {
+		const gameHeight = width * 3 / 4;
+		const panelHeight = height - gameHeight;
+		const unit = Math.min(width / 390, Math.max(0, panelHeight - 16) / 370);
+		const offset = Math.max(0, (panelHeight - 551.5 * unit) / 2);
+		return {gameHeight, unit, offset};
+	}
+
 	function stick(dx, dy, radius) {
 		const distance = Math.hypot(dx, dy);
 		if (!distance || radius <= 0)
@@ -55,7 +64,7 @@
 
 	function create(root, win, doc, bridge) {
 		const pointers = new Map();
-		let layout, frame = null, idleTimer = null, buttons = 0;
+		let layout, burner, frame = null, idleTimer = null, buttons = 0;
 
 		function idle() {
 			win.clearTimeout(idleTimer);
@@ -130,6 +139,7 @@
 			const element = weapon === null ? event.target.closest('[data-touch]') : null;
 			const control = element?.dataset.touch;
 			if ((weapon === null && !control) || pointers.has(pointerId) ||
+				(control === 'burner' && element !== burner) ||
 				(control && [...pointers.values()].some(pointer => pointer.control === control)))
 				return;
 			const pointer = {control, element, weapon, x, y, time, dragged: false};
@@ -179,29 +189,37 @@
 		doc.addEventListener('visibilitychange', reset);
 
 		return {
-			setVisible(visible) {
+			setVisible(visible, game) {
 				if (root.hidden === !visible)
 					return;
 				root.hidden = !visible;
-				if (visible)
+				if (visible) {
+					if (game === 'd2') {
+						const template = root.querySelector('#touch-burner-template');
+						burner = template.content.firstElementChild.cloneNode(true);
+						template.after(burner);
+					}
 					wake();
-				else
+				} else {
 					reset();
+					burner?.remove();
+					burner = undefined;
+				}
+			},
+			resetLayout() {
+				layout = null;
+				if (!root.hidden) {
+					root.classList.remove('touch-idle');
+					reset();
+				}
 			},
 			setLayout(next) {
-				const previous = layout;
 				layout = next;
-				if (layout) {
-					const top = Math.min(layout.primary.y, layout.secondary.y);
-					root.style.setProperty('--touch-menu-bottom', Math.max(0, win.innerHeight - top + 12) + 'px');
-				} else if (previous) {
-					root.style.removeProperty('--touch-menu-bottom');
-				}
 			},
 		};
 	}
 
-	const api = {create, stick, weaponAt, isTap};
+	const api = {create, portraitLayout, stick, weaponAt, isTap};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

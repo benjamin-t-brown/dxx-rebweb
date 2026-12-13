@@ -13,7 +13,7 @@
  *
  * - two GLSL ES 1.00 programs (textured and untextured),
  * - a small matrix stack for the projection and modelview matrices,
- * - a streaming vertex buffer that takes the place of client arrays.
+ * - streaming vertex buffers that take the place of client arrays.
  *
  * The renderer keeps the call structure of the fixed-function code.  The
  * compatibility macros at the end of this file map the fixed-function entry
@@ -51,11 +51,15 @@ namespace dcx {
 
 namespace gles2 {
 
-/* Compile the shaders and create the streaming buffer.  Requires a current
+/* Initialize the renderer for the current GL context.  Requires a current
  * GL context.  Safe to call more than once.
  */
 void init();
 void shutdown();
+#ifdef __EMSCRIPTEN__
+/* Advance the streaming buffer pool at the presentation boundary. */
+void finish_frame();
+#endif
 
 /* Matrix stack.  `matrix_mode` selects the projection or modelview stack.
  * The transform functions post-multiply the top of the selected stack, as

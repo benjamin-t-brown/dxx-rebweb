@@ -1,5 +1,16 @@
 const assert = require('node:assert/strict');
-const {stick, isTap, weaponAt, create} = require('./play/touch_controls');
+const {stick, isTap, weaponAt, create, portraitLayout} = require('./play/touch_controls');
+
+assert.deepEqual(portraitLayout(390, 844), {gameHeight: 292.5, unit: 1, offset: 0});
+assert.deepEqual(portraitLayout(360, 780), {gameHeight: 270, unit: 360 / 390, offset: (510 - 551.5 * (360 / 390)) / 2});
+assert.equal(portraitLayout(390, 932).offset, 44);
+for (const width of [360, 390, 430]) {
+	for (const height of [640, 780, 844, 932]) {
+		const {gameHeight, unit, offset} = portraitLayout(width, height);
+		assert.ok(unit > 0 && unit <= width / 390);
+		assert.ok(gameHeight + offset + 370 * unit <= height - 15);
+	}
+}
 
 assert.deepEqual(stick(0, 0, 50), {x: 0, y: 0, horizontal: 0, vertical: 0});
 assert.equal(stick(6, 0, 50).horizontal, 0);
@@ -39,7 +50,17 @@ const captured = new Set();
 root.setPointerCapture = id => captured.add(id);
 root.hasPointerCapture = id => captured.has(id);
 root.releasePointerCapture = id => captured.delete(id);
-win.innerHeight = 100;
+let burner;
+const burnerTemplate = {
+	content: {firstElementChild: {cloneNode: () => Object.assign(target(), {
+		dataset: {touch: 'burner'}, remove() { burner = undefined; },
+	})}},
+	after(element) { burner = element; },
+};
+root.querySelector = selector => {
+	assert.equal(selector, '#touch-burner-template');
+	return burnerTemplate;
+};
 let raf, timer;
 win.requestAnimationFrame = callback => (raf = () => {
 	raf = null;
@@ -58,14 +79,15 @@ const controls = create(root, win, doc, () => ({
 	menu: () => calls.push('menu'),
 }));
 function pointer(type, pointerId, control, clientX, clientY, timeStamp = 10) {
-	const element = control ? Object.assign(target(), {
+	const element = (control === 'burner' && burner) || (control ? Object.assign(target(), {
 		dataset: {touch: control}, getBoundingClientRect: () => ({x: 0, y: 0, width: 100, height: 100}),
-	}) : null;
+	}) : null);
 	root.dispatch('pointer' + type, {pointerId, pointerType: 'touch', clientX, clientY, timeStamp,
 		target: {closest: () => element}, preventDefault() {}});
 }
 
-controls.setVisible(true);
+controls.setVisible(true, 'd2');
+assert.equal(burner?.dataset.touch, 'burner');
 timer();
 assert.ok(root.classList.contains('touch-idle'));
 pointer('down', 1, 'move', 50, 0);
@@ -100,6 +122,19 @@ assert.equal(calls.at(-1), 'cycle 1');
 raf();
 assert.deepEqual(calls.at(-1), [0, 0, 0, 0, 0, 0]);
 assert.equal(raf, null, 'RAF stops after the neutral frame');
+pointer('down', 13, 'primary', 0, 0);
+pointer('down', 14, null, 54, 54);
+controls.resetLayout();
+assert.equal(captured.size, 0);
+assert.equal(raf, null);
+pointer('up', 14, null, 54, 54);
+pointer('down', 15, null, 54, 54);
+pointer('up', 15, null, 54, 54);
+assert.equal(calls.at(-1), 'reset', 'a layout reset clears held input and stale weapon rectangles');
+controls.setLayout(rects);
+pointer('down', 16, null, 54, 54);
+pointer('up', 16, null, 54, 54);
+assert.equal(calls.at(-1), 'cycle 0', 'weapon taps use the next reported layout');
 pointer('down', 10, 'menu', 0, 0);
 pointer('up', 10, null, 0, 0, 250);
 assert.equal(calls.at(-1), 'menu');
@@ -108,4 +143,15 @@ assert.equal(calls.at(-1), 'reset');
 controls.setVisible(false);
 assert.equal(root.hidden, true);
 assert.equal(timer, null);
+assert.equal(burner, undefined);
+
+controls.setVisible(true, 'd1');
+assert.equal(burner, undefined);
+calls.length = 0;
+pointer('down', 11, 'primary', 0, 0);
+pointer('down', 12, 'burner', 0, 0);
+assert.deepEqual([...captured], [11]);
+pointer('up', 11, null, 0, 0);
+assert.deepEqual(calls, [1, 0], 'D1 never sends the afterburner bit, even for a synthetic Burner target');
+controls.setVisible(false);
 console.log('Touch control tests passed');

@@ -9,8 +9,10 @@
 <link rel="stylesheet" href="/shell.css">
 </head>
 <body>
-<div id="viewport">
-	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="play-surface">
+	<div id="viewport">
+		<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+	</div>
 	<div id="touch-controls" hidden role="group" aria-label="Flight controls">
 		<button type="button" tabindex="-1" data-touch="bank-left" aria-label="Bank left">
 			<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg> Bank L
@@ -40,10 +42,12 @@
 			<button type="button" tabindex="-1" data-touch="look" class="touch-stick">
 				<span class="touch-stick-label">Look</span><i></i>
 			</button>
-			<button type="button" tabindex="-1" data-touch="burner">
-				<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7z"/></svg>
-				Burner
-			</button>
+			<template id="touch-burner-template">
+				<button type="button" tabindex="-1" data-touch="burner">
+					<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7z"/></svg>
+					Burner
+				</button>
+			</template>
 			<div class="touch-row">
 				<button type="button" tabindex="-1" data-touch="primary"><span>Fire<br>Primary</span></button>
 				<button type="button" tabindex="-1" data-touch="secondary" aria-label="Fire secondary"><span>Fire<br>Second</span></button>
@@ -59,14 +63,6 @@
 	</div>
 	<div id="transport-hud" hidden title="Round-trip time and smoothed variation in round-trip time"></div>
 	<div id="capture-hint">Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)</div>
-	<div id="rotate-overlay" hidden role="status">
-		<div class="rotate-card">
-			<div class="rotate-icon" aria-hidden="true">↻</div>
-			<h2>Rotate your phone</h2>
-			<p>Turn your phone sideways to play in landscape.</p>
-			<p>The match keeps running behind this. Your ship holds still until you rotate.</p>
-		</div>
-	</div>
 	<div id="vote" hidden></div>
 	<div id="toasts"></div>
 	<div id="mission-overlay" hidden>

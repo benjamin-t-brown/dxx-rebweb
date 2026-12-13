@@ -1475,6 +1475,9 @@ void gr_flip(void)
 #endif
 	ogl_swap_buffers_internal();
 #ifdef __EMSCRIPTEN__
+#if DXX_USE_OGLES2
+	gles2::finish_frame();
+#endif
 	/* SDL_GL_SwapWindow does nothing in the browser.  The canvas is
 	 * presented when control returns to the browser's event loop, so yield
 	 * here, once per frame.

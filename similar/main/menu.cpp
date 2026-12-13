@@ -292,7 +292,7 @@ struct start_new_game_menu_items
 	} text_buffer;
 	int &user_chosen_level;
 	const int last_level;
-	std::array<newmenu_item, 2> m;
+	std::array<newmenu_item, 3> m;
 	void update_label(const int requested_level)
 	{
 		cf_assert(requested_level >= 0 && requested_level < MAX_LEVELS_PER_MISSION);
@@ -341,6 +341,7 @@ struct start_new_game_menu_items
 				 * constrain input.
 				 */
 				: newmenu_item{text_buffer.slider_level_label.data(), 0, newmenu_item::nm_item_slider{0, last_level - 1, text_buffer.slider_text}},
+			newmenu_item::nm_item_menu{"Start Game"},
 		}}
 	{
 	}
@@ -1075,11 +1076,15 @@ window_event_result do_new_game_menu(const d_select_event &select_event)
 	if (last_level > 1)
 	{
 		{
+			bool touch_mode = false;
+#ifdef __EMSCRIPTEN__
+			touch_mode = EM_ASM_INT({ return !!Module.dxxTouchMode; });
+#endif
 			struct select_start_level_menu : start_new_game_menu_items, newmenu
 			{
-				select_start_level_menu(const char *const mission_name, const int last_level, const int clamped_player_highest_level, const bool use_text_level_input, int &user_chosen_level) :
+				select_start_level_menu(const char *const mission_name, const int last_level, const int clamped_player_highest_level, const bool use_text_level_input, const bool touch_mode, int &user_chosen_level) :
 					start_new_game_menu_items{mission_name, last_level, clamped_player_highest_level, use_text_level_input, user_chosen_level},
-					newmenu{menu_title{nullptr}, menu_subtitle{subtitle_text.data()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create(m, 1), grd_curscreen->sc_canvas}
+					newmenu{menu_title{nullptr}, menu_subtitle{subtitle_text.data()}, menu_filename{nullptr}, tiny_mode_flag::normal, tab_processing_flag::ignore, adjusted_citem::create({m.data(), m.data() + (touch_mode ? m.size() : m.size() - 1)}, 1), grd_curscreen->sc_canvas}
 				{
 				}
 				virtual window_event_result event_handler(const d_event &event) override
@@ -1114,7 +1119,8 @@ window_event_result do_new_game_menu(const d_select_event &select_event)
 				}
 			};
 			new_level_num = -1;
-			const int choice = run_blocking_newmenu<select_start_level_menu>(Current_mission->mission_name, last_level, clamped_player_highest_level, event_key_get_source(select_event) == d_event::source::keyboard, new_level_num);
+			const bool use_text_level_input = !touch_mode && event_key_get_source(select_event) == d_event::source::keyboard;
+			const int choice = run_blocking_newmenu<select_start_level_menu>(Current_mission->mission_name, last_level, clamped_player_highest_level, use_text_level_input, touch_mode, new_level_num);
 
 			if (choice == -1 || new_level_num == -1)
 				return window_event_result::handled;

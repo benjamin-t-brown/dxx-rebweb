@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=390">
-<title>Rotate your phone (mockup)</title>
+<title>Phone portrait controls (mockup)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;700&amp;family=Noto+Sans:wght@400;600&amp;display=swap">
 <style>
@@ -14,43 +14,90 @@ a{color:#1dd2b5}a:hover{color:#7fffd4}
 <body>
 <div style="position: relative; width: 390px; height: 844px; overflow: hidden; background: #05070b; font-family: 'Noto Sans', sans-serif; color: #ddd">
 
-<!-- The game keeps rendering underneath, filling the portrait screen -->
-<svg viewBox="0 0 390 844" width="390" height="844" style="position: absolute; inset: 0">
+<!-- Game window: full width at the top, 4:3, with the game's compact status bar along its bottom edge -->
+<div style="position: absolute; left: 0; top: 0; width: 390px; height: 292px; overflow: hidden; border-bottom: 1px solid #2a2c33">
+<svg viewBox="0 0 390 292" width="390" height="292" style="position: absolute; inset: 0">
 <defs>
-<linearGradient id="pwall" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
-<linearGradient id="pwallR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
-<linearGradient id="pceil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2a30"/><stop offset="1" stop-color="#121216"/></linearGradient>
-<linearGradient id="pfloor" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2e2a24"/><stop offset="1" stop-color="#110f0d"/></linearGradient>
+<linearGradient id="qwall" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="qwallR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="qceil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2a30"/><stop offset="1" stop-color="#121216"/></linearGradient>
+<linearGradient id="qfloor" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2e2a24"/><stop offset="1" stop-color="#110f0d"/></linearGradient>
 </defs>
-<polygon points="0,0 390,0 250,330 140,330" fill="url(#pceil)"/>
-<polygon points="0,844 390,844 250,470 140,470" fill="url(#pfloor)"/>
-<polygon points="0,0 140,330 140,470 0,844" fill="url(#pwall)"/>
-<polygon points="390,0 250,330 250,470 390,844" fill="url(#pwallR)"/>
-<rect x="140" y="330" width="110" height="140" fill="#07080a"/>
-<rect x="170" y="370" width="50" height="60" fill="#1a3a4a" opacity="0.7"/>
-<circle cx="296" cy="420" r="10" fill="#ffb020" opacity="0.85"/>
+<polygon points="0,0 390,0 245,95 145,95" fill="url(#qceil)"/>
+<polygon points="0,292 390,292 245,170 145,170" fill="url(#qfloor)"/>
+<polygon points="0,0 145,95 145,170 0,292" fill="url(#qwall)"/>
+<polygon points="390,0 245,95 245,170 390,292" fill="url(#qwallR)"/>
+<rect x="145" y="95" width="100" height="75" fill="#07080a"/>
+<rect x="175" y="115" width="40" height="34" fill="#1a3a4a" opacity="0.7"/>
 <g stroke="#39e6a0" stroke-width="2" fill="none" opacity="0.9">
-<path d="M183 400 L177 400 M207 400 L213 400 M195 388 L195 382 M195 412 L195 418"/>
-<circle cx="195" cy="400" r="4"/>
+<path d="M185 120 L180 120 M205 120 L210 120 M195 110 L195 105 M195 130 L195 135"/>
+<circle cx="195" cy="120" r="3"/>
 </g>
 </svg>
-<!-- Status bar still drawn by the game -->
-<div style="position: absolute; left: 35px; bottom: 16px; width: 320px; height: 54px; box-sizing: border-box; background: linear-gradient(to bottom, #2a2b30, #15161a); border: 2px solid #4a4d56; border-radius: 4px"></div>
+<!-- Compact status bar (the game's own), tap the weapon boxes to cycle -->
+<div style="position: absolute; left: 35px; bottom: 6px; width: 320px; height: 50px; box-sizing: border-box; background: linear-gradient(to bottom, #2a2b30, #15161a); border: 2px solid #4a4d56; border-radius: 4px; display: flex; gap: 4px; padding: 3px; font-family: 'Rajdhani', sans-serif">
+<div style="flex: 0 0 96px; background: #000; border: 2px solid #ffb020; border-radius: 3px; display: flex; flex-direction: column; justify-content: center; padding: 0 6px; gap: 2px">
+<div style="font: 700 9px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #8a8f9a">PRIMARY · TAP</div>
+<div style="font: 700 13px/1 'Rajdhani', sans-serif; color: #ffb020">LASER LVL 1</div>
+</div>
+<div style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 10px">
+<div style="width: 8px; height: 30px; background: linear-gradient(to top, #d44a00, #ffe066)"></div>
+<div style="width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #8ad8ff, #2266aa)"></div>
+<div style="width: 8px; height: 30px; background: #222; display: flex; align-items: flex-end"><div style="width: 100%; height: 70%; background: linear-gradient(to top, #2266aa, #8ad8ff)"></div></div>
+</div>
+<div style="flex: 0 0 96px; background: #000; border: 2px solid #ff5a5a; border-radius: 3px; display: flex; flex-direction: column; justify-content: center; padding: 0 6px; gap: 2px">
+<div style="font: 700 9px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #8a8f9a">SECONDARY · TAP</div>
+<div style="font: 700 13px/1 'Rajdhani', sans-serif; color: #ff7a7a">CONCSN 4</div>
+</div>
+</div>
+</div>
 
-<!-- Translucent scrim over the game, then the prompt -->
-<div style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(2px)"></div>
+<!-- Controls panel below the game -->
+<div style="position: absolute; left: 0; top: 293px; width: 390px; height: 551px; background: #0a0b0e">
 
-<div style="position: absolute; left: 32px; right: 32px; top: 50%; transform: translateY(-50%); padding: 32px 24px; box-sizing: border-box; background: rgba(12, 13, 16, 0.78); border: 1px solid rgba(29, 210, 181, 0.45); border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center">
-<svg width="140" height="140" viewBox="0 0 168 168" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect x="58" y="22" width="52" height="92" rx="9" stroke="#555a66" stroke-width="3" stroke-dasharray="6 6"/>
-<rect x="38" y="78" width="92" height="52" rx="9" stroke="#1dd2b5" stroke-width="4"/>
-<line x1="122" y1="96" x2="122" y2="112" stroke="#1dd2b5" stroke-width="4"/>
-<path d="M124 40 A 46 46 0 0 1 142 74" stroke="#ffb020" stroke-width="4"/>
-<path d="M134 72 L143 77 L147 67" stroke="#ffb020" stroke-width="4"/>
-</svg>
-<div style="font: 700 28px/1.1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #fff; text-transform: uppercase">Rotate your phone</div>
-<div style="font-size: 16px; line-height: 1.5; color: #bbb">DXX-RebWeb plays in landscape. Turn your phone sideways to keep flying.</div>
-<div style="font: 600 13px/1.4 'Noto Sans', sans-serif; color: #888">The match keeps running behind this. Your ship holds still until you rotate.</div>
+<!-- Top row: bank left, menu, bank right -->
+<div style="position: absolute; left: 12px; right: 12px; top: 14px; display: flex; justify-content: space-between; align-items: center">
+<div style="width: 120px; height: 52px; border-radius: 14px; background: rgba(29, 210, 181, 0.10); border: 1px dashed rgba(29, 210, 181, 0.55); display: flex; align-items: center; justify-content: center; gap: 6px; color: #7fffd4; font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+BANK L
+</div>
+<div style="width: 52px; height: 40px; border-radius: 20px; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.55); display: flex; align-items: center; justify-content: center; color: #eee">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+</div>
+<div style="width: 120px; height: 52px; border-radius: 14px; background: rgba(29, 210, 181, 0.10); border: 1px dashed rgba(29, 210, 181, 0.55); display: flex; align-items: center; justify-content: center; gap: 6px; color: #7fffd4; font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+BANK R
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+</div>
+</div>
+
+<!-- Sticks -->
+<div style="position: absolute; left: 16px; top: 112px; width: 140px; text-align: center; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8fa">MOVE</div>
+<div style="position: absolute; left: 16px; top: 132px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.28); box-sizing: border-box">
+<div style="position: absolute; left: 0; right: 0; top: 8px; text-align: center; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #bbb">FWD</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #bbb">BACK</div>
+<div style="position: absolute; left: 42px; top: 42px; width: 52px; height: 52px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #f2f4f8, #8a8f9a 60%, #4a4e58)"></div>
+</div>
+<div style="position: absolute; right: 16px; top: 112px; width: 140px; text-align: center; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8fa">LOOK</div>
+<div style="position: absolute; right: 16px; top: 132px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.28); box-sizing: border-box">
+<div style="position: absolute; left: 43px; top: 43px; width: 50px; height: 50px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #f2f4f8, #8a8f9a 60%, #4a4e58)"></div>
+</div>
+
+<!-- Burner between the sticks (D2 only) -->
+<div style="position: absolute; left: 167px; top: 174px; width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(74, 163, 255, 0.5), rgba(20, 60, 120, 0.45)); border: 2px solid #4aa3ff; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #fff; font: 700 10px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7z"/></svg>
+BURNER
+</div>
+
+<!-- Under MOVE: slide up / down; under LOOK: fire -->
+<div style="position: absolute; left: 16px; top: 300px; width: 140px; display: flex; gap: 8px">
+<div style="flex: 1 1 0; height: 52px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.45); display: flex; align-items: center; justify-content: center; color: #eee; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">UP</div>
+<div style="flex: 1 1 0; height: 52px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.45); display: flex; align-items: center; justify-content: center; color: #eee; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">DOWN</div>
+</div>
+<div style="position: absolute; right: 16px; top: 290px; width: 150px; display: flex; justify-content: space-between; align-items: center">
+<div style="width: 80px; height: 80px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255, 170, 24, 0.55), rgba(212, 74, 0, 0.45)); border: 2px solid #ffaa18; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; color: #fff; font: 700 13px/1.05 'Rajdhani', sans-serif; letter-spacing: 0.06em">FIRE<br>PRIMARY</div>
+<div style="width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255, 90, 90, 0.5), rgba(150, 30, 30, 0.45)); border: 2px solid #ff5a5a; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; color: #fff; font: 700 11px/1.05 'Rajdhani', sans-serif; letter-spacing: 0.06em">FIRE<br>SECOND</div>
+</div>
+
 </div>
 
 </div>

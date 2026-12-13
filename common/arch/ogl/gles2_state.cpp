@@ -144,13 +144,27 @@ struct client_array
 	const GLfloat *pointer{nullptr};
 };
 
+#ifdef __EMSCRIPTEN__
+constexpr std::size_t vbo_pool_size{1024};
+#else
+// Keep the streaming ring on native GLES2. The upload stall was measured on WebGL.
+constexpr GLsizeiptr vbo_capacity{1u << 20};
+#endif
+
 struct renderer_state
 {
 	bool initialized{false};
 	std::array<program_state, 2> programs;
 	/* programs[0] is untextured, programs[1] is textured */
+#ifdef __EMSCRIPTEN__
+	std::vector<GLuint> vbo_pool;
+	std::size_t next_vbo{0};
+	std::size_t frame_uploads{0};
+	std::size_t previous_frame_uploads{0};
+#else
 	GLuint vbo{0};
 	GLsizeiptr vbo_offset{0};
+#endif
 	GLuint current_program{0};
 	std::array<matrix_stack, 2> matrices;
 	matrix_stack *current_matrix{&matrices[0]};
@@ -164,9 +178,25 @@ struct renderer_state
 	std::vector<GLfloat> scratch;
 };
 
-constexpr GLsizeiptr vbo_capacity{1u << 20};
-
 renderer_state g_state;
+
+#ifdef __EMSCRIPTEN__
+static GLuint next_streaming_vbo(renderer_state &s)
+{
+	auto &pool = s.vbo_pool;
+	// The previous and current frame occupy the slots immediately behind the
+	// cursor. Grow at the cursor if advancing would overwrite either frame.
+	if (s.previous_frame_uploads + s.frame_uploads == pool.size()) [[unlikely]]
+		pool.insert(pool.begin() + s.next_vbo, vbo_pool_size, 0);
+	auto &vbo = pool[s.next_vbo];
+	if (!vbo)
+		glGenBuffers(1, &vbo);
+	if (++s.next_vbo == pool.size())
+		s.next_vbo = 0;
+	++s.frame_uploads;
+	return vbo;
+}
+#endif
 
 [[nodiscard]]
 static matrix_stack &matrix_for_mode(const GLenum mode)
@@ -321,10 +351,12 @@ void init()
 	build_program(s.programs[0], vertex_shader, fragment_shader_color_source, false);
 	build_program(s.programs[1], vertex_shader, fragment_shader_textured_source, true);
 	glDeleteShader(vertex_shader);
+#ifndef __EMSCRIPTEN__
 	glGenBuffers(1, &s.vbo);
 	glBindBuffer(GL_ARRAY_BUFFER, s.vbo);
 	glBufferData(GL_ARRAY_BUFFER, vbo_capacity, nullptr, GL_STREAM_DRAW);
 	s.vbo_offset = 0;
+#endif
 	s.matrices = {};
 	for (auto &m : s.matrices)
 		m.stack[0] = mat4::identity();
@@ -344,13 +376,26 @@ void shutdown()
 		return;
 	for (auto &p : s.programs)
 		glDeleteProgram(p.program);
+#ifdef __EMSCRIPTEN__
+	if (!s.vbo_pool.empty())
+		glDeleteBuffers(static_cast<GLsizei>(s.vbo_pool.size()), s.vbo_pool.data());
+#else
 	glDeleteBuffers(1, &s.vbo);
+#endif
 	s = {};
 	/* The default member initializer of `current_matrix` refers to the
 	 * temporary that was assigned from, so repoint it.
 	 */
 	s.current_matrix = &s.matrices[0];
 }
+
+#ifdef __EMSCRIPTEN__
+void finish_frame()
+{
+	g_state.previous_frame_uploads = g_state.frame_uploads;
+	g_state.frame_uploads = 0;
+}
+#endif
 
 void matrix_mode(const GLenum mode)
 {
@@ -539,6 +584,12 @@ void draw_arrays(const GLenum mode, const GLint first, const GLsizei count)
 	}
 
 	const GLsizeiptr bytes = scratch.size() * sizeof(GLfloat);
+#ifdef __EMSCRIPTEN__
+	// Updating a shared buffer that WebGL is still reading stalls on Adreno.
+	glBindBuffer(GL_ARRAY_BUFFER, next_streaming_vbo(s));
+	glBufferData(GL_ARRAY_BUFFER, bytes, scratch.data(), GL_STREAM_DRAW);
+	std::size_t offset = 0;
+#else
 	glBindBuffer(GL_ARRAY_BUFFER, s.vbo);
 	if (s.vbo_offset + bytes > vbo_capacity)
 	{
@@ -549,9 +600,10 @@ void draw_arrays(const GLenum mode, const GLint first, const GLsizei count)
 		s.vbo_offset = 0;
 	}
 	glBufferSubData(GL_ARRAY_BUFFER, s.vbo_offset, bytes, scratch.data());
+	auto offset = static_cast<std::size_t>(s.vbo_offset);
+#endif
 
 	const GLsizei stride = floats_per_vertex * sizeof(GLfloat);
-	auto offset = static_cast<std::size_t>(s.vbo_offset);
 	glVertexAttribPointer(attrib_pos, pos_size, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void *>(offset));
 	set_attrib_enabled(attrib_pos, true);
 	offset += pos_size * sizeof(GLfloat);
@@ -575,7 +627,9 @@ void draw_arrays(const GLenum mode, const GLint first, const GLsizei count)
 		set_attrib_enabled(attrib_uv, false);
 
 	glDrawArrays(mode, 0, count);
+#ifndef __EMSCRIPTEN__
 	s.vbo_offset += bytes;
+#endif
 }
 
 void check_errors(const char *const where)

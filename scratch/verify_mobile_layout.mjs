@@ -18,6 +18,8 @@
  * >= 16px font and >= 36px tall, the lobby keeps its roster / chat / two-row action bar, and desktop 1280x800 boxes keep
  * the sizes recorded in DESKTOP_BOXES (within 2px).  RECORD_DESKTOP=1 prints the current desktop sizes instead.
  *
+ * M-07 checks the Singleplayer launcher for both games, including button text, tap targets and landscape visibility.
+ *
  * Add new checks to CHECKS below; each gets {size, evaluate, send} and returns failure strings.
  *
  * Usage: node scratch/verify_mobile_layout.mjs      (CHROME_PATH overrides the browser)
@@ -26,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,7 +47,7 @@ const SERVERS = [
 	{ id: 'a3', name: 'A really long server name that keeps going and going', game: 'd2', mode: 'Robo-Anarchy', mission_title: 'Counterstrike! - Level 12', level: 12, players: 8, max_players: 8, online: true, password_required: true, player_list: [] },
 ];
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
 	let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
 	if (p === '/api/servers') {
@@ -53,7 +55,7 @@ const server = http.createServer((req, res) => {
 		res.end(JSON.stringify({ servers: SERVERS }));
 		return;
 	}
-	if (p === '/') p = '/index.html';
+	if (p === '/' || p === '/singleplayer') p = '/index.html';
 	const f = path.join(PLAY, path.normalize(p));
 	if (!f.startsWith(PLAY) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
 	res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
@@ -64,11 +66,14 @@ const base = 'http://127.0.0.1:' + server.address().port + '/';
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-mobile-layout-'));
 const chrome = spawn(CHROME, ['--headless=new', '--mute-audio', '--no-first-run', '--disable-gpu', '-no-grab',
-	'--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+	'--disable-background-networking', '--no-proxy-server', '--remote-debugging-address=127.0.0.1',
+	'--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
 let finished = false;
 async function finish(code) {
 	if (finished) return;
 	finished = true;
+	if (process.platform === 'win32' && chrome.pid)
+		spawnSync('taskkill.exe', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
 	try { chrome.kill(); } catch {}
 	server.close();
 	await wait(500);
@@ -78,17 +83,28 @@ async function finish(code) {
 setTimeout(() => { console.error('TIMEOUT'); finish(3); }, 120000).unref();
 process.on('unhandledRejection', (e) => { console.error(e); finish(1); });
 process.on('uncaughtException', (e) => { console.error(e); finish(1); });
+process.once('SIGINT', () => finish(130));
+process.once('SIGTERM', () => finish(143));
 
 try {
-	let port = 0;
-	for (let i = 0; i < 100 && !port; i++) {
+	let target, lastError;
+	for (let i = 0; i < 100 && !target; i++) {
 		await wait(200);
-		try { port = Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch {}
+		try {
+			const port = Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+			if (!port) continue;
+			const response = await fetch('http://127.0.0.1:' + port + '/json', { signal: AbortSignal.timeout(1000) });
+			target = (await response.json()).find((t) => t.type === 'page');
+		} catch (e) {
+			lastError = e;
+		}
 	}
-	if (!port) throw new Error('Chrome did not start');
-	const targets = await (await fetch('http://127.0.0.1:' + port + '/json')).json();
-	const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-	await new Promise((r) => ws.addEventListener('open', r));
+	if (!target) throw new Error('Could not reach headless Chrome DevTools', { cause: lastError });
+	const ws = new WebSocket(target.webSocketDebuggerUrl);
+	await new Promise((resolve, reject) => {
+		ws.addEventListener('open', resolve, { once: true });
+		ws.addEventListener('error', () => reject(new Error('Could not connect to headless Chrome DevTools')), { once: true });
+	});
 	let id = 0;
 	const pending = new Map();
 	ws.addEventListener('message', (e) => {
@@ -416,6 +432,78 @@ try {
 		await evaluate(`for (const e of document.querySelectorAll('.modal')) e.hidden = true`);
 	}
 	if (record) console.log('DESKTOP_BOXES ' + JSON.stringify(recorded));
+
+	// M-07: test the direct route and both sets of artwork.
+	const START_SIZES = [[1280, 800, false], [300, 640, true], [360, 640, true], [390, 844, true], [640, 800, true], [844, 390, true]];
+	const MEASURE_START = `(() => {
+		const launch = document.getElementById('launch');
+		launch.scrollTop = 0;
+		const measure = (e) => {
+			const r = e.getBoundingClientRect();
+			return { id: e.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height };
+		};
+		const buttons = [...document.querySelectorAll('#singleplayer button')].map((e) => {
+			const range = document.createRange();
+			range.selectNodeContents(e);
+			const lines = [...range.getClientRects()];
+			const box = measure(e);
+			return { ...box, font: parseFloat(getComputedStyle(e).fontSize), lines: lines.length,
+				textFits: lines.every((r) => r.left >= box.left && r.right <= box.right) };
+		});
+		const artwork = [...document.querySelectorAll('#singleplayer img')].map((e) => ({
+			...measure(e), loaded: e.complete && e.naturalWidth > 0,
+		}));
+		const note = document.getElementById('launch-note');
+		return { buttons, artwork, note: { ...measure(note), font: parseFloat(getComputedStyle(note).fontSize) },
+			width: innerWidth, height: launch.clientHeight };
+	})()`;
+	for (const game of ['d1', 'd2']) {
+		const url = base + 'singleplayer?game=' + game;
+		await send('Page.navigate', { url });
+		for (let i = 0; i < 50; i++) {
+			if (await evaluate(`location.href === ${JSON.stringify(url)} && document.body.classList.contains('sp-page') &&
+				document.querySelector('.game-tab[data-game="${game}"][aria-selected="true"]') &&
+				[...document.querySelectorAll('#singleplayer img')].every((e) => e.complete && e.naturalWidth > 0)`)) break;
+			if (i === 49) throw new Error('Singleplayer did not load for ' + game);
+			await wait(100);
+		}
+		await evaluate('document.fonts.ready.then(() => true)');
+		let desktopFonts, narrowFonts;
+		for (const [w, h, mobile] of START_SIZES) {
+			await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+			await send('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+			const result = await evaluate(MEASURE_START);
+			const { buttons, artwork, note, width, height } = result;
+			const label = `${w}x${h} Singleplayer ${game}`;
+			const fails = [];
+			if (buttons.length !== 2) fails.push('expected both start buttons');
+			const [fullscreen, windowed] = buttons;
+			const fonts = buttons.map((b) => b.font);
+			if (!mobile) {
+				desktopFonts = fonts;
+				if (fullscreen?.font !== 40 || windowed?.font !== 32) fails.push('desktop font sizes changed');
+			} else {
+				if (width !== w) fails.push(`layout width ${width}px differs from the viewport`);
+				if (fullscreen?.font <= windowed?.font) fails.push('Fullscreen label must be larger than Windowed');
+				if (note.font > 14) fails.push('launch note exceeds the small phone type scale');
+				if (w === 300) narrowFonts = fonts;
+				if (w === 390 && fonts.some((font, i) => font <= narrowFonts[i])) fails.push('start labels did not scale up from 300px to 390px');
+				for (const [i, b] of buttons.entries()) {
+					if (b.lines !== 1 || !b.textFits) fails.push(b.id + ' label does not fit on one line');
+					if (b.height < 44) fails.push(b.id + ' is less than 44px tall');
+					if (b.font > desktopFonts[i]) fails.push(b.id + ' is larger than its desktop font');
+				}
+				for (const box of [...buttons, ...artwork, note]) {
+					if (box.height <= 0 || box.left < 0 || box.right > w) fails.push(box.id + ' is outside the viewport width');
+				}
+				for (const img of artwork) if (!img.loaded) fails.push(img.id + ' did not load');
+				if (w > h && buttons.some((b) => b.top < 0 || b.bottom > height))
+					fails.push('both start buttons must be visible without scrolling in landscape');
+			}
+			for (const f of fails) { failures++; console.log(`FAIL ${label}: ${f}`); }
+			if (!fails.length) console.log(`ok   ${label} (${fonts.join('/')}px${w > h && mobile ? ', both visible without scrolling' : ''})`);
+		}
+	}
 	console.log(failures ? failures + ' failure(s)' : 'all mobile layout checks passed');
 	await finish(failures ? 1 : 0);
 } catch (e) {

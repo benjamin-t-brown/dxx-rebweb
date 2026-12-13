@@ -180,7 +180,7 @@ for (const id of ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-c
 				[n, {size, problem: sandbox.DxxShareware.fileProblem(game, n, size, fileBytes(n, size))}])));
 		}
 	}
-	el('viewport').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('viewport'); return Promise.resolve(); };
+	el('play-surface').requestFullscreen = () => { stub.fullscreen++; sandbox.document.fullscreenElement = el('play-surface'); return Promise.resolve(); };
 	// index.html checks "Wait in lobby until I click Start" by default.
 	el('cg-lobby').checked = true;
 	return {sandbox, el, net, scripts, stub, replies, docListeners, store, have, sockets, streams, servers: SERVERS, session, hostTokenCalls, navigation, settle: async () => { await settle(); await settle(); }};
@@ -1092,9 +1092,9 @@ async function lobbyScenarios() {
 			// Fullscreen waits for the first click in the game area after the boot, and happens once.
 			assert.strictEqual(stub.fullscreen, 0, 'the starting boot requests no fullscreen');
 			assert.strictEqual(el('capture-hint').textContent, 'Click to go fullscreen', 'a hint says to click');
-			el('viewport').listeners.click();
+			el('play-surface').listeners.click();
 			assert.strictEqual(stub.fullscreen, 1, 'the first click goes fullscreen');
-			el('viewport').listeners.click();
+			el('play-surface').listeners.click();
 			assert.strictEqual(stub.fullscreen, 1, 'a second click does not');
 	}
 
@@ -1112,11 +1112,11 @@ async function lobbyScenarios() {
 		assert.strictEqual(stub.fullscreen, 0);
 		if (variant === 'exit') {
 			shell.sandbox.Module.onExit(0);
-			el('viewport').listeners.click();
+			el('play-surface').listeners.click();
 			assert.strictEqual(stub.fullscreen, 0, 'engine exit disarms');
 			continue;
 		}
-		el('viewport').listeners.click();
+		el('play-surface').listeners.click();
 		assert.strictEqual(stub.fullscreen, variant === 'on' ? 1 : 0, 'the first click follows Join fullscreen');
 	}
 
@@ -2095,7 +2095,7 @@ for (const mode of ['none', 'start', 'rejected']) {
 				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
 			}});
 		const {el, sockets, scripts, sandbox, stub} = shell;
-		const viewport = el('viewport');
+		const viewport = el('play-surface');
 		const requestFullscreen = viewport.requestFullscreen;
 		let finishFullscreen;
 		viewport.requestFullscreen = () => new Promise((resolve) => {
@@ -2138,7 +2138,7 @@ for (const mode of ['none', 'start', 'rejected']) {
 				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
 			}});
 		const {el, sockets, sandbox} = shell;
-		const viewport = el('viewport');
+		const viewport = el('play-surface');
 		const requestFullscreen = viewport.requestFullscreen;
 		let finishA;
 		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });
@@ -2184,7 +2184,7 @@ for (const mode of ['none', 'start', 'rejected']) {
 				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
 			}});
 		const {el, sockets, sandbox} = shell;
-		const viewport = el('viewport');
+		const viewport = el('play-surface');
 		const requestFullscreen = viewport.requestFullscreen;
 		let finishA;
 		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });
@@ -2221,7 +2221,7 @@ for (const mode of ['none', 'start', 'rejected']) {
 				sandbox.DxxSettings.settingsFromPilotFiles = () => new Promise((resolve) => { releaseSettings = resolve; });
 			}});
 		const {el, sockets, sandbox} = shell;
-		const viewport = el('viewport');
+		const viewport = el('play-surface');
 		const requestFullscreen = viewport.requestFullscreen;
 		let finishA;
 		viewport.requestFullscreen = () => new Promise((resolve) => { finishA = () => resolve(requestFullscreen()); });

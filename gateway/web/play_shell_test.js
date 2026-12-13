@@ -331,7 +331,7 @@ for (const name of ['countdown', 'game_start'])
 assert.ok(/id="lb-cancel"[^>]*\bhidden\b/.test(lobbyHtml), 'Cancel Lobby also starts hidden');
 assert.ok(html.includes('id="resume-modal" class="modal"') && !html.includes('launch-toasts'), 'resume-modal attribute spacing fixed; the bottom launch toasts are gone');
 assert.ok(at('<div id="notice-modal"') > html.indexOf('\n</div>', at('<div id="launch"')), 'the notice modal sits outside #launch so it still shows when the launcher is hidden by boot()');
-const viewportHtml = html.slice(at('<div id="viewport">'), at('<div id="launch"'));
+const viewportHtml = html.slice(at('<div id="play-surface">'), at('<div id="launch"'));
 assert.ok(viewportHtml.indexOf('id="toasts"') > 0 && viewportHtml.indexOf('id="toasts"') < viewportHtml.indexOf('\n</div>'),
 	'in-game toasts stay inside the fullscreen viewport');
 assert.ok(/\.server-lobby\s*\{/.test(css) && /\.lb-box\s*\{/.test(css), 'LOBBY badge and Game Lobby styles exist');
@@ -1867,7 +1867,7 @@ const bodyClasses = new Set();
 // ---- DOM stub ----
 class El {
 	constructor(id) {
-		this.id = id; this.style = {}; this.dataset = {}; this.children = []; this.parent = null; this.listeners = {};
+		this.id = id; this.style = {setProperty(name, value) { this[name] = value; }}; this.dataset = {}; this.children = []; this.parent = null; this.listeners = {};
 		this.value = ''; this.hidden = false; this.href = ''; this.src = ''; this.checked = false; this.options = []; this.text = '';
 		this.classes = new Set(); this.attrs = {};
 		const self = this;
@@ -3802,7 +3802,7 @@ setImmediate(async () => {
 	assert.strictEqual(storeMap.get('dxx.joinFullscreen'), '1');
 	assert.strictEqual(el('join-fullscreen').checked, true);
 	let fullscreenRequests = 0, keyboardLocks = 0;
-	el('viewport').requestFullscreen = () => { fullscreenRequests++; return Promise.resolve(); };
+	el('play-surface').requestFullscreen = () => { fullscreenRequests++; return Promise.resolve(); };
 	sandbox.navigator = {keyboard: {lock: () => { keyboardLocks++; return Promise.resolve(); }}};
 	const scripts = [];
 	doc.body.appendChild = (s) => scripts.push(s);
@@ -3880,7 +3880,7 @@ setImmediate(async () => {
 	docListeners.pointerdown({pointerType: 'touch'});
 	assert.strictEqual(M.dxxTouchMode, true);
 	assert.ok(bodyClasses.has('touch-mode'));
-	assert.strictEqual(el('rotate-overlay').hidden, true, 'desktop touch does not show the phone prompt');
+	assert.ok(!bodyClasses.has('portrait-play'));
 	docListeners.pointerdown({pointerType: 'mouse'});
 	assert.strictEqual(M.dxxTouchMode, false);
 	assert.ok(!bodyClasses.has('touch-mode'));
@@ -3934,13 +3934,13 @@ setImmediate(async () => {
 		sandbox.innerHeight = 844;
 		winListeners.resize();
 		assert.ok(bodyClasses.has('phone'));
-		assert.strictEqual(el('rotate-overlay').hidden, true, 'portrait launcher stays available');
+		assert.ok(!bodyClasses.has('portrait-play'), 'portrait launcher stays available');
 		sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
 		assert.strictEqual(scripts.length, 2);
 		assert.strictEqual(sandbox.Module.dxxWebSettings.cockpit, 2, 'phone boots in status bar mode');
 		assert.strictEqual(sandbox.Module.dxxTouchMode, true);
-		assert.strictEqual(sandbox.Module.dxxTouchSuspended, true);
-		assert.strictEqual(el('rotate-overlay').hidden, false);
+		assert.ok(bodyClasses.has('portrait-play'));
+		assert.equal(el('play-surface').style['--portrait-game-height'], '292.5px');
 		docListeners.pointerdown({pointerType: 'mouse'});
 		assert.strictEqual(sandbox.Module.dxxTouchMode, true, 'a phone stays in touch mode after mouse input');
 		sandbox.screen = {width: 844, height: 390};
@@ -3948,9 +3948,13 @@ setImmediate(async () => {
 		sandbox.innerHeight = 390;
 		winListeners.orientationchange();
 		assert.ok(bodyClasses.has('phone'));
-		assert.strictEqual(sandbox.Module.dxxTouchSuspended, false);
-		assert.strictEqual(el('rotate-overlay').hidden, true);
+		assert.ok(!bodyClasses.has('portrait-play'));
 		const controls = el('touch-controls'), phoneModule = sandbox.Module;
+		const burnerTemplate = {
+			content: {firstElementChild: {cloneNode: () => new El('burner')}},
+			after: button => controls.appendChild(button),
+		};
+		controls.querySelector = selector => selector === '#touch-burner-template' ? burnerTemplate : null;
 		const reportContext = (context) => {
 			phoneModule.dxxTouchContext = context;
 			phoneModule.dxxOnTouchContext(context);
@@ -3960,8 +3964,10 @@ setImmediate(async () => {
 		assert.strictEqual(controls.hidden, true, 'boot and title menus leave controls hidden');
 		reportContext('flight');
 		assert.strictEqual(controls.hidden, false, 'landscape flight shows the controls');
+		assert.deepEqual(controls.children.map(button => button.id), ['burner']);
 		reportContext('automap');
 		assert.strictEqual(controls.hidden, true);
+		assert.equal(controls.children.length, 0);
 		assert.strictEqual(resets, 1);
 		reportContext('flight');
 		reportContext('menu');

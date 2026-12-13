@@ -166,6 +166,8 @@ const engine = fs.readFileSync(path.join(ROOT, 'contrib', 'emscripten', 'pre.js'
 	const testCanvas = Module.canvas;
 	testCanvas.style.width = '100%';
 	testCanvas.style.height = '100%';
+	window.testViewportSizes = [];
+	Module._dxx_web_viewport_resized = (width, height) => testViewportSizes.push([width, height]);
 	window.testFrames = 0;
 	window.testCanvasTouches = 0;
 	testCanvas.addEventListener('touchstart', () => testCanvasTouches++);
@@ -211,7 +213,7 @@ await withHeadlessPlay(async ({base, send, evaluate}) => {
 		return {
 			phone: document.body.classList.contains('phone'),
 			touch: document.body.classList.contains('touch-mode'),
-			overlay: style('rotate-overlay').display !== 'none',
+			portraitPlay: document.body.classList.contains('portrait-play'),
 			suspended: window.Module?.dxxTouchSuspended ?? false,
 			canvas: style('canvas').display,
 			hint: style('capture-hint').display,
@@ -221,7 +223,7 @@ await withHeadlessPlay(async ({base, send, evaluate}) => {
 		await send('Page.navigate', {url: base + '?mode=singleplayer&game=' + game});
 		await until('!!window.DxxShell && new URLSearchParams(location.search).get("game") === ' + JSON.stringify(game));
 	};
-	const portrait = {phone: true, touch: true, overlay: false, suspended: false, canvas: 'block', hint: 'none'};
+	const portrait = {phone: true, touch: true, portraitPlay: false, suspended: false, canvas: 'block', hint: 'none'};
 
 	await resize(390, 844, true);
 	await open('d2');
@@ -229,26 +231,29 @@ await withHeadlessPlay(async ({base, send, evaluate}) => {
 	assert.equal(await evaluate('document.getElementById("set-cockpit").value'), '2');
 	await evaluate('DxxShell.start(true, "")');
 	await until('window.testFrames > 0');
-	assert.deepEqual(await state(), {...portrait, overlay: true, suspended: true});
+	assert.deepEqual(await state(), {...portrait, portraitPlay: true});
 	assert.equal(await evaluate('Module.dxxWebSettings.cockpit'), 2);
-	assert.deepEqual(await evaluate('testBrowserCalls.orientation'), ['landscape']);
-	assert.equal(await evaluate('getComputedStyle(document.getElementById("rotate-overlay")).backgroundColor'), 'rgba(0, 0, 0, 0.62)');
+	assert.equal(await evaluate('document.fullscreenElement.id'), 'play-surface');
+	assert.equal(await evaluate('document.getElementById("rotate-overlay")'), null);
+	assert.deepEqual(await evaluate('testBrowserCalls.orientation'), []);
+	assert.equal(await evaluate('Module.canvas.getBoundingClientRect().height'), 292.5);
 	const frames = await evaluate('testFrames');
 	await touch(40, 90);
-	assert.equal(await evaluate('testCanvasTouches'), 0, 'portrait touches stay over the canvas');
+	assert.ok(await evaluate('testCanvasTouches > 0'), 'portrait touches reach the engine menu canvas');
 	await until('testFrames > ' + frames);
 
+	const resizedTo = (width, height) => until(`testViewportSizes.at(-1)?.join(",") === "${width},${height}"`);
 	await resize(844, 390, true);
-	await until('!Module.dxxTouchSuspended');
+	await resizedTo(844, 390);
 	assert.deepEqual(await state(), portrait);
-	await touch(40, 90);
-	assert.ok(await evaluate('testCanvasTouches > 0'), 'landscape touches reach the canvas');
+	assert.equal(await evaluate('Module.canvas.getBoundingClientRect().height'), 390);
 	await evaluate('Module.canvas.click()');
 	assert.equal(await evaluate('testBrowserCalls.pointerLock'), 0);
 
 	await resize(390, 844, true);
-	await until('Module.dxxTouchSuspended');
-	assert.deepEqual(await state(), {...portrait, overlay: true, suspended: true});
+	await resizedTo(390, 293);
+	assert.deepEqual(await state(), {...portrait, portraitPlay: true});
+	assert.equal(await evaluate('document.fullscreenElement.id'), 'play-surface');
 	await open('d1');
 	await evaluate(`(() => {
 		const cockpit = document.getElementById('set-cockpit');
