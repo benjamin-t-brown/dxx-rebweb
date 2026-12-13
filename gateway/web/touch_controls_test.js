@@ -104,14 +104,20 @@ assert.equal(captured.size, 6);
 assert.equal(timer, null);
 assert.ok(!root.classList.contains('touch-idle'));
 raf();
-assert.deepEqual(calls, [1, 5, [1, 0, 1, 0, 1, -1]]);
+assert.deepEqual(calls, [1, 5, [1, 0, 1, 0, 1, 1]]);
 pointer('up', 3, null, 0, 0);
 pointer('up', 2, null, 100, 50);
 raf();
-assert.deepEqual(calls.slice(-2), [4, [1, 0, 1, 0, 0, -1]]);
+assert.deepEqual(calls.slice(-2), [4, [1, 0, 1, 0, 0, 1]]);
 pointer('cancel', 1);
 assert.equal(captured.size, 0);
 assert.equal(raf, null);
+assert.equal(calls.at(-1), 'reset');
+// BANK R sends the opposite bank axis sign to BANK L (engine bank_time > 0 is Bank Left).
+pointer('down', 20, 'bank-right', 0, 0);
+raf();
+assert.equal(calls.at(-1)[5], -1);
+pointer('cancel', 20);
 assert.equal(calls.at(-1), 'reset');
 
 controls.setLayout(rects);

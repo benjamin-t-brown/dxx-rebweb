@@ -809,6 +809,25 @@ void game_render_frame_mono(const d_robot_info_array &Robot_info, const control_
 {
 	int no_draw_hud{0};
 
+#ifdef __EMSCRIPTEN__
+	{
+		/* The shell switches the compact bar on rotation.  The 3D viewport is
+		 * only sized by init_cockpit(), so rebuild it when the style changes.
+		 */
+		static int last_compact_status_bar = -1;
+		const int compact = compact_status_bar_enabled();
+		if (last_compact_status_bar != compact)
+		{
+			const bool changed = last_compact_status_bar >= 0;
+			last_compact_status_bar = compact;
+			if (changed)
+			{
+				init_cockpit();
+				reset_cockpit();
+			}
+		}
+	}
+#endif
 	gr_set_current_canvas(Screen_3d_window);
 	{
 	auto &canvas = *grd_curcanv;

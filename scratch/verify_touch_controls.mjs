@@ -228,15 +228,60 @@ async function run({cdp, ev, sendKey, assert, game, startLevel}) {
 	await multiTouch('landscape');
 	const bank = await control('bank-left'), slide = await control('slide-down'), secondary = await control('secondary');
 	await touch('touchStart', [bank, slide, secondary].map((point, id) => ({...point, id})));
-	await until(debug + '; Module.dxxTouchDebugState.axes[2] === -1 && Module.dxxTouchDebugState.axes[5] === -1 && Module.dxxTouchDebugState.buttons === 2');
+	await until(debug + '; Module.dxxTouchDebugState.axes[2] === -1 && Module.dxxTouchDebugState.axes[5] === 1 && Module.dxxTouchDebugState.buttons === 2');
 	await touch('touchEnd');
 	await until(debug + '; Module.dxxTouchDebugState.buttons === 0 && Module.dxxTouchDebugState.axes.every(axis => axis === 0)');
 	await touch('touchStart', [await control('bank-right')]);
-	await until(debug + '; Module.dxxTouchDebugState.axes[5] === 1');
+	await until(debug + '; Module.dxxTouchDebugState.axes[5] === -1');
 	await ev('window.dispatchEvent(new Event("blur"))');
 	await until(debug + '; Module.dxxTouchDebugState.axes.every(axis => axis === 0)');
 	await touch('touchEnd');
 	assert('slide_down_both_banks_secondary_and_blur', true);
+
+	// Roll direction: pitching rotates the forward vector about the ship's right axis, so the direction the
+	// forward vector moves under a fixed pitch input reveals the roll (forward itself is roll invariant, and
+	// pitching does not translate the ship into walls). Compare BANK L touch against the keyboard Bank Left
+	// key (Q by default): both must turn that direction the same way, and BANK R the opposite way.
+	const sub = (a, b) => a.map((v, i) => v - b[i]);
+	const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+	const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+	let pitchDir = -1;
+	const pitchVector = async () => {
+		await delay(500);
+		pitchDir = -pitchDir;
+		const look = await control('look');
+		const before = await ev(debug);
+		await touch('touchStart', [{...look, id: 0}]);
+		await touch('touchMove', [{...look, y: look.y + pitchDir * 40, id: 0}]);
+		await delay(500);
+		await touch('touchEnd');
+		await delay(500);
+		const after = await ev(debug);
+		return {turn: sub(after.forward, before.forward).map(v => v * pitchDir), forward: after.forward};
+	};
+	const holdTouchBank = async name => {
+		await touch('touchStart', [{...await control(name), id: 0}]);
+		await delay(350);
+		await touch('touchEnd');
+	};
+	const holdKeyBankLeft = async () => {
+		const key = {code: 'KeyQ', key: 'q', windowsVirtualKeyCode: 81};
+		await cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', ...key, text: 'q'});
+		await delay(350);
+		await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', ...key});
+	};
+	const rollSign = (a, b) => Math.sign(dot(cross(a.turn, b.turn), b.forward));
+	const up0 = await pitchVector();
+	await holdKeyBankLeft();
+	const up1 = await pitchVector();
+	await holdTouchBank('bank-left');
+	const up2 = await pitchVector();
+	await holdTouchBank('bank-right');
+	const up3 = await pitchVector();
+	const keyLeft = rollSign(up0, up1), touchLeft = rollSign(up1, up2), touchRight = rollSign(up2, up3);
+	assert('bank_left_touch_matches_keyboard_roll', touchLeft !== 0 && touchLeft === keyLeft,
+		JSON.stringify({touchLeft, keyLeft, up0, up1, up2, up3}));
+	assert('bank_right_touch_rolls_opposite', touchRight === -keyLeft, JSON.stringify({touchRight, keyLeft}));
 
 	// Give the single-player pilot weapons to cycle through using the retail game's built-in cheat.
 	const cheat = game === 'd1' ? 'gabbagabbaheyscourge' : 'honestbob';
@@ -317,6 +362,22 @@ async function run({cdp, ev, sendKey, assert, game, startLevel}) {
 		return {controls, bankTop};
 	};
 
+	// Portrait uses the normal bar stretched across the 4:3 game window; landscape the compact centred one.
+	const checkBarStyle = async (orientation, width, gameHeight) => {
+		const state = await ev(`({compact: Module.dxxWebSettings.statusBarCompact, boxes: window.testWeaponBoxes,
+			canvas: [Module.canvas.width, Module.canvas.height]})`);
+		const {primary, secondary} = state.boxes;
+		const span = (secondary.x + secondary.w - primary.x) / width;
+		const centre = (primary.x + secondary.x + secondary.w) / 2 / width;
+		if (orientation === 'portrait') {
+			assert('portrait_uses_normal_status_bar_' + width, state.compact === 0 && span > 0.55 &&
+				primary.y > gameHeight * 0.735 && secondary.y + secondary.h <= gameHeight + 1, JSON.stringify({state, span}));
+		} else {
+			assert('landscape_keeps_compact_status_bar', state.compact === 1 && span < 0.4 && Math.abs(centre - 0.5) < 0.05,
+				JSON.stringify({state, span, centre}));
+		}
+	};
+
 	// The portrait mockup's vertical positions are relative to the top of the bank row.
 	const portraitReference = {
 		'bank-left': [12, 0, 122, 54],
@@ -357,12 +418,16 @@ async function run({cdp, ev, sendKey, assert, game, startLevel}) {
 			await until(debug + '; Module.dxxTouchDebugState.weapons[' + index + '] !== ' + previous);
 			assert('portrait_' + width + '_cycles_' + which, true);
 		}
+		await checkBarStyle('portrait', width, width * 3 / 4);
+		await screenshot(width, height, `scratch/m13-status-bar-${game}-portrait-${width}.png`);
 		await multiTouch('portrait_' + width);
 
 		await touch('touchStart', [await control('secondary')]);
 		await until(debug + '; Module.dxxTouchDebugState.buttons === 2');
 		await checkResize(844, 390, false);
 		await touch('touchEnd');
+		await checkBarStyle('landscape', 844, 390);
+		await screenshot(844, 390, `scratch/m13-status-bar-${game}-landscape.png`);
 		const landscapeBounds = await controlBounds();
 		assert('rotation_restores_landscape_after_' + width, Object.entries(reference).every(([name, expected]) =>
 			expected.every((value, i) => Math.abs(value - landscapeBounds[name]?.[i]) <= 1)));

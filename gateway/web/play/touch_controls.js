@@ -50,8 +50,9 @@
 				case 'look': look = value; break;
 				case 'slide-up': slide++; break;
 				case 'slide-down': slide--; break;
-				case 'bank-left': bank--; break;
-				case 'bank-right': bank++; break;
+				// Engine bank_time > 0 is Bank Left (key_bank_left, kconfig.cpp).
+				case 'bank-left': bank++; break;
+				case 'bank-right': bank--; break;
 				case 'primary': buttons |= 1; break;
 				case 'secondary': buttons |= 2; break;
 				case 'burner': buttons |= 4; break;

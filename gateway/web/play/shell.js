@@ -347,6 +347,11 @@
 			Math.min(screen.width, screen.height) <= 540);
 	}
 
+	// Portrait play uses the normal full-width bar; landscape phones keep the compact one.
+	function useCompactStatusBar(phone) {
+		return phone && window.innerWidth >= window.innerHeight;
+	}
+
 	function updatePhoneMode() {
 		const classes = document.body.classList;
 		const phone = isPhone(window.matchMedia && window.matchMedia.bind(window), window.screen);
@@ -375,6 +380,9 @@
 			window.Module?.dxxSetStatusBarLayout?.(null);
 		}
 		const engine = window.Module;
+		// Set before the resize reaches the engine, which reads this every frame.
+		if (engine?.dxxWebSettings)
+			engine.dxxWebSettings.statusBarCompact = Number(useCompactStatusBar(phone));
 		if (engine) {
 			const changed = engine.dxxTouchMode !== touchMode;
 			// The WASM input and menu code can read these directly with EM_ASM.
@@ -1117,7 +1125,7 @@
 		const phone = document.body.classList.contains('phone');
 		const cockpitChoice = store.getItem(cockpitChoiceKey());
 		engineSettings.cockpit = cockpitForDevice(cockpitChoice);
-		engineSettings.statusBarCompact = phone;
+		engineSettings.statusBarCompact = useCompactStatusBar(phone);
 		automaticPhoneCockpit = phone && cockpitChoice === null ? engineSettings.cockpit : undefined;
 		touchEngine = window.Module = {
 			canvas: canvas,
