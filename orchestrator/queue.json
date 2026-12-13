@@ -10232,6 +10232,36 @@
         }
       ],
       "total_duration_sec": 520.43
+    },
+    {
+      "id": "M-14",
+      "phase": "Mobile: phone landscape play (touch controls, compact status bar)",
+      "title": "Multiplayer RTT/Jitter Readout Hidden in Flight, Shown Only While a Menu Is Open",
+      "description": "User request (2026-12-13): 'During multiplayer can we by default hide the RTT and ping in the top right corner and show it only when the menu is open.'\nToday #transport-hud (gateway/web/play/index.html ~88, shell.css ~42-48) shows 'WebRTC/WebSocket · RTT n ms · Jitter n ms' in the top-right corner for the whole match, whenever Module.dxxOnTransport reports info (shell.js ~1113-1160).\nFix (shell only, all platforms, desktop and phone): keep updating its text as now, but make it visible only while the engine reports a menu over the running match. That means Module.dxxTouchContext === 'menu' while body.in-game: the Esc/backtick Game Menu, Options opened from it, and message boxes. Hide it in 'flight' and 'automap' and outside a game. The engine reports this context in every web build (common/arch/sdl/touch_input.cpp web_touch_set_context; pre.js forwards Module.dxxOnTouchContext, which shell.js already handles in updateTouchControls). Hook the readout's visibility to the same notification; do not poll. It must not cover the menu pad (M-11) or the touch controls on phones; top-right is fine. Keep its title attribute and styling.\nTests: Node tests in gateway/web/play_shell_test.js: with transport info present, the readout is hidden in 'flight' and 'automap', shown in 'menu' while in game, hidden outside a game, and it updates its text while hidden so it is current when shown. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "During a multiplayer match the RTT/Jitter readout is hidden while flying (and in the automap) and appears only while a menu is open over the match; it stays current.",
+        "Works on desktop and phones without covering other controls; Node tests cover the states and pass."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "A small visibility rule hooked to an existing context notification."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
     }
   ]
 }

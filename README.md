@@ -1,8 +1,8 @@
 <p align="center"><img src="gateway/web/play/assets/dxx-web.png" width="96" alt="DXX-RebWeb logo"></p>
 
-<p align="center"><a href="https://dxx.revirtualis.com"><b>dxx.revirtualis.com</b></a> - Hosted as part of the <a href="https://revirtualis.net">Revirtualis Network</a></p>
-
 This is a fork of [DXX Rebirth](https://github.com/dxx-rebirth/dxx-rebirth), a source port of [Descent 1](https://www.gog.com/en/game/descent) and [Descent 2](https://www.gog.com/en/game/descent_2) that took those old games from DOS to OpenGL and made them work on modern systems.  DXX RebWeb takes that source port to the internet as website.  It makes these games available for modern browsers through compilation to web assembly, and in the same spirit, it provides a place for web-based multiplayer sessions to run seamlessly in the browser via a dedicated server.  It's easier than ever to play Descent 1 or Descent 2 whether alone or with others online!
+
+<p align="center"><a href="https://dxx.revirtualis.com"><b>dxx.revirtualis.com</b></a> - Hosted as part of the <a href="https://revirtualis.net">Revirtualis Network</a></p>
 
 ## Screenshots
 
