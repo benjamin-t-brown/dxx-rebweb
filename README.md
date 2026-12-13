@@ -1,8 +1,12 @@
-<p align="center"><img src="docs/screenshots/in-game-d2.png" width="820" alt="Descent 2 in the browser: the cockpit view in the first level"></p>
+<p align="center"><img src="gateway/web/play/assets/dxx-web.png" width="96" alt="DXX-RebWeb logo"></p>
+
+<p align="center"><a href="https://dxx.revirtualis.com"><b>dxx.revirtualis.com</b></a> - Hosted as part of the <a href="https://revirtualis.net">Revirtualis Network</a></p>
 
 This is a fork of [DXX Rebirth](https://github.com/dxx-rebirth/dxx-rebirth), a source port of [Descent 1](https://www.gog.com/en/game/descent) and [Descent 2](https://www.gog.com/en/game/descent_2) that took those old games from DOS to OpenGL and made them work on modern systems.  DXX RebWeb takes that source port to the internet as website.  It makes these games available for modern browsers through compilation to web assembly, and in the same spirit, it provides a place for web-based multiplayer sessions to run seamlessly in the browser via a dedicated server.  It's easier than ever to play Descent 1 or Descent 2 whether alone or with others online!
 
 ## Screenshots
+
+<p align="center"><img src="docs/screenshots/in-game-d2.png" width="820" alt="Descent 2 running in a browser tab at dxx.revirtualis.com: the cockpit view in the first level"></p>
 
 <p align="center">
   <img src="docs/screenshots/server-browser.png" width="49%" alt="Server browser with four games: one running with its scoreboard and map preview open, one in the lobby, one in post-game, and a password-protected one">
@@ -12,7 +16,7 @@ This is a fork of [DXX Rebirth](https://github.com/dxx-rebirth/dxx-rebirth), a s
   <img src="docs/screenshots/mobile-portrait.png" width="300" alt="Phone in portrait: the game on top with the full-width status bar and touch controls below">
 </p>
 
-Top: the server browser with games in different states, and creating a game with a map preview. Bottom: phone play in portrait with touch controls.
+From the top: Descent 2 in a browser tab; the server browser with games in different states, and creating a game with a map preview; phone play in portrait with touch controls.
 
 This project does not ship any game assets.  Use the GoG links above to purchase it if you do not own the original games, or else something similar.
 
