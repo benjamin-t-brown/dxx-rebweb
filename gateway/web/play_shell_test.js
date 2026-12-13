@@ -3930,6 +3930,7 @@ setImmediate(async () => {
 		assert.strictEqual(overlay.hidden, true, 'a load error hides it');
 		sandbox.matchMedia = () => ({matches: true});
 		sandbox.screen = {width: 390, height: 844};
+		sandbox.getComputedStyle = () => ({getPropertyValue: () => '34px'});
 		sandbox.innerWidth = 390;
 		sandbox.innerHeight = 844;
 		winListeners.resize();
@@ -3941,6 +3942,7 @@ setImmediate(async () => {
 		assert.strictEqual(sandbox.Module.dxxTouchMode, true);
 		assert.ok(bodyClasses.has('portrait-play'));
 		assert.equal(el('play-surface').style['--portrait-game-height'], '292.5px');
+		assert.equal(el('play-surface').style['--portrait-offset'], '80.75px');
 		docListeners.pointerdown({pointerType: 'mouse'});
 		assert.strictEqual(sandbox.Module.dxxTouchMode, true, 'a phone stays in touch mode after mouse input');
 		sandbox.screen = {width: 844, height: 390};
@@ -3950,6 +3952,7 @@ setImmediate(async () => {
 		assert.ok(bodyClasses.has('phone'));
 		assert.ok(!bodyClasses.has('portrait-play'));
 		const controls = el('touch-controls'), phoneModule = sandbox.Module;
+		const menuPad = el('touch-menu-pad');
 		const burnerTemplate = {
 			content: {firstElementChild: {cloneNode: () => new El('burner')}},
 			after: button => controls.appendChild(button),
@@ -3962,16 +3965,23 @@ setImmediate(async () => {
 		let resets = 0;
 		phoneModule.dxxTouch = {reset: () => resets++};
 		assert.strictEqual(controls.hidden, true, 'boot and title menus leave controls hidden');
+		assert.strictEqual(menuPad.hidden, true, 'the pad stays hidden before runtime initialization');
+		phoneModule.dxxTouchContext = 'menu';
+		phoneModule.onRuntimeInitialized();
+		assert.strictEqual(menuPad.hidden, false, 'the pad is available in the initial menu context');
 		reportContext('flight');
 		assert.strictEqual(controls.hidden, false, 'landscape flight shows the controls');
+		assert.strictEqual(menuPad.hidden, true);
 		assert.deepEqual(controls.children.map(button => button.id), ['burner']);
 		reportContext('automap');
 		assert.strictEqual(controls.hidden, true);
+		assert.strictEqual(menuPad.hidden, true);
 		assert.equal(controls.children.length, 0);
 		assert.strictEqual(resets, 1);
 		reportContext('flight');
 		reportContext('menu');
 		assert.strictEqual(controls.hidden, true);
+		assert.strictEqual(menuPad.hidden, false);
 		assert.strictEqual(resets, 2);
 		reportContext('flight');
 		sandbox.matchMedia = () => ({matches: false});
@@ -3979,6 +3989,8 @@ setImmediate(async () => {
 		assert.ok(!bodyClasses.has('phone'));
 		assert.strictEqual(sandbox.Module.dxxTouchMode, false);
 		assert.strictEqual(controls.hidden, true, 'desktop hides controls even in flight');
+		reportContext('menu');
+		assert.strictEqual(menuPad.hidden, true, 'desktop hides the pad in menus');
 		assert.strictEqual(resets, 3);
 		assert.strictEqual(overlay.hidden, false, 'the next match shows it again');
 		assert.strictEqual(status.text, 'Loading…');

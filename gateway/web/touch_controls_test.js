@@ -1,14 +1,17 @@
 const assert = require('node:assert/strict');
-const {stick, isTap, weaponAt, create, portraitLayout} = require('./play/touch_controls');
+const {stick, isTap, weaponAt, create, createMenuPad, portraitLayout} = require('./play/touch_controls');
 
-assert.deepEqual(portraitLayout(390, 844), {gameHeight: 292.5, unit: 1, offset: 0});
-assert.deepEqual(portraitLayout(360, 780), {gameHeight: 270, unit: 360 / 390, offset: (510 - 551.5 * (360 / 390)) / 2});
-assert.equal(portraitLayout(390, 932).offset, 44);
+assert.deepEqual(portraitLayout(390, 844), {gameHeight: 292.5, unit: 1, offset: 97.75});
+assert.deepEqual(portraitLayout(360, 780), {gameHeight: 270, unit: 360 / 390, offset: (510 - 356 * (360 / 390)) / 2});
+assert.deepEqual(portraitLayout(430, 932), {gameHeight: 322.5, unit: 430 / 390, offset: (609.5 - 356 * (430 / 390)) / 2});
+assert.equal(portraitLayout(390, 844, 34).offset, 80.75);
+assert.equal(portraitLayout(430, 640, 34).unit, (640 - 322.5 - 34 - 16) / 370);
 for (const width of [360, 390, 430]) {
 	for (const height of [640, 780, 844, 932]) {
 		const {gameHeight, unit, offset} = portraitLayout(width, height);
 		assert.ok(unit > 0 && unit <= width / 390);
-		assert.ok(gameHeight + offset + 370 * unit <= height - 15);
+		const bottomGap = height - (gameHeight + offset + 356 * unit);
+		assert.ok(offset >= 8 && Math.abs(offset - bottomGap) < 1e-9);
 	}
 }
 
@@ -154,4 +157,85 @@ assert.deepEqual([...captured], [11]);
 pointer('up', 11, null, 0, 0);
 assert.deepEqual(calls, [1, 0], 'D1 never sends the afterburner bit, even for a synthetic Burner target');
 controls.setVisible(false);
+
+{
+	const win = target(), doc = target(), root = target();
+	const timers = new Map(), sent = [];
+	let capture, now = 0, nextTimer = 0;
+	root.setPointerCapture = id => { capture = id; };
+	root.hasPointerCapture = id => capture === id;
+	root.releasePointerCapture = () => { capture = undefined; };
+	win.setTimeout = (run, ms) => {
+		timers.set(++nextTimer, {run, due: now + ms});
+		return nextTimer;
+	};
+	win.clearTimeout = id => timers.delete(id);
+	function advance(ms) {
+		const end = now + ms;
+		for (;;) {
+			const [id, timer] = [...timers].sort((a, b) => a[1].due - b[1].due)[0] || [];
+			if (!timer || timer.due > end)
+				break;
+			timers.delete(id);
+			now = timer.due;
+			timer.run();
+		}
+		now = end;
+	}
+	const pad = createMenuPad(root, win, doc, () => ({menuKey: key => sent.push(key)}));
+	const pointer = (type, key, pointerType = 'touch', clientX = 22) => {
+		const button = Object.assign(target(), {dataset: {menuKey: key},
+			getBoundingClientRect: () => ({x: 0, y: 0, width: 44, height: 44})});
+		root.dispatch('pointer' + type, {pointerId: 1, pointerType, clientX, clientY: 22,
+			target: {closest: () => button}, preventDefault() {}});
+	};
+	for (const touch of [false, true]) {
+		for (const context of ['flight', 'automap', 'menu'])
+		{
+			pad.update(touch, context);
+			assert.equal(root.hidden, !touch || context !== 'menu');
+		}
+	}
+	advance(2500);
+	assert.ok(root.classList.contains('touch-idle'));
+	pointer('down', 'up', 'mouse');
+	assert.deepEqual(sent, []);
+	pointer('down', 'down');
+	assert.ok(!root.classList.contains('touch-idle'));
+	advance(399);
+	assert.deepEqual(sent, ['down']);
+	advance(1);
+	assert.deepEqual(sent, ['down', 'down']);
+	advance(89);
+	assert.equal(sent.length, 2);
+	advance(1);
+	assert.equal(sent.length, 3);
+	pointer('up');
+	advance(500);
+	assert.equal(sent.length, 3);
+	assert.equal(capture, undefined);
+	for (const cancel of [() => pointer('cancel'), () => win.dispatch('blur'),
+		() => doc.dispatch('visibilitychange'), () => root.dispatch('lostpointercapture', {pointerId: 1}),
+		() => pad.update(true, 'automap'), () => pad.update(false, 'menu')]) {
+		pad.update(true, 'menu');
+		pointer('down', 'left');
+		const count = sent.length;
+		cancel();
+		advance(500);
+		assert.equal(sent.length, count);
+		assert.equal(capture, undefined);
+	}
+	pad.update(true, 'menu');
+	for (const key of ['enter', 'back']) {
+		const count = sent.length;
+		pointer('down', key);
+		advance(800);
+		assert.equal(sent.length, count);
+		pointer('up');
+		assert.deepEqual(sent.slice(count), [key]);
+	}
+	pointer('down', 'enter');
+	pointer('up', undefined, 'touch', 60);
+	assert.equal(sent.at(-1), 'back');
+}
 console.log('Touch control tests passed');

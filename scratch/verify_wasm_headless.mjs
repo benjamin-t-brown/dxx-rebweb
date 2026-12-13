@@ -594,8 +594,10 @@ async function runGameCheck(browser, port, origin, game, noGrab = false, touchOn
 			if (!phoneCheck?.shell)
 				await waitUntil(() => ev('(window.dxxFrames || 0) >= 5'), 10_000);
 			if (phoneCheck) {
-				await enterLevel(ev, sendKey, !phoneCheck.shell);
-				await phoneCheck.run({cdp, ev, sendKey, assert, game});
+				const startLevel = () => enterLevel(ev, sendKey, !phoneCheck.shell);
+				if (!phoneCheck.startInMenu)
+					await startLevel();
+				await phoneCheck.run({cdp, ev, sendKey, assert, game, startLevel});
 			} else {
 				await verifyTouch(cdp, ev, sendKey, assert);
 			}

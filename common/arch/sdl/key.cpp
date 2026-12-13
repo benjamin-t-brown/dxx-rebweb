@@ -35,6 +35,10 @@
 #include "compiler-range_for.h"
 #include <array>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace dcx {
 
 //-------- Variable accessed by outside functions ---------
@@ -550,6 +554,38 @@ window_event_result key_handler(const SDL_KeyboardEvent *const kevent)
 	}
 	return window_event_result::ignored;
 }
+
+#ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_menu_key(const unsigned keycode)
+{
+	switch (keycode)
+	{
+		case KEY_UP:
+		case KEY_DOWN:
+		case KEY_LEFT:
+		case KEY_RIGHT:
+		case KEY_ENTER:
+		case KEY_ESC:
+			break;
+		default:
+			return;
+	}
+
+	// Queue the pair for normal keyboard dispatch, outside the browser callback.
+	const auto sym = key_properties[keycode].sym;
+	SDL_Event event{};
+	event.type = SDL_KEYDOWN;
+	event.key.state = SDL_PRESSED;
+	event.key.keysym.sym = sym;
+	event.key.keysym.scancode = SDL_GetScancodeFromKey(sym);
+	if (SDL_PushEvent(&event) == 1)
+	{
+		event.type = SDL_KEYUP;
+		event.key.state = SDL_RELEASED;
+		SDL_PushEvent(&event);
+	}
+}
+#endif
 
 void key_init()
 {

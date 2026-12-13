@@ -54,7 +54,7 @@ body:not(.in-game) #transport-hud { display: none; }
 body:not(.touch-mode).capture-wanted #capture-hint,
 body:not(.touch-mode).fullscreen-wanted #capture-hint { display: block; }
 
-#touch-controls {
+#touch-controls, #touch-menu-pad {
 	display: none; position: absolute; inset: 0; z-index: 9;
 	touch-action: none; user-select: none; -webkit-touch-callout: none;
 	--touch-px: calc(100dvh / 390);
@@ -62,18 +62,45 @@ body:not(.touch-mode).fullscreen-wanted #capture-hint { display: block; }
 	transition: opacity 220ms ease;
 }
 body.phone.in-game #touch-controls:not([hidden]) { display: block; }
-#touch-controls.touch-idle { opacity: .35; }
-#touch-controls button {
+#touch-controls.touch-idle, #touch-menu-pad.touch-idle { opacity: .35; }
+#touch-controls button, #touch-menu-pad button {
 	box-sizing: border-box; display: flex; align-items: center; justify-content: center;
 	color: #eee; background: rgb(0 0 0 / .5); border: 1px solid rgb(255 255 255 / .45); padding: 0;
 	font: 700 calc(13 * var(--touch-px))/1 'NotoSans', sans-serif; text-transform: uppercase;
 	letter-spacing: .08em;
 	-webkit-tap-highlight-color: transparent;
 }
-#touch-controls button.touch-held { filter: brightness(1.4); }
-#touch-controls svg {
+#touch-controls button.touch-held, #touch-menu-pad button.touch-held { filter: brightness(1.4); }
+#touch-controls svg, #touch-menu-pad svg {
 	width: var(--icon-size); height: var(--icon-size); pointer-events: none;
 	fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+}
+body.touch-mode.in-game #touch-menu-pad:not([hidden]) { display: flex; }
+#touch-menu-pad {
+	--icon-size: 20px;
+	--touch-px: 1px;
+	box-sizing: border-box;
+	align-items: flex-end; justify-content: space-between;
+	padding: 0 max(10px, env(safe-area-inset-right))
+		max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+	pointer-events: none;
+}
+#touch-menu-pad button {
+	min-width: 44px; min-height: 44px; border-radius: 6px; gap: 4px;
+	pointer-events: auto;
+}
+.touch-menu-arrows { display: grid; grid-template-columns: repeat(3, 44px); gap: 2px; }
+[data-menu-key="up"] { grid-area: 1 / 2; }
+[data-menu-key="left"] { grid-area: 2 / 1; }
+[data-menu-key="right"] { grid-area: 2 / 3; }
+[data-menu-key="down"] { grid-area: 3 / 2; }
+.touch-menu-actions { display: grid; gap: 6px; }
+#touch-menu-pad .touch-menu-actions button { padding-inline: 8px; }
+body.portrait-play #touch-menu-pad {
+	top: var(--portrait-game-height);
+	bottom: env(safe-area-inset-bottom);
+	padding-bottom: 0;
+	align-items: center;
 }
 #touch-controls [data-touch^="bank-"] {
 	position: absolute; top: env(safe-area-inset-top); width: calc(133 * var(--touch-px)); height: calc(85 * var(--touch-px));
@@ -169,17 +196,17 @@ body.portrait-play #touch-controls {
 	--panel-top: calc(var(--portrait-game-height) + var(--portrait-offset));
 }
 body.portrait-play #touch-controls [data-touch^="bank-"] {
-	top: calc(var(--panel-top) + 14 * var(--touch-px));
+	top: var(--panel-top);
 	width: calc(122 * var(--touch-px)); height: calc(54 * var(--touch-px));
 	border-width: 1px; border-radius: calc(14 * var(--touch-px)); --icon-size: calc(20 * var(--touch-px));
 }
 body.portrait-play #touch-controls [data-touch="bank-left"] { left: calc(12 * var(--touch-px)); }
 body.portrait-play #touch-controls [data-touch="bank-right"] { right: calc(12 * var(--touch-px)); }
 body.portrait-play #touch-controls [data-touch="menu"] {
-	top: calc(var(--panel-top) + 20 * var(--touch-px));
+	top: calc(var(--panel-top) + 6 * var(--touch-px));
 	width: calc(54 * var(--touch-px)); height: calc(42 * var(--touch-px)); border-radius: calc(20 * var(--touch-px));
 }
-body.portrait-play .touch-flight-side { top: calc(var(--panel-top) + 132 * var(--touch-px)); bottom: auto; }
+body.portrait-play .touch-flight-side { top: calc(var(--panel-top) + 118 * var(--touch-px)); bottom: auto; }
 body.portrait-play .touch-move { left: calc(16 * var(--touch-px)); gap: calc(28 * var(--touch-px)); }
 body.portrait-play .touch-look { right: calc(16 * var(--touch-px)); gap: calc(18 * var(--touch-px)); }
 body.portrait-play #touch-controls .touch-stick { width: calc(140 * var(--touch-px)); }

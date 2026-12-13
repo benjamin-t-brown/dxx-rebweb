@@ -335,8 +335,10 @@
 	const canvas = $('canvas');
 	const launch = $('launch');
 	const playSurface = $('play-surface');
-	const touchControls = window.DxxTouchControls.create($('touch-controls'), window, document, () => window.Module?.dxxTouch);
-	let touchEngine, portraitWidth, portraitHeight;
+	const touchRoot = $('touch-controls');
+	const touchControls = window.DxxTouchControls.create(touchRoot, window, document, () => window.Module?.dxxTouch);
+	const menuPad = window.DxxTouchControls.createMenuPad($('touch-menu-pad'), window, document, () => touchEngine?.dxxTouch);
+	let touchEngine, portraitWidth, portraitHeight, portraitBottomInset;
 	let lastPointerWasTouch = false;
 	let automaticPhoneCockpit;
 
@@ -355,11 +357,14 @@
 		classes.toggle('portrait-play', portrait);
 		const width = portrait ? window.innerWidth : undefined;
 		const height = portrait ? window.innerHeight : undefined;
-		if (width !== portraitWidth || height !== portraitHeight) {
+		const bottomInset = portrait ?
+			parseFloat(window.getComputedStyle(touchRoot).getPropertyValue('--touch-bottom')) || 0 : undefined;
+		if (width !== portraitWidth || height !== portraitHeight || bottomInset !== portraitBottomInset) {
 			portraitWidth = width;
 			portraitHeight = height;
+			portraitBottomInset = bottomInset;
 			if (portrait) {
-				const layout = window.DxxTouchControls.portraitLayout(width, height);
+				const layout = window.DxxTouchControls.portraitLayout(width, height, bottomInset);
 				playSurface.style.setProperty('--portrait-game-height', layout.gameHeight + 'px');
 				playSurface.style.setProperty('--portrait-unit', layout.unit + 'px');
 				playSurface.style.setProperty('--portrait-offset', layout.offset + 'px');
@@ -384,10 +389,12 @@
 		const classes = document.body.classList;
 		touchControls.setVisible(classes.contains('phone') && classes.contains('in-game') &&
 			touchEngine?.dxxTouchContext === 'flight', touchEngine?.dxxGame);
+		menuPad.update(classes.contains('in-game') && touchEngine?.dxxTouchMode, touchEngine?.dxxTouchContext);
 	}
 
 	function stopTouchControls() {
 		touchEngine = null;
+		menuPad.update(false);
 		touchControls.setVisible(false);
 		touchControls.setLayout(null);
 	}
@@ -1126,6 +1133,7 @@
 			arguments: args,
 			print: append,
 			printErr: append,
+			onRuntimeInitialized: updateTouchControls,
 			onAbort: function (what) { stopTouchControls(); hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
 			onExit: function (code) { stopTouchControls(); hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
 			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.

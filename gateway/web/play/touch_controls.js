@@ -1,12 +1,13 @@
 (function () {
 	'use strict';
 
-	// The reference panel has 370px of controls and a 551.5px slot below the game.
-	function portraitLayout(width, height) {
+	// In shell.css the fire button ends 356 units below the top of the bank row.
+	const portraitBlockHeight = 356;
+	function portraitLayout(width, height, bottomInset = 0) {
 		const gameHeight = width * 3 / 4;
-		const panelHeight = height - gameHeight;
+		const panelHeight = height - gameHeight - bottomInset;
 		const unit = Math.min(width / 390, Math.max(0, panelHeight - 16) / 370);
-		const offset = Math.max(0, (panelHeight - 551.5 * unit) / 2);
+		const offset = Math.max(0, (panelHeight - portraitBlockHeight * unit) / 2);
 		return {gameHeight, unit, offset};
 	}
 
@@ -219,7 +220,89 @@
 		};
 	}
 
-	const api = {create, portraitLayout, stick, weaponAt, isTap};
+	function createMenuPad(root, win, doc, bridge) {
+		let held, repeatTimer, idleTimer;
+
+		function idle() {
+			win.clearTimeout(idleTimer);
+			if (!root.hidden && !held)
+				idleTimer = win.setTimeout(() => root.classList.add('touch-idle'), 2500);
+		}
+
+		function release() {
+			if (!held)
+				return;
+			const {id, button} = held;
+			held = undefined;
+			win.clearTimeout(repeatTimer);
+			button.classList.remove('touch-held');
+			if (root.hasPointerCapture(id))
+				root.releasePointerCapture(id);
+			idle();
+		}
+
+		function send(key) {
+			bridge()?.menuKey(key);
+		}
+
+		function repeat() {
+			send(held.key);
+			if (held)
+				repeatTimer = win.setTimeout(repeat, 90);
+		}
+
+		root.addEventListener('pointerdown', event => {
+			const button = event.target.closest('[data-menu-key]');
+			if (root.hidden || held || event.pointerType !== 'touch' || !button)
+				return;
+			event.preventDefault();
+			const key = button.dataset.menuKey;
+			held = {id: event.pointerId, button, key, arrow: key !== 'enter' && key !== 'back'};
+			root.setPointerCapture(event.pointerId);
+			button.classList.add('touch-held');
+			root.classList.remove('touch-idle');
+			idle();
+			if (held.arrow) {
+				send(key);
+				if (held)
+					repeatTimer = win.setTimeout(repeat, 400);
+			}
+		});
+		root.addEventListener('pointerup', event => {
+			if (held?.id !== event.pointerId)
+				return;
+			const {arrow, button, key} = held;
+			release();
+			if (!arrow) {
+				const bounds = button.getBoundingClientRect();
+				if (contains({x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height}, event.clientX, event.clientY))
+					send(key);
+			}
+		});
+		for (const type of ['pointercancel', 'lostpointercapture']) {
+			root.addEventListener(type, event => {
+				if (held?.id === event.pointerId)
+					release();
+			});
+		}
+		root.addEventListener('contextmenu', event => event.preventDefault());
+		win.addEventListener('blur', release);
+		doc.addEventListener('visibilitychange', release);
+
+		return {
+			update(touchMode, context) {
+				const visible = !!touchMode && context === 'menu';
+				if (root.hidden === !visible)
+					return;
+				root.hidden = !visible;
+				release();
+				root.classList.remove('touch-idle');
+				idle();
+			},
+		};
+	}
+
+	const api = {create, createMenuPad, portraitLayout, stick, weaponAt, isTap};
 	if (typeof module !== 'undefined' && module.exports)
 		module.exports = api;
 	else

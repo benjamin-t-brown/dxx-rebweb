@@ -330,12 +330,14 @@ function loadPreForFlush(initial) {
 			};
 			for (const name of ['axes', 'buttons', 'cycle', 'menu', 'reset'])
 				Module['_dxx_web_touch_' + name] = (...args) => calls.push([name, ...args]);
+			Module._dxx_web_menu_key = key => calls.push(['menuKey', key]);
 		});
-		const {axes, buttons, cycle, menu, reset} = Module.dxxTouch;
+		const {axes, buttons, cycle, menu, menuKey, reset} = Module.dxxTouch;
 		axes(1, 0, 0, 0, 0, 0);
 		buttons(1);
 		cycle(1);
 		menu();
+		menuKey('enter');
 		reset();
 		assert.deepStrictEqual(calls, [], 'no exports called before runtime initialization');
 		Module.onRuntimeInitialized();
@@ -345,16 +347,21 @@ function loadPreForFlush(initial) {
 		cycle(1);
 		menu();
 		reset();
+		for (const name of ['up', 'down', 'left', 'right', 'enter', 'back', 'constructor', 'escape', 0xc8])
+			menuKey(name);
 		Module.dxxSetTouchSuspended(true);
 		buttons(1);
 		menu();
+		menuKey('back');
 		Module.dxxSetTouchSuspended(false);
 		blur();
 		assert.deepStrictEqual(calls, [
 			['axes', 1, -0.5, 0.3, 0.2, -1, 0], ['buttons', 7], ['cycle', 1], ['menu'],
-			['reset'], ['reset'], ['reset'],
+			['reset'], ['menuKey', 0xc8], ['menuKey', 0xd0], ['menuKey', 0xcb],
+			['menuKey', 0xcd], ['menuKey', 0x1c], ['menuKey', 0x01], ['reset'], ['reset'],
 		]);
 		Module.dxxSetTouchContext('flight');
+		menuKey('back');
 		await Promise.resolve();
 		Module.dxxSetTouchContext('menu');
 		Module.dxxSetTouchContext('automap');
@@ -364,7 +371,8 @@ function loadPreForFlush(initial) {
 		assert.deepStrictEqual(contexts, ['flight', 'automap', 'menu']);
 		Module.onExit(0);
 		buttons(1);
-		assert.strictEqual(calls.length, 7, 'no exports called after runtime exit');
+		menuKey('back');
+		assert.strictEqual(calls.length, 13, 'no menu keys in flight or after runtime exit');
 	}
 	{
 		const listeners = new Map();

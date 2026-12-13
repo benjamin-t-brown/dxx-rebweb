@@ -51,6 +51,7 @@ const shell = {
 				set(value) {
 					if (!engine && value) {
 						value.arguments.push('-notitles', '-nomovies', '-nosound', '-no-grab');
+						value.dxxWebSettings.sfxVolume = 6;
 						const report = value.dxxOnStatusBarLayout;
 						value.dxxOnStatusBarLayout = layout => {
 							window.testWeaponBoxes = layout;
@@ -65,7 +66,7 @@ const shell = {
 	},
 };
 
-async function run({cdp, ev, sendKey, assert, game}) {
+async function run({cdp, ev, sendKey, assert, game, startLevel}) {
 	const until = async expression => {
 		for (let i = 0; i < 80; ++i) {
 			if (await ev(expression))
@@ -75,6 +76,7 @@ async function run({cdp, ev, sendKey, assert, game}) {
 		throw new Error('Timed out waiting for ' + expression);
 	};
 	const visible = 'getComputedStyle(document.getElementById("touch-controls")).display !== "none"';
+	const menuVisible = 'getComputedStyle(document.getElementById("touch-menu-pad")).display !== "none"';
 	const context = name => until('Module.dxxTouchContext === ' + JSON.stringify(name));
 	const control = name => ev(`(() => {
 		const r = document.querySelector('[data-touch="${name}"]').getBoundingClientRect();
@@ -92,14 +94,79 @@ async function run({cdp, ev, sendKey, assert, game}) {
 				{type: 'landscapePrimary', angle: 90} : {type: 'portraitPrimary', angle: 0}});
 		await cdp.send('Emulation.setTouchEmulationEnabled', {enabled: mobile, maxTouchPoints: mobile ? 5 : 1});
 	};
-	const screenshot = async (width, height) => {
+	const screenshot = async (width, height, file) => {
 		const {data} = await cdp.send('Page.captureScreenshot', {format: 'png', fromSurface: true,
 			clip: {x: 0, y: 0, width, height, scale: .5}});
-		fs.writeFileSync(`scratch/m09-touch-controls-${game}-portrait-${width}.png`, Buffer.from(data, 'base64'));
+		fs.writeFileSync(file, Buffer.from(data, 'base64'));
 	};
 
+	const press = async key => {
+		const point = await ev(`(() => {
+			const r = document.querySelector('[data-menu-key="${key}"]').getBoundingClientRect();
+			return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+		})()`);
+		await tap(point);
+		await delay(170);
+	};
+	const volume = () => ev(`(() => {
+		const file = '/home/web/.${game}x-rebirth/descent.cfg';
+		if (!Module.FS.analyzePath(file).exists) return null;
+		const config = Module.FS.readFile(file, {encoding: 'utf8'});
+		return Number(/^DigiVolume=([0-9]+)/m.exec(config)?.[1]);
+	})()`);
+	await context('menu');
+	await until(menuVisible);
+
+	for (const [width, height, orientation] of [[844, 390, 'landscape'], [390, 844, 'portrait']]) {
+		await resize(width, height, true);
+		await until(menuVisible + ` && innerWidth === ${width} && innerHeight === ${height}`);
+		assert('main_menu_hides_flight_controls_' + orientation, !await ev(visible));
+		const fitsExpr = `(() => {
+			const canvas = document.getElementById('canvas');
+			const game = canvas.getBoundingClientRect();
+			const button = key => document.querySelector('[data-menu-key="' + key + '"]').getBoundingClientRect();
+			const arrows = ['up', 'left', 'right', 'down'].map(button);
+			const back = button('back'), enter = button('enter');
+			const all = [...arrows, back, enter];
+			return all.every(r => r.width >= 44 && r.height >= 44 && r.x >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)
+				&& arrows.every(r => r.right < innerWidth / 2)
+				&& back.x > innerWidth / 2 && back.bottom <= enter.top
+				&& (innerWidth > innerHeight || (all.every(r => r.top >= game.bottom)
+					&& Math.abs(button('up').top - game.bottom - (innerHeight - button('down').bottom)) <= 1))
+				&& document.elementFromPoint(game.x + game.width / 2, game.y + game.height / 2) === canvas;
+		})()`;
+		// The portrait layout settles a frame or two after the resize.
+		let fits = false;
+		for (let i = 0; i < 40 && !fits; ++i) {
+			fits = await ev(fitsExpr);
+			if (!fits)
+				await delay(50);
+		}
+		assert('menu_pad_fits_and_leaves_canvas_tappable_' + orientation, fits);
+		await press('down');
+		await screenshot(width, height, `scratch/m11-menu-pad-${game}-${orientation}.png`);
+		await press('down');
+		await press('enter'); // Options is the third main-menu item.
+		await press('enter'); // Sound & music is the first Options item.
+		await press('left');
+		await press('back'); // Sound & music -> Options.
+		await press('back'); // Options -> main menu, saving the volume.
+		assert('menu_pad_opens_options_and_lowers_volume_' + orientation, await volume() === 5, String(await volume()));
+		await press('enter');
+		await press('enter');
+		await press('right');
+		await press('back');
+		await press('back');
+		assert('menu_pad_returns_and_raises_volume_' + orientation, await volume() === 6, String(await volume()));
+		await press('up');
+		await press('up');
+	}
+	await resize(844, 390, true);
+	await until('Module.canvas.width === 844');
+	await startLevel();
 	await context('flight');
 	await until(visible + ' && !!window.testWeaponBoxes');
+	assert('menu_pad_hidden_in_flight', !await ev(menuVisible));
 	await ev(`(() => {
 		const send = Module.dxxTouch.buttons;
 		window.testButtonMasks = [];
@@ -186,6 +253,7 @@ async function run({cdp, ev, sendKey, assert, game}) {
 	await tap(await control('menu'));
 	await context('menu');
 	assert('hidden_in_game_menu', !await ev(visible));
+	assert('menu_pad_visible_in_game_menu', await ev(menuVisible));
 	await delay(300);
 	await tap({x: 388, y: 167});
 	await context('flight');
@@ -196,6 +264,7 @@ async function run({cdp, ev, sendKey, assert, game}) {
 	await tap({x: 388, y: 178});
 	await context('automap');
 	assert('hidden_in_automap', !await ev(visible));
+	assert('menu_pad_hidden_in_automap', !await ev(menuVisible));
 	await sendKey('Escape', 'Escape', 27);
 	await context('flight');
 	assert('automap_exit_restores_controls', await ev(visible));
@@ -223,38 +292,63 @@ async function run({cdp, ev, sendKey, assert, game}) {
 		assert('same_engine_at_' + width, await ev('Module === window.testOriginalEngine') && await ev(visible));
 	};
 
-	// The portrait mockup's control bounds are relative to the bottom edge of the game.
+	const checkPortraitBounds = async (width, height, bottomInset = 0) => {
+		const controls = await controlBounds();
+		const entries = Object.entries(controls);
+		const gameBottom = await ev('document.getElementById("viewport").getBoundingClientRect().bottom');
+		const bankTop = Math.min(controls['bank-left'][1], controls['bank-right'][1]);
+		const controlsBottom = Math.max(...entries.map(([, [, y, , h]]) => y + h));
+		const panelBottom = height - bottomInset;
+		const gapAbove = bankTop - gameBottom;
+		const gapBelow = panelBottom - controlsBottom;
+		const size = width + 'x' + height;
+		assert('portrait_centered_at_' + size, Math.abs(gapAbove - gapBelow) <= 2,
+			JSON.stringify({gapAbove, gapBelow, bottomInset}));
+		const outside = [], overlaps = [];
+		for (const [i, [name, [x, y, w, h]]] of entries.entries()) {
+			if (w <= 0 || h <= 0 || x < 0 || x + w > width || y < gameBottom || y + h > panelBottom)
+				outside.push(name);
+			for (const [other, [ox, oy, ow, oh]] of entries.slice(i + 1))
+				if (x + w > ox && ox + ow > x && y + h > oy && oy + oh > y)
+					overlaps.push([name, other]);
+		}
+		assert('portrait_fits_at_' + size, !outside.length, JSON.stringify(outside));
+		assert('portrait_no_overlap_at_' + size, !overlaps.length, JSON.stringify(overlaps));
+		return {controls, bankTop};
+	};
+
+	// The portrait mockup's vertical positions are relative to the top of the bank row.
 	const portraitReference = {
-		'bank-left': [12, 14, 122, 54],
-		'bank-right': [256, 14, 122, 54],
-		menu: [168, 20, 54, 42],
-		move: [16, 132, 140, 140],
-		look: [234, 132, 140, 140],
-		'slide-up': [16, 300, 66, 54],
-		'slide-down': [90, 300, 66, 54],
-		primary: [224, 290, 80, 80],
-		secondary: [310, 298, 64, 64],
+		'bank-left': [12, 0, 122, 54],
+		'bank-right': [256, 0, 122, 54],
+		menu: [168, 6, 54, 42],
+		move: [16, 118, 140, 140],
+		look: [234, 118, 140, 140],
+		'slide-up': [16, 286, 66, 54],
+		'slide-down': [90, 286, 66, 54],
+		primary: [224, 276, 80, 80],
+		secondary: [310, 284, 64, 64],
 	};
 	if (game === 'd2')
-		portraitReference.burner = [167, 174, 56, 56];
-	for (const [width, height] of [[390, 844], [360, 780]]) {
+		portraitReference.burner = [167, 160, 56, 56];
+	for (const [width, height] of [[390, 844], [360, 780], [430, 932]]) {
 		await touch('touchStart', [await control('primary')]);
 		await until(debug + '; Module.dxxTouchDebugState.buttons === 1');
 		await checkResize(width, height, true);
 		await touch('touchEnd');
 		assert('portrait_prompt_removed', await ev('!document.getElementById("rotate-overlay")'));
-		const portraitBounds = await controlBounds();
+		const {controls: portraitBounds, bankTop} = await checkPortraitBounds(width, height);
 		assert('portrait_burner_only_in_d2', ('burner' in portraitBounds) === (game === 'd2'));
 		const scale = width / 390;
 		for (const [name, rect] of Object.entries(portraitReference)) {
-			const expected = rect.map((value, i) => value * scale + (i === 1 ? width * 3 / 4 : 0));
+			const expected = rect.map((value, i) => value * scale + (i === 1 ? bankTop : 0));
 			assert('portrait_' + width + '_' + name,
 				expected.every((value, i) => Math.abs(value - portraitBounds[name]?.[i]) <= 3),
 				JSON.stringify(portraitBounds[name]));
 		}
 		await tap({x: width / 2, y: height - 20});
 		await until('getComputedStyle(document.getElementById("touch-controls")).opacity === "1"');
-		await screenshot(width, height);
+		await screenshot(width, height, `scratch/m10-touch-controls-${game}-portrait-${width}.png`);
 		for (const [index, which] of ['primary', 'secondary'].entries()) {
 			const previous = (await ev(debug)).weapons[index];
 			const rect = await ev('window.testWeaponBoxes.' + which);
@@ -275,20 +369,24 @@ async function run({cdp, ev, sendKey, assert, game}) {
 	}
 	await checkResize(390, 844, true);
 	await checkResize(390, 932, true);
-	assert('portrait_spare_height_offsets_controls',
-		Math.abs((await controlBounds()).move[1] - (292.5 + 132 + 44)) <= 1);
+	await checkPortraitBounds(390, 932);
+	await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}});
 	await checkResize(430, 640, true);
-	const shortBounds = await controlBounds();
-	assert('portrait_controls_fit_short_screen', Object.values(shortBounds).every(([x, y, w, h]) =>
-		x >= 0 && x + w <= 430 && y >= 322.5 && y + h <= 640));
+	await checkPortraitBounds(430, 640, 34);
+	await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets: {}});
 	await resize(1280, 800, false);
 	await until('!document.body.classList.contains("phone") && !document.body.classList.contains("portrait-play")');
 	assert('hidden_on_desktop', !await ev(visible));
+	await sendKey('Escape', 'Escape', 27);
+	await context('menu');
+	await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x: 10, y: 10, button: 'left', clickCount: 1});
+	await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: 10, y: 10, button: 'left', clickCount: 1});
+	assert('menu_pad_hidden_with_mouse', await ev('!Module.dxxTouchMode && !(' + menuVisible + ')'));
 	assert('afterburner_bit_sent_only_in_d2',
 		await ev('window.testButtonMasks.some(mask => (mask & 4) !== 0)') === (game === 'd2'));
 }
 
-main(true, {name: 'touch controls', shell, run}).catch(error => {
+main(true, {name: 'touch controls', shell, run, startInMenu: true}).catch(error => {
 	console.error(error);
 	process.exitCode = 1;
 });

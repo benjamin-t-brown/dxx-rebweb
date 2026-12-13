@@ -51,11 +51,22 @@ Module.dxxSnapshotDirs = Module.dxxSnapshotDirs || ['/data'];
 				Module[name](...args);
 		};
 	}
+	// Descent key codes from common/include/key.h.
+	const menuKeys = new Map([
+		['up', 0xc8], ['down', 0xd0], ['left', 0xcb], ['right', 0xcd],
+		['enter', 0x1c], ['back', 0x01],
+	]);
+	const sendMenuKey = wrap('_dxx_web_menu_key');
 	Module.dxxTouch = {
 		axes: wrap('_dxx_web_touch_axes'),
 		buttons: wrap('_dxx_web_touch_buttons'),
 		cycle: wrap('_dxx_web_touch_cycle'),
 		menu: wrap('_dxx_web_touch_menu'),
+		menuKey(name) {
+			const key = menuKeys.get(name);
+			if (key !== undefined && Module.dxxTouchContext === 'menu')
+				sendMenuKey(key);
+		},
 		reset: wrap('_dxx_web_touch_reset', true),
 	};
 	Module.dxxTextEntry = {
