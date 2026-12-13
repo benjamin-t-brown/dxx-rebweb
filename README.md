@@ -12,7 +12,7 @@ This is a fork of [DXX Rebirth](https://github.com/dxx-rebirth/dxx-rebirth), a s
   <img src="docs/screenshots/mobile-portrait.png" width="300" alt="Phone in portrait: the game on top with the full-width status bar and touch controls below">
 </p>
 
-Left to right: the server browser with games in different states, creating a game with a map preview, and phone play in portrait with touch controls.
+Top: the server browser with games in different states, and creating a game with a map preview. Bottom: phone play in portrait with touch controls.
 
 This project does not ship any game assets.  Use the GoG links above to purchase it if you do not own the original games, or else something similar.
 
