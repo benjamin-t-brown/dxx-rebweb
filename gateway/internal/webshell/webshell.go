@@ -273,7 +273,7 @@ func Register(mux *http.ServeMux, cfg Config) error {
 }
 
 // shellFiles are the embedded shell scripts and stylesheets index.html references.
-var shellFiles = []string{"shell.js", "shell.css", "missions.js", "zip.js", "shareware.js", "vote.js", "browser.js", "replay.js", "settings.js", "map_parser.js", "map_preview.js"}
+var shellFiles = []string{"shell.js", "shell.css", "missions.js", "zip.js", "shareware.js", "vote.js", "browser.js", "replay.js", "settings.js", "touch_controls.js", "map_parser.js", "map_preview.js"}
 
 type indexPage struct {
 	body []byte

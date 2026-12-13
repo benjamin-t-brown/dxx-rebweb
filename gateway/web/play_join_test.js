@@ -10,7 +10,7 @@ const {fileBytes} = require('./game_data_fixture.js');
 const vm = require('vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'play', f), 'utf8');
-const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'shell.js'];
+const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'settings.js', 'touch_controls.js', 'shell.js'];
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const MIB = 1048576;
 const CHAT_TS = new Date(2026, 11, 9, 14, 37).getTime();

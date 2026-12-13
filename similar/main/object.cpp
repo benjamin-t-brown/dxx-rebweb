@@ -29,6 +29,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 
 #include "digi.h"
 #include "inferno.h"
+#ifdef __EMSCRIPTEN__
+#include "touch_input.h"
+#endif
 #include "game.h"
 #include "net_smooth.h"
 #include "gr.h"
@@ -1712,6 +1715,9 @@ static void start_player_death_sequence(object &player)
 		(+(Game_mode & GM_MULTI) && get_local_player().connected != player_connection_status::playing))
 		return;
 
+#ifdef __EMSCRIPTEN__
+	web_touch_reset();
+#endif
 	//Assert(Dead_player_camera == NULL);
 
 	reset_rear_view();

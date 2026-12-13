@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390">
+<title>Rotate your phone (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;700&amp;family=Noto+Sans:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#1dd2b5}a:hover{color:#7fffd4}
+</style>
+</head>
+<body>
+<div style="position: relative; width: 390px; height: 844px; overflow: hidden; background: #05070b; font-family: 'Noto Sans', sans-serif; color: #ddd">
+
+<!-- The game keeps rendering underneath, filling the portrait screen -->
+<svg viewBox="0 0 390 844" width="390" height="844" style="position: absolute; inset: 0">
+<defs>
+<linearGradient id="pwall" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="pwallR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="pceil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2a30"/><stop offset="1" stop-color="#121216"/></linearGradient>
+<linearGradient id="pfloor" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2e2a24"/><stop offset="1" stop-color="#110f0d"/></linearGradient>
+</defs>
+<polygon points="0,0 390,0 250,330 140,330" fill="url(#pceil)"/>
+<polygon points="0,844 390,844 250,470 140,470" fill="url(#pfloor)"/>
+<polygon points="0,0 140,330 140,470 0,844" fill="url(#pwall)"/>
+<polygon points="390,0 250,330 250,470 390,844" fill="url(#pwallR)"/>
+<rect x="140" y="330" width="110" height="140" fill="#07080a"/>
+<rect x="170" y="370" width="50" height="60" fill="#1a3a4a" opacity="0.7"/>
+<circle cx="296" cy="420" r="10" fill="#ffb020" opacity="0.85"/>
+<g stroke="#39e6a0" stroke-width="2" fill="none" opacity="0.9">
+<path d="M183 400 L177 400 M207 400 L213 400 M195 388 L195 382 M195 412 L195 418"/>
+<circle cx="195" cy="400" r="4"/>
+</g>
+</svg>
+<!-- Status bar still drawn by the game -->
+<div style="position: absolute; left: 35px; bottom: 16px; width: 320px; height: 54px; box-sizing: border-box; background: linear-gradient(to bottom, #2a2b30, #15161a); border: 2px solid #4a4d56; border-radius: 4px"></div>
+
+<!-- Translucent scrim over the game, then the prompt -->
+<div style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(2px)"></div>
+
+<div style="position: absolute; left: 32px; right: 32px; top: 50%; transform: translateY(-50%); padding: 32px 24px; box-sizing: border-box; background: rgba(12, 13, 16, 0.78); border: 1px solid rgba(29, 210, 181, 0.45); border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center">
+<svg width="140" height="140" viewBox="0 0 168 168" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="58" y="22" width="52" height="92" rx="9" stroke="#555a66" stroke-width="3" stroke-dasharray="6 6"/>
+<rect x="38" y="78" width="92" height="52" rx="9" stroke="#1dd2b5" stroke-width="4"/>
+<line x1="122" y1="96" x2="122" y2="112" stroke="#1dd2b5" stroke-width="4"/>
+<path d="M124 40 A 46 46 0 0 1 142 74" stroke="#ffb020" stroke-width="4"/>
+<path d="M134 72 L143 77 L147 67" stroke="#ffb020" stroke-width="4"/>
+</svg>
+<div style="font: 700 28px/1.1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #fff; text-transform: uppercase">Rotate your phone</div>
+<div style="font-size: 16px; line-height: 1.5; color: #bbb">DXX-RebWeb plays in landscape. Turn your phone sideways to keep flying.</div>
+<div style="font: 600 13px/1.4 'Noto Sans', sans-serif; color: #888">The match keeps running behind this. Your ship holds still until you rotate.</div>
+</div>
+
+</div>
+</body>
+</html>

@@ -85,6 +85,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "gamefont.h"
 #include "endlevel.h"
 #include "kconfig.h"
+#ifdef __EMSCRIPTEN__
+#include "touch_input.h"
+#endif
 #include "mouse.h"
 #include "switch.h"
 #include "controls.h"
@@ -339,6 +342,13 @@ void init_cockpit()
 			break;
 
 		case cockpit_mode_t::status_bar:
+#ifdef __EMSCRIPTEN__
+			if (compact_status_bar_enabled())
+			{
+				game_init_render_sub_buffers(canvas, 0, 0, SWIDTH, SHEIGHT);
+				break;
+			}
+#endif
 			game_init_render_sub_buffers(canvas, 0, 0, SWIDTH, (HIRESMODE?(SHEIGHT*2)/2.6:(SHEIGHT*2)/2.72));
 			break;
 
@@ -1817,6 +1827,9 @@ window_event_result game_window::event_handler(const d_event &event)
 			event_toggle_focus(1);
 			key_toggle_repeat(0);
 			game_flush_inputs(Controls);
+#ifdef __EMSCRIPTEN__
+			web_touch_set_context(touch_context::flight);
+#endif
 
 			if (time_paused)
 				start_time();
@@ -1831,6 +1844,10 @@ window_event_result game_window::event_handler(const d_event &event)
 			break;
 
 		case event_type::window_deactivated:
+#ifdef __EMSCRIPTEN__
+			web_touch_set_context(touch_context::menu);
+			kconfig_begin_loop(Controls);
+#endif
 			if (!((+(Game_mode & GM_MULTI) && (Newdemo_state != ND_STATE_PLAYBACK)) && Endlevel_sequence == endlevel_sequence::off) )
 				stop_time();
 
@@ -1915,6 +1932,7 @@ window_event_result game_window::event_handler(const d_event &event)
 			event_toggle_focus(0);
 			key_toggle_repeat(1);
 #ifdef __EMSCRIPTEN__
+			report_status_bar_layout(nullptr);
 			event_set_web_gameplay_active(false);
 #endif
 			Game_wind = nullptr;

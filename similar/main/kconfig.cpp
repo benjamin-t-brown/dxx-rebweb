@@ -45,6 +45,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "gamefont.h"
 #include "u_mem.h"
 #include "kconfig.h"
+#ifdef __EMSCRIPTEN__
+#include "touch_input.h"
+#endif
 #include "digi.h"
 #include "key.h"
 #include "mouse.h"
@@ -2029,6 +2032,21 @@ void kconfig_end_loop(control_info &Controls, const fix frametime)
 #if defined(dxx_kconfig_ui_kc_mouse_throttle) && defined(dxx_kconfig_ui_kc_mouse_invert_throttle)
 	// From mouse...
 	adjust_axis_field(Controls.forward_thrust_time, Controls.mouse_axis, kcm_mouse[dxx_kconfig_ui_kc_mouse_throttle].value, kcm_mouse[dxx_kconfig_ui_kc_mouse_invert_throttle].value, PlayerCfg.MouseSens[player_config_mouse_index::throttle]);
+#endif
+
+#ifdef __EMSCRIPTEN__
+	const bool uncapped_turning = allow_uncapped_turning();
+	const auto touch_time = [](const float axis, const fix time) {
+		return static_cast<fix>(scale_touch_axis(axis, time));
+	};
+	const auto &touch = web_touch_axes;
+	Controls.forward_thrust_time += touch_time(touch.forward, frametime);
+	Controls.sideways_thrust_time += touch_time(touch.slide_lr, frametime);
+	Controls.vertical_thrust_time += touch_time(touch.slide_ud, frametime);
+	Controls.pitch_time += touch_time(touch.pitch,
+		uncapped_turning || release_pitch_lock() ? frametime : frametime / LOCKED_PITCH_FACTOR);
+	Controls.heading_time += touch_time(touch.heading, frametime);
+	Controls.bank_time += touch_time(touch.bank, frametime);
 #endif
 
 	//----------- Read cruise-control-type of throttle.

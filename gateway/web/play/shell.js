@@ -320,6 +320,9 @@
 			state.seedError = null;
 			state.pending = false;
 			state.seeded = true;
+			// Keep the startup-only phone default out of the saved desktop settings.
+			if (automaticPhoneCockpit !== undefined && patch.graphics && patch.graphics.cockpit === automaticPhoneCockpit)
+				delete patch.graphics.cockpit;
 			state.settings = DxxSettings.sanitize(DxxSettings.merge(state.settings, patch, g), g);
 			pendingProfiles.delete(state.key);
 			settings = state.settings;
@@ -331,6 +334,74 @@
 	const viewport = $('viewport');
 	const canvas = $('canvas');
 	const launch = $('launch');
+	const rotateOverlay = $('rotate-overlay');
+	const touchControls = window.DxxTouchControls.create($('touch-controls'), window, document, () => window.Module?.dxxTouch);
+	let touchEngine;
+	let lastPointerWasTouch = false;
+	let automaticPhoneCockpit;
+
+	function isPhone(matchMedia, screen) {
+		return !!(matchMedia && screen && matchMedia('(pointer: coarse)').matches &&
+			Math.min(screen.width, screen.height) <= 540);
+	}
+
+	function updatePhoneMode() {
+		const classes = document.body.classList;
+		const phone = isPhone(window.matchMedia && window.matchMedia.bind(window), window.screen);
+		classes.toggle('phone', phone);
+		const touchMode = phone || lastPointerWasTouch;
+		classes.toggle('touch-mode', touchMode);
+		const suspended = phone && classes.contains('in-game') && window.innerHeight > window.innerWidth;
+		rotateOverlay.hidden = !suspended;
+		const engine = window.Module;
+		if (engine) {
+			const changed = engine.dxxTouchMode !== touchMode;
+			// The WASM input and menu code can read these directly with EM_ASM.
+			engine.dxxTouchMode = touchMode;
+			if (engine.dxxSetTouchSuspended)
+				engine.dxxSetTouchSuspended(suspended);
+			else
+				engine.dxxTouchSuspended = suspended;
+			if (changed && engine.dxxOnTouchModeChange)
+				engine.dxxOnTouchModeChange(touchMode);
+		}
+		updateTouchControls();
+	}
+
+	function updateTouchControls() {
+		const classes = document.body.classList;
+		touchControls.setVisible(classes.contains('phone') && classes.contains('in-game') &&
+			rotateOverlay.hidden && touchEngine?.dxxTouchContext === 'flight');
+	}
+
+	function stopTouchControls() {
+		touchEngine = null;
+		touchControls.setVisible(false);
+		touchControls.setLayout(null);
+	}
+
+	updatePhoneMode();
+	function onScreenChange() {
+		const wasPhone = document.body.classList.contains('phone');
+		updatePhoneMode();
+		if (wasPhone !== document.body.classList.contains('phone') && $('set-res').options.length)
+			syncSettingsForm();
+	}
+	window.addEventListener('resize', onScreenChange);
+	window.addEventListener('orientationchange', onScreenChange);
+	document.addEventListener('pointerdown', function (event) {
+		lastPointerWasTouch = event.pointerType === 'touch';
+		updatePhoneMode();
+	}, true);
+
+	function cockpitChoiceKey() {
+		return 'dxx.cockpit:' + game + ':' + pilotName();
+	}
+
+	function cockpitForDevice(choice = store.getItem(cockpitChoiceKey())) {
+		return DxxSettings.cockpitForDevice(settings.graphics.cockpit, game,
+			document.body.classList.contains('phone'), choice);
+	}
 	const base = '';
 	// The Singleplayer / Multiplayer tabs swap the launcher and the server browser.  /singleplayer
 	// (served by the gateway as this same shell) opens on the launcher; so does ?mode=singleplayer.  ?game=d1|d2 picks the game.
@@ -830,6 +901,7 @@
 	// gameplay guards come down, pointer lock and fullscreen are released, and
 	// the engine's files flush.  next runs once that is done.
 	function leaveEngine(next) {
+		stopTouchControls();
 		const M = window.Module;
 		if (M) {
 			M.dxxGameplayActive = false;
@@ -1022,7 +1094,13 @@
 				});
 			return missions;
 		};
-		window.Module = {
+		const engineSettings = DxxSettings.toEngine(settings, game);
+		const phone = document.body.classList.contains('phone');
+		const cockpitChoice = store.getItem(cockpitChoiceKey());
+		engineSettings.cockpit = cockpitForDevice(cockpitChoice);
+		engineSettings.statusBarCompact = phone;
+		automaticPhoneCockpit = phone && cockpitChoice === null ? engineSettings.cockpit : undefined;
+		touchEngine = window.Module = {
 			canvas: canvas,
 			dxxGame: game,
 			locateFile: function (file, prefix) {
@@ -1030,20 +1108,22 @@
 				const assets = (webConfig.game_assets && webConfig.game_assets[game]) || {};
 				return /\.wasm$/.test(file) && assets.wasm ? assets.wasm : prefix + file;
 			},
-			dxxWebSettings: DxxSettings.toEngine(settings, game),
+			dxxWebSettings: engineSettings,
 			dxxViewportElement: viewport,
 			dxxFullscreenTarget: viewport,
 			arguments: args,
 			print: append,
 			printErr: append,
-			onAbort: function (what) { hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
-			onExit: function (code) { hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
+			onAbort: function (what) { stopTouchControls(); hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
+			onExit: function (code) { stopTouchControls(); hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
 			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.
 			dxxDataFiles: [],
 			dxxOnDataProgress: function (p) { append('data ' + p.path + ' ' + p.received + '/' + p.total); },
 			dxxOnDataError: function (e) { hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
 			dxxOnPointerLockChange: function (locked) { pointerLocked = !!locked; document.body.classList.toggle('pointer-locked', !!locked); updateHint(); },
 			dxxOnFocusChange: function (wanted) { captureWanted = !!wanted; updateHint(); },
+			dxxOnTouchContext: updateTouchControls,
+			dxxOnStatusBarLayout: touchControls.setLayout,
 			dxxOnVoteState: function (s) { vote.update(s); },
 			dxxOnServerNotice: function (severity, text) { toast(severity, text); },
 			dxxOnStartHeld: function () { if (!gameplayActive) setBootStatus('Waiting for other pilots…'); },
@@ -1068,6 +1148,7 @@
 				}
 			}],
 		};
+		updatePhoneMode();
 		// The engine flips this flag (pre.js dxxSetGameplayActive); the overlay follows it.
 		let gameplayActive = false;
 		Object.defineProperty(window.Module, 'dxxGameplayActive', {
@@ -1084,12 +1165,14 @@
 		const gameAssets = (webConfig.game_assets && webConfig.game_assets[game]) || {};
 		script.src = gameAssets.js || ((webConfig.game_base || '/game') + '/' + game + 'x-rebirth/' + game + 'x-rebirth.js');
 		script.onerror = function () {
+			stopTouchControls();
 			hideBootOverlay();
 			disarmFirstClickFullscreen();
 			window.dxxFatal = 'cannot load ' + script.src;
 			append(window.dxxFatal);
 			booted = false;
 			document.body.classList.remove('in-game');
+			updatePhoneMode();
 			launch.classList.remove('hidden');
 			$('data-status').textContent = 'Cannot load the game engine (' + script.src + ').';
 			syncServerBrowser();
@@ -1109,11 +1192,19 @@
 		return !r.canceled && !r.rejected && (!r.settled || r.granted);
 	}
 	document.addEventListener('fullscreenchange', function () {
-		if (document.fullscreenElement !== viewport)
+		if (document.fullscreenElement !== viewport) {
 			for (const r of fullscreenRequests)
 				r.granted = false;
-		else
-			disarmFirstClickFullscreen();
+			return;
+		}
+		disarmFirstClickFullscreen();
+		updatePhoneMode();
+		const orientation = window.screen && window.screen.orientation;
+		if (document.body.classList.contains('phone') && orientation && orientation.lock) {
+			try {
+				Promise.resolve(orientation.lock('landscape')).catch(function () {});
+			} catch (e) { /* Unsupported or disallowed by the browser. */ }
+		}
 	});
 	function releaseDeferredFullscreen() {
 		const deferred = fullscreenRequests.filter(function (r) { return r.deferred; });
@@ -3289,8 +3380,8 @@
 		$('set-autoselect').value = String(settings.gameplay.autoSelect);
 		$('set-cycleautoselect').checked = settings.gameplay.cycleAutoSelect;
 		fillSelect($('set-cockpit'), DxxSettings.COCKPIT_MODES[game].map(function (m) { return [m.label, m.value]; }));
-		const cockpit = DxxSettings.COCKPIT_MODES[game].some(function (m) { return Number(m.value) === g.cockpit; }) ? g.cockpit : 0;
-		$('set-cockpit').value = String(cockpit);
+		const cockpit = String(cockpitForDevice());
+		$('set-cockpit').value = DxxSettings.COCKPIT_MODES[game].some(function (m) { return m.value === cockpit; }) ? cockpit : '0';
 		const d2 = game === 'd2';
 		$('set-missileview-row').hidden = !d2;
 		$('set-headlight-row').hidden = !d2;
@@ -3599,7 +3690,10 @@
 		});
 		bindSetting('set-autoselect', function (e) { settings.gameplay.autoSelect = Number(e.value); });
 		bindSetting('set-cycleautoselect', function (e) { settings.gameplay.cycleAutoSelect = e.checked; });
-		bindSetting('set-cockpit', function (e) { settings.graphics.cockpit = Number(e.value); });
+		bindSetting('set-cockpit', function (e) {
+			settings.graphics.cockpit = Number(e.value);
+			store.setItem(cockpitChoiceKey(), e.value);
+		});
 		bindSetting('set-missileview', function (e) { settings.gameplay.missileView = Number(e.value); });
 		bindSetting('set-headlight-default', function (e) { settings.gameplay.headlightDefault = e.checked; });
 		$('set-launch').addEventListener('input', function () { setLaunchFullscreen($('set-launch').value !== 'windowed'); });
@@ -4105,7 +4199,7 @@
 		openReplays: openReplays, loadReplays: loadReplays, watchReplayEntry: watchReplayEntry,
 		watchReplayFile: watchReplayFile, closeReplayPlayer: closeReplayPlayer,
 		replayPlayer: function () { return replayPlayer; }, replayViewer: function () { return replayViewer; },
-		reloadToBrowser: reloadToBrowser};
+		reloadToBrowser: reloadToBrowser, isPhone: isPhone};
 	window.dxxReload = reloadToBrowser;
 
 	// Opens an invite link (/?lobby=<id>, or the older /?room=<id>): resolve the room by id, including an unlisted one.  A

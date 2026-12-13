@@ -69,6 +69,11 @@
 		d1: [{value: '0', label: 'Cockpit'}, {value: '2', label: 'Status Bar'}, {value: '3', label: 'Full Screen'}],
 		d2: [{value: '0', label: 'Cockpit'}, {value: '2', label: 'Status Bar'}, {value: '3', label: 'Full Screen'}],
 	};
+	function cockpitForDevice(cockpit, game, phone, choice) {
+		if (!phone)
+			return cockpit;
+		return COCKPIT_MODES[game].some(function (mode) { return mode.value === choice; }) ? Number(choice) : 2;
+	}
 	// MissileViewMode (common/main/playsave.h), Descent 2 only.
 	const MISSILE_VIEW = [
 		{value: '0', label: 'Off'},
@@ -3018,7 +3023,7 @@
 
 	const api = {
 		STORAGE_KEY: STORAGE_KEY, RESOLUTIONS: RESOLUTIONS, TEXTURE_FILTERS: TEXTURE_FILTERS, SMOOTHING: SMOOTHING,
-		HUD_MODES: HUD_MODES, COCKPIT_MODES: COCKPIT_MODES, MISSILE_VIEW: MISSILE_VIEW,
+		HUD_MODES: HUD_MODES, COCKPIT_MODES: COCKPIT_MODES, cockpitForDevice: cockpitForDevice, MISSILE_VIEW: MISSILE_VIEW,
 		RETICLE_TYPES: RETICLE_TYPES, AUTOSELECT_MODES: AUTOSELECT_MODES, MUSIC_TYPES: MUSIC_TYPES,
 		MOUSE_BUTTONS: MOUSE_BUTTONS, MOUSE_AXIS_VALUES: MOUSE_AXIS_VALUES,
 		JOYSTICK_AXIS_VALUES: JOYSTICK_AXIS_VALUES, JOYSTICK_BUTTONS: JOYSTICK_BUTTONS,

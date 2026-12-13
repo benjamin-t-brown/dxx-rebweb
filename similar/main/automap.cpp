@@ -64,6 +64,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "common/3d/globvars.h"
 #include "multi.h"
 #include "kconfig.h"
+#ifdef __EMSCRIPTEN__
+#include "touch_input.h"
+#endif
 #include "endlevel.h"
 #include "text.h"
 #include "gauges.h"
@@ -1340,12 +1343,19 @@ window_event_result automap::event_handler(const d_event &event)
 	switch (event.type)
 	{
 		case event_type::window_activated:
+#ifdef __EMSCRIPTEN__
+			report_status_bar_layout(nullptr);
+			web_touch_set_context(touch_context::automap);
+#endif
 			game_flush_inputs(controls);
 			event_toggle_focus(1);
 			key_toggle_repeat(1);
 			break;
 
 		case event_type::window_deactivated:
+#ifdef __EMSCRIPTEN__
+			web_touch_set_context(touch_context::menu);
+#endif
 			event_toggle_focus(0);
 			key_toggle_repeat(1);
 			break;

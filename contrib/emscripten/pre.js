@@ -28,6 +28,137 @@
 Module.dxxPersistentDirs = Module.dxxPersistentDirs || ['/home/web'];
 Module.dxxSnapshotDirs = Module.dxxSnapshotDirs || ['/data'];
 
+/* The shell can keep this object across startup and runtime exit. */
+(function () {
+	let ready = false;
+	const onRuntimeInitialized = Module.onRuntimeInitialized;
+	Module.onRuntimeInitialized = function () {
+		ready = true;
+		if (onRuntimeInitialized)
+			onRuntimeInitialized.call(this);
+	};
+	const onExit = Module.onExit;
+	Module.onExit = function (code) {
+		ready = false;
+		Module.dxxOnTextEntry({active: false});
+		Module.dxxSetTouchContext('menu');
+		if (onExit)
+			return onExit.call(this, code);
+	};
+	function wrap(name, allowSuspended = false) {
+		return function (...args) {
+			if (ready && (allowSuspended || !Module.dxxTouchSuspended))
+				Module[name](...args);
+		};
+	}
+	Module.dxxTouch = {
+		axes: wrap('_dxx_web_touch_axes'),
+		buttons: wrap('_dxx_web_touch_buttons'),
+		cycle: wrap('_dxx_web_touch_cycle'),
+		menu: wrap('_dxx_web_touch_menu'),
+		reset: wrap('_dxx_web_touch_reset', true),
+	};
+	Module.dxxTextEntry = {
+		commit: function (value) {
+			if (ready)
+				Module.ccall('dxx_web_text_entry_commit', null, ['string'], [value]);
+		},
+		cancel: wrap('_dxx_web_text_entry_cancel', true),
+	};
+	// The trusted touchend runs before the next SDL poll. Focusing here lets
+	// mobile browsers open the keyboard during the user's tap.
+	document.addEventListener('touchend', function (event) {
+		const canvas = Module.canvas;
+		if (!ready || !Module.dxxTouchMode || Module.dxxTouchSuspended || Module.dxxTouchContext !== 'menu' ||
+			event.target !== canvas || event.touches.length || event.changedTouches.length !== 1)
+			return;
+		const bounds = canvas.getBoundingClientRect();
+		if (!bounds.width || !bounds.height)
+			return;
+		const touch = event.changedTouches[0];
+		Module._dxx_web_text_entry_tap(
+			Math.floor((touch.clientX - bounds.left) * canvas.width / bounds.width),
+			Math.floor((touch.clientY - bounds.top) * canvas.height / bounds.height));
+	});
+	Module.dxxSetTouchSuspended = function (suspended) {
+		if (suspended && !Module.dxxTouchSuspended)
+			Module.dxxTouch.reset();
+		Module.dxxTouchSuspended = !!suspended;
+	};
+	Module.dxxTouchContext = 'menu';
+	let deliveredContext = Module.dxxTouchContext;
+	let queued = false;
+	Module.dxxSetTouchContext = function (state) {
+		Module.dxxTouchContext = state;
+		if (queued)
+			return;
+		queued = true;
+		// Window activation and deactivation can happen in the same WASM call.
+		// Notify the shell after the handoff so it can safely call the bridge.
+		Promise.resolve().then(function () {
+			queued = false;
+			const current = Module.dxxTouchContext;
+			if (current === deliveredContext)
+				return;
+			deliveredContext = current;
+			if (Module.dxxOnTouchContext)
+				Module.dxxOnTouchContext(current);
+		});
+	};
+}());
+
+// Default UI for pages that embed the game, including the gateway shell.
+if (!Module.dxxOnTextEntry) {
+	let overlay;
+	Module.dxxOnTextEntry = function ({active, initial, maxLength}) {
+		if (!active) {
+			if (overlay) {
+				overlay.remove();
+				overlay = null;
+				Module.canvas.focus({preventScroll: true});
+			}
+			return;
+		}
+		if (overlay || !Module.dxxTouchMode)
+			return;
+
+		const canvas = Module.canvas;
+		overlay = document.createElement('div');
+		overlay.className = 'dxx-text-entry';
+		Object.assign(overlay.style, {position: 'absolute', inset: '0', zIndex: '19', display: 'grid', placeItems: 'start center'});
+		const form = document.createElement('form');
+		const input = document.createElement('input');
+		const ok = document.createElement('button');
+		const cancel = document.createElement('button');
+		input.type = 'text';
+		input.setAttribute('aria-label', 'Save name');
+		input.setAttribute('enterkeyhint', 'done');
+		input.style.fontSize = '16px';
+		input.maxLength = maxLength;
+		input.value = initial;
+		ok.type = 'submit';
+		ok.textContent = 'OK';
+		cancel.type = 'button';
+		cancel.textContent = 'Cancel';
+		cancel.addEventListener('click', function () { Module.dxxTextEntry.cancel(); });
+		form.addEventListener('submit', function (event) {
+			event.preventDefault();
+			Module.dxxTextEntry.commit(input.value);
+		});
+		form.addEventListener('keydown', function (event) {
+			if (event.key === 'Escape' && !event.isComposing) {
+				event.preventDefault();
+				Module.dxxTextEntry.cancel();
+			}
+		});
+		form.append(input, ok, cancel);
+		overlay.append(form);
+		(Module.dxxViewportElement || canvas.parentElement).append(overlay);
+		input.focus({preventScroll: true});
+		input.select();
+	};
+}
+
 /*
  * Module.dxxWebSettings: flat {key: number} object from the browser shell's
  * Settings & Controls modal (gateway/web/play/settings.js).  The engine applies
@@ -48,7 +179,43 @@ Module.dxxSnapshotDirs = Module.dxxSnapshotDirs || ['/data'];
 		if (typeof raw[key] === 'number' && isFinite(raw[key]))
 			clean[key] = raw[key];
 	}
+	if (typeof raw.statusBarCompact === 'boolean')
+		clean.statusBarCompact = Number(raw.statusBarCompact);
 	Module.dxxWebSettings = clean;
+}());
+
+// Report viewport-relative CSS coordinates for PointerEvent.clientX/clientY.
+// The canvas bounds and the engine's backing dimensions already account for DPR.
+(function () {
+	let previous;
+	let queued = false;
+	const sameRect = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+	Module.dxxSetStatusBarLayout = function (boxes, width, height) {
+		let layout = null;
+		if (boxes && Module.canvas) {
+			const bounds = Module.canvas.getBoundingClientRect();
+			if (bounds.width && bounds.height) {
+				const sx = bounds.width / width;
+				const sy = bounds.height / height;
+				const toCSS = ({x, y, w, h}) => ({
+					x: bounds.left + x * sx, y: bounds.top + y * sy,
+					w: w * sx, h: h * sy,
+				});
+				layout = {primary: toCSS(boxes.primary), secondary: toCSS(boxes.secondary)};
+			}
+		}
+		if (layout === previous || (layout && previous &&
+			sameRect(layout.primary, previous.primary) && sameRect(layout.secondary, previous.secondary)))
+			return;
+		previous = layout;
+		if (queued)
+			return;
+		queued = true;
+		Promise.resolve().then(function () {
+			queued = false;
+			Module.dxxOnStatusBarLayout?.(previous);
+		});
+	};
 }());
 
 /*
@@ -732,7 +899,7 @@ const dxxRecordEscapeKeydown = (function () {
 			 * cursor until the next click.  Only release if the game still
 			 * does not want capture when the microtask runs.
 			 */
-			if (Module.dxxPointerLockWanted || !locked())
+			if ((Module.dxxPointerLockWanted && !Module.dxxTouchMode) || !locked())
 				return;
 			dxxPointerLockPendingRelease = true;
 			if (document.exitPointerLock)
@@ -766,6 +933,12 @@ const dxxRecordEscapeKeydown = (function () {
 		if (c && c.style && c.style.setProperty)
 			c.style.setProperty('cursor', locked() ? 'none' : 'default', 'important');
 	};
+	Module.dxxOnTouchModeChange = function (touchMode) {
+		if (!touchMode)
+			Module.dxxTextEntry.cancel();
+		else if (locked())
+			schedulePointerLockExit();
+	};
 	const initialCanvas = canvas();
 	if (initialCanvas && initialCanvas.style && initialCanvas.style.setProperty)
 		initialCanvas.style.setProperty('cursor', locked() ? 'none' : 'default', 'important');
@@ -775,13 +948,22 @@ const dxxRecordEscapeKeydown = (function () {
 	// fire weapons; the browser's click event still runs to request the lock.
 	for (const type of ['mousemove', 'mousedown', 'mouseup', 'wheel']) {
 		document.addEventListener(type, function (e) {
-			if (e.target === canvas() && Module.dxxPointerLockWanted && !locked())
+			const blocked = Module.dxxTouchSuspended ? type !== 'mouseup' : Module.dxxPointerLockWanted && !locked();
+			if (e.target === canvas() && blocked)
+				e.stopPropagation();
+		}, true);
+	}
+	// An existing touch can keep targeting the canvas after the rotation
+	// scrim appears. Allow release events to clear any input SDL retained.
+	for (const type of ['touchstart', 'touchmove']) {
+		document.addEventListener(type, function (e) {
+			if (e.target === canvas() && Module.dxxTouchSuspended)
 				e.stopPropagation();
 		}, true);
 	}
 	document.addEventListener('click', function (e) {
 		const c = canvas();
-		if (!c || e.target !== c || !Module.dxxPointerLockWanted || locked())
+		if (!c || e.target !== c || Module.dxxTouchMode || !Module.dxxPointerLockWanted || locked())
 			return;
 		if (c.requestPointerLock)
 			c.requestPointerLock();
@@ -800,7 +982,7 @@ const dxxRecordEscapeKeydown = (function () {
 				/* A request can be granted after focus has moved away.
 				 * Immediately release it rather than trapping the pointer.
 				 */
-				if (!Module.dxxPointerLockWanted) {
+				if (!Module.dxxPointerLockWanted || Module.dxxTouchMode) {
 					dxxPointerLockPendingRelease = true;
 					if (document.exitPointerLock)
 						document.exitPointerLock();
@@ -818,7 +1000,7 @@ const dxxRecordEscapeKeydown = (function () {
 		const programmatic = dxxPointerLockPendingRelease;
 		dxxPointerLockPendingRelease = false;
 		reportPointerLock(false);
-		if (programmatic || !Module.dxxPointerLockWanted)
+		if (programmatic || !Module.dxxPointerLockWanted || Module.dxxTouchMode)
 			return;
 		const unlockTime = performance.now();
 		/* A browser that delivers canvas Escape before the unlock has
@@ -1002,6 +1184,7 @@ const dxxRecordEscapeKeydown = (function () {
 	 * Release everything held on beforeunload, blur and hidden visibility.
 	 */
 	function releaseAllGameKeys() {
+		Module.dxxTouch.reset();
 		const canvas = getCanvas();
 		if (canvas) {
 			for (const rec of Array.from(gameKeysDown.values())) {

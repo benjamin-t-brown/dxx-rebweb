@@ -49,6 +49,11 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "joy.h"
 #include "newdemo.h"
 #include "kconfig.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "gameseq.h"
+#include "touch_input.h"
+#endif
 #include "strutil.h"
 #include "vers_id.h"
 #include "timer.h"
@@ -551,6 +556,66 @@ static void strip_end_whitespace( char * text )
 	*ns = 0;
 }
 
+#ifdef __EMSCRIPTEN__
+// Only the front, drawn menu has up-to-date slot bounds for a browser tap.
+newmenu *web_drawn_menu;
+newmenu *web_text_menu;
+enum class text_entry_result { pending, commit, cancel };
+text_entry_result web_text_result;
+
+static void end_web_text_entry()
+{
+	web_text_menu = nullptr;
+	EM_ASM({ Module.dxxOnTextEntry?.({active: false}); });
+}
+#endif
+
+static void begin_menu_input(newmenu &menu, newmenu_item &item)
+{
+	auto &input = item.imenu();
+	input.group = 1;
+	if (!d_stricmp(item.text, TXT_EMPTY))
+	{
+		strcpy(item.text, input.saved_text);
+		item.value = -1;
+	}
+	else
+		strip_end_whitespace(item.text);
+
+#ifdef __EMSCRIPTEN__
+	if (EM_ASM_INT({ return !!Module.dxxTouchMode && !!Module.dxxOnTextEntry; }))
+	{
+		// The save chooser uses the empty-slot label until a name is entered.
+		if (!d_stricmp(item.text, TXT_EMPTY))
+			snprintf(item.text, input.text_len + 1, "Level %d", Current_level_num);
+		web_text_menu = &menu;
+		web_text_result = text_entry_result::pending;
+		EM_ASM({
+			Module.dxxOnTextEntry({active: true, initial: UTF8ToString($0), maxLength: $1});
+		}, item.text, input.text_len);
+	}
+#else
+	static_cast<void>(menu);
+#endif
+}
+
+static window_event_result select_menu_item(newmenu &menu, const d_event::source source)
+{
+	if (const auto result = menu.event_handler(d_select_event{menu.citem, source}); result == window_event_result::handled)
+		return result;
+	if (menu.rval)
+		*menu.rval = menu.citem;
+	return window_event_result::close;
+}
+
+static void cancel_menu_input(newmenu_item &item)
+{
+	auto &input = item.imenu();
+	input.group = 0;
+	item.value = -1;
+	strcpy(item.text, input.saved_text);
+}
+
 }
 
 int newmenu_do2(const menu_title title, const menu_subtitle subtitle, const std::ranges::subrange<newmenu_item *> items, const newmenu_subfunction subfunction, void *const userdata, const int citem, const menu_filename filename)
@@ -857,6 +922,63 @@ static void check_apply_mouse_scroll(newmenu *const menu, const grs_canvas &canv
 	}
 }
 
+static bool menu_item_contains(const newmenu &menu, const newmenu_item &item, const int x, const int y)
+{
+	const auto &canvas = menu.w_canv;
+	const int left = canvas.cv_bitmap.bm_x + item.x - FSPACX(13);
+	const int line_spacing = static_cast<int>(LINE_SPACING(*canvas.cv_font, *GAME_FONT));
+	const int top = canvas.cv_bitmap.bm_y + item.y - line_spacing * menu.scroll_offset;
+	return x > left && x < left + item.w + FSPACX(13) && y > top && y < top + item.h;
+}
+
+#ifdef __EMSCRIPTEN__
+// Called during a trusted touchend so mobile browsers can open their keyboard.
+// The regular SDL event loop still handles slot selections outside text entry.
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_text_entry_tap(const int x, const int y)
+{
+	auto *const menu = web_drawn_menu;
+	if (!menu || window_get_front() != menu || web_text_menu || CGameArg.CtlNoMouse)
+		return;
+	for (int i = menu->scroll_offset; i < menu->scroll_offset + menu->max_on_menu; ++i)
+	{
+		auto &item = *std::next(menu->items.begin(), i);
+		if (item.type == nm_type::input_menu && menu_item_contains(*menu, item, x, y))
+		{
+			menu->citem = i;
+			begin_menu_input(*menu, item);
+			return;
+		}
+	}
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_text_entry_commit(const char *const value)
+{
+	if (!web_text_menu || web_text_result != text_entry_result::pending)
+		return;
+	auto &item = *std::next(web_text_menu->items.begin(), web_text_menu->citem);
+	const auto &input = item.imenu();
+	auto length = std::min<std::size_t>(strlen(value), input.text_len);
+	// The save format limits bytes. Keep a truncated UTF-8 name well formed.
+	while (length && (static_cast<unsigned char>(value[length]) & 0xc0) == 0x80)
+		--length;
+	std::size_t written = 0;
+	for (std::size_t i = 0; i < length; ++i)
+	{
+		const char c = value[i];
+		if (static_cast<unsigned char>(c) >= ' ' && c != '\x7f' && char_allowed(c, input.allowed_chars))
+			item.text[written++] = c;
+	}
+	item.text[written] = 0;
+	web_text_result = text_entry_result::commit;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void dxx_web_text_entry_cancel()
+{
+	if (web_text_menu && web_text_result == text_entry_result::pending)
+		web_text_result = text_entry_result::cancel;
+}
+#endif
+
 static window_event_result newmenu_mouse(const d_event &event, newmenu *menu, const mbtn button)
 {
 	int old_choice, x1 = 0, x2, y1, y2, changed = 0;
@@ -989,22 +1111,9 @@ static window_event_result newmenu_mouse(const d_event &event, newmenu *menu, co
 				std::next(menu->items.begin(), menu->citem)->type == nm_type::menu)
 			{
 				const auto [mx, my, mz] = mouse_get_pos();
-				const int line_spacing = static_cast<int>(LINE_SPACING(*canvas.cv_font, *GAME_FONT));
-				auto &iitem = *std::next(menu->items.begin(), menu->citem);
-				x1 = canvas.cv_bitmap.bm_x + iitem.x - fspacx(13);
-				x2 = x1 + iitem.w + fspacx(13);
-				y1 = canvas.cv_bitmap.bm_y + iitem.y - (line_spacing * menu->scroll_offset);
-				y2 = y1 + iitem.h;
-				if (((mx > x1) && (mx < x2)) && ((my > y1) && (my < y2)))
-				{
-					// Tell callback, allow staying in menu
-					if (const auto r{menu->event_handler(d_select_event{menu->citem, d_event::source::mouse})}; r == window_event_result::handled)
-						return r;
-
-					if (menu->rval)
-						*menu->rval = menu->citem;
-					return window_event_result::close;
-				}
+				const auto &item = *std::next(menu->items.begin(), menu->citem);
+				if (menu_item_contains(*menu, item, mx, my))
+					return select_menu_item(*menu, d_event::source::mouse);
 			}
 
 			if (event.type == event_type::mouse_button_up && menu->citem > -1)
@@ -1012,22 +1121,12 @@ static window_event_result newmenu_mouse(const d_event &event, newmenu *menu, co
 				auto &citem = *std::next(menu->items.begin(), menu->citem);
 				if (citem.type == nm_type::input_menu && citem.imenu().group == 0)
 				{
-					auto &im = citem.imenu();
-					im.group = 1;
-					if (!d_stricmp(citem.text, TXT_EMPTY))
-					{
-						/* Empty placeholder: seed the input from
-						 * saved_text if the caller pre-populated it,
-						 * otherwise clear.
-						 */
-						if (im.saved_text[0])
-							strcpy(citem.text, im.saved_text);
-						else
-							citem.text[0] = 0;
-						citem.value = -1;
-					} else {
-						strip_end_whitespace(citem.text);
-					}
+#ifdef __EMSCRIPTEN__
+					const auto [mx, my, mz] = mouse_get_pos();
+					if (EM_ASM_INT({ return !!Module.dxxTouchMode; }) && !menu_item_contains(*menu, citem, mx, my))
+						break;
+#endif
+					begin_menu_input(*menu, citem);
 				}
 			}
 			if (changed)
@@ -1169,35 +1268,12 @@ static window_event_result newmenu_key_command(const d_event &event, newmenu *co
 		case KEY_ENTER:
 		case KEY_PADENTER:
 			if (menu->citem > -1 && citem.type == nm_type::input_menu && citem.imenu().group == 0)
-			{
-				auto &im = citem.imenu();
-				im.group = 1;
-				if (!d_stricmp(citem.text, TXT_EMPTY))
-				{
-					/* Empty placeholder: seed the input from
-					 * saved_text if the caller pre-populated it,
-					 * otherwise clear.
-					 */
-					if (im.saved_text[0])
-						strcpy(citem.text, im.saved_text);
-					else
-						citem.text[0] = 0;
-					citem.value = -1;
-				} else {
-					strip_end_whitespace(citem.text);
-				}
-			} else
+				begin_menu_input(*menu, citem);
+			else
 			{
 				if (citem.type == nm_type::input_menu)
 					citem.imenu().group = 0;	// go out of editing mode
-
-				// Tell callback, allow staying in menu
-				if (const auto r{menu->event_handler(d_select_event{menu->citem, event_key_get_source(event)})}; r == window_event_result::handled)
-					return r;
-
-				if (menu->rval)
-					*menu->rval = menu->citem;
-				return window_event_result::close;
+				return select_menu_item(*menu, event_key_get_source(event));
 			}
 			break;
 
@@ -1209,14 +1285,9 @@ static window_event_result newmenu_key_command(const d_event &event, newmenu *co
 			[[fallthrough]];
 		case KEY_ESC:
 			if (menu->citem > -1 && citem.type == nm_type::input_menu && citem.imenu().group == 1)
-			{
-				auto &im = citem.imenu();
-				im.group = 0;
-				citem.value = -1;
-				strcpy(citem.text, im.saved_text);
-			} else {
+				cancel_menu_input(citem);
+			else
 				return window_event_result::close;
-			}
 			break;
 		default:
 			rval = window_event_result::ignored;
@@ -1643,6 +1714,41 @@ void newmenu_layout::create_structure()
 
 window_event_result newmenu::event_handler(const d_event &event)
 {
+#ifdef __EMSCRIPTEN__
+	if (web_text_menu == this)
+	{
+		switch (event.type)
+		{
+			case event_type::mouse_button_down:
+			case event_type::mouse_button_up:
+				mouse_state = 0;
+				return window_event_result::handled;
+			case event_type::key_command:
+				if (event_key_get(event) == KEY_ESC)
+					dxx_web_text_entry_cancel();
+				return window_event_result::handled;
+			case event_type::idle:
+				if (web_text_result != text_entry_result::pending)
+				{
+					auto &item = *std::next(items.begin(), citem);
+					end_web_text_entry();
+					if (web_text_result == text_entry_result::commit)
+					{
+						item.imenu().group = 0;
+						return select_menu_item(*this, d_event::source::mouse);
+					}
+					cancel_menu_input(item);
+				}
+				break;
+			case event_type::window_deactivated:
+				cancel_menu_input(*std::next(items.begin(), citem));
+				end_web_text_entry();
+				break;
+			default:
+				break;
+		}
+	}
+#endif
 #if DXX_MAX_BUTTONS_PER_JOYSTICK
 	if (joy_translate_menu_key(event))
 		return window_event_result::handled;
@@ -1652,11 +1758,18 @@ window_event_result newmenu::event_handler(const d_event &event)
 	{
 		case event_type::window_activated:
 			game_flush_inputs(Controls);
+#ifdef __EMSCRIPTEN__
+			web_touch_set_context(touch_context::menu);
+#endif
 			event_toggle_focus(0);
 			key_toggle_repeat(1);
 			break;
 
 		case event_type::window_deactivated:
+#ifdef __EMSCRIPTEN__
+			if (web_drawn_menu == this)
+				web_drawn_menu = nullptr;
+#endif
 			//event_toggle_focus(1);	// No cursor recentering
 			key_toggle_repeat(1);
 			mouse_state = 0;
@@ -1677,6 +1790,10 @@ window_event_result newmenu::event_handler(const d_event &event)
 				timer_delay2(CGameArg.SysMaxFPS);
 			break;
 		case event_type::window_draw:
+#ifdef __EMSCRIPTEN__
+			if (window_get_front() == this)
+				web_drawn_menu = this;
+#endif
 			return newmenu_draw(this);
 		case event_type::window_close:
 			break;

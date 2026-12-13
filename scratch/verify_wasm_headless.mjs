@@ -16,7 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const REPO_ROOT = process.cwd();
 const CHROME_CANDIDATES = [
@@ -35,7 +36,7 @@ if (!CHROME_BIN) {
 	process.exit(2);
 }
 
-const HARD_TIMEOUT_MS = 120_000;
+const HARD_TIMEOUT_MS = 150_000;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 const MIME = {
@@ -50,10 +51,14 @@ const MIME = {
 	'.gif': 'image/gif',
 };
 
-function startStaticServer() {
+function startStaticServer(shellCheck) {
 	const server = http.createServer((req, res) => {
 		const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
-		const fullPath = path.resolve(REPO_ROOT, '.' + pathname);
+		if (shellCheck?.serve(pathname, res))
+			return;
+		const asset = shellCheck && !pathname.startsWith('/build-wasm/') ?
+			'/gateway/web/play' + (pathname === '/' ? '/index.html' : pathname) : pathname;
+		const fullPath = path.resolve(REPO_ROOT, '.' + asset);
 		if (!fullPath.startsWith(REPO_ROOT + path.sep) || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
 			res.writeHead(404).end('Not found');
 			return;
@@ -89,6 +94,12 @@ function connectCdp(wsUrl) {
 			},
 		});
 		ws.onerror = reject;
+		ws.onclose = () => {
+			const error = new Error('Chrome DevTools connection closed');
+			reject(error);
+			for (const { rej } of pending.values()) rej(error);
+			pending.clear();
+		};
 		ws.onmessage = ({ data }) => {
 			const msg = JSON.parse(String(data));
 			if (msg.id && pending.has(msg.id)) {
@@ -211,7 +222,210 @@ const STUB_SCRIPT = `(() => {
 	};
 })();`;
 
-async function runGameCheck(browser, port, origin, game, noGrab = false) {
+async function enterLevel(ev, sendKey, createPilot = true) {
+	// The dev page needs a pilot name. The gateway shell passes -pilot itself.
+	if (createPilot) {
+		for (const ch of 'smoke') {
+			const code = ch.toUpperCase();
+			await sendKey('Key' + code, ch, code.charCodeAt(0));
+		}
+		await sendKey('Enter', 'Enter', 13);
+	} else {
+		await wait(500);
+		await sendKey('Home', 'Home', 36);
+	}
+	for (let i = 0; i < 24; ++i) {
+		if (await ev('!!Module.dxxGameplayActive')) break;
+		if (i === 5 || i === 6 || i === 12)
+			await sendKey('Escape', 'Escape', 27);
+		else
+			await sendKey('Enter', 'Enter', 13);
+		await wait(140);
+	}
+}
+
+async function verifyTouch(cdp, ev, sendKey, assert) {
+	await enterLevel(ev, sendKey);
+	await waitUntil(() => ev('Module.dxxTouchContext === "flight"'), 10_000);
+	await ev(`(() => {
+		const viewport = document.createElement('meta');
+		viewport.name = 'viewport';
+		viewport.content = 'width=device-width, initial-scale=1';
+		document.head.appendChild(viewport);
+		const pad = document.createElement('div');
+		pad.style.cssText = 'position:fixed; inset:0; z-index:9999; touch-action:none';
+		document.body.appendChild(pad);
+		window.touchContexts = [];
+		Module.dxxOnTouchContext = state => window.touchContexts.push(state);
+		for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+			pad.addEventListener(type, event => {
+				event.preventDefault();
+				const xs = Array.from(event.touches, t => t.clientX);
+				Module.dxxTouch.axes(Number(xs.some(x => x < 120)), 0, 0, 0,
+					xs.some(x => x > 240 && x < 400) ? 0.35 : 0, 0);
+				Module.dxxTouch.buttons(xs.some(x => x > 480) ? 1 : 0);
+			}, { passive: false });
+		}
+	})()`);
+	const read = () => ev(`(() => {
+		Module.dxxTouchDebugState = null;
+		Module._dxx_web_touch_debug_state();
+		return Module.dxxTouchDebugState;
+	})()`);
+	const touch = (type, ...xs) => cdp.send('Input.dispatchTouchEvent', {
+		type, touchPoints: xs.map((x, id) => ({x, y: 110, id})),
+	});
+	const distance = (a, b) => Math.hypot(...b.map((v, i) => v - a[i])) / 65536;
+
+	const start = await read();
+	await touch('touchStart', 80);
+	await wait(1000);
+	const moved = await read();
+	await touch('touchEnd');
+	const forwardDistance = moved.pos.reduce((sum, v, i) => sum + (v - start.pos[i]) * start.forward[i], 0) / 65536 ** 2;
+	assert('forward_movement', forwardDistance > 2, String(forwardDistance));
+
+	const before = await read();
+	await touch('touchStart', 310, 560);
+	await wait(400);
+	const mid = await read();
+	await wait(400);
+	const end = await read();
+	await touch('touchEnd');
+	const atRelease = await read();
+	assert('held_heading', distance(before.forward, mid.forward) > 0.03 && distance(mid.forward, end.forward) > 0.03,
+		JSON.stringify([before.forward, mid.forward, end.forward]));
+	assert('held_primary_fires', mid.energy < before.energy && end.energy < mid.energy,
+		JSON.stringify([before.energy, mid.energy, end.energy]));
+	await wait(900); // Let the ship's rotational drag settle after release.
+	const settled = await read();
+	await wait(400);
+	const released = await read();
+	assert('released_heading_stops', distance(settled.forward, released.forward) < 0.02,
+		JSON.stringify([settled.forward, released.forward]));
+	assert('released_primary_stops', atRelease.energy === released.energy, JSON.stringify([atRelease.energy, released.energy]));
+
+	await ev('Module.dxxTouchMode = true; Module.dxxTouch.menu()');
+	await waitUntil(() => ev('Module.dxxTouchContext === "menu"'));
+	await sendKey('ArrowDown', 'ArrowDown', 40);
+	await sendKey('Enter', 'Enter', 13);
+	await waitUntil(() => ev('Module.dxxTouchContext === "automap"'));
+	await sendKey('Escape', 'Escape', 27);
+	await waitUntil(() => ev('Module.dxxTouchContext === "flight"'));
+	const contexts = await ev('window.touchContexts');
+	assert('context_transitions', contexts[0] === 'menu' && contexts.includes('automap') && contexts.at(-1) === 'flight',
+		JSON.stringify(contexts));
+}
+
+const phoneMenuCheck = {
+	name: 'phone menus',
+	setup: `document.addEventListener('DOMContentLoaded', () => {
+		const viewport = document.createElement('meta');
+		viewport.name = 'viewport';
+		viewport.content = 'width=device-width, initial-scale=1';
+		document.head.append(viewport);
+	});`,
+	async run({cdp, ev, sendKey, assert, game}) {
+		const context = name => waitUntil(() => ev(`Module.dxxTouchContext === "${name}"`), 5000);
+		const escape = () => sendKey('Escape', 'Escape', 27);
+		const tap = async (x, y) => {
+			await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+			await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+			await wait(300);
+		};
+		const openMenu = async () => {
+			await ev('Module.dxxTouch.menu()');
+			await context('menu');
+			await wait(300);
+		};
+		const position = () => ev('Module._dxx_web_touch_debug_state(); Module.dxxTouchDebugState.pos');
+		const distance = (a, b) => Math.hypot(...a.map((v, i) => (v - b[i]) / 65536));
+		const saveFiles = () => ev(`(() => {
+			const dir = '/home/web/.${game}x-rebirth';
+			return Module.FS.readdir(dir).filter(f => /\\.sg[0-9a-z]$/i.test(f)).map(f => Array.from(Module.FS.readFile(dir + '/' + f).subarray(0, 40)));
+		})()`);
+		const field = '.dxx-text-entry input';
+		const hasNameField = () => ev(`!!document.querySelector('${field}')`);
+		const tapElement = async selector => {
+			const [x, y] = await ev(`(() => {
+				const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+				return [r.x + r.width / 2, r.y + r.height / 2];
+			})()`);
+			await tap(x, y);
+		};
+		await ev('Module.dxxTouchMode = true');
+		await context('flight');
+		assert('phone_menu_viewport', await ev('innerWidth === 844 && innerHeight === 390 && navigator.maxTouchPoints > 0'));
+
+		// Menu row centers in the unscaled 844×390 dev viewport.
+		const gameMenu = {x: 388, resume: 167, automap: 178, options: 190, save: 201, load: 212, fullscreen: 223};
+		const slot = {x: 365, save: 179, load: 173};
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.resume);
+		await context('flight');
+		assert('phone_menu_resume', true);
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.automap);
+		await context('automap');
+		await escape();
+		await context('flight');
+		assert('phone_menu_automap', true);
+
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.options);
+		assert('phone_menu_options', await ev('Module.dxxTouchContext === "menu"'));
+		await escape();
+		await context('flight');
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.fullscreen);
+		await context('flight');
+		assert('phone_menu_fullscreen', await ev('document.fullscreenElement?.id === "viewport"'));
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.fullscreen);
+		await context('flight');
+		assert('phone_menu_exit_fullscreen', await ev('!document.fullscreenElement'));
+
+		const savedPosition = await position();
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.save);
+		await tap(slot.x, slot.save);
+		const input = await ev(`(() => {
+			const f = document.querySelector('${field}');
+			return f && {value: f.value, max: f.maxLength, focused: document.activeElement === f};
+		})()`);
+		assert('phone_save_name_prefilled_and_focused', input?.value === 'Level 1' && input.focused && input.max === 19, JSON.stringify(input));
+		await tapElement('.dxx-text-entry button[type=button]');
+		assert('phone_save_cancel', !await hasNameField() && (await saveFiles()).length === 0);
+		await tap(slot.x, slot.save);
+		const name = 'Phone checkpointXYZ';
+		await cdp.send('Input.insertText', {text: name + 'overflow'});
+		assert('phone_save_name_max_length', await ev(`document.querySelector('${field}').value`) === name);
+		await tapElement('.dxx-text-entry button[type=submit]');
+		await context('flight');
+		const saves = await saveFiles();
+		assert('phone_save_named_slot', !await hasNameField() && saves.length === 1 && Buffer.from(saves[0]).includes(name), JSON.stringify(saves));
+
+		await ev('Module.dxxTouch.axes(1, 0, 0, 0, 0, 0)');
+		await wait(700);
+		await ev('Module.dxxTouch.reset()');
+		assert('phone_load_position_changed', distance(await position(), savedPosition) > 2);
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.load);
+		await escape();
+		await context('flight');
+		assert('phone_load_back', distance(await position(), savedPosition) > 2);
+		await openMenu();
+		await tap(gameMenu.x, gameMenu.load);
+		await tap(slot.x, slot.load);
+		await tap(421, 195); // Yes in the Restore Game? confirmation.
+		await context('flight');
+		const restoredPosition = await position();
+		assert('phone_load_restores_slot', distance(restoredPosition, savedPosition) < 0.5,
+			JSON.stringify({savedPosition, restoredPosition}));
+	},
+};
+
+async function runGameCheck(browser, port, origin, game, noGrab = false, touchOnly = false, phoneCheck) {
 	/* Each game/flag combination gets a private origin storage context.  This
 	 * prevents the prior Alt+F2 pass from leaving a save that invalidates the
 	 * next pass's empty-save Alt+F3 assertion.
@@ -298,12 +512,38 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 
 	try {
 		await cdp.send('Page.enable');
-		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT });
+		await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB_SCRIPT + (phoneCheck?.setup || '') });
+		if (touchOnly) {
+			await cdp.send('Emulation.setDeviceMetricsOverride', {
+				width: 844, height: 390, deviceScaleFactor: phoneCheck ? 2 : 1, mobile: true,
+				screenWidth: 844, screenHeight: 390,
+				screenOrientation: {type: 'landscapePrimary', angle: 90},
+			});
+			await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+		}
 		const args = `-notitles,-nomovies,-nosound${noGrab ? ',-no-grab' : ''}`;
-		const url = `${origin}/contrib/emscripten/dev.html?game=${game}&dev=1&args=${args}`;
+		const url = phoneCheck?.shell ?
+			`${origin}/?mode=singleplayer&game=${game}` :
+			`${origin}/contrib/emscripten/dev.html?game=${game}&dev=1&args=${args}`;
 		await cdp.send('Page.navigate', { url });
 
+		if (phoneCheck?.shell) {
+			await waitUntil(() => ev('!!window.DxxShell'), 10_000);
+			await phoneCheck.shell.boot({ev, game});
+		}
 		await waitUntil(() => ev('!!(window.dxxRunning || window.dxxFatal)'), 30_000);
+		if (touchOnly) {
+			assert('boot', !await ev('window.dxxFatal'), String(await ev('window.dxxFatal')));
+			if (!phoneCheck?.shell)
+				await waitUntil(() => ev('(window.dxxFrames || 0) >= 5'), 10_000);
+			if (phoneCheck) {
+				await enterLevel(ev, sendKey, !phoneCheck.shell);
+				await phoneCheck.run({cdp, ev, sendKey, assert, game});
+			} else {
+				await verifyTouch(cdp, ev, sendKey, assert);
+			}
+			return results;
+		}
 		// Favicon + title for this game: URLs must resolve with HTTP 200 and valid image bytes
 		{
 			const icons = await ev(`(async () => {
@@ -351,21 +591,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		assert('F12_not_prevented', keyCheck.F12 === false, JSON.stringify(keyCheck));
 		assert('Tab_prevented', keyCheck.Tab === true, JSON.stringify(keyCheck));
 
-		// 2. Navigate pilot creation + New Game -> enter active gameplay
-		// (Shareware D1/D2 flow: create pilot -> Enter -> Main Menu New Game ->
-		// Difficulty -> Briefing screen where Esc/Enter advances into gameplay.)
-		for (const ch of 'smoke') {
-			await sendKey('Key' + ch.toUpperCase(), ch, ch.toUpperCase().charCodeAt(0));
-		}
-		await sendKey('Enter', 'Enter', 13);
-		for (let i = 0; i < 24; ++i) {
-			if (await ev('!!Module.dxxGameplayActive')) break;
-			if (i === 5 || i === 6 || i === 12)
-				await sendKey('Escape', 'Escape', 27);
-			else
-				await sendKey('Enter', 'Enter', 13);
-			await wait(140);
-		}
+		await enterLevel(ev, sendKey);
 		const inGame = await ev('!!Module.dxxGameplayActive');
 		assert('entered_gameplay', inGame, `frames=${await ev('window.dxxFrames')} log=${JSON.stringify(await ev('(window.dxxLog||[]).slice(-6)'))}`);
 		if (noGrab) {
@@ -862,6 +1088,7 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 		await wait(300);
 		await sendKey('Enter', 'Enter', 13);
 		await wait(250);
+		assert('desktop_save_uses_canvas_input', await ev('!Module.dxxTouchMode && !document.querySelector(".dxx-text-entry")'));
 		await sendKey('Enter', 'Enter', 13);
 		await wait(400);
 		const afterF2 = await ev(`(() => {
@@ -876,6 +1103,11 @@ async function runGameCheck(browser, port, origin, game, noGrab = false) {
 			};
 		})()`);
 		assert('alt_f2_save', !afterF2.fatal && afterF2.active && afterF2.saves.length >= 1, JSON.stringify(afterF2));
+		await sendKey('Escape', 'Escape', 27);
+		await sendKey('End', 'End', 35);
+		await sendKey('Enter', 'Enter', 13);
+		await waitUntil(() => ev('!Module.dxxGameplayActive'), 5000);
+		assert('desktop_menu_ends_with_abort', await ev('Module.dxxTouchContext !== "automap"'));
 	} finally {
 		cdp.close();
 		try { await browser.send('Target.closeTarget', { targetId }); } catch {}
@@ -978,35 +1210,40 @@ async function runLaunchGateCheck(browser, port, origin, game) {
 	return results;
 }
 
-async function main() {
+export async function main(touchOnly = false, phoneCheck) {
 	const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-headless-'));
-	const { server, origin } = await startStaticServer();
-	let chrome = null;
-	let browser = null;
-
-	const watchdog = setTimeout(() => {
-		console.error(`ERROR: Hard timeout (${HARD_TIMEOUT_MS}ms) exceeded.`);
-		try { chrome?.kill(); } catch {}
-		process.exit(124);
-	}, HARD_TIMEOUT_MS);
-	watchdog.unref();
-
-	try {
+	let server, chrome, browser, watchdog, chromeError;
+	let stop;
+	const interrupted = new Promise((_, reject) => {
+		stop = () => reject(new Error('Headless check interrupted'));
+		watchdog = setTimeout(() => reject(new Error(`Headless check timed out after ${HARD_TIMEOUT_MS}ms`)), HARD_TIMEOUT_MS);
+	});
+	process.once('SIGINT', stop);
+	process.once('SIGTERM', stop);
+	const run = async () => {
+		const local = await startStaticServer(phoneCheck?.shell);
+		server = local.server;
+		const { origin } = local;
 		chrome = spawn(CHROME_BIN, [
 			'--headless=new',
 			'--mute-audio',
+			'-no-grab',
+			'--remote-debugging-address=127.0.0.1',
 			'--remote-debugging-port=0',
 			`--user-data-dir=${userDataDir}`,
 			'--no-first-run',
 			'--no-default-browser-check',
 			'--disable-background-networking',
+			'--no-proxy-server',
 			'--window-size=900,720',
 			'--use-angle=swiftshader',
 			'--enable-unsafe-swiftshader',
 			'about:blank',
-		], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+		], { windowsHide: true, stdio: 'ignore' });
+		chrome.on('error', error => { chromeError = error; });
 
 		const port = await waitUntil(() => {
+			if (chromeError) throw chromeError;
 			try {
 				const txt = fs.readFileSync(path.join(userDataDir, 'DevToolsActivePort'), 'utf8');
 				const first = txt.split(/\r?\n/)[0].trim();
@@ -1023,6 +1260,12 @@ async function main() {
 		const toRun = games.length ? games : ['d1', 'd2'];
 		const all = [];
 		for (const g of toRun) {
+			if (touchOnly) {
+				const res = await runGameCheck(browser, port, origin, g, true, true, phoneCheck);
+				all.push(res);
+				console.log(`PASS [${g} ${phoneCheck?.name || 'touch'}]:`, res.checks.map(c => c.name).join(', '));
+				continue;
+			}
 			const gate = await runLaunchGateCheck(browser, port, origin, g);
 			all.push(gate);
 			console.log(`PASS [${g} launch-gate]:`, gate.checks.map(c => c.name).join(', '));
@@ -1032,19 +1275,37 @@ async function main() {
 			const noGrab = await runGameCheck(browser, port, origin, g, true);
 			all.push(noGrab);
 			console.log(`PASS [${g} -no-grab]:`, noGrab.checks.map(c => c.name).join(', '));
+			const phone = await runGameCheck(browser, port, origin, g, true, true, phoneMenuCheck);
+			all.push(phone);
+			console.log(`PASS [${g} phone menus]:`, phone.checks.map(c => c.name).join(', '));
 		}
 		console.log('ALL HEADLESS CHECKS PASSED:', JSON.stringify(all, null, 2));
+	};
+	try {
+		await Promise.race([run(), interrupted]);
 	} finally {
 		clearTimeout(watchdog);
-		try { browser?.close(); } catch {}
-		try { chrome?.kill(); } catch {}
-		server.close();
-		await wait(300);
-		try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+		process.removeListener('SIGINT', stop);
+		process.removeListener('SIGTERM', stop);
+		server?.close();
+		server?.closeAllConnections();
+		if (browser)
+			await Promise.race([browser.send('Browser.close').catch(() => {}), wait(500)]);
+		if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+			if (process.platform === 'win32')
+				spawnSync('taskkill.exe', ['/PID', String(chrome.pid), '/T', '/F'], {stdio: 'ignore', windowsHide: true, timeout: 5000});
+			chrome.kill();
+		}
+		browser?.close();
+		if (path.dirname(userDataDir) === path.resolve(os.tmpdir())) {
+			try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+		}
 	}
 }
 
-main().catch(err => {
-	console.error(err);
-	process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	main().catch(err => {
+		console.error(err);
+		process.exit(1);
+	});
+}

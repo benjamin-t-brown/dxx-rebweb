@@ -1,0 +1,31 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-12-12T07:20:00Z"},
+  "title": "DXX-RebWeb Phone Controls Mockup",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 844, "h": 390, "title": "In game: phone landscape (844×390)", "radius": 36},
+    "Portrait.dc.html": {"x": 924, "y": 0, "w": 390, "h": 844, "title": "Portrait: rotate prompt (390×844)", "radius": 36}
+  },
+  "order": ["Main.dc.html", "Portrait.dc.html"],
+  "notes": {
+    "controls": {
+      "x": 0, "y": 470, "w": 400, "size": "s", "fill": "teal",
+      "text": "Controls (landscape)\n• Left stick: forward / back (vertical), slide left / right (horizontal). Analog: the further you push, the faster.\n• Below the left stick: Slide Up and Slide Down (hold).\n• Top-left / top-right corners: hold to bank left / bank right.\n• Right stick: look (pitch / turn), like the mouse.\n• Under the right stick: Fire Primary (big) and Fire Secondary. Hold to keep firing.\n• Burner (left of the right stick): hold for afterburner.\n• Bottom middle: Menu (Esc), above the game's own status bar, condensed. Tap its primary box to cycle primaries, its secondary box to cycle secondaries.\n• HUD: status bar only (no cockpit art, no full-screen HUD)."
+    },
+    "open": {
+      "x": 444, "y": 470, "w": 400, "size": "s", "fill": "orange",
+      "text": "Open questions\n• None. All answered (see Decided)."
+    },
+    "decided": {
+      "x": 0, "y": 900, "w": 400, "size": "s", "fill": "green",
+      "text": "Decided\n• No gyro aiming.\n• Bluetooth gamepad support: backlog, not this phase.\n• No weapon-cycle buttons: the status bar's weapon boxes are the cycle buttons.\n• Slide up / down: two buttons below the left stick.\n• Automap: an entry in the Menu (Esc) menu.\n• Flare, bomb, rear view: omitted for now.\n• Look stick: joystick style (hold off-centre = keep turning).\n• Controls fade to ~35% opacity when not touched.\n• Status bar: the game's own (C++) status bar, drawn compact and centred between the sticks; the 3D view fills the screen behind it.\n• Portrait: the game keeps rendering behind a translucent rotate prompt."
+    },
+    "portrait": {
+      "x": 924, "y": 924, "w": 390, "size": "s", "fill": "blue",
+      "text": "Portrait: the game keeps rendering behind a translucent scrim with the rotate prompt on top; touch controls are hidden and the ship holds still until the phone is turned. The server browser and lobby still work in portrait (the mobile pass); only the running game needs landscape."
+    }
+  },
+  "designSystems": []
+}

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=844">
+<title>Phone landscape controls (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;700&amp;family=Noto+Sans:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#1dd2b5}a:hover{color:#7fffd4}
+</style>
+</head>
+<body>
+<div style="position: relative; width: 844px; height: 390px; overflow: hidden; background: #05070b; font-family: 'Noto Sans', sans-serif; color: #ddd">
+
+<!-- Game view: a mine corridor in perspective -->
+<svg viewBox="0 0 844 390" width="844" height="390" style="position: absolute; inset: 0">
+<defs>
+<linearGradient id="wall" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="wallR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#3a2c22"/><stop offset="1" stop-color="#15110e"/></linearGradient>
+<linearGradient id="ceil" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2a30"/><stop offset="1" stop-color="#121216"/></linearGradient>
+<linearGradient id="floor" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2e2a24"/><stop offset="1" stop-color="#110f0d"/></linearGradient>
+</defs>
+<polygon points="0,0 844,0 520,120 324,120" fill="url(#ceil)"/>
+<polygon points="0,390 844,390 520,230 324,230" fill="url(#floor)"/>
+<polygon points="0,0 324,120 324,230 0,390" fill="url(#wall)"/>
+<polygon points="844,0 520,120 520,230 844,390" fill="url(#wallR)"/>
+<rect x="324" y="120" width="196" height="110" fill="#07080a"/>
+<rect x="392" y="150" width="60" height="50" fill="#1a3a4a" opacity="0.7"/>
+<g stroke="#5a4a3a" stroke-width="1" opacity="0.5">
+<line x1="162" y1="60" x2="162" y2="310"/><line x1="682" y1="60" x2="682" y2="310"/>
+<line x1="250" y1="92" x2="250" y2="264"/><line x1="594" y1="92" x2="594" y2="264"/>
+</g>
+<circle cx="610" cy="176" r="10" fill="#ffb020" opacity="0.85"/>
+<circle cx="610" cy="176" r="18" fill="none" stroke="#ffb020" stroke-width="1" opacity="0.4"/>
+<!-- Reticle -->
+<g stroke="#39e6a0" stroke-width="2" fill="none" opacity="0.9">
+<path d="M410 166 L404 166 M434 166 L440 166 M422 154 L422 148 M422 178 L422 184"/>
+<circle cx="422" cy="166" r="4"/>
+</g>
+</svg>
+
+<!-- Bank zones: top corners -->
+<div style="position: absolute; left: 0; top: 0; width: 132px; height: 84px; border-bottom-right-radius: 28px; background: rgba(29, 210, 181, 0.10); border-right: 1px dashed rgba(29, 210, 181, 0.55); border-bottom: 1px dashed rgba(29, 210, 181, 0.55); display: flex; align-items: center; justify-content: center; gap: 6px; color: #7fffd4; font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+BANK L
+</div>
+<div style="position: absolute; right: 0; top: 0; width: 132px; height: 84px; border-bottom-left-radius: 28px; background: rgba(29, 210, 181, 0.10); border-left: 1px dashed rgba(29, 210, 181, 0.55); border-bottom: 1px dashed rgba(29, 210, 181, 0.55); display: flex; align-items: center; justify-content: center; gap: 6px; color: #7fffd4; font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+BANK R
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+</div>
+
+<!-- Menu (Esc): bottom middle, just above the status bar -->
+<div style="position: absolute; left: 398px; top: 270px; width: 48px; height: 36px; border-radius: 18px; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.55); display: flex; align-items: center; justify-content: center; color: #eee">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+</div>
+
+<!-- Left stick: move -->
+<div style="position: absolute; left: 34px; top: 136px; width: 152px; height: 152px; border-radius: 50%; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.28); box-sizing: border-box">
+<div style="position: absolute; left: 0; right: 0; top: 8px; text-align: center; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #bbb">FWD</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.1em; color: #bbb">BACK</div>
+<div style="position: absolute; left: 6px; top: 50%; margin-top: -6px; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #bbb">SL</div>
+<div style="position: absolute; right: 6px; top: 50%; margin-top: -6px; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #bbb">SR</div>
+<div style="position: absolute; left: 46px; top: 34px; width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #f2f4f8, #8a8f9a 60%, #4a4e58); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6)"></div>
+</div>
+<div style="position: absolute; left: 34px; top: 114px; width: 152px; text-align: center; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8fa">MOVE</div>
+
+<!-- Slide up / down: below the move stick -->
+<div style="position: absolute; left: 34px; top: 300px; width: 152px; display: flex; gap: 8px">
+<div style="flex: 1 1 0; height: 48px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.45); display: flex; align-items: center; justify-content: center; gap: 4px; color: #eee; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+UP
+</div>
+<div style="flex: 1 1 0; height: 48px; border-radius: 12px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.45); display: flex; align-items: center; justify-content: center; gap: 4px; color: #eee; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg>
+DOWN
+</div>
+</div>
+
+<!-- Right stick: look -->
+<div style="position: absolute; left: 666px; top: 126px; width: 136px; height: 136px; border-radius: 50%; background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.28); box-sizing: border-box">
+<div style="position: absolute; left: 42px; top: 42px; width: 52px; height: 52px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #f2f4f8, #8a8f9a 60%, #4a4e58); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6)"></div>
+</div>
+<div style="position: absolute; left: 666px; top: 104px; width: 136px; text-align: center; font: 700 13px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8fa">LOOK</div>
+
+<!-- Afterburner: right side, left of the look stick -->
+<div style="position: absolute; left: 594px; top: 196px; width: 62px; height: 62px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(74, 163, 255, 0.5), rgba(20, 60, 120, 0.45)); border: 2px solid #4aa3ff; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #fff; font: 700 11px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em; text-align: center">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7z"/></svg>
+BURNER
+</div>
+
+<!-- Fire buttons under the right stick -->
+<div style="position: absolute; left: 646px; top: 284px; width: 84px; height: 84px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255, 170, 24, 0.55), rgba(212, 74, 0, 0.45)); border: 2px solid #ffaa18; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 14px/1.05 'Rajdhani', sans-serif; letter-spacing: 0.06em; text-align: center">FIRE<br>PRIMARY</div>
+<div style="position: absolute; left: 744px; top: 294px; width: 70px; height: 70px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255, 90, 90, 0.5), rgba(150, 30, 30, 0.45)); border: 2px solid #ff5a5a; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: 700 12px/1.05 'Rajdhani', sans-serif; letter-spacing: 0.06em; text-align: center">FIRE<br>SECOND</div>
+
+<!-- The game's own status bar, condensed: weapon boxes on the ends are tap targets that cycle -->
+<div style="position: absolute; left: 212px; top: 316px; width: 420px; height: 66px; box-sizing: border-box; background: linear-gradient(to bottom, #2a2b30, #15161a); border: 2px solid #4a4d56; border-radius: 4px; display: flex; align-items: stretch; gap: 4px; padding: 4px; font-family: 'Rajdhani', sans-serif">
+
+<div style="position: relative; flex: 0 0 112px; background: #000; border: 2px solid #ffb020; border-radius: 3px; box-shadow: 0 0 0 2px rgba(255, 176, 32, 0.25); display: flex; flex-direction: column; justify-content: center; padding: 0 8px; gap: 3px">
+<div style="font: 700 10px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8a8f9a">PRIMARY</div>
+<div style="font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #ffb020">LASER LVL 1</div>
+<div style="font: 600 10px/1 'Rajdhani', sans-serif; color: #888">TAP TO CYCLE</div>
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; right: 5px; top: 5px"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+</div>
+
+<div style="flex: 1 1 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 4px">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 3px">
+<div style="width: 10px; height: 38px; background: #222; border: 1px solid #444; display: flex; align-items: flex-end"><div style="width: 100%; height: 100%; background: linear-gradient(to top, #d44a00, #ffe066)"></div></div>
+<div style="font: 700 10px/1 'Rajdhani', sans-serif; color: #ffe066">100</div>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 2px">
+<div style="width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #8ad8ff, #2266aa); box-shadow: 0 0 8px rgba(74, 163, 255, 0.6)"></div>
+<div style="font: 700 10px/1 'Rajdhani', sans-serif; color: #8cf">100</div>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 3px">
+<div style="width: 10px; height: 38px; background: #222; border: 1px solid #444; display: flex; align-items: flex-end"><div style="width: 100%; height: 70%; background: linear-gradient(to top, #2266aa, #8ad8ff)"></div></div>
+<div style="font: 700 10px/1 'Rajdhani', sans-serif; color: #8cf">AB</div>
+</div>
+</div>
+
+<div style="position: relative; flex: 0 0 112px; background: #000; border: 2px solid #ff5a5a; border-radius: 3px; box-shadow: 0 0 0 2px rgba(255, 90, 90, 0.25); display: flex; flex-direction: column; justify-content: center; padding: 0 8px; gap: 3px">
+<div style="font: 700 10px/1 'Rajdhani', sans-serif; letter-spacing: 0.12em; color: #8a8f9a">SECONDARY</div>
+<div style="font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: #ff7a7a">CONCSN 4</div>
+<div style="font: 600 10px/1 'Rajdhani', sans-serif; color: #888">TAP TO CYCLE</div>
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff7a7a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; right: 5px; top: 5px"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+</div>
+
+</div>
+
+</div>
+</body>
+</html>

@@ -98,7 +98,7 @@ function fakeFS() {
 // Loads pre.js into a fresh context.  files are the Module.dxxDataFiles entries, cache the initial IndexedDB records,
 // and the returned gate(url) is the response a download waits for.  run() starts the page's preRun hook and resolves
 // once the startup has finished (its run dependency is removed).
-function loadPre(files, cache) {
+function loadPre(files, cache, configure) {
 	const idb = fakeIDB(cache);
 	const FS = fakeFS();
 	const Module = {dxxDataFiles: files, preRun: []};
@@ -120,6 +120,8 @@ function loadPre(files, cache) {
 		window: {addEventListener() {}, removeEventListener() {}, innerWidth: 800, innerHeight: 600},
 		navigator: {keyboard: {lock() { return Promise.resolve(); }, unlock() {}}},
 	};
+	if (configure)
+		configure(sandbox);
 	vm.createContext(sandbox);
 	vm.runInContext(fs.readFileSync(PRE, 'utf8'), sandbox, {filename: 'pre.js'});
 	return {
@@ -314,6 +316,130 @@ function loadPreForFlush(initial) {
 
 
 (async function () {
+	{
+		const calls = [];
+		const contexts = [];
+		let started = false;
+		let blur;
+		const {Module} = loadPre([], undefined, ({Module, window}) => {
+			Module.onRuntimeInitialized = () => { started = true; };
+			Module.dxxOnTouchContext = (context) => contexts.push(context);
+			window.addEventListener = (name, callback) => {
+				if (name === 'blur')
+					blur = callback;
+			};
+			for (const name of ['axes', 'buttons', 'cycle', 'menu', 'reset'])
+				Module['_dxx_web_touch_' + name] = (...args) => calls.push([name, ...args]);
+		});
+		const {axes, buttons, cycle, menu, reset} = Module.dxxTouch;
+		axes(1, 0, 0, 0, 0, 0);
+		buttons(1);
+		cycle(1);
+		menu();
+		reset();
+		assert.deepStrictEqual(calls, [], 'no exports called before runtime initialization');
+		Module.onRuntimeInitialized();
+		assert.ok(started, 'preserves the embedding page startup callback');
+		axes(1, -0.5, 0.3, 0.2, -1, 0);
+		buttons(7);
+		cycle(1);
+		menu();
+		reset();
+		Module.dxxSetTouchSuspended(true);
+		buttons(1);
+		menu();
+		Module.dxxSetTouchSuspended(false);
+		blur();
+		assert.deepStrictEqual(calls, [
+			['axes', 1, -0.5, 0.3, 0.2, -1, 0], ['buttons', 7], ['cycle', 1], ['menu'],
+			['reset'], ['reset'], ['reset'],
+		]);
+		Module.dxxSetTouchContext('flight');
+		await Promise.resolve();
+		Module.dxxSetTouchContext('menu');
+		Module.dxxSetTouchContext('automap');
+		await Promise.resolve();
+		Module.dxxSetTouchContext('menu');
+		await Promise.resolve();
+		assert.deepStrictEqual(contexts, ['flight', 'automap', 'menu']);
+		Module.onExit(0);
+		buttons(1);
+		assert.strictEqual(calls.length, 7, 'no exports called after runtime exit');
+	}
+	{
+		const listeners = new Map();
+		let requests = 0, releases = 0, blocked = false;
+		const canvas = {requestPointerLock() { requests++; }};
+		const env = loadPre([], undefined, ({document, Module}) => {
+			Module.canvas = canvas;
+			document.addEventListener = (name, callback) => {
+				if (!listeners.has(name))
+					listeners.set(name, []);
+				listeners.get(name).push(callback);
+			};
+			document.exitPointerLock = () => { releases++; document.pointerLockElement = null; };
+		});
+		const dispatch = (type) => {
+			blocked = false;
+			for (const callback of listeners.get(type) || [])
+				callback({target: canvas, stopPropagation() { blocked = true; }});
+			return blocked;
+		};
+		const {Module} = env;
+		Module.dxxSetPointerLockWanted(true);
+		Module.dxxTouchMode = true;
+		dispatch('click');
+		assert.strictEqual(requests, 0, 'touch clicks skip pointer lock');
+		Module.dxxTouchMode = false;
+		dispatch('click');
+		assert.strictEqual(requests, 1, 'mouse clicks still request pointer lock');
+		env.sandbox.document.pointerLockElement = canvas;
+		Module.dxxTouchMode = true;
+		Module.dxxOnTouchModeChange(true);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.strictEqual(releases, 1, 'switching to touch releases an existing lock');
+		assert.strictEqual(dispatch('touchmove'), false);
+		Module.dxxTouchSuspended = true;
+		for (const type of ['touchstart', 'touchmove', 'mousedown', 'mousemove'])
+			assert.strictEqual(dispatch(type), true, type + ' stays out of SDL while suspended');
+		assert.strictEqual(dispatch('mouseup'), false, 'releases can clear previous input');
+		assert.strictEqual(dispatch('touchend'), false);
+	}
+	{
+		const calls = [];
+		let touchEnd;
+		const canvas = {
+			width: 800, height: 400,
+			getBoundingClientRect: () => ({left: 20, top: 40, width: 400, height: 200}),
+		};
+		const {Module} = loadPre([], undefined, ({document, Module}) => {
+			document.addEventListener = (name, callback) => {
+				if (name === 'touchend')
+					touchEnd = callback;
+			};
+			Module.canvas = canvas;
+			Module.ccall = (name, result, types, [value]) => calls.push([name, value]);
+			Module._dxx_web_text_entry_cancel = () => calls.push(['cancel']);
+			Module._dxx_web_text_entry_tap = (...coords) => calls.push(['tap', ...coords]);
+		});
+		const tap = () => touchEnd({target: canvas, touches: [], changedTouches: [{clientX: 120, clientY: 90}]});
+		Module.dxxTouchMode = true;
+		tap();
+		Module.dxxTextEntry.commit('Before startup');
+		Module.onRuntimeInitialized();
+		Module.dxxTouchMode = false;
+		tap();
+		Module.dxxTouchMode = true;
+		Module.dxxTouchSuspended = true;
+		tap();
+		Module.dxxTouchSuspended = false;
+		tap();
+		Module.dxxTextEntry.commit('Checkpoint');
+		Module.dxxOnTouchModeChange(false);
+		assert.deepStrictEqual(calls, [
+			['tap', 200, 100], ['dxx_web_text_entry_commit', 'Checkpoint'], ['cancel'],
+		]);
+	}
 	// Control: with no retail cached, the demo downloads are stored in IndexedDB and written to /data in memory.
 	{
 		const env = loadPre(demoFiles(['descent.hog']), []);

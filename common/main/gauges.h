@@ -30,6 +30,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "fwd-object.h"
 #include "kconfig.h"
 #include "game.h"
+#ifdef __EMSCRIPTEN__
+#include "statusbar_layout.h"
+#endif
 
 //from gauges.c
 
@@ -78,8 +81,15 @@ extern std::array<bitmap_index, MAX_GAUGE_BMS> Gauges_hires;    // hires gauges
 void add_points_to_score(player_info &, unsigned points, game_mode_flags);
 void add_bonus_points_to_score(player_info &, unsigned points, game_mode_flags);
 void render_gauges(grs_canvas &, game_mode_flags game_mode);
+#ifdef __EMSCRIPTEN__
+bool compact_status_bar_enabled();
+status_bar_layout get_compact_status_bar_layout(const grs_canvas &);
+int draw_compact_status_bar(grs_canvas &, const status_bar_layout &);
+void render_compact_status_bar_gauges(grs_canvas &, game_mode_flags, const status_bar_layout &);
+void report_status_bar_layout(const grs_canvas *, const status_bar_layout *compact = nullptr);
+#endif
 void init_gauges(void);
-void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &, const object &, const control_info &Controls, game_mode_flags);     // draw all the HUD stuff
+void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &hud, grs_canvas &view, const object &, const control_info &Controls, game_mode_flags);
 void show_reticle(grs_canvas &canvas, const player_info &, reticle_type, int secondary_display);
 void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &, game_mode_flags);
 }

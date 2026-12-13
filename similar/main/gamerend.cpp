@@ -26,6 +26,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <memory>
 #include "timer.h"
 #include "pstypes.h"
 #include "console.h"
@@ -88,7 +89,7 @@ static void game_draw_marker_message(grs_canvas &canvas)
 }
 #endif
 
-static void update_cockpits(grs_canvas &);
+static void update_cockpits(grs_canvas &, bool compact_status_bar);
 }
 }
 
@@ -434,7 +435,7 @@ static void draw_spectator_hud(grs_canvas &canvas)
 		"[ / ] cycle player    V free-fly/follow    F7 scoreboard    Automap key for map");
 }
 
-static void game_draw_hud_stuff(const d_robot_info_array &Robot_info, grs_canvas &canvas, const control_info &Controls)
+static void game_draw_hud_stuff(const d_robot_info_array &Robot_info, grs_canvas &canvas, grs_canvas &view, const control_info &Controls)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
@@ -482,7 +483,7 @@ static void game_draw_hud_stuff(const d_robot_info_array &Robot_info, grs_canvas
 	 * camera placeholder's empty energy/inventory.  The compact spectator HUD
 	 * above shows the followed player's shields, score and kills instead. */
 	if (!multi_spectator_active())
-		draw_hud(Robot_info, canvas, get_local_plrobj(), Controls, Game_mode);
+		draw_hud(Robot_info, canvas, view, get_local_plrobj(), Controls, Game_mode);
 
 	if (Newdemo_state == ND_STATE_PLAYBACK)
 		Game_mode = previous_game_mode;
@@ -888,26 +889,53 @@ void game_render_frame_mono(const d_robot_info_array &Robot_info, const control_
 	}
 	}
 	gr_set_default_canvas();
+	auto &view = Screen_3d_window;
+	grs_canvas *hud = std::addressof(view);
+#ifdef __EMSCRIPTEN__
+	grs_subcanvas compact_hud;
+#endif
 	{
 	auto &canvas = *grd_curcanv;
-	update_cockpits(canvas);
+	const auto mode = PlayerCfg.CockpitMode[1];
+	const bool show_gauges = !multi_spectator_active() &&
+		(mode == cockpit_mode_t::full_cockpit || mode == cockpit_mode_t::status_bar);
+	const auto gauge_game_mode = Newdemo_state == ND_STATE_PLAYBACK ? Newdemo_game_mode : Game_mode;
+#ifdef __EMSCRIPTEN__
+	if (mode == cockpit_mode_t::status_bar && compact_status_bar_enabled())
+	{
+		update_cockpits(canvas, true);
+		const auto layout = get_compact_status_bar_layout(canvas);
+		const auto bar_top = draw_compact_status_bar(canvas, layout);
+		if (show_gauges)
+			render_compact_status_bar_gauges(canvas, gauge_game_mode, layout);
+		report_status_bar_layout(show_gauges ? std::addressof(canvas) : nullptr, &layout);
+		gr_init_sub_canvas(compact_hud, view, 0, 0, view.cv_bitmap.bm_w, bar_top);
+		hud = std::addressof(compact_hud);
+	}
+	else
+#endif
+	{
+		update_cockpits(canvas, false);
+		if (show_gauges)
+			render_gauges(canvas, gauge_game_mode);
 
-	if (!multi_spectator_active() &&
-		(PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit || PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar))
-		render_gauges(canvas, Newdemo_state == ND_STATE_PLAYBACK ? Newdemo_game_mode : Game_mode);
+#ifdef __EMSCRIPTEN__
+		report_status_bar_layout(mode == cockpit_mode_t::status_bar && show_gauges ? std::addressof(canvas) : nullptr);
+#endif
+	}
 	}
 
 	if (!no_draw_hud) {
 #if DXX_USE_STEREOSCOPIC_RENDER
 		if (VR_stereo != StereoFormat::None)
 		{
-			game_draw_hud_stuff(Robot_info, VR_hud_left, Controls);
-			game_draw_hud_stuff(Robot_info, VR_hud_right, Controls);
+			game_draw_hud_stuff(Robot_info, VR_hud_left, VR_hud_left, Controls);
+			game_draw_hud_stuff(Robot_info, VR_hud_right, VR_hud_right, Controls);
 		}
 		else
 #endif
 		{
-			game_draw_hud_stuff(Robot_info, Screen_3d_window, Controls);
+			game_draw_hud_stuff(Robot_info, *hud, view, Controls);
 		}
 	}
 
@@ -962,7 +990,7 @@ namespace dsx {
 namespace {
 
 // This actually renders the new cockpit onto the screen.
-static void update_cockpits(grs_canvas &canvas)
+static void update_cockpits(grs_canvas &canvas, const bool compact_status_bar)
 {
 	const auto raw_cockpit_mode{PlayerCfg.CockpitMode[1]};
 	const auto cp_idx{
@@ -993,6 +1021,8 @@ static void update_cockpits(grs_canvas &canvas)
 			break;
 	
 		case cockpit_mode_t::status_bar:
+			if (compact_status_bar)
+				break;
 			{
 				const auto bi{cockpit_bitmap[cp_idx]};
 				PIGGY_PAGE_IN(bi);

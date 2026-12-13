@@ -66,6 +66,9 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "compiler-range_for.h"
 #include "d_levelstate.h"
 #include <utility>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 using std::min;
 
@@ -648,6 +651,13 @@ struct hud_draw_context_xyscale
 
 struct hud_draw_context_hs_mr : hud_draw_context_mr, hud_draw_context_xyscale
 {
+#ifdef __EMSCRIPTEN__
+	constexpr hud_draw_context_hs_mr(grs_canvas &c, double scale) :
+		hud_draw_context_mr{c, local_multires_gauge_graphic{gauge_screen_resolution::low}},
+		hud_draw_context_xyscale{hud_x_scale_float{scale}, hud_y_scale_float{scale}}
+	{
+	}
+#endif
 #if DXX_USE_OGL
 	constexpr hud_draw_context_hs_mr(grs_canvas &c, const unsigned screen_width, const unsigned screen_height, const local_multires_gauge_graphic multires_gauge_graphic) :
 		hud_draw_context_mr{c, multires_gauge_graphic},
@@ -3126,7 +3136,7 @@ static void sb_draw_energy_bar(const hud_draw_context_hs_mr hudctx, const unsign
 #elif DXX_BUILD_DESCENT == 2
 	unsigned y = SB_ENERGY_GAUGE_Y + SB_ENERGY_GAUGE_H - GAME_FONT->ft_h - (GAME_FONT->ft_h / 4);
 #endif
-	gr_printf(canvas, *canvas.cv_font, (grd_curscreen->get_screen_width() / 3) - (ew / 2), hudctx.yscale(y), "%d", energy);
+	gr_printf(canvas, *canvas.cv_font, (canvas.cv_bitmap.bm_w / 3) - (ew / 2), hudctx.yscale(y), "%d", energy);
 }
 
 #if DXX_BUILD_DESCENT == 2
@@ -3175,7 +3185,7 @@ static void sb_draw_shield_num(const hud_draw_context_hs_mr hudctx, const unsign
 	auto &game_font = *GAME_FONT;
 	const auto sw = gr_get_string_size(game_font, get_gauge_width_string(shield)).width;
 	auto &multires_gauge_graphic = hudctx.multires_gauge_graphic;
-	gr_printf(canvas, game_font, (grd_curscreen->get_screen_width() / 2.266) - (sw / 2), hudctx.yscale(SB_SHIELD_NUM_Y), "%d", shield);
+	gr_printf(canvas, game_font, (canvas.cv_bitmap.bm_w / 2.266) - (sw / 2), hudctx.yscale(SB_SHIELD_NUM_Y), "%d", shield);
 }
 
 static void sb_draw_shield_bar(const hud_draw_context_hs_mr hudctx, const int shield)
@@ -3812,7 +3822,7 @@ void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, co
 }
 
 //draw all the things on the HUD
-void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &canvas, const object &plrobj, const control_info &Controls, const game_mode_flags Game_mode)
+void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &canvas, grs_canvas &view, const object &plrobj, const control_info &Controls, const game_mode_flags Game_mode)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vcobjptr = Objects.vcptr;
@@ -3877,7 +3887,7 @@ void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &canvas, const ob
 	//	Show other stuff if not in rearview or letterbox.
 	if (!Rear_view && PlayerCfg.CockpitMode[1] != cockpit_mode_t::rear_view)
 	{
-		show_HUD_names(Robot_info, canvas, Game_mode);
+		show_HUD_names(Robot_info, view, Game_mode);
 
 		if (PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar || PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_screen)
 			hud_show_homing_warning(canvas, player_info.homing_object_dist);
@@ -3935,13 +3945,13 @@ void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &canvas, const ob
 		if (+(Game_mode & GM_MULTI) && Show_kill_list != show_kill_list_mode::None)
 			hud_show_kill_list(vcobjptr, canvas, Game_mode);
 		if (PlayerCfg.CockpitMode[1] != cockpit_mode_t::letterbox)
-			show_reticle(canvas, player_info, PlayerCfg.ReticleType, 1);
+			show_reticle(view, player_info, PlayerCfg.ReticleType, 1);
 		if (PlayerCfg.CockpitMode[1] != cockpit_mode_t::letterbox && Newdemo_state != ND_STATE_PLAYBACK && PlayerCfg.MouseFlightSim && PlayerCfg.MouseFSIndicator)
 		{
-			const auto gwidth = canvas.cv_bitmap.bm_w;
-			const auto gheight = canvas.cv_bitmap.bm_h;
+			const auto gwidth = view.cv_bitmap.bm_w;
+			const auto gheight = view.cv_bitmap.bm_h;
 			auto &raw_mouse_axis = Controls.raw_mouse_axis;
-			show_mousefs_indicator(canvas, raw_mouse_axis[0], raw_mouse_axis[1], raw_mouse_axis[2], gwidth / 2, gheight / 2, gheight / 4);
+			show_mousefs_indicator(view, raw_mouse_axis[0], raw_mouse_axis[1], raw_mouse_axis[2], gwidth / 2, gheight / 2, gheight / 4);
 		}
 	}
 
@@ -3955,8 +3965,9 @@ void draw_hud(const d_robot_info_array &Robot_info, grs_canvas &canvas, const ob
 }
 
 //print out some player statistics
-void render_gauges(grs_canvas &canvas, const game_mode_flags Game_mode)
+static void render_gauges_impl(const hud_draw_context_hs_mr hudctx, const game_mode_flags Game_mode)
 {
+	auto &canvas = hudctx.canvas;
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vmobjptr = Objects.vmptr;
 	auto &plrobj = multi_spectator_active() ? multi_spectator_hud_object() : get_local_plrobj();
@@ -3979,8 +3990,7 @@ void render_gauges(grs_canvas &canvas, const game_mode_flags Game_mode)
 			newdemo_record_homing_distance(homing_object_dist);
 	}
 
-	const local_multires_gauge_graphic multires_gauge_graphic{};
-	const hud_draw_context_hs_mr hudctx(canvas, grd_curscreen->get_screen_width(), grd_curscreen->get_screen_height(), multires_gauge_graphic);
+	auto &multires_gauge_graphic = hudctx.multires_gauge_graphic;
 	draw_weapon_boxes(hudctx, player_info);
 	if (PlayerCfg.CockpitMode[1] == cockpit_mode_t::full_cockpit)
 	{
@@ -4046,7 +4056,8 @@ void render_gauges(grs_canvas &canvas, const game_mode_flags Game_mode)
 		}
 		draw_keys_state(hudctx, player_info.powerup_flags).draw_all_statusbar_keys();
 
-		const auto is_multiplayer{+(Game_mode & GM_MULTI)}; sb_show_lives(hudctx, HUD_SCALE_AR(grd_curscreen->get_screen_width(), grd_curscreen->get_screen_height(), hudctx.multires_gauge_graphic), player_info, is_multiplayer);
+		const auto is_multiplayer{+(Game_mode & GM_MULTI)};
+		sb_show_lives(hudctx, HUD_SCALE_AR(hudctx.xscale, hudctx.yscale), player_info, is_multiplayer);
 		const auto is_multiplayer_non_cooperative{is_multiplayer && !(Game_mode & GM_MULTI_COOP)};
 		sb_show_score(hudctx, player_info, is_multiplayer_non_cooperative);
 
@@ -4060,6 +4071,85 @@ void render_gauges(grs_canvas &canvas, const game_mode_flags Game_mode)
 		draw_player_ship(hudctx, player_info, cloak, SB_SHIP_GAUGE_X, SB_SHIP_GAUGE_Y);
 #endif
 }
+
+void render_gauges(grs_canvas &canvas, const game_mode_flags game_mode)
+{
+	render_gauges_impl({canvas, grd_curscreen->get_screen_width(), grd_curscreen->get_screen_height(), {}}, game_mode);
+}
+
+#ifdef __EMSCRIPTEN__
+bool compact_status_bar_enabled()
+{
+	return EM_ASM_INT({ return Module.dxxWebSettings?.statusBarCompact === 1; });
+}
+
+static grs_bitmap &compact_status_bar_bitmap()
+{
+	const auto index = cockpit_bitmap[cockpit_bitmap_index::status_bar];
+	PIGGY_PAGE_IN(index);
+	return GameBitmaps[index];
+}
+
+status_bar_layout get_compact_status_bar_layout(const grs_canvas &canvas)
+{
+	return make_compact_status_bar_layout(canvas.cv_bitmap.bm_w, canvas.cv_bitmap.bm_h, compact_status_bar_bitmap().bm_h);
+}
+
+int draw_compact_status_bar(grs_canvas &canvas, const status_bar_layout &layout)
+{
+	auto &bitmap = compact_status_bar_bitmap();
+	const auto bar = layout.map_box(0, status_bar_base_height - bitmap.bm_h, status_bar_art_width, status_bar_base_height);
+	ogl_ubitmapm_cs(canvas, bar.x, bar.y, bar.w, bar.h, bitmap, 255);
+	return bar.y;
+}
+
+void render_compact_status_bar_gauges(grs_canvas &canvas, const game_mode_flags game_mode, const status_bar_layout &layout)
+{
+	const auto area = layout.map_box(0, 0, status_bar_art_width, status_bar_base_height);
+	grs_subcanvas gauges;
+	gr_init_sub_canvas(gauges, canvas, area.x, area.y, area.w, area.h);
+
+	const auto saved_x = FNTScaleX;
+	const auto saved_y = FNTScaleY;
+	// The chosen game font may be a high-resolution variant of the small font.
+	const auto font_scale = static_cast<float>(layout.scale_x) * std::min(1.f, 6.f / GAME_FONT->ft_h);
+	FNTScaleX.reset(font_scale);
+	FNTScaleY.reset(font_scale);
+	render_gauges_impl({gauges, layout.scale_x}, game_mode);
+	FNTScaleX = saved_x;
+	FNTScaleY = saved_y;
+}
+
+static status_bar_rect map_status_bar_weapon_box(const status_bar_layout &layout, const gauge_screen_resolution resolution, const gauge_inset_window_view view)
+{
+	const auto &box = gauge_boxes[resolution][view][gauge_hud_type::statusbar];
+	return layout.map_box(box.left, box.top, box.right + 1, box.bot + 1);
+}
+
+void report_status_bar_layout(const grs_canvas *canvas, const status_bar_layout *compact)
+{
+	if (!canvas)
+	{
+		EM_ASM({ Module.dxxSetStatusBarLayout(null); });
+		return;
+	}
+
+	const local_multires_gauge_graphic resolution = compact
+		? local_multires_gauge_graphic{gauge_screen_resolution::low}
+		: local_multires_gauge_graphic{};
+	const auto w = canvas->cv_bitmap.bm_w;
+	const auto h = canvas->cv_bitmap.bm_h;
+	const auto layout = compact ? *compact : status_bar_layout{0, 0, HUD_SCALE_X(w, resolution).get(), HUD_SCALE_Y(h, resolution).get()};
+	const auto p = map_status_bar_weapon_box(layout, resolution.hiresmode, gauge_inset_window_view::primary);
+	const auto s = map_status_bar_weapon_box(layout, resolution.hiresmode, gauge_inset_window_view::secondary);
+	EM_ASM({
+		Module.dxxSetStatusBarLayout({
+			primary: {x: $0, y: $1, w: $2, h: $3},
+			secondary: {x: $4, y: $5, w: $6, h: $7}
+		}, $8, $9);
+	}, p.x, p.y, p.w, p.h, s.x, s.y, s.w, s.h, w, h);
+}
+#endif
 
 //	---------------------------------------------------------------------------------------------------------
 //	Call when picked up a quad laser powerup.
@@ -4137,10 +4227,21 @@ void do_cockpit_window_view(grs_canvas &canvas, const gauge_inset_window_view wi
 		if (PlayerCfg.CockpitMode[1] != cockpit_mode_t::full_cockpit && PlayerCfg.CockpitMode[1] != cockpit_mode_t::status_bar)
 			goto abort;
 
-		auto &resbox = gauge_boxes[multires_gauge_graphic.hiresmode];
-		auto &weaponbox = resbox[win];
-		const auto box = &weaponbox[(PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar) ? gauge_hud_type::statusbar : gauge_hud_type::cockpit];
-		gr_init_sub_canvas(window_canv, canvas, hudctx.xscale(box->left), hudctx.yscale(box->top), hudctx.xscale(box->right - box->left + 1), hudctx.yscale(box->bot - box->top + 1));
+#ifdef __EMSCRIPTEN__
+		if (PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar && compact_status_bar_enabled())
+		{
+			const auto layout = get_compact_status_bar_layout(canvas);
+			const auto rect = map_status_bar_weapon_box(layout, gauge_screen_resolution::low, win);
+			gr_init_sub_canvas(window_canv, canvas, rect.x, rect.y, rect.w, rect.h);
+		}
+		else
+#endif
+		{
+			auto &resbox = gauge_boxes[multires_gauge_graphic.hiresmode];
+			auto &weaponbox = resbox[win];
+			const auto box = &weaponbox[(PlayerCfg.CockpitMode[1] == cockpit_mode_t::status_bar) ? gauge_hud_type::statusbar : gauge_hud_type::cockpit];
+			gr_init_sub_canvas(window_canv, canvas, hudctx.xscale(box->left), hudctx.yscale(box->top), hudctx.xscale(box->right - box->left + 1), hudctx.yscale(box->bot - box->top + 1));
+		}
 	}
 
 	gr_set_current_canvas(window_canv);

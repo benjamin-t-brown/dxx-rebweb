@@ -75,6 +75,10 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "config.h"
 #include "hudmsg.h"
 #include "kconfig.h"
+#ifdef __EMSCRIPTEN__
+#include "touch_input.h"
+#include <emscripten.h>
+#endif
 #include "titles.h"
 #include "gr.h"
 #include "playsave.h"
@@ -320,16 +324,17 @@ static void do_weapon_n_item_stuff(object_array &Objects, control_info &Controls
 		do_missile_firing(player_info.Secondary_weapon, plrobjidx);
 	}
 
-	if (Controls.state.cycle_primary > 0)
-	{
-		for (uint_fast32_t i = std::exchange(Controls.state.cycle_primary, 0); i--;)
-			CyclePrimary(player_info);
-	}
-	if (Controls.state.cycle_secondary > 0)
-	{
-		for (uint_fast32_t i = std::exchange(Controls.state.cycle_secondary, 0); i--;)
-			CycleSecondary(player_info);
-	}
+	unsigned primary_cycles = std::exchange(Controls.state.cycle_primary, 0);
+	unsigned secondary_cycles = std::exchange(Controls.state.cycle_secondary, 0);
+#ifdef __EMSCRIPTEN__
+	const auto [touch_primary, touch_secondary] = web_touch_take_cycles();
+	primary_cycles += touch_primary;
+	secondary_cycles += touch_secondary;
+#endif
+	for (; primary_cycles; --primary_cycles)
+		CyclePrimary(player_info);
+	for (; secondary_cycles; --secondary_cycles)
+		CycleSecondary(player_info);
 	if (Controls.state.select_weapon > 0)
 	{
 		const auto select_weapon = std::exchange(Controls.state.select_weapon, 0) - 1;
@@ -808,6 +813,13 @@ static int select_next_window_function(const gauge_inset_window_view w)
 }
 #endif
 
+static bool may_open_automap()
+{
+	const auto &center = LevelUniqueObjectState.ControlCenterState;
+	return Player_dead_state != player_dead_state::no ||
+		!(+(Game_mode & GM_MULTI) && center.Control_center_destroyed && center.Countdown_seconds_left < 10);
+}
+
 //this is for system-level keys, such as help, etc.
 //returns 1 if screen changed
 static window_event_result HandleSystemKey(const int key, const d_event::source source)
@@ -825,13 +837,27 @@ static window_event_result HandleSystemKey(const int key, const d_event::source 
 				const bool allow_saveload{!(Game_mode & GM_MULTI) || (+(Game_mode & GM_MULTI_COOP) && Player_num == 0)};
 #ifdef __EMSCRIPTEN__
 				const char *const fullscreen_label = gr_check_fullscreen() ? "Exit Fullscreen" : "Enter Fullscreen";
-				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label, "Abort Game") : nm_messagebox_tie("Resume", TXT_OPTIONS_, fullscreen_label, "Abort Game"), menu_subtitle{"Game Menu"});
-				if (choice == (allow_saveload ? 4 : 2))
+				const bool touch_mode = EM_ASM_INT({ return !!Module.dxxTouchMode; });
+				const auto choices = touch_mode
+					? (allow_saveload ? nm_messagebox_tie("Resume", "Automap", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label, "Abort Game")
+					                  : nm_messagebox_tie("Resume", "Automap", TXT_OPTIONS_, fullscreen_label, "Abort Game"))
+					: (allow_saveload ? nm_messagebox_tie("Resume", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, fullscreen_label, "Abort Game")
+					                  : nm_messagebox_tie("Resume", TXT_OPTIONS_, fullscreen_label, "Abort Game"));
+				const auto selected = nm_messagebox_str(menu_title{nullptr}, choices, menu_subtitle{"Game Menu"});
+				if (touch_mode && selected == 1)
+				{
+					if (may_open_automap())
+						do_automap();
+					return window_event_result::handled;
+				}
+				const auto choice = selected - (touch_mode && selected > 1);
+				const int fullscreen_choice{allow_saveload ? 4 : 2};
+				if (choice == fullscreen_choice)
 				{
 					gr_toggle_fullscreen();
 					return window_event_result::handled;
 				}
-				const int abort_choice{allow_saveload ? 5 : 3};
+				const int abort_choice{fullscreen_choice + 1};
 #else
 				const auto choice = nm_messagebox_str(menu_title{nullptr}, allow_saveload ? nm_messagebox_tie("Resume", TXT_OPTIONS_, "Save Game...", TXT_LOAD_GAME, "Abort Game") : nm_messagebox_tie("Resume", TXT_OPTIONS_, "Abort Game"), menu_subtitle{"Game Menu"});
 				const int abort_choice{allow_saveload ? 4 : 2};
@@ -2229,7 +2255,6 @@ static void play_test_sound()
 
 window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, const d_event &event, control_info &Controls)
 {
-	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 	auto &Objects = LevelUniqueObjectState.Objects;
 	int key;
 	static ubyte exploding_flag=0;
@@ -2274,6 +2299,11 @@ window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSha
 	}
 
 	Player_fired_laser_this_frame=object_none;
+
+#ifdef __EMSCRIPTEN__
+	if (web_touch_take_menu())
+		return HandleSystemKey(KEY_ESC, {});
+#endif
 
 	if (Player_dead_state == player_dead_state::exploded)
 	{
@@ -2382,7 +2412,7 @@ window_event_result ReadControls(const d_level_shared_robot_info_state &LevelSha
 		if ( Controls.state.automap )
 		{
 			Controls.state.automap = 0;
-			if (Player_is_dead != player_dead_state::no || !(+(Game_mode & GM_MULTI) && LevelUniqueControlCenterState.Control_center_destroyed && LevelUniqueControlCenterState.Countdown_seconds_left < 10))
+			if (may_open_automap())
 			{
 				do_automap();
 				return window_event_result::handled;

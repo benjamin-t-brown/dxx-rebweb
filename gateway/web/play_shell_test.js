@@ -1946,7 +1946,8 @@ const docListeners = {};
 const doc = {
 	title: '', getElementById: el, createElement: (t) => Object.assign(new El('new-' + Math.random()), {tag: t}),
 	querySelectorAll: (sel) => (lists[sel] ? lists[sel] : queryAll(allRoots(), sel)), addEventListener: (n, f) => { docListeners[n] = f; },
-	body: Object.assign(el('body'), {classList: {add: (c) => { bodyClasses.add(c); calls.push('body+' + c); }, remove: (c) => { bodyClasses.delete(c); }, toggle() {}, contains: (c) => bodyClasses.has(c)}}),
+	body: Object.assign(el('body'), {classList: {add: (c) => { bodyClasses.add(c); calls.push('body+' + c); }, remove: (c) => { bodyClasses.delete(c); },
+		toggle: (c, on) => on ? bodyClasses.add(c) : bodyClasses.delete(c), contains: (c) => bodyClasses.has(c)}}),
 };
 // The tab's session store: a booted room's host token lives here.
 const sessionMap = new Map();
@@ -2802,7 +2803,29 @@ async function mapShellChecks() {
 }
 
 // Loads the shell in the order index.html does; the boot script runs last.
+assert.ok(html.indexOf('/touch_controls.js') >= 0 && html.indexOf('/touch_controls.js') < html.indexOf('/shell.js'));
+vm.runInContext(read('touch_controls.js'), sandbox, {filename: 'touch_controls.js'});
 vm.runInContext(read('shell.js'), sandbox, {filename: 'shell.js'});
+{
+	const {isPhone} = sandbox.DxxShell;
+	const coarse = (query) => {
+		assert.strictEqual(query, '(pointer: coarse)');
+		return {matches: true};
+	};
+	const fine = () => ({matches: false});
+	for (const screen of [{width: 390, height: 844}, {width: 844, height: 390}, {width: 540, height: 900}]) {
+		assert.strictEqual(isPhone(coarse, screen), true);
+		assert.strictEqual(isPhone(fine, screen), false);
+	}
+	assert.strictEqual(isPhone(coarse, {width: 900, height: 541}), false);
+	for (const game of ['d1', 'd2']) {
+		const mode = sandbox.DxxSettings.cockpitForDevice;
+		assert.strictEqual(mode(0, game, true, null), 2);
+		assert.strictEqual(mode(0, game, true, '0'), 0);
+		assert.strictEqual(mode(0, game, true, '3'), 3);
+		assert.strictEqual(mode(0, game, false, null), 0);
+	}
+}
 
 setImmediate(async () => {
 	await new Promise((r) => setTimeout(r, 50));
@@ -3853,6 +3876,14 @@ setImmediate(async () => {
 	assert.strictEqual(scripts.length, 1);
 	assert.strictEqual(scripts[0].src, '/game/d2x-rebirth/d2x-rebirth.js');
 	const M = sandbox.Module;
+	assert.strictEqual(M.dxxTouchMode, false, 'desktop boots with mouse mode');
+	docListeners.pointerdown({pointerType: 'touch'});
+	assert.strictEqual(M.dxxTouchMode, true);
+	assert.ok(bodyClasses.has('touch-mode'));
+	assert.strictEqual(el('rotate-overlay').hidden, true, 'desktop touch does not show the phone prompt');
+	docListeners.pointerdown({pointerType: 'mouse'});
+	assert.strictEqual(M.dxxTouchMode, false);
+	assert.ok(!bodyClasses.has('touch-mode'));
 	assert.strictEqual(JSON.stringify(M.arguments.slice(0, 2)), '["-hogdir","/data"]');
 	assert.ok(M.arguments.includes('-net-smooth-ms'));
 	assert.strictEqual(M.arguments[M.arguments.indexOf('-net-smooth-ms') + 1], '120');
@@ -3897,8 +3928,52 @@ setImmediate(async () => {
 		// A second boot in the same tab (after a failed engine load) shows it again.
 		scripts[0].onerror();
 		assert.strictEqual(overlay.hidden, true, 'a load error hides it');
+		sandbox.matchMedia = () => ({matches: true});
+		sandbox.screen = {width: 390, height: 844};
+		sandbox.innerWidth = 390;
+		sandbox.innerHeight = 844;
+		winListeners.resize();
+		assert.ok(bodyClasses.has('phone'));
+		assert.strictEqual(el('rotate-overlay').hidden, true, 'portrait launcher stays available');
 		sandbox.DxxShell.joinServer({id: 's', game: 'd2x', online: true, ws_url: '/ws/game/s'});
 		assert.strictEqual(scripts.length, 2);
+		assert.strictEqual(sandbox.Module.dxxWebSettings.cockpit, 2, 'phone boots in status bar mode');
+		assert.strictEqual(sandbox.Module.dxxTouchMode, true);
+		assert.strictEqual(sandbox.Module.dxxTouchSuspended, true);
+		assert.strictEqual(el('rotate-overlay').hidden, false);
+		docListeners.pointerdown({pointerType: 'mouse'});
+		assert.strictEqual(sandbox.Module.dxxTouchMode, true, 'a phone stays in touch mode after mouse input');
+		sandbox.screen = {width: 844, height: 390};
+		sandbox.innerWidth = 844;
+		sandbox.innerHeight = 390;
+		winListeners.orientationchange();
+		assert.ok(bodyClasses.has('phone'));
+		assert.strictEqual(sandbox.Module.dxxTouchSuspended, false);
+		assert.strictEqual(el('rotate-overlay').hidden, true);
+		const controls = el('touch-controls'), phoneModule = sandbox.Module;
+		const reportContext = (context) => {
+			phoneModule.dxxTouchContext = context;
+			phoneModule.dxxOnTouchContext(context);
+		};
+		let resets = 0;
+		phoneModule.dxxTouch = {reset: () => resets++};
+		assert.strictEqual(controls.hidden, true, 'boot and title menus leave controls hidden');
+		reportContext('flight');
+		assert.strictEqual(controls.hidden, false, 'landscape flight shows the controls');
+		reportContext('automap');
+		assert.strictEqual(controls.hidden, true);
+		assert.strictEqual(resets, 1);
+		reportContext('flight');
+		reportContext('menu');
+		assert.strictEqual(controls.hidden, true);
+		assert.strictEqual(resets, 2);
+		reportContext('flight');
+		sandbox.matchMedia = () => ({matches: false});
+		winListeners.resize();
+		assert.ok(!bodyClasses.has('phone'));
+		assert.strictEqual(sandbox.Module.dxxTouchMode, false);
+		assert.strictEqual(controls.hidden, true, 'desktop hides controls even in flight');
+		assert.strictEqual(resets, 3);
 		assert.strictEqual(overlay.hidden, false, 'the next match shows it again');
 		assert.strictEqual(status.text, 'Loading…');
 		sandbox.Module.dxxGameplayActive = true;
