@@ -288,7 +288,31 @@
 		return {ok: r.ok, status: r.status, body: reply || {}};
 	}
 
+	function isTeamMode(mode) {
+		return mode === 'team_anarchy' || mode === 'capture_flag';
+	}
+
+	function appendTeamSplit(doc, cell, counts) {
+		if (!counts)
+			return;
+		const split = doc.createElement('span');
+		split.className = 'server-team-split';
+		split.appendChild(doc.createTextNode(' ('));
+		for (const team of ['blue', 'red']) {
+			if (team === 'red')
+				split.appendChild(doc.createTextNode(' · '));
+			const count = doc.createElement('span');
+			count.className = 'team-' + team;
+			count.textContent = counts[team] + (team === 'blue' ? 'B' : 'R');
+			split.appendChild(count);
+		}
+		split.appendChild(doc.createTextNode(')'));
+		cell.appendChild(split);
+		cell.title += ' (' + counts.blue + ' Blue, ' + counts.red + ' Red)';
+	}
+
 	const api = {gameKey: gameKey, filterServers: filterServers, modes: modes,
+		isTeamMode: isTeamMode, appendTeamSplit: appendTeamSplit,
 		watchListing: watchListing, joinUrl: joinUrl, authenticate: authenticate, createRoom: createRoom,
 		isLobby: isLobby, isPostGame: isPostGame, joinLabel: joinLabel, joinWaitSuggested: joinWaitSuggested, checkJoin: checkJoin,
 		inviteUrl: inviteUrl, inviteRoomId: inviteRoomId, chatLabel: chatLabel,

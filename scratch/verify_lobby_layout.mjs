@@ -18,8 +18,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { serveLobbyShell, TEAM_LOBBY, TEAM_LAYOUT, teamLayoutFailures, captureTeamLobby } from './lobby_team_layout.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLAY = path.join(ROOT, 'gateway', 'web', 'play');
@@ -38,6 +39,7 @@ const server = http.createServer((req, res) => {
 	const f = path.join(PLAY, path.normalize(p));
 	if (!f.startsWith(PLAY) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
 	res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+	if (p === '/shell.js') return serveLobbyShell(f, res);
 	fs.createReadStream(f).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -45,9 +47,15 @@ const base = 'http://127.0.0.1:' + server.address().port + '/';
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dxx-lobby-layout-'));
 const chrome = spawn(CHROME, ['--headless=new', '--mute-audio', '--no-first-run', '--disable-gpu', '-no-grab',
-	'--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+	'--disable-background-networking', '--no-proxy-server', '--remote-debugging-address=127.0.0.1',
+	'--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true });
 let failures = 0;
+let finished = false;
 async function finish(code) {
+	if (finished) return;
+	finished = true;
+	if (process.platform === 'win32' && chrome.pid)
+		spawnSync('taskkill.exe', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
 	try { chrome.kill(); } catch {}
 	server.close();
 	await wait(500);
@@ -55,6 +63,10 @@ async function finish(code) {
 	process.exit(code);
 }
 setTimeout(() => { console.error('TIMEOUT'); finish(3); }, 120000).unref();
+process.on('unhandledRejection', (e) => { console.error(e); finish(1); });
+process.on('uncaughtException', (e) => { console.error(e); finish(1); });
+process.once('SIGINT', () => finish(130));
+process.once('SIGTERM', () => finish(143));
 
 let port = 0;
 for (let i = 0; i < 100 && !port; i++) {
@@ -62,9 +74,12 @@ for (let i = 0; i < 100 && !port; i++) {
 	try { port = Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch {}
 }
 if (!port) { console.error('ERROR: Chrome did not start'); await finish(2); }
-const targets = await (await fetch('http://127.0.0.1:' + port + '/json')).json();
+const targets = await (await fetch('http://127.0.0.1:' + port + '/json', {signal: AbortSignal.timeout(2000)})).json();
 const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener('open', r));
+await new Promise((resolve, reject) => {
+	ws.addEventListener('open', resolve, {once: true});
+	ws.addEventListener('error', () => reject(new Error('Could not connect to headless Chrome DevTools')), {once: true});
+});
 let id = 0;
 const pending = new Map();
 ws.addEventListener('message', (e) => {
@@ -94,6 +109,8 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: [
 const FILL = `(() => {
 	const $ = (i) => document.getElementById(i);
 	for (const m of document.querySelectorAll('.modal')) m.hidden = true;
+	$('lb-roster').hidden = false;
+	$('lb-teams').hidden = true;
 	for (const i of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row', 'lb-edit-sep']) $(i).hidden = false;
 	$('lb-name').textContent = 'Layout Test Room';
 	$('lb-invite').textContent = 'https://play.example.test/?lobby=layout-test';
@@ -158,6 +175,20 @@ for (const [w, h] of VIEWPORTS) {
 		console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}`);
 		if (!ok) failures++;
 	}
+}
+for (const [w, h] of VIEWPORTS) {
+	await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+	await evaluate(TEAM_LOBBY);
+	const team = await evaluate(TEAM_LAYOUT);
+	const tm = await evaluate(MEASURE);
+	const teamFailures = teamLayoutFailures(team);
+	if (tm.docScrollH > h || tm.docScrollW > w || tm.modalScroll > 0 || tm.boxScroll > 0 ||
+		tm.input.bottom > h || tm.actions.bottom > h || !tm.logScrolls)
+		teamFailures.push('team lobby does not fit the viewport or chat does not scroll internally');
+	for (const failure of teamFailures) console.log(`FAIL ${w}x${h} team lobby: ${failure}`);
+	failures += teamFailures.length;
+	if (!teamFailures.length) console.log(`PASS ${w}x${h} team lobby`);
+	if (w === 1280 && h === 800) await captureTeamLobby(send, 'desktop');
 }
 console.log(failures ? `FAILED: ${failures} check(s)` : 'OK: lobby layout holds at all viewports');
 await finish(failures ? 1 : 0);

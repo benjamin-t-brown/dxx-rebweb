@@ -92,6 +92,8 @@ for (const id of ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-c
 			ws_url: '/ws/game/live-blocked', players: 2, max_players: 8, allow_join_in_progress: false, player_list: []},
 		{id: 'room-open', name: 'Lobby Open', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, ws_url: '/ws/lobby/room-open', players: 1, max_players: 4, player_list: [{slot: 1, name: 'Host'}]},
 		{id: 'room-vault', name: 'Lobby Vault', game: 'd2x', mode: 'anarchy', state: 'lobby', online: true, shareware: false, password_required: true, ws_url: '/ws/lobby/room-vault', players: 0, max_players: 4, player_list: []},
+		{id: 'teams', name: 'Team Arena', game: 'd2x', mode: 'team_anarchy', online: true, players: 3, max_players: 8,
+			team_counts: {blue: 2, red: 1}, player_list: []},
 	];
 	// Every WebSocket the page opens, for the lobby scenarios to drive.
 	const sockets = [];
@@ -142,7 +144,7 @@ for (const id of ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-c
 			hostTokenCalls.push({url, token: opts.headers && opts.headers['X-Host-Token'], method: opts.method});
 			return reply(await replies.hostToken(url, opts));
 		}
-		if (/^\/api\/rooms\/[^/]+(\/(start|start\/cancel|kick|close))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|start\/cancel|kick|close|move-team|balance-teams|auto-balance))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
@@ -910,6 +912,73 @@ async function guestLobbyShell(name, beforeShell) {
 	await shell.settle();
 	const ws = shell.sockets[shell.sockets.length - 1];
 	return Object.assign(shell, {ws});
+}
+
+async function lobbyTeamScenarios() {
+	const players = [{name: 'Ace', host: true, team: 'blue'}, {name: 'Bo', team: 'red'}, {name: 'Cy', team: 'blue'}];
+	const teamState = (over) => lobbyState(Object.assign({state: 'lobby', mode: 'team_anarchy', autoBalance: true, players}, over));
+	const {el, ws, replies} = await hostedLobbyShell();
+	const split = rowFor({el}, 'Team Arena').children[3];
+	assert.strictEqual(split.textContent, '3/8 (2B · 1R)');
+	assert.deepStrictEqual(split.children[0].children.filter((e) => e.className).map((e) => e.className), ['team-blue', 'team-red']);
+	assert.strictEqual(rowFor({el}, 'Open Arena').children[3].textContent, '0/8');
+	ws.receive(teamState());
+	assert.strictEqual(el('lb-roster').hidden, true);
+	assert.strictEqual(el('lb-teams').hidden, false);
+	assert.strictEqual(el('lb-blue-heading').textContent, 'BLUE TEAM (2)');
+	assert.strictEqual(el('lb-red-heading').textContent, 'RED TEAM (1)');
+	assert.strictEqual(el('lb-team-controls').hidden, false);
+	assert.strictEqual(el('lb-auto-balance').checked, true);
+	const buttons = (team) => descend(el('lb-' + team + '-roster')).filter((e) => e.className === 'lb-team-move');
+	assert.deepStrictEqual(buttons('blue').map((e) => e.textContent), ['⇄ Switch', '⇄ Move']);
+	buttons('blue')[0].listeners.click();
+	assert.deepStrictEqual(ws.sent.at(-1), {type: 'switch_team'});
+	ws.receive(teamState({players: [{...players[0], team: 'red'}, ...players.slice(1)]}));
+	assert.strictEqual(el('lb-red-heading').textContent, 'RED TEAM (2)');
+	assert.strictEqual(el('lb-blue-heading').textContent, 'BLUE TEAM (1)');
+	const calls = [];
+	replies.lobby = (url, opts, body) => {
+		calls.push([url.split('/').pop(), opts.method, opts.headers['X-Host-Token'], body]);
+		return {status: 204, body: {}};
+	};
+	await buttons('red')[1].listeners.click();
+	await el('lb-balance').listeners.click();
+	el('lb-auto-balance').checked = false;
+	await el('lb-auto-balance').listeners.change();
+	assert.deepStrictEqual(calls, [
+		['move-team', 'POST', 'host-tok', {callsign: 'Bo', team: 'blue'}],
+		['balance-teams', 'POST', 'host-tok', undefined],
+		['auto-balance', 'POST', 'host-tok', {autoBalance: false}],
+	]);
+	ws.receive(teamState({mode: 'capture_flag', countdown: true, autoBalance: false}));
+	assert.strictEqual(el('lb-auto-balance').checked, false);
+	assert.ok([...buttons('blue'), ...buttons('red'), el('lb-balance'), el('lb-auto-balance')].every((b) => b.disabled));
+	await el('lb-balance').listeners.click();
+	assert.strictEqual(calls.length, 3);
+	ws.receive(teamState());
+	replies.lobby = () => ({status: 409, body: {error: 'Team changes are locked'}});
+	await el('lb-balance').listeners.click();
+	assert.strictEqual(el('lb-error').textContent, 'Team changes are locked');
+	assert.strictEqual(el('lb-balance').disabled, true);
+	ws.receive(teamState({mode: 'anarchy'}));
+	assert.strictEqual(el('lb-teams').hidden, true);
+	assert.strictEqual(el('lb-roster').hidden, false);
+	assert.strictEqual(el('lb-roster').children.length, 3);
+
+	const guest = await guestLobbyShell('Lobby Open');
+	guest.ws.open();
+	const guestPlayers = [{name: 'Bo', host: true, team: 'blue'}, {name: 'Ace', team: 'red'}];
+	guest.ws.receive(teamState({host: 'Bo', players: guestPlayers, game: 'd1x'}));
+	assert.strictEqual(guest.el('lb-team-controls').hidden, true);
+	const guestButtons = (team) => descend(guest.el('lb-' + team + '-roster')).filter((e) => e.tag === 'button');
+	assert.deepStrictEqual(guestButtons('blue'), []);
+	assert.deepStrictEqual(guestButtons('red').map((e) => e.textContent), ['⇄ Switch']);
+	guestButtons('red')[0].listeners.click();
+	guest.ws.receive({type: 'error', message: 'Countdown has started'});
+	assert.strictEqual(guest.el('lb-error').textContent, 'Countdown has started');
+	assert.strictEqual(guestButtons('red')[0].disabled, true);
+	guest.ws.receive(teamState({host: 'Bo', players: guestPlayers, state: 'starting'}));
+	assert.strictEqual(guestButtons('red')[0].disabled, true);
 }
 
 // The Level Viewer's powerup totals panel: rows per label in category order with colour keys, a total, 'No powerups',
@@ -2655,6 +2724,7 @@ async function run() {
 	await lobbySettingsScenarios();
 	await listingStreamScenarios();
 	await lobbyScenarios();
+	await lobbyTeamScenarios();
 	await levelViewerPowerupPanel();
 	await createGamePowerupPanel();
 	await countdownScenarios();

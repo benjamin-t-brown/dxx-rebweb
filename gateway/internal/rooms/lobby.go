@@ -53,8 +53,9 @@ type lobby struct {
 	protected  bool      // a join password is set; the auth store holds its digest
 	hostName   string    // callsign of the host's connection; "" until it joins
 	members    []*member // in join order
-	everJoined bool      // someone joined, so an empty lobby ends at once
-	starting   bool      // Start was accepted; the roster is frozen
+	teams      lobbyTeams
+	everJoined bool // someone joined, so an empty lobby ends at once
+	starting   bool // Start was accepted; the roster is frozen
 	// postGame marks the lobby that replaces a finished match. Starting the
 	// next match spawns a fresh dedicated server with this lobby's roster.
 	postGame bool
@@ -122,6 +123,7 @@ type matchScore struct {
 // its writer drains them onto the WebSocket.
 type member struct {
 	name    string
+	team    string
 	host    bool
 	addr    netip.Addr // the client's verified address, for gateway bans
 	sid     string     // signed browser session ID
@@ -183,16 +185,18 @@ type lobbyState struct {
 	Summary  *matchSummary `json:"summary,omitempty"`
 	// Countdown is true while the start countdown runs; HostAway while the host
 	// is reconnecting.
-	Countdown bool          `json:"countdown,omitempty"`
-	HostAway  bool          `json:"host_away,omitempty"`
-	Host      string        `json:"host"`
-	Players   []lobbyPlayer `json:"players"`
+	Countdown   bool          `json:"countdown,omitempty"`
+	HostAway    bool          `json:"host_away,omitempty"`
+	Host        string        `json:"host"`
+	Players     []lobbyPlayer `json:"players"`
+	AutoBalance *bool         `json:"autoBalance,omitempty"`
 }
 
 type lobbyPlayer struct {
 	Slot int    `json:"slot"`
 	Name string `json:"name"`
 	Host bool   `json:"host"`
+	Team string `json:"team,omitempty"`
 }
 
 // hostMatches reports whether tok is the room's current host token.
@@ -225,7 +229,8 @@ func (m *Manager) liveLobbyLocked(r *room) *lobby {
 		return nil
 	}
 	if r.lobby == nil && r.serverUp() {
-		r.lobby = &lobby{req: r.req, v: r.v, protected: m.deps.Auth.Required(r.id), live: true}
+		r.lobby = &lobby{req: r.req, v: r.v, protected: m.deps.Auth.Required(r.id), live: true,
+			teams: r.matchTeams.clone()}
 	}
 	return r.lobby
 }
@@ -334,7 +339,7 @@ func (m *Manager) syncLobbyLocked(r *room) {
 	g := m.games[r.game]
 	players := make([]registry.Player, 0, len(lb.members))
 	for i, mem := range lb.members {
-		players = append(players, registry.Player{Slot: i + 1, Name: mem.name})
+		players = append(players, registry.Player{Slot: i + 1, Name: mem.name, Team: mem.team})
 	}
 	s := registry.Server{ID: r.id, Name: r.name, Game: g.key, Mode: lb.v.mode, Mission: lb.v.mission,
 		MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level, Players: len(lb.members),
@@ -372,8 +377,11 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 	// Every lobby offers an invite link, listed or not.  Unlisted rooms depend
 	// on it, and a post-game room keeps the same link across rounds.
 	st.InviteURL = m.inviteURL(r.id)
+	if registry.IsTeamMode(lb.v.mode) {
+		st.AutoBalance = new(!lb.teams.autoBalanceOff)
+	}
 	for i, mem := range lb.members {
-		st.Players = append(st.Players, lobbyPlayer{Slot: i + 1, Name: mem.name, Host: mem.host})
+		st.Players = append(st.Players, lobbyPlayer{Slot: i + 1, Name: mem.name, Host: mem.host, Team: mem.team})
 	}
 	return st
 }
@@ -478,6 +486,9 @@ func (m *Manager) joinLobby(id string, mem *member, hostToken string) error {
 	// Published before mem is seated so the live stream skips it; its own
 	// chat_history snapshot below carries the line.
 	m.presenceLocked(r, mem, "joined")
+	if registry.IsTeamMode(lb.v.mode) {
+		lb.assignTeam(mem, lb.teamDifference())
+	}
 	lb.members = append(lb.members, mem)
 	lb.everJoined = true
 	m.broadcastStateLocked(r)
@@ -738,6 +749,8 @@ func (m *Manager) lobbyMessage(id string, mem *member, data []byte) {
 	switch msg.Type {
 	case "chat":
 		m.chat(id, mem, msg.Text)
+	case "switch_team":
+		m.switchLobbyTeam(id, mem)
 	case "auth":
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -1159,6 +1172,7 @@ func (m *Manager) runCountdown(r *room, lb *lobby, cd *countdown, step time.Dura
 // must be held.
 func (m *Manager) freezeRosterLocked(r *room, lb *lobby) {
 	lb.starting = true
+	r.matchTeams = lb.teams.clone()
 	if lb.postGame {
 		// A later match admits only the pilots who are in this lobby: guests of an
 		// earlier match who did not come back have no claim on it.
@@ -1247,6 +1261,7 @@ func (m *Manager) launch(r *room, lb *lobby) {
 	default:
 	}
 	r.lobby = nil
+	r.startTeamPlacementLocked(v.mode)
 	// The startup grace runs from the moment the server is up: the members have
 	// yet to load the game and join it, and a lobby that stood long must not
 	// have its new server reaped as empty.
@@ -1366,6 +1381,7 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 		}
 		lb.protected = *p.Password != ""
 	}
+	lb.updateTeamMode(v.mode)
 	lb.req, lb.v = next, v
 	r.unlisted = v.unlisted
 	r.allowJoinInProgress = v.allowJoinInProgress

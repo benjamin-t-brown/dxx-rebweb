@@ -3899,13 +3899,31 @@ setImmediate(async () => {
 	assert.strictEqual(typeof M.dxxPollMission, 'function');
 	assert.strictEqual(typeof M.dxxOnVoteState, 'function');
 	const transportHUD = el('transport-hud');
+	const reportDesktopContext = (context) => {
+		M.dxxTouchContext = context;
+		M.dxxOnTouchContext(context);
+	};
+	reportDesktopContext('flight');
 	M.dxxOnTransport({transport: 'WebRTC', rtt: 31.6, jitter: 3.4});
-	assert.strictEqual(transportHUD.hidden, false);
+	assert.strictEqual(transportHUD.hidden, true, 'the readout is hidden in flight');
 	assert.strictEqual(transportHUD.textContent, 'WebRTC · RTT 32 ms · Jitter 3 ms');
+	reportDesktopContext('menu');
+	assert.strictEqual(transportHUD.hidden, false, 'opening the menu shows the readout');
+	reportDesktopContext('automap');
+	assert.strictEqual(transportHUD.hidden, true, 'the automap hides the readout');
+	M.dxxOnTransport({transport: 'WebRTC', rtt: 45, jitter: 6});
+	assert.strictEqual(transportHUD.hidden, true, 'new timings leave the automap readout hidden');
+	reportDesktopContext('menu');
+	assert.strictEqual(transportHUD.hidden, false);
+	assert.strictEqual(transportHUD.textContent, 'WebRTC · RTT 45 ms · Jitter 6 ms', 'the menu shows the latest timings');
+	bodyClasses.delete('in-game');
 	M.dxxOnTransport({transport: 'WSS', rtt: null, jitter: null});
 	assert.strictEqual(transportHUD.textContent, 'WSS · RTT — · Jitter —');
+	assert.strictEqual(transportHUD.hidden, true, 'the readout stays hidden outside the game in menu context');
+	bodyClasses.add('in-game');
 	M.dxxOnTransport(null);
-	assert.strictEqual(transportHUD.hidden, true);
+	reportDesktopContext('menu');
+	assert.strictEqual(transportHUD.hidden, true, 'a menu without transport info has no readout');
 	// Boot overlay: Loading, Connecting, Waiting for pilots, hidden at gameplay and on fatal.
 	{
 		const overlay = el('boot-overlay'), status = el('boot-status');
@@ -3970,7 +3988,9 @@ setImmediate(async () => {
 		phoneModule.onRuntimeInitialized();
 		assert.strictEqual(menuPad.hidden, false, 'the pad is available in the initial menu context');
 		reportContext('flight');
+		phoneModule.dxxOnTransport({transport: 'WebRTC', rtt: 32, jitter: 3});
 		assert.strictEqual(controls.hidden, false, 'landscape flight shows the controls');
+		assert.strictEqual(transportHUD.hidden, true, 'the readout stays hidden with the flight controls');
 		assert.strictEqual(menuPad.hidden, true);
 		assert.deepEqual(controls.children.map(button => button.id), ['burner']);
 		reportContext('automap');
@@ -3982,6 +4002,7 @@ setImmediate(async () => {
 		reportContext('menu');
 		assert.strictEqual(controls.hidden, true);
 		assert.strictEqual(menuPad.hidden, false);
+		assert.strictEqual(transportHUD.hidden, false, 'the phone shows the readout with the menu pad');
 		assert.strictEqual(resets, 2);
 		reportContext('flight');
 		sandbox.matchMedia = () => ({matches: false});

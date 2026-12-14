@@ -65,27 +65,39 @@ type Player struct {
 	PingMS *int   `json:"ping_ms,omitempty"`
 }
 
+// IsTeamMode reports whether the engine mode uses the Blue and Red teams.
+func IsTeamMode(mode string) bool {
+	return mode == "team_anarchy" || mode == "capture_flag"
+}
+
+// TeamCounts is the split of the players currently listed for a team game.
+type TeamCounts struct {
+	Blue int `json:"blue"`
+	Red  int `json:"red"`
+}
+
 // Server is one entry of GET /api/servers.
 type Server struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Game          string    `json:"game"`
-	Mode          string    `json:"mode"`
-	State         string    `json:"state,omitempty"`
-	Mission       string    `json:"mission"`
-	MissionTitle  string    `json:"mission_title"`
-	MissionSHA256 string    `json:"mission_sha256,omitempty"`
-	Level         int       `json:"level"`
-	Players       int       `json:"players"`
-	MaxPlayers    int       `json:"max_players"`
-	PlayerList    []Player  `json:"player_list"`
-	PingMS        int       `json:"ping_ms"` // gateway -> server RPC round trip
-	Shareware     bool      `json:"shareware"`
-	WSURL         string    `json:"ws_url"`
-	Online        bool      `json:"online"`
-	UptimeSec     int64     `json:"uptime_sec,omitempty"`
-	Source        string    `json:"source"` // "poll" or "heartbeat"
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	Game          string      `json:"game"`
+	Mode          string      `json:"mode"`
+	State         string      `json:"state,omitempty"`
+	Mission       string      `json:"mission"`
+	MissionTitle  string      `json:"mission_title"`
+	MissionSHA256 string      `json:"mission_sha256,omitempty"`
+	Level         int         `json:"level"`
+	Players       int         `json:"players"`
+	MaxPlayers    int         `json:"max_players"`
+	PlayerList    []Player    `json:"player_list"`
+	TeamCounts    *TeamCounts `json:"team_counts,omitempty"`
+	PingMS        int         `json:"ping_ms"` // gateway -> server RPC round trip
+	Shareware     bool        `json:"shareware"`
+	WSURL         string      `json:"ws_url"`
+	Online        bool        `json:"online"`
+	UptimeSec     int64       `json:"uptime_sec,omitempty"`
+	Source        string      `json:"source"` // "poll" or "heartbeat"
+	UpdatedAt     time.Time   `json:"updated_at"`
 	// PasswordRequired is true when joining needs a token from POST
 	// /api/servers/{id}/auth.  The password itself is never reported.
 	PasswordRequired bool `json:"password_required"`
@@ -98,6 +110,23 @@ type Server struct {
 	// AllowJoinInProgress is false when the host refuses newcomers into a
 	// live match.  A browser disables Join and shows "wait for the next round".
 	AllowJoinInProgress bool `json:"allow_join_in_progress"`
+}
+
+func (s *Server) countTeams() {
+	s.TeamCounts = nil
+	if !IsTeamMode(s.Mode) {
+		return
+	}
+	counts := &TeamCounts{}
+	for _, p := range s.PlayerList {
+		switch p.Team {
+		case "blue":
+			counts.Blue++
+		case "red":
+			counts.Red++
+		}
+	}
+	s.TeamCounts = counts
 }
 
 // Caller is the part of rpcclient.Client the registry needs.
@@ -280,6 +309,7 @@ func (r *Registry) SetLobby(s Server) error {
 		return fmt.Errorf("bad lobby id %q", s.ID)
 	}
 	s.State, s.Source, s.Online = "lobby", "lobby", true
+	s.countTeams()
 	s.Room = true
 	s.RequireLogin = r.loginRequired(s.ID)
 	if s.PlayerList == nil {
@@ -304,6 +334,7 @@ func (r *Registry) SetPostGame(s Server) error {
 		return fmt.Errorf("bad post-game id %q", s.ID)
 	}
 	s.State, s.Source, s.Online = "postgame", "postgame", true
+	s.countTeams()
 	s.Room = true
 	s.RequireLogin = r.loginRequired(s.ID)
 	if s.PlayerList == nil {
@@ -480,6 +511,7 @@ func (r *Registry) poll(ctx context.Context, e *entry) *Server {
 		}
 		out.PlayerList = append(out.PlayerList, pp)
 	}
+	out.countTeams()
 	return out
 }
 

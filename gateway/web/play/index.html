@@ -418,6 +418,22 @@
 				<section class="lb-people" aria-label="Players">
 					<h3 id="lb-people-head">Players <span id="lb-count"></span></h3>
 					<ul id="lb-roster"></ul>
+					<div id="lb-teams" hidden>
+						<div class="lb-team-lists">
+							<section class="lb-team team-blue" aria-labelledby="lb-blue-heading">
+								<h4 id="lb-blue-heading">BLUE TEAM (0)</h4>
+								<ul id="lb-blue-roster" aria-labelledby="lb-blue-heading"></ul>
+							</section>
+							<section class="lb-team team-red" aria-labelledby="lb-red-heading">
+								<h4 id="lb-red-heading">RED TEAM (0)</h4>
+								<ul id="lb-red-roster" aria-labelledby="lb-red-heading"></ul>
+							</section>
+						</div>
+						<div id="lb-team-controls" hidden>
+							<button type="button" id="lb-balance">Balance Teams</button>
+							<label><input type="checkbox" id="lb-auto-balance"> Auto-balance new joiners</label>
+						</div>
+					</div>
 				</section>
 				<section class="lb-chat" aria-label="Chat">
 					<h3>Chat</h3>

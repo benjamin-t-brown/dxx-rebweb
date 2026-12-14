@@ -10258,10 +10258,370 @@
       },
       "review": "light",
       "max_attempts": 3,
-      "status": "pending",
+      "status": "done",
       "blocked_reason": null,
-      "attempts": 0,
-      "history": []
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T05:19:50Z",
+          "finished_at": "2026-12-14T05:22:34Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\M-14\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 100.92,
+            "status": "DONE",
+            "summary": "The multiplayer RTT and jitter readout now appears only while an in-game menu is open on desktop and phones. It stays hidden in flight, in the automap, and outside a game. Timing updates continue while it is hidden.",
+            "files_changed": [
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cmd.exe /d /c 'node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js'",
+                "passed": true,
+                "notes": "All three Node suites passed. Mocked-DOM coverage verifies visibility, timing updates while hidden, and phone menu-pad behavior."
+              },
+              {
+                "command": "git -c core.safecrlf=false diff --check -- gateway/web/play/shell.js gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 31.93,
+            "verdict": "APPROVE",
+            "summary": "Clean, minimal shell-only change that hooks #transport-hud visibility to touchEngine.dxxTouchContext === 'menu' while body.in-game and transport text is present, keeps timings updated while hidden, clears state on engine stop, preserves styling and non-overlapping phone layout, and adds Node test coverage for desktop and phone states. All verification suites passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "During a multiplayer match the RTT/Jitter readout is hidden while flying (and in the automap) and appears only while a menu is open over the match; it stays current.",
+                "evidence": "In gateway/web/play/shell.js, updateTransportHUD() sets transportHUD.hidden = !transportHUD.textContent || !document.body.classList.contains('in-game') || touchEngine?.dxxTouchContext !== 'menu', wired to Module.dxxOnTouchContext (via updateGameOverlays), Module.onRuntimeInitialized, updatePhoneMode, stopTouchControls, and Module.dxxOnTransport without polling. dxxOnTransport continues updating transportHUD.textContent while hidden so timings stay current when a menu opens. stopTouchControls() clears stale text and hides the readout on abort/exit/script error.",
+                "passed": true
+              },
+              {
+                "criterion": "Works on desktop and phones without covering other controls; Node tests cover the states and pass.",
+                "evidence": "#transport-hud retains its top-right positioning (top: 8px; right: 8px; pointer-events: none;) and title attribute in index.html/shell.css, so it does not overlap #touch-menu-pad (bottom-aligned in landscape, below canvas in portrait) or #touch-controls (hidden whenever touchContext is 'menu'). gateway/web/play_shell_test.js covers desktop and phone flight, automap, menu, outside-game, null-transport, and update-while-hidden cases; orchestrator verification passed `node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js` (30.5s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 30.47,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\M-14\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 30.47,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: x\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 163.81
+    },
+    {
+      "id": "T-01",
+      "phase": "Teams: lobby team picker",
+      "title": "Gateway: Lobby Team Assignments (Switch, Host Move, Balance, Auto-Balance) Applied to the Match via move_team",
+      "description": "How teams work today (Facilitator, 2026-12-13): the dedicated server starts every match with Netgame.team_vector = 0xaa (similar/main/dedicated.cpp ~1889). That is one bit per playable slot, where a set bit means Red (multi_get_team_from_player, similar/main/multi.cpp ~531; multi_team_bit, common/main/multi.h ~719, offset by the dedicated host's slot 0). So slots 1/3/5/7 are Blue and 2/4/6/8 are Red, purely by join slot. Slots are reused when someone leaves, so teams can become lopsided, and nothing rebalances. Players cannot choose: the classic team-select screen (net_udp.cpp ~170-340) is never shown on a dedicated server. The only existing way to move a player is admin RPC move_team(slot_or_name, team) (gateway/internal/admin/api.go ~37 -> similar/main/admin_rpc.cpp move_team -> dedicated_udp_set_team, net_udp.cpp ~4659), which works mid-match and broadcasts a netgame update. The gateway already holds each room's admin RPC endpoint (gateway/internal/rooms/rooms.go: r.rpc, rpcclient). Team modes: team_anarchy (D1/D2) and capture_flag (D2). The two teams are Blue and Red; the engine supports exactly two.\nUser decision (2026-12-13): 'lets queue team picker first with your proposal'. The proposal: team columns in the lobby with a self Switch, a host Move, Balance Teams and auto-balance; lobby choices applied when the match starts; team split shown in the server browser. In-match switching is a separate backlog item (T-03).\nScope (gateway, Go):\n  1. Lobby team state. For a lobby whose mode is a team mode, keep a team ('blue' or 'red') per member. Members joining the lobby get the smaller team (ties go to Blue). Members keep their team across reconnects, like their callsign seat. Include each member's team in the lobby state frames sent to the shell (gateway/internal/rooms/lobby.go members / state events), plus a lobby flag autoBalance (default true). Non-team modes carry no team fields. Switching the lobby's mode to or from a team mode (Edit Game) assigns or clears teams with the same balancing.\n  2. Actions:\n     - A member switches their own team.\n     - The host moves any member.\n     - The host balances teams: even out the counts by moving the fewest members, latest joiners first.\n     - The host toggles autoBalance.\n     Follow the existing host-action pattern (POST /api/rooms/{id}/... with the host token, as kick/start do; see rooms.go ~552) and the existing member channel for the self switch. Reject actions during the countdown or start (roster frozen), outside team modes, and from non-hosts for host actions. Publish a passive system chat line for each change (for example 'Rook joined Red', 'Teams balanced'), using the L-22 presence-line style.\n  3. Apply at match start. When the match a lobby starts is up and each rostered pilot joins the dedicated server, call move_team for that pilot over the room's admin RPC (r.rpc), so everyone plays on the team shown in the lobby, regardless of slot. Do this as each pilot appears in the server's player list (status/scoreboard poll or the existing join notifications), during the start hold, before gameplay begins where possible. Retry briefly if the RPC fails, and log the failure. Never block the match on it.\n  4. Late joiners. During a running team match, a pilot who joins (join-in-progress or rejoin) is placed by move_team: on their lobby team if they have one, else on the smaller team when autoBalance is on. With autoBalance off they keep the server's slot default.\n  5. Expose the team split in the server listing (/api/servers): per player 'team' is already in player_list for live servers; add blue/red counts for team-mode rooms, lobby or live, so the browser can show '3/8 (2B · 1R)'.\nTests (Go, httptest, 127.0.0.1): join balancing; self switch; host move and its permission checks; balance; autoBalance toggle; frozen roster during the countdown; mode change assigns and clears teams; reconnect keeps the team; and the match-start application calls move_team with the right callsigns and teams, through a fake rpcclient endpoint on 127.0.0.1. Also: late-joiner placement with autoBalance on and off, and the listing counts.\nHeadless only (AGENTS.md): 127.0.0.1 only (Go tests on 127.0.0.1:0 / httptest), Chrome headless muted with pointer lock and fullscreen stubbed, kill Chrome on every exit path. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby_test.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/internal/rooms/teams.go",
+        "gateway/internal/rooms/teams_test.go",
+        "gateway/internal/registry/registry.go",
+        "gateway/internal/rpcclient/rpcclient.go"
+      ],
+      "acceptance_criteria": [
+        "Team-mode lobbies track a team per member (balanced on join, kept across reconnects) with self switch, host move, host balance and an autoBalance toggle; changes are announced in chat; frozen during the countdown; non-team modes unaffected.",
+        "When the match starts, each pilot is moved to their lobby team via the room's admin RPC move_team; late joiners are placed per autoBalance; failures are retried and logged without blocking the match.",
+        "The server listing reports blue/red counts for team-mode rooms; Go tests cover all of the above and pass, gofmt clean."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+        "cd gateway && test -z \"$(gofmt -l .)\""
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "New lobby state, host/member actions and match-start orchestration over admin RPC; concurrency and permission checks matter."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T05:22:34Z",
+          "finished_at": "2026-12-14T05:35:47Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-01\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 626.18,
+            "status": "DONE",
+            "summary": "Implemented lobby team switching, host moves, balancing, reconnect persistence, passive chat announcements, and Blue/Red listing counts. D1 and D2 rooms apply saved assignments and late-join auto-balance through move_team with bounded retries. Placement starts when the engine exposes each pilot’s slot, which can occur at start-hold release.",
+            "files_changed": [
+              "gateway/internal/registry/registry.go",
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/internal/rooms/teams.go",
+              "gateway/internal/rooms/teams_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "notes": "All three packages passed using a temporary workspace-local Go cache."
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "No Go files needed formatting."
+              },
+              {
+                "command": "go test -race -count=3 -timeout=45s ./internal/rooms/ -run 'Test(LobbyTeam|MatchTeam)'",
+                "passed": true,
+                "notes": "The focused lobby and match team tests passed three consecutive runs."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 93.41,
+            "verdict": "APPROVE",
+            "summary": "Lobby team management, host/member team actions, post-game persistence, asynchronous move_team match placement with retries, late-joiner auto-balance, and server-listing team_counts are cleanly implemented for both D1 and D2 team modes and thoroughly covered by passing race-checked Go tests.",
+            "acceptance_checks": [
+              {
+                "criterion": "Team-mode lobbies track a team per member (balanced on join, kept across reconnects) with self switch, host move, host balance and an autoBalance toggle; changes are announced in chat; frozen during the countdown; non-team modes unaffected.",
+                "evidence": "Inspected gateway/internal/rooms/teams.go, lobby.go, and rooms.go: joinLobby balances new members (ties to Blue) and restores teams from lobbyTeams.byCallsign on reconnect; switch_team WS message and POST /api/rooms/{id}/{move-team,balance-teams,auto-balance} enforce host auth and checkTeamEdit (rejecting live, starting, countdown, and non-team modes); balanceLobbyTeamsLocked moves fewest latest joiners; announceTeamsLocked emits presenceCue chat lines; updateTeamMode assigns/clears teams on mode change. Covered by TestLobbyTeamActions and TestLobbyTeamModeChanges (passed with -race).",
+                "passed": true
+              },
+              {
+                "criterion": "When the match starts, each pilot is moved to their lobby team via the room's admin RPC move_team; late joiners are placed per autoBalance; failures are retried and logged without blocking the match.",
+                "evidence": "Inspected gateway/internal/rooms/teams.go (startTeamPlacementLocked, placeMatchTeams, pollMatchTeams), lobby.go (freezeRosterLocked, launch), and rooms.go (CreateRequest, endSession): matchTeams is cloned at roster freeze and applied asynchronously on r.engineChat.ctx via move_team RPC with up to 3 bounded retries and log.Printf on failure, applying rostered choices first and auto-balancing late joiners only when autoBalance is enabled. Covered for D1 team_anarchy and D2 capture_flag by TestMatchTeamPlacement (passed with -race).",
+                "passed": true
+              },
+              {
+                "criterion": "The server listing reports blue/red counts for team-mode rooms; Go tests cover all of the above and pass, gofmt clean.",
+                "evidence": "Inspected gateway/internal/registry/registry.go (IsTeamMode, TeamCounts, countTeams called in SetLobby, SetPostGame, and poll) and lobby.go (syncLobbyLocked populates Player.Team). Verified by assertTeamListing in TestLobbyTeamActions, TestLobbyTeamModeChanges, and TestMatchTeamPlacement. Orchestrator verification passed both 'go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/' and 'gofmt -l .'.",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "handleHeartbeat does not call s.countTeams(), so external heartbeat-reported team servers omit team_counts (room listings via SetLobby, SetPostGame, and poll are unaffected).",
+                "file": "gateway/internal/registry/registry.go",
+                "required_fix": "Optionally call s.countTeams() in handleHeartbeat after populating s.PlayerList.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 72.79,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-01\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 72.72,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t68.767s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t3.125s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.388s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.07,
+                "tail": ""
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 792.85
+    },
+    {
+      "id": "T-02",
+      "phase": "Teams: lobby team picker",
+      "title": "Lobby Team Panel and Server Browser Team Split (Desktop and Phone)",
+      "description": "How teams work today (Facilitator, 2026-12-13): the dedicated server starts every match with Netgame.team_vector = 0xaa (similar/main/dedicated.cpp ~1889). That is one bit per playable slot, where a set bit means Red (multi_get_team_from_player, similar/main/multi.cpp ~531; multi_team_bit, common/main/multi.h ~719, offset by the dedicated host's slot 0). So slots 1/3/5/7 are Blue and 2/4/6/8 are Red, purely by join slot. Slots are reused when someone leaves, so teams can become lopsided, and nothing rebalances. Players cannot choose: the classic team-select screen (net_udp.cpp ~170-340) is never shown on a dedicated server. The only existing way to move a player is admin RPC move_team(slot_or_name, team) (gateway/internal/admin/api.go ~37 -> similar/main/admin_rpc.cpp move_team -> dedicated_udp_set_team, net_udp.cpp ~4659), which works mid-match and broadcasts a netgame update. The gateway already holds each room's admin RPC endpoint (gateway/internal/rooms/rooms.go: r.rpc, rpcclient). Team modes: team_anarchy (D1/D2) and capture_flag (D2). The two teams are Blue and Red; the engine supports exactly two.\nUser decision (2026-12-13): 'lets queue team picker first with your proposal'. The proposal: team columns in the lobby with a self Switch, a host Move, Balance Teams and auto-balance; lobby choices applied when the match starts; team split shown in the server browser. In-match switching is a separate backlog item (T-03).\nScope (web shell, after T-01's gateway support):\n  1. Lobby (gateway/web/play/index.html, shell.js renderLobby, shell.css). In team modes, the Players panel shows two lists: 'BLUE TEAM (n)' and 'RED TEAM (n)'. Each heading is in its team colour (blue #4aa3ff, red #ff5a5a), with a subtle tint behind each list. Non-team modes keep the single Players list. Your own row has a small '⇄ Switch' button. For the host, every row has '⇄ Move' (the host's own row shows Switch). Below the lists, the host sees a 'Balance Teams' button and an 'Auto-balance new joiners' checkbox reflecting the lobby flag. Guests see the checkbox state as text, or not at all. Kick (L-21) stays where it is. Hide or disable the controls while the countdown or start is running and when the gateway rejects an action (show its error in #lb-error). Keyboard focus order follows the visual order.\n  2. Layout. Desktop: the two lists stack in the players column (1/5 width), each scrolling if long. Phones (L-36/M-series rules): the lists sit side by side if the roster panel is wide enough, otherwise stacked. Keep L-36's guarantees: chat at least 40% of the box at 360x640 and 390x844, at most two action rows, and verify_lobby_layout.mjs / verify_mobile_layout.mjs passing. Tap targets are at least 36px.\n  3. Server browser. For team-mode servers, the Players cell shows the split, for example '3/8 (2B · 1R)', with B and R in the team colours. On phones it appears in the card's players area. The expanded roster already shows [Blue]/[Red].\nTests: Node tests (play_shell_test.js / play_join_test.js with the mocked lobby socket): the two lists render from state frames; Switch, Move, Balance and Auto-balance send the right gateway actions; host-only controls are hidden for guests; controls are disabled during the countdown; non-team modes show the single list; the browser split renders. Extend scratch/verify_lobby_layout.mjs and scratch/verify_mobile_layout.mjs with a team-mode lobby (8 members, 4/4) at their existing viewports. Save screenshots (desktop 1280x800, phone 390x844) for the reviewer.\nHeadless only (AGENTS.md): 127.0.0.1 only (Go tests on 127.0.0.1:0 / httptest), Chrome headless muted with pointer lock and fullscreen stubbed, kill Chrome on every exit path. Do not commit.",
+      "depends_on": [
+        "T-01"
+      ],
+      "target_files": [
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/browser.js",
+        "gateway/web/play_shell_test.js",
+        "gateway/web/play_join_test.js",
+        "gateway/web/play_test.js",
+        "scratch/verify_lobby_layout.mjs",
+        "scratch/verify_mobile_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "In team-mode lobbies the players panel shows Blue and Red lists with counts; members can Switch themselves, the host can Move anyone, Balance Teams and toggle Auto-balance; controls respect the countdown and permissions.",
+        "Layouts work on desktop and phones within the existing lobby layout guarantees; the server browser shows the team split for team games.",
+        "Node tests and the extended layout checks pass."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+        "node scratch/verify_lobby_layout.mjs",
+        "node scratch/verify_mobile_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "UI over new gateway state in a lobby with many existing layout and behaviour guarantees."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T05:35:47Z",
+          "finished_at": "2026-12-14T05:45:13Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-02\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 417.64,
+            "status": "DONE",
+            "summary": "Implemented Blue and Red lobby rosters for D1X and D2X team modes, with self-switching, host moves, team balancing, and auto-balance. Guests see their own Switch control. Team controls lock during countdown and launch, and gateway rejections appear inline. The server browser shows the color-coded team split. All required checks passed, and reviewer screenshots were saved at 1280×800 and 390×844.",
+            "files_changed": [
+              "gateway/web/play/index.html",
+              "gateway/web/play/shell.js",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/browser.js",
+              "gateway/web/play_join_test.js",
+              "scratch/lobby_team_layout.mjs",
+              "scratch/verify_lobby_layout.mjs",
+              "scratch/verify_mobile_layout.mjs",
+              "scratch/t02-lobby-desktop.png",
+              "scratch/t02-lobby-phone.png"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "Verified team state frames, action payloads, permissions, countdown and launch lockouts, inline errors, and server browser counts."
+              },
+              {
+                "command": "node scratch/verify_lobby_layout.mjs",
+                "passed": true,
+                "notes": "Regular and 4–4 team lobbies passed at all five viewports. Saved the desktop screenshot."
+              },
+              {
+                "command": "node scratch/verify_mobile_layout.mjs",
+                "passed": true,
+                "notes": "Verified the team split, 36px team controls, and the lobby layout guarantees, including at least 40% chat height and at most two action rows at 360×640 and 390×844. Saved the phone screenshot."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 82.52,
+            "verdict": "APPROVE",
+            "summary": "Approved T-02. The Blue/Red lobby team panel, self Switch, host Move/Balance/Auto-balance controls, countdown/launch/rejection locking, responsive desktop/phone layouts, and color-coded server browser team split all match T-01's gateway API and every acceptance criterion, with clean desktop/phone screenshots and passing Node and headless Chrome layout tests.",
+            "acceptance_checks": [
+              {
+                "criterion": "In team-mode lobbies the players panel shows Blue and Red lists with counts; members can Switch themselves, the host can Move anyone, Balance Teams and toggle Auto-balance; controls respect the countdown and permissions.",
+                "evidence": "Inspected gateway/web/play/index.html, shell.js (renderRoster, teamEditsLocked, switchLobbyTeam, hostTeamAction), and gateway/internal/rooms/teams.go + lobby.go to confirm exact API/schema alignment. Verified in gateway/web/play_join_test.js (lobbyTeamScenarios) that team_anarchy (D1X/D2X) and capture_flag render BLUE TEAM (n) and RED TEAM (n), self Switch sends {type: 'switch_team'}, host Move/Balance/Auto-balance POST /move-team, /balance-teams, /auto-balance with X-Host-Token, guests do not see host-only controls, controls disable on countdown/starting/rejection with inline #lb-error, and non-team modes keep the single roster.",
+                "passed": true
+              },
+              {
+                "criterion": "Layouts work on desktop and phones within the existing lobby layout guarantees; the server browser shows the team split for team games.",
+                "evidence": "Inspected gateway/web/play/shell.css, browser.js (appendTeamSplit), shell.js server row rendering, scratch/lobby_team_layout.mjs, scratch/verify_lobby_layout.mjs, scratch/verify_mobile_layout.mjs, and screenshots scratch/t02-lobby-desktop.png (1280x800) and scratch/t02-lobby-phone.png (390x844). Confirmed Blue (#4aa3ff) and Red (#ff5a5a) headings/tints, >=36px tap targets, stacked desktop lists, side-by-side phone lists when roster width >=300px, >=40% chat height at 360x640 and 390x844, <=2 action rows, and server browser '3/8 (2B · 1R)' color-coded split across desktop and phone viewports.",
+                "passed": true
+              },
+              {
+                "criterion": "Node tests and the extended layout checks pass.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/T-02/attempt_1/verify.log) confirms exit 0 for 'node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js', 'node scratch/verify_lobby_layout.mjs' (all 5 viewports regular + 4-4 team lobby), and 'node scratch/verify_mobile_layout.mjs' (all viewports including team split and team lobby checks).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 65.11,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-02\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 31.16,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: x\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_test.js ok"
+              },
+              {
+                "command": "node scratch/verify_lobby_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 4.43,
+                "tail": "  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n1280x600: docScrollH=600 modalScroll=0 boxScroll=0 input.bottom=538 actions.bottom=571 logH=183 rosterH=221 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n1024x500: docScrollH=500 modalScroll=0 boxScroll=0 input.bottom=425 actions.bottom=467 logH=60 rosterH=53 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n800x450: docScrollH=450 modalScroll=0 boxScroll=0 input.bottom=344 actions.bottom=431 logH=102 rosterH=141 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n390x700: docScrollH=700 modalScroll=0 boxScroll=0 input.bottom=596 actions.bottom=681 logH=172 rosterH=94 font(line=16, input=16)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\nPASS 1280x800 team lobby\nPASS 1280x600 team lobby\nPASS 1024x500 team lobby\nPASS 800x450 team lobby\nPASS 390x700 team lobby\nOK: lobby layout holds at all viewports"
+              },
+              {
+                "command": "node scratch/verify_mobile_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 29.52,
+                "tail": "ok   844x390 modal level-modal (832x378)\nok   844x390 modal data-modal (560x378)\nok   844x390 modal about-modal (520x305)\nok   844x390 modal lobby-modal (832x378)\nok   844x390 modal settings-graphics (832x378)\nok   844x390 modal settings-audio (832x378)\nok   844x390 modal settings-controls (832x378)\nok   844x390 modal settings-hud (832x378)\nok   844x390 modal settings-network (832x378)\nok   844x390 modal settings-pilot (832x378)\nok   844x390 team lobby\nok   1280x800 modal create-modal (1248x736)\nok   1280x800 modal invite-modal (560x645)\nok   1280x800 modal password-modal (420x326)\nok   1280x800 modal callsign-modal (420x329)\nok   1280x800 modal notice-modal (520x267)\nok   1280x800 modal level-modal (1100x741)\nok   1280x800 modal data-modal (560x726)\nok   1280x800 modal about-modal (520x358)\nok   1280x800 modal lobby-modal (1248x768)\nok   1280x800 modal settings-graphics (1240x620)\nok   1280x800 modal settings-audio (1240x620)\nok   1280x800 modal settings-controls (1240x620)\nok   1280x800 modal settings-hud (1240x620)\nok   1280x800 modal settings-network (1240x620)\nok   1280x800 modal settings-pilot (1240x620)\nok   1280x800 team lobby\nok   1280x800 Singleplayer d1 (40/32px)\nok   300x640 Singleplayer d1 (18/16px)\nok   360x640 Singleplayer d1 (21.6/18px)\nok   390x844 Singleplayer d1 (23.4/19.5px)\nok   640x800 Singleplayer d1 (32/26px)\nok   844x390 Singleplayer d1 (23.4/19.5px, both visible without scrolling)\nok   1280x800 Singleplayer d2 (40/32px)\nok   300x640 Singleplayer d2 (18/16px)\nok   360x640 Singleplayer d2 (21.6/18px)\nok   390x844 Singleplayer d2 (23.4/19.5px)\nok   640x800 Singleplayer d2 (32/26px)\nok   844x390 Singleplayer d2 (23.4/19.5px, both visible without scrolling)\nall mobile layout checks passed"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 565.77
     }
   ]
 }

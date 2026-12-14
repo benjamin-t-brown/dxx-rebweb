@@ -562,6 +562,10 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 }
 #server-table th { text-align: center; color: var(--accent-teal); font: normal 12px/1.2 'DescentSmall', 'NotoSans', sans-serif; border-bottom: 1px solid #555; padding: 4px; }
 #server-table td { padding: 4px; border-bottom: 1px solid #222; vertical-align: middle; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.server-team-split { display: inline-block; white-space: nowrap; }
+.team-blue { --team-color: #4aa3ff; }
+.team-red { --team-color: #ff5a5a; }
+.server-team-split :is(.team-blue, .team-red) { color: var(--team-color); }
 #server-table th.col-name, #server-table td.col-name { text-align: left; }
 #server-body tr.server { cursor: pointer; }
 #server-body tr.server:hover { background: #161616; }
@@ -610,6 +614,7 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 	#server-table td.col-mode::after { content: ' \00b7'; }
 	#server-table td.col-map { grid-column: 2; grid-row: 2; color: #999; font-size: var(--fs-small); }
 	#server-table td.col-players { grid-column: 3; grid-row: 1 / 3; color: #ccc; white-space: nowrap; text-align: right; }
+	.server-team-split { display: block; }
 	#server-table td.col-join { grid-column: 4; grid-row: 1 / 3; align-self: stretch; display: flex; align-items: center; }
 	#server-table td.col-join button.join { width: 100%; max-width: none; min-height: 36px; height: 100%; max-height: 48px; font-size: var(--fs-label); }
 	#server-body tr.roster { display: block; padding: 4px 4px 8px; border-bottom: 1px solid #222; }
@@ -748,6 +753,31 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 #lb-host-controls select, #lb-host-controls input, #lb-chat-form input { display: block; box-sizing: border-box; width: 100%; margin-top: 3px; padding: 3px 6px; font: inherit; color: #fff; background: #000; border: 1px solid #555; }
 #lb-roster { flex: 1 1 0; min-height: 2em; overflow-y: auto; margin: 0 0 8px; padding-left: 18px; color: #ddd; }
 #lb-roster li { margin: 2px 0; }
+#lb-teams:not([hidden]) { display: flex; }
+#lb-teams { flex: 1 1 0; min-height: 0; flex-direction: column; gap: 4px; overflow-y: auto; color-scheme: dark; }
+.lb-people { container-type: inline-size; }
+.lb-team-lists { flex: 1 1 0; min-height: 124px; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.lb-team { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 2px 4px;
+	background: color-mix(in srgb, var(--team-color) 9%, transparent); }
+.lb-team h4 { color: var(--team-color); margin: 0; font-size: 12px; }
+.lb-team ul { min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0; padding: 0; list-style: none; }
+.lb-team li { display: flex; align-items: center; gap: 3px; min-height: 36px; }
+.lb-team-player { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.lb-team button, #lb-balance { min-height: 36px; min-width: 36px; background: #161616; color: #ddd;
+	border: 1px solid #555; padding: 0 4px; font: 12px 'NotoSans', sans-serif; cursor: pointer; }
+.lb-team button.lb-kick { margin: 0; color: #f88; border-color: #844; }
+.lb-team button:disabled, #lb-balance:disabled { opacity: 0.55; cursor: default; }
+#lb-team-controls:not([hidden]) { display: flex; }
+#lb-team-controls { flex: none; flex-wrap: wrap; gap: 0 8px; font-size: 12px; }
+#lb-team-controls label { display: flex; align-items: center; gap: 4px; min-height: 36px; }
+@media (max-width: 800px) {
+	@container (min-width: 300px) {
+		.lb-team-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); min-height: 60px; }
+	}
+}
+@media (max-width: 640px) {
+	#lb-teams { flex: 0 0 auto; height: 156px; }
+}
 .lb-invite { margin: 0 0 8px; color: #ddd; font-size: 14px; overflow-wrap: anywhere; }
 .lb-invite a { color: var(--accent-teal); }
 .lb-invite .link-btn { margin-left: 6px; font-size: 14px; }
@@ -981,10 +1011,11 @@ body.replay-open { overflow: hidden; }
 }
 /* Short portrait phones: the roster is collapsed to its heading and count (tap Players to open it). */
 @media (max-width: 640px) and (max-height: 680px) {
+	#lb-teams { height: 100px; }
 	.lb-people:not(.open) #lb-roster { display: none; }
-	.lb-people h3 { cursor: pointer; }
-	.lb-people h3::after { content: ' +'; color: #aaa; }
-	.lb-people.open h3::after { content: ' -'; }
+	.lb-people:has(#lb-teams[hidden]) h3 { cursor: pointer; }
+	.lb-people:has(#lb-teams[hidden]) h3::after { content: ' +'; color: #aaa; }
+	.lb-people.open:has(#lb-teams[hidden]) h3::after { content: ' -'; }
 	.lb-columns { grid-template-rows: auto minmax(0, 1fr); }
 }
 

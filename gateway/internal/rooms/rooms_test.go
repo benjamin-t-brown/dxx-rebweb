@@ -109,9 +109,11 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			Since    json.Number `json:"since"`
-			Callsign string      `json:"callsign"`
-			Text     string      `json:"text"`
+			Since      json.Number `json:"since"`
+			Callsign   string      `json:"callsign"`
+			Text       string      `json:"text"`
+			SlotOrName any         `json:"slot_or_name"`
+			Team       string      `json:"team"`
 		} `json:"params"`
 	}
 	_ = json.Unmarshal(line, &req)
@@ -166,7 +168,11 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		res = `{"slug":"switched","level":1}`
 	case "players":
 		if b, err := os.ReadFile(filepath.Join(dir, "scores.json")); err == nil {
-			res = string(b)
+			line, err := json.Marshal(json.RawMessage(b))
+			if err != nil {
+				return
+			}
+			res = string(line)
 			break
 		}
 		list := make([]map[string]any, 0, players)
@@ -175,6 +181,17 @@ func fakeConn(c net.Conn, dir, name, mode string, maxPlayers int, missions []str
 		}
 		b, _ := json.Marshal(list)
 		res = string(b)
+	case "move_team":
+		body, _ := json.Marshal(map[string]any{"slot_or_name": req.Params.SlotOrName, "team": req.Params.Team})
+		if f, err := os.OpenFile(filepath.Join(dir, "move_team.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(append(body, '\n'))
+			_ = f.Close()
+		}
+		if os.Remove(filepath.Join(dir, "fail_move_team_once")) == nil {
+			_, _ = c.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"error":{"code":-32000,"message":"not ready"}}` + "\n"))
+			return
+		}
+		res = `{"ok":true}`
 	case "chat_feed":
 		var feed struct {
 			Seq      int64 `json:"seq"`

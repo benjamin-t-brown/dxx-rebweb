@@ -337,6 +337,8 @@ type room struct {
 	// matchNames are the callsigns as typed in the lobby at launch; names the
 	// engine reports (it lowercases them) are mapped back through this list.
 	matchNames []string
+	// matchTeams is the immutable team plan for the current process.
+	matchTeams lobbyTeams
 	// wasLive is true once the dedicated server has reported play; a lobby
 	// opened beside the running match shows "playing" only from then on.
 	wasLive                      bool
@@ -550,6 +552,9 @@ func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rooms/{id}/start", m.handleLobbyStart)
 	mux.HandleFunc("POST /api/rooms/{id}/start/cancel", m.handleLobbyCancel)
 	mux.HandleFunc("POST /api/rooms/{id}/kick", m.handleLobbyKick)
+	mux.HandleFunc("POST /api/rooms/{id}/move-team", m.handleLobbyTeams("move"))
+	mux.HandleFunc("POST /api/rooms/{id}/balance-teams", m.handleLobbyTeams("balance"))
+	mux.HandleFunc("POST /api/rooms/{id}/auto-balance", m.handleLobbyTeams("auto-balance"))
 	mux.HandleFunc("POST /api/rooms/{id}/close", m.handleLobbyClose)
 	mux.HandleFunc("POST /api/rooms/{id}/host-token", m.handleHostJoinToken)
 	mux.HandleFunc("GET /ws/lobby/{id}", m.handleLobbyWS)
@@ -859,6 +864,9 @@ func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request)
 	}
 	m.mu.Lock()
 	ok := !m.closed && m.rooms[r.id] == r
+	if ok {
+		r.startTeamPlacementLocked(v.mode)
+	}
 	m.mu.Unlock()
 	if !ok {
 		m.remove(r)
@@ -1796,7 +1804,10 @@ func (m *Manager) endSession(now time.Time, r *room) {
 	v := r.v
 	v.mission, v.level = mission, played
 	lb := &lobby{req: req, v: v, protected: m.deps.Auth.Required(r.id), postGame: true, summary: summary,
-		members: waiting, hostName: hostName, everJoined: len(waiting) > 0}
+		members: waiting, hostName: hostName, everJoined: len(waiting) > 0, teams: r.matchTeams.clone()}
+	if r.lobby != nil {
+		lb.teams = r.lobby.teams
+	}
 	r.v = v
 	r.lobby = lb
 	r.started = now

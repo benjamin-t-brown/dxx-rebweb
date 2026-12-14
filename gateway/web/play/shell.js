@@ -335,6 +335,7 @@
 	const canvas = $('canvas');
 	const launch = $('launch');
 	const playSurface = $('play-surface');
+	const transportHUD = $('transport-hud');
 	const touchRoot = $('touch-controls');
 	const touchControls = window.DxxTouchControls.create(touchRoot, window, document, () => window.Module?.dxxTouch);
 	const menuPad = window.DxxTouchControls.createMenuPad($('touch-menu-pad'), window, document, () => touchEngine?.dxxTouch);
@@ -390,18 +391,26 @@
 			if (changed && engine.dxxOnTouchModeChange)
 				engine.dxxOnTouchModeChange(touchMode);
 		}
-		updateTouchControls();
+		updateGameOverlays();
 	}
 
-	function updateTouchControls() {
+	function updateTransportHUD() {
+		transportHUD.hidden = !transportHUD.textContent || !document.body.classList.contains('in-game') ||
+			touchEngine?.dxxTouchContext !== 'menu';
+	}
+
+	function updateGameOverlays() {
 		const classes = document.body.classList;
 		touchControls.setVisible(classes.contains('phone') && classes.contains('in-game') &&
 			touchEngine?.dxxTouchContext === 'flight', touchEngine?.dxxGame);
 		menuPad.update(classes.contains('in-game') && touchEngine?.dxxTouchMode, touchEngine?.dxxTouchContext);
+		updateTransportHUD();
 	}
 
 	function stopTouchControls() {
 		touchEngine = null;
+		transportHUD.textContent = '';
+		updateTransportHUD();
 		menuPad.update(false);
 		touchControls.setVisible(false);
 		touchControls.setLayout(null);
@@ -813,13 +822,16 @@
 			const tr = document.createElement('tr');
 			tr.className = 'server';
 			tr.setAttribute('data-server-id', s.id);
-			const cells = [s.name, s.mode || '-',
+			const mode = DxxBrowser.isTeamMode(s.mode) ? MODE_LABELS[s.mode] : s.mode;
+			const cells = [s.name, mode || '-',
 				(s.mission_title || s.mission || '-') + (s.level ? ' L' + s.level : ''), s.players + '/' + s.max_players];
 			cells.forEach(function (c, i) {
 				const td = document.createElement('td');
 				td.className = CELL_CLASSES[i];
 				td.textContent = c;
 				td.title = String(c);
+				if (i === 3)
+					DxxBrowser.appendTeamSplit(document, td, s.team_counts);
 				// Only shareware servers are flagged; retail is the norm and gets no pill.
 				if (i === 0 && s.shareware) {
 					const edition = document.createElement('span');
@@ -1110,7 +1122,6 @@
 				Module._dxx_web_vote_cast(i);
 		});
 		const toast = DxxVote.createToaster(document, $('toasts'));
-		const transportHUD = $('transport-hud');
 		const ms = (value) => Number.isFinite(value) ? Math.round(value) + ' ms' : '—';
 		let missions = null;
 		const manager = function () {
@@ -1141,7 +1152,7 @@
 			arguments: args,
 			print: append,
 			printErr: append,
-			onRuntimeInitialized: updateTouchControls,
+			onRuntimeInitialized: updateGameOverlays,
 			onAbort: function (what) { stopTouchControls(); hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = 'abort: ' + what; append(window.dxxFatal); },
 			onExit: function (code) { stopTouchControls(); hideBootOverlay(); append('exited with status ' + code); onEngineExit(); },
 			// Boot only happens with game data cached (see start), so the engine never downloads its own copy.
@@ -1150,14 +1161,14 @@
 			dxxOnDataError: function (e) { hideBootOverlay(); disarmFirstClickFullscreen(); window.dxxFatal = String(e && e.message || e); append(window.dxxFatal); },
 			dxxOnPointerLockChange: function (locked) { pointerLocked = !!locked; document.body.classList.toggle('pointer-locked', !!locked); updateHint(); },
 			dxxOnFocusChange: function (wanted) { captureWanted = !!wanted; updateHint(); },
-			dxxOnTouchContext: updateTouchControls,
+			dxxOnTouchContext: updateGameOverlays,
 			dxxOnStatusBarLayout: touchControls.setLayout,
 			dxxOnVoteState: function (s) { vote.update(s); },
 			dxxOnServerNotice: function (severity, text) { toast(severity, text); },
 			dxxOnStartHeld: function () { if (!gameplayActive) setBootStatus('Waiting for other pilots…'); },
 			dxxOnTransport: function (info) {
-				transportHUD.hidden = !info;
 				transportHUD.textContent = info ? info.transport + ' · RTT ' + ms(info.rtt) + ' · Jitter ' + ms(info.jitter) : '';
+				updateTransportHUD();
 			},
 			dxxDownloadMission: function (slug, sha) { return manager().ensure(slug, sha); },
 			dxxPollMission: function (slug, sha) { return manager().poll(slug, sha); },
@@ -2382,6 +2393,8 @@
 		for (const id of ['lb-start', 'lb-cancel', 'lb-edit', 'lb-rejoin', 'lb-invite-row'])
 			$(id).hidden = true;
 		$('lb-roster').textContent = '';
+		$('lb-roster').hidden = false;
+		$('lb-teams').hidden = true;
 		$('lb-wait').hidden = false;
 		$('lb-wait').textContent = 'Connecting to the room...';
 		$('lb-leave').hidden = false;
@@ -2435,6 +2448,8 @@
 				playRosterSounds(lobby, lobby.state, ev);
 			lobby.seen = true;
 			lobby.state = ev;
+			lobby.switchPending = false;
+			lobby.teamRejected = false;
 			renderLobby();
 		} else if (ev.type === 'chat_history') {
 			const log = $('lb-chat-log');
@@ -2473,6 +2488,12 @@
 			if (ev.code === 'bad_host_token')
 				dropHostToken(lobby);
 			setFormError('lb-error', ev.message);
+			if (lobby.switchPending) {
+				lobby.switchPending = false;
+				lobby.teamRejected = true;
+				renderLobby();
+				return;
+			}
 			// A start that failed after the countdown leaves the lobby as it was.
 			if (lobby.launching)
 				releaseStart(lobby);
@@ -2657,14 +2678,39 @@
 			st.post_game ? 'Waiting for the host to start the next match...' : 'Waiting for host to start...';
 	}
 
-	// The roster, with the host marked and, for the host, a Kick button beside each other player.
+	function teamEditsLocked(lobby) {
+		const st = lobby.state;
+		return st.countdown || st.state === 'starting' || st.state === 'playing' || lobby.startPending ||
+			lobby.launching || lobby.teamPending || lobby.switchPending || lobby.teamRejected;
+	}
+
 	function renderRoster(st, lobby, host) {
-		const roster = $('lb-roster');
-		roster.textContent = '';
-		for (const p of st.players) {
+		const teams = DxxBrowser.isTeamMode(st.mode);
+		const locked = teamEditsLocked(lobby);
+		$('lb-roster').hidden = teams;
+		$('lb-teams').hidden = !teams;
+		$('lb-team-controls').hidden = !teams || !host;
+		$('lb-balance').disabled = locked;
+		const autoBalance = $('lb-auto-balance');
+		autoBalance.checked = st.autoBalance === true;
+		autoBalance.disabled = locked;
+
+		function renderList(id, players) {
+			const list = $(id);
+			const scrollTop = list.scrollTop;
+			list.textContent = '';
+			for (const p of players)
+				list.appendChild(playerRow(p));
+			list.scrollTop = scrollTop;
+		}
+
+		function playerRow(p) {
+			const self = p.name === lobby.callsign;
+			const name = p.name + (p.host ? ' (host)' : '') + (self ? ' [you]' : '');
 			const item = document.createElement('li');
-			item.textContent = p.name + (p.host ? ' (host)' : '') + (p.name === lobby.callsign ? ' [you]' : '');
-			if (host && p.name !== lobby.callsign) {
+			if (!teams)
+				item.textContent = name;
+			if (host && !self) {
 				const kick = document.createElement('button');
 				kick.type = 'button';
 				kick.className = 'lb-kick';
@@ -2674,8 +2720,68 @@
 				kick.addEventListener('click', function () { hostAction('POST', '/kick', {callsign: p.name}); });
 				item.appendChild(kick);
 			}
-			roster.appendChild(item);
+			if (teams) {
+				const label = document.createElement('span');
+				label.className = 'lb-team-player';
+				label.textContent = name;
+				label.title = name;
+				item.appendChild(label);
+				if (self || host) {
+					const button = document.createElement('button');
+					const target = p.team === 'blue' ? 'red' : 'blue';
+					button.type = 'button';
+					button.className = 'lb-team-move';
+					button.textContent = self ? '⇄ Switch' : '⇄ Move';
+					button.disabled = locked;
+					button.title = self ? 'Switch to ' + target : 'Move ' + p.name + ' to ' + target;
+					button.setAttribute('aria-label', button.title);
+					button.addEventListener('click', function () {
+						if (self)
+							switchLobbyTeam(lobby);
+						else
+							return hostTeamAction('/move-team', {callsign: p.name, team: target});
+					});
+					item.appendChild(button);
+				}
+			}
+			return item;
 		}
+
+		if (teams) {
+			for (const team of ['blue', 'red']) {
+				const players = st.players.filter((p) => p.team === team);
+				$('lb-' + team + '-heading').textContent = team.toUpperCase() + ' TEAM (' + players.length + ')';
+				renderList('lb-' + team + '-roster', players);
+			}
+		} else
+			renderList('lb-roster', st.players);
+	}
+
+	function switchLobbyTeam(lobby) {
+		if (lobby !== lobbyView || teamEditsLocked(lobby))
+			return;
+		if (lobby.ws?.readyState !== 1) {
+			setFormError('lb-error', 'Not connected to the lobby.');
+			return;
+		}
+		setFormError('lb-error', '');
+		lobby.ws.send(JSON.stringify({type: 'switch_team'}));
+		lobby.switchPending = true;
+		renderLobby();
+	}
+
+	async function hostTeamAction(sub, body) {
+		const lobby = lobbyView;
+		if (!lobby?.isHost || !DxxBrowser.isTeamMode(lobby.state.mode) || teamEditsLocked(lobby))
+			return;
+		const state = lobby.state;
+		lobby.teamPending = true;
+		renderLobby();
+		const accepted = await hostAction('POST', sub, body);
+		lobby.teamPending = false;
+		lobby.teamRejected = !accepted && lobby.state === state;
+		if (lobby === lobbyView)
+			renderLobby();
 	}
 
 	// Runs a host action on the open lobby.  Resolves to the reply when the gateway accepted it; a refusal shows inline.
@@ -2688,9 +2794,11 @@
 			const res = await DxxBrowser.lobbyHostCall(netDeps(), base, lobby.id, lobby.hostToken, method, sub, body);
 			if (res.ok)
 				return res;
-			setFormError('lb-error', res.body.error || 'The gateway refused that (HTTP ' + res.status + ').');
+			if (lobbyView === lobby)
+				setFormError('lb-error', res.body.error || 'The gateway refused that (HTTP ' + res.status + ').');
 		} catch (err) {
-			setFormError('lb-error', err && err.message || String(err));
+			if (lobbyView === lobby)
+				setFormError('lb-error', err && err.message || String(err));
 		}
 		if (lobbyView === lobby)
 			renderLobby();
@@ -2712,7 +2820,10 @@
 		// armFirstClickFullscreen), so the black canvas does not cover the lobby during the gateway's countdown.
 		audioSetup();
 		$('lb-start').disabled = true;
+		lobby.startPending = true;
+		renderLobby();
 		const res = await hostAction('POST', '/start');
+		lobby.startPending = false;
 		if (!res && lobby === lobbyView)
 			releaseStart(lobby);
 	}
@@ -4082,12 +4193,19 @@
 	$('create-form').addEventListener('submit', submitCreate);
 	$('lb-leave').addEventListener('click', function () { forgetRoom(); endLobby(''); });
 	// Short phones collapse the roster to its heading (with the count); tapping the heading opens it.
-	$('lb-people-head').addEventListener('click', function () { $('lb-people-head').parentNode.classList.toggle('open'); });
+	$('lb-people-head').addEventListener('click', function () {
+		if ($('lb-teams').hidden)
+			$('lb-people-head').parentNode.classList.toggle('open');
+	});
 	$('lb-edit').addEventListener('click', openEditGame);
 	$('lb-settings').addEventListener('click', openLobbySettings);
 	$('cg-cancel').addEventListener('click', dismissModal);
 	$('lb-cancel').addEventListener('click', cancelLobby);
 	$('lb-start').addEventListener('click', startLobby);
+	$('lb-balance').addEventListener('click', function () { return hostTeamAction('/balance-teams'); });
+	$('lb-auto-balance').addEventListener('change', function () {
+		return hostTeamAction('/auto-balance', {autoBalance: $('lb-auto-balance').checked});
+	});
 	$('lb-rejoin').addEventListener('click', rejoinMatch);
 	$('lb-chat-form').addEventListener('submit', function (e) { e.preventDefault(); sendLobbyChat(); });
 	$('lb-view-level').addEventListener('click', openLevelView);

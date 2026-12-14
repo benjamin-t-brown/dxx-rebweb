@@ -30,6 +30,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { serveLobbyShell, TEAM_LOBBY, TEAM_LAYOUT, teamLayoutFailures, captureTeamLobby } from './lobby_team_layout.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLAY = path.join(ROOT, 'gateway', 'web', 'play');
@@ -43,7 +44,7 @@ if (!CHROME) { console.error('ERROR: no Chrome/Chromium found (set CHROME_PATH)'
 
 const SERVERS = [
 	{ id: 'a1', name: 'Bens Anarchy Night With A Very Long Name', game: 'd2', mode: 'Anarchy', mission_title: 'Vertigo Series - Level 3 Athena', level: 3, players: 3, max_players: 8, online: true, state: 'lobby', player_list: [{ name: 'Ben', kills: 1, deaths: 2 }] },
-	{ id: 'a2', name: 'Team practice', game: 'd2', mode: 'Team Anarchy', mission_title: 'Built-in Campaign', level: 1, players: 0, max_players: 4, online: true, player_list: [] },
+	{ id: 'a2', name: 'Team practice', game: 'd2', mode: 'team_anarchy', mission_title: 'Built-in Campaign', level: 1, players: 3, max_players: 8, online: true, team_counts: {blue: 2, red: 1}, player_list: [] },
 	{ id: 'a3', name: 'A really long server name that keeps going and going', game: 'd2', mode: 'Robo-Anarchy', mission_title: 'Counterstrike! - Level 12', level: 12, players: 8, max_players: 8, online: true, password_required: true, player_list: [] },
 ];
 
@@ -59,6 +60,7 @@ const server = http.createServer((req, res) => {
 	const f = path.join(PLAY, path.normalize(p));
 	if (!f.startsWith(PLAY) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
 	res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+	if (p === '/shell.js') return serveLobbyShell(f, res);
 	fs.createReadStream(f).pipe(res);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -152,6 +154,14 @@ try {
 			const r = await evaluate(`({ s: document.getElementById('launch').scrollWidth, c: document.getElementById('launch').clientWidth, d: document.documentElement.scrollWidth, w: innerWidth })`);
 			return r.s > r.c || r.d > r.w ? ['#launch scrollWidth ' + r.s + ' > clientWidth ' + r.c + ' (doc ' + r.d + ')'] : [];
 		} },
+	{ name: 'team split in players cell', run: async ({evaluate}) => {
+		const split = await evaluate(`(() => {
+			const cell = document.querySelector('[data-server-id="a2"] .col-players');
+			return [cell.textContent.trim(), cell.scrollWidth <= cell.clientWidth,
+				getComputedStyle(cell.querySelector('.team-blue')).color, getComputedStyle(cell.querySelector('.team-red')).color];
+		})()`);
+		return split.join('/') === '3/8 (2B · 1R)/true/rgb(74, 163, 255)/rgb(255, 90, 90)' ? [] : ['incorrect team split: ' + split.join(', ')];
+	} },
 		{ name: 'first row above the fold', run: async ({ evaluate, size }) => {
 			const r = await evaluate(`(() => { const b = document.querySelector('#server-body tr.server').getBoundingClientRect(); return { top: b.top, bottom: b.bottom, h: innerHeight }; })()`);
 			if (size.w === 844 && size.h === 390) return r.bottom <= r.h ? [] : ['first row bottom ' + r.bottom + ' > ' + r.h];
@@ -267,6 +277,8 @@ try {
 		$('lb-game').textContent = 'Descent 2'; $('lb-mode').textContent = 'Anarchy'; $('lb-rules').textContent = '8 players, 20 kills, no time limit';
 		$('lb-map').textContent = 'Vertigo Series - Level 3 Athena'; $('lb-wait').textContent = 'Waiting for host to start...';
 		$('lb-count').textContent = '(8)';
+		$('lb-roster').hidden = false;
+		$('lb-teams').hidden = true;
 		const roster = $('lb-roster'); roster.textContent = '';
 		for (let i = 1; i <= 8; i++) { const li = document.createElement('li'); li.textContent = 'Pilot' + i + (i === 1 ? ' (host)' : ''); roster.appendChild(li); }
 		const log = $('lb-chat-log'); log.textContent = '';
@@ -430,6 +442,18 @@ try {
 			if (!fails.length) console.log(`ok   ${w}x${h} modal ${name} (${Math.round(r.box.w)}x${Math.round(r.box.h)})`);
 		}
 		await evaluate(`for (const e of document.querySelectorAll('.modal')) e.hidden = true`);
+		await evaluate(TEAM_LOBBY);
+		const team = await evaluate(TEAM_LAYOUT);
+		const teamModal = await evaluate(MEASURE_MODAL({id: 'lobby-modal', actions: ['lb-chat-input']}));
+		const teamFailures = teamLayoutFailures(team);
+		if (teamModal.boxSW || teamModal.over.length || teamModal.actions.some((action) => !action.ok))
+			teamFailures.push('team lobby has overflow or a pinned action outside the box');
+		if (portrait && team.chatShare < (h >= 600 ? 0.4 : 0.25))
+			teamFailures.push(`team lobby chat is ${Math.round(team.chatShare * 100)}% of the box`);
+		for (const f of teamFailures) { failures++; console.log(`FAIL ${w}x${h} team lobby: ${f}`); }
+		if (!teamFailures.length) console.log(`ok   ${w}x${h} team lobby`);
+		if (w === 390 && h === 844) await captureTeamLobby(send, 'phone');
+		await evaluate(`document.getElementById('lobby-modal').hidden = true`);
 	}
 	if (record) console.log('DESKTOP_BOXES ' + JSON.stringify(recorded));
 
