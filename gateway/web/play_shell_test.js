@@ -81,7 +81,7 @@ const idsInOrder = (chunk, ids) => ids.map((id) => chunk.indexOf('id="' + id + '
 const ascending = (list) => list.every((v, i) => v >= 0 && (i === 0 || v > list[i - 1]));
 assert.ok(cgHtml.indexOf('class="cg-header"') < cgHtml.indexOf('id="cg-name"') && cgHtml.indexOf('id="cg-name"') < cgHtml.indexOf('class="cg-columns"'),
 	'Create Game: the server name sits in a full-width header above the columns');
-assert.ok(ascending(idsInOrder(cgLeft, ['cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-lobby', 'cg-joinprogress', 'cg-unlisted', 'cg-login-row'])),
+assert.ok(ascending(idsInOrder(cgLeft, ['cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-lobby', 'cg-teamdamage', 'cg-joinprogress', 'cg-unlisted', 'cg-login-row'])),
 	'the left column holds Mode, Max Players, Kill Goal, Time Limit, password, the three checkboxes and the conditional login row in order');
 assert.ok(ascending(idsInOrder(cgRight, ['cg-pack', 'cg-mission-search', 'cg-mission', 'cg-level-row', 'cg-map-preview'])),
 	'the right column holds the pack/search filter, Map / Mission, Starting Level and the preview in order');
@@ -366,7 +366,13 @@ assert.ok(/\.lb-map-canvas\s*\{[^}]*pointer-events:\s*none/.test(css) && /kind =
 assert.ok(/\.lb-team h4\s*\{[^}]*color:\s*var\(--team-color\)[^}]*'DescentSmall',\s*'NotoSans',\s*sans-serif/.test(css),
 	'team headings use DescentSmall and their team color');
 assert.ok(/\.lb-team button:focus-visible\s*\{[^}]*outline:\s*1px dotted/.test(css),
-	'compact team row buttons have a visible keyboard focus outline');
+	'team buttons have a visible keyboard focus outline');
+for (const [team, label] of [['blue', 'Blue'], ['red', 'Red']]) {
+	const teamBox = lobbyHtml.slice(lobbyHtml.indexOf('class="lb-team lb-team-' + team), lobbyHtml.indexOf('</section>', lobbyHtml.indexOf('class="lb-team lb-team-' + team)));
+	assert.ok(new RegExp('<ul [^>]*id="lb-' + team + '-roster"[^>]*></ul>\\s*' +
+		'<button [^>]*id="lb-switch-' + team + '"[^>]* hidden>Switch to ' + label + ' Team</button>\\s*$').test(teamBox),
+		'the ' + label + ' switch starts hidden below its roster');
+}
 
 // ---- persistent post-game lobby and invite links ----
 for (const id of ['lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
@@ -1946,7 +1952,7 @@ const queryAll = (roots, sel) => {
 const calls = [];
 const mk = (g, names) => names.map((n) => ({name: n, url: '/shareware/' + g + '/' + n, sha256: 'a'.repeat(64), size: 1}));
 const SW = {shareware: {d1: mk('d1', ['descent.hog', 'descent.pig']), d2: mk('d2', ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])}, game_base: '/game',
-	rooms: {d2: {modes: ['anarchy', 'team_anarchy']}}};
+	rooms: {d2: {browser_retail: true, modes: ['anarchy', 'team_anarchy', 'capture_flag']}}};
 const storeMap = new Map();
 const docListeners = {};
 const doc = {
@@ -1979,7 +1985,18 @@ sandbox.window = sandbox;
 sandbox.confirm = () => true;
 sandbox.window.fetch = sandbox.fetch;
 const winListeners = {};
-sandbox.addEventListener = (n, f) => { winListeners[n] = f; };
+const windowHandlers = new Map();
+sandbox.addEventListener = (name, fn) => {
+	if (!windowHandlers.has(name)) {
+		windowHandlers.set(name, new Set());
+		winListeners[name] = (...args) => {
+			for (const handler of windowHandlers.get(name))
+				handler(...args);
+		};
+	}
+	windowHandlers.get(name).add(fn);
+};
+sandbox.removeEventListener = (name, fn) => { windowHandlers.get(name)?.delete(fn); };
 vm.createContext(sandbox);
 const SHELL_FILES = ['missions.js', 'map_parser.js', 'map_preview.js', 'zip.js', 'shareware.js', 'vote.js', 'browser.js', 'replay.js', 'settings.js'];
 for (const f of SHELL_FILES)
@@ -3821,6 +3838,65 @@ setImmediate(async () => {
 	// Join and boot need retail data cached (a demo-only cache opens Game Data instead, see below).
 	cacheState.files = RETAIL_D2;
 	await sandbox.DxxShell.refreshData();
+	// Create defaults to team damage on and submits an explicit false when unchecked.
+	{
+		const {createRoom, lobbyHostCall} = sandbox.DxxBrowser;
+		const WebSocket = sandbox.WebSocket;
+		const requests = [], edits = [];
+		const room = {id: 'team-damage-test', lobby: true, ws_url: '/ws/lobby/team-damage-test', host_token: 'host-secret'};
+		let socket;
+		sandbox.WebSocket = class {
+			constructor() { socket = this; this.readyState = 1; }
+			close() {}
+		};
+		sandbox.DxxBrowser.createRoom = async (_deps, _base, body) => {
+			requests.push(body);
+			return room;
+		};
+		try {
+			storeMap.set('dxx.callsign', 'Ace');
+			el('btn-create').listeners.click();
+			assert.strictEqual(el('create-modal').hidden, false);
+			assert.strictEqual(el('cg-teamdamage').checked, true);
+			assert.strictEqual(el('cg-teamdamage-row').hidden, true);
+			const mode = el('cg-mode');
+			for (const [value, hidden] of [['team_anarchy', false], ['anarchy', true], ['capture_flag', false]]) {
+				mode.value = value;
+				mode.listeners.change();
+				assert.strictEqual(el('cg-teamdamage-row').hidden, hidden, value);
+			}
+			el('cg-teamdamage').checked = false;
+			await el('create-form').listeners.submit({preventDefault() {}});
+			assert.strictEqual(requests.length, 1);
+			assert.strictEqual(requests[0].mode, 'capture_flag');
+			assert.strictEqual(requests[0].team_damage, false);
+			const state = {type: 'state', state: 'lobby', game: 'd2x', name: 'Test', mode: 'capture_flag',
+				level: 1, max_players: 8, kill_goal: 0, time_limit: 0, host: 'Ace', team_damage: false,
+				players: [{slot: 1, name: 'Ace', host: true, team: 'blue'}]};
+			socket.onmessage({data: JSON.stringify(state)});
+			el('lb-edit').listeners.click();
+			assert.strictEqual(el('cg-teamdamage').checked, false);
+			sandbox.DxxBrowser.lobbyHostCall = async (_deps, _base, _id, _token, method, _suffix, body) => {
+				edits.push({method, body});
+				return {ok: true, status: 200, body: {...state, team_damage: body.team_damage}};
+			};
+			el('cg-teamdamage').checked = true;
+			await el('create-form').listeners.submit({preventDefault() {}});
+			assert.strictEqual(edits.length, 1);
+			assert.strictEqual(edits[0].method, 'PATCH');
+			assert.strictEqual(edits[0].body.team_damage, true);
+			assert.match(el('lb-rules').textContent, /, team damage on$/);
+			el('lb-leave').listeners.click();
+			el('btn-create').listeners.click();
+			assert.strictEqual(el('cg-teamdamage').checked, true, 'reopening Create restores the default');
+			el('cg-cancel').listeners.click();
+		} finally {
+			sandbox.WebSocket = WebSocket;
+			sandbox.DxxBrowser.createRoom = createRoom;
+			sandbox.DxxBrowser.lobbyHostCall = lobbyHostCall;
+			sessionMap.delete('dxx.hostToken.' + room.id);
+		}
+	}
 	// Join is gated on the callsign: a stored 1-character name is refused before
 	// fullscreen is requested, and the message lands inline.
 	storeMap.set('dxx.callsign', 'A');
@@ -4190,8 +4266,11 @@ setImmediate(async () => {
 				sandbox.DxxBrowser.lobbyHostCall = async () => ({ok: true, status: 200, body: {}});
 				sockets.length = 0;
 				const pre = await enterLobby('s');
-				phaseState(pre, me(), 'lobby', {mode: 'team_anarchy', kill_goal: 30});
+				phaseState(pre, me(), 'lobby', {mode: 'team_anarchy', kill_goal: 30, team_damage: false});
+				assert.match(el('lb-rules').textContent, /, team damage off$/);
 				el('lb-edit').listeners.click();
+				assert.strictEqual(el('cg-teamdamage-row').hidden, false);
+				assert.strictEqual(el('cg-teamdamage').checked, false, 'Edit Game preserves team damage off');
 				const mode = el('cg-mode'), kills = el('cg-kills');
 				const selectMode = (value) => { mode.value = value; mode.listeners.change(); };
 				assert.strictEqual(mode.value, 'team_anarchy', 'Edit Game opens in the saved mode');
@@ -4211,10 +4290,16 @@ setImmediate(async () => {
 				assert.strictEqual(kills.value, '40', 'a manually entered 40 survives a mode change');
 				selectMode('team_anarchy');
 				el('cg-cancel').listeners.click();
+				phaseState(pre, me(), 'lobby', {mode: 'capture_flag'});
+				assert.match(el('lb-rules').textContent, /, team damage on$/);
+				phaseState(pre, me(), 'lobby', {mode: 'anarchy', team_damage: false});
+				assert.doesNotMatch(el('lb-rules').textContent, /team damage/);
 				phaseState(pre, me(), 'lobby', {mode: 'team_anarchy', kill_goal: 40});
 				el('lb-edit').listeners.click();
 				selectMode('anarchy');
 				assert.strictEqual(kills.value, '40', 'a saved 40 survives reopening and changing mode');
+				selectMode('capture_flag');
+				assert.strictEqual(el('cg-teamdamage').checked, true, 'Edit Game defaults to on when the field is missing');
 				el('cg-cancel').listeners.click();
 				el('lb-start').listeners.click();
 				await settle();

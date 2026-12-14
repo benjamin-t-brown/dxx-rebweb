@@ -84,6 +84,7 @@ unsigned dedicated_udp_held_players();
  */
 void dedicated_udp_set_match_live(bool live);
 void dedicated_udp_announce_level();
+void dedicated_udp_send_netgame_update();
 bool dedicated_udp_join_in_progress();
 unsigned dedicated_udp_match_player_count();
 unsigned dedicated_udp_occupancy_player_count();

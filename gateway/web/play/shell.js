@@ -2125,12 +2125,13 @@
 	function updateModes() {
 		const select = $('cg-mode');
 		const coop = Array.from(select.options).find(function (o) { return o.value === 'coop'; });
-		if (!coop)
-			return;
-		const anarchyOnly = !!selectedMission().anarchy_only;
-		coop.disabled = anarchyOnly;
-		if (anarchyOnly && select.value === 'coop')
-			select.value = 'anarchy';
+		if (coop) {
+			const anarchyOnly = !!selectedMission().anarchy_only;
+			coop.disabled = anarchyOnly;
+			if (anarchyOnly && select.value === 'coop')
+				select.value = 'anarchy';
+		}
+		$('cg-teamdamage-row').hidden = !DxxBrowser.isTeamMode(select.value);
 	}
 
 	// Create Game is offered only when the gateway lists rooms for this game.
@@ -2217,6 +2218,7 @@
 		$('cg-time').value = String(st.time_limit);
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = st.allow_join_in_progress !== false;
+		$('cg-teamdamage').checked = st.team_damage !== false;
 		$('cg-unlisted').checked = !!st.unlisted;
 		$('cg-login-row').hidden = true;
 		setFormError('cg-error', '');
@@ -2233,7 +2235,7 @@
 		}
 		const body = {mission: $('cg-mission').value, level: Number($('cg-level').value) || 1, mode: $('cg-mode').value,
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), max_players: Number($('cg-players').value),
-			allow_join_in_progress: $('cg-joinprogress').checked, unlisted: $('cg-unlisted').checked};
+			allow_join_in_progress: $('cg-joinprogress').checked, team_damage: $('cg-teamdamage').checked, unlisted: $('cg-unlisted').checked};
 		if ($('cg-password').value)
 			body.password = $('cg-password').value;
 		$('cg-submit').disabled = true;
@@ -2280,6 +2282,7 @@
 		$('cg-time').value = '0';
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = true;
+		$('cg-teamdamage').checked = true;
 		$('cg-unlisted').checked = false;
 		$('cg-login').checked = false;
 		$('cg-login-row').hidden = !webConfig.login_enabled;
@@ -2324,7 +2327,7 @@
 		const req = {game: reqGame, name: name, mode: $('cg-mode').value, mission: $('cg-mission').value, level: Number($('cg-level').value),
 			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value,
-			wait_in_lobby: $('cg-lobby').checked, allow_join_in_progress: $('cg-joinprogress').checked};
+			wait_in_lobby: $('cg-lobby').checked, allow_join_in_progress: $('cg-joinprogress').checked, team_damage: $('cg-teamdamage').checked};
 		if ($('cg-unlisted').checked)
 			req.unlisted = true;
 		if (!$('cg-login-row').hidden && $('cg-login').checked)
@@ -2631,8 +2634,10 @@
 		$('lb-game').textContent = GAME_NAME[DxxBrowser.gameKey(st.game)] || st.game;
 		$('lb-mode').textContent = MODE_LABELS[st.mode] || st.mode;
 		$('lb-map').textContent = (st.mission_title || 'Built-in Campaign') + ' - Level ' + st.level;
+		const teams = DxxBrowser.isTeamMode(st.mode);
 		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none') +
-			', join in progress ' + (st.allow_join_in_progress === false ? 'off' : 'on');
+			', join in progress ' + (st.allow_join_in_progress === false ? 'off' : 'on') +
+			(teams ? ', team damage ' + (st.team_damage === false ? 'off' : 'on') : '');
 		// Every lobby has an invite link; an unlisted room is reachable only by it.
 		const invite = st.invite_url || DxxBrowser.inviteUrl({id: lobby.id}, location);
 		$('lb-invite-row').hidden = !invite;
@@ -2729,30 +2734,17 @@
 				label.textContent = name;
 				label.title = name;
 				item.appendChild(label);
-				if (self || host) {
-					const button = document.createElement('button');
-					const target = p.team === 'blue' ? 'red' : 'blue';
-					button.type = 'button';
-					button.className = 'lb-team-move';
-					button.textContent = self ? '⇄ Switch' : '⇄ Move';
-					button.disabled = locked;
-					button.title = self ? 'Switch to ' + target : 'Move ' + p.name + ' to ' + target;
-					button.setAttribute('aria-label', button.title);
-					button.addEventListener('click', function () {
-						if (self)
-							switchLobbyTeam(lobby);
-						else
-							return hostTeamAction('/move-team', {callsign: p.name, team: target});
-					});
-					item.appendChild(button);
-				}
 			}
 			return item;
 		}
 
 		if (teams) {
+			const selfTeam = st.players.find((p) => p.name === lobby.callsign)?.team;
 			for (const team of ['blue', 'red']) {
 				const players = st.players.filter((p) => p.team === team);
+				const button = $('lb-switch-' + team);
+				button.hidden = selfTeam !== (team === 'blue' ? 'red' : 'blue');
+				button.disabled = locked;
 				$('lb-' + team + '-heading').textContent = team.toUpperCase() + ' TEAM (' + players.length + ')';
 				renderList('lb-' + team + '-roster', players);
 			}
@@ -2761,7 +2753,7 @@
 	}
 
 	function switchLobbyTeam(lobby) {
-		if (lobby !== lobbyView || teamEditsLocked(lobby))
+		if (!lobby?.state || teamEditsLocked(lobby))
 			return;
 		if (lobby.ws?.readyState !== 1) {
 			setFormError('lb-error', 'Not connected to the lobby.');
@@ -4188,6 +4180,7 @@
 	$('btn-create').addEventListener('click', openCreate);
 	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
 	$('cg-mode').addEventListener('change', function () {
+		updateModes();
 		const kills = $('cg-kills');
 		if ($('cg-mode').value === 'team_anarchy') {
 			kills.value = '40';
@@ -4222,6 +4215,13 @@
 	$('cg-cancel').addEventListener('click', dismissModal);
 	$('lb-cancel').addEventListener('click', cancelLobby);
 	$('lb-start').addEventListener('click', startLobby);
+	for (const team of ['blue', 'red']) {
+		const button = $('lb-switch-' + team);
+		button.addEventListener('click', function () {
+			if (!button.hidden)
+				switchLobbyTeam(lobbyView);
+		});
+	}
 	$('lb-balance').addEventListener('click', function () { return hostTeamAction('/balance-teams'); });
 	$('lb-auto-balance').addEventListener('change', function () {
 		return hostTeamAction('/auto-balance', {autoBalance: $('lb-auto-balance').checked});

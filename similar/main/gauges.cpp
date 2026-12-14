@@ -3670,13 +3670,16 @@ static int see_object(const d_robot_info_array &Robot_info, fvcobjptridx &vcobjp
 
 }
 
-//show names of teammates & players carrying flags
-
 void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, const game_mode_flags Game_mode)
 {
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vcobjptr = Objects.vcptr;
 	auto &vcobjptridx = Objects.vcptridx;
+	const auto cx = i2f(canvas.cv_bitmap.bm_w) / 2;
+	const auto cy = i2f(canvas.cv_bitmap.bm_h) / 2;
+	const auto min_rx = static_cast<fix>(FSPACX(12) * F1_0);
+	const auto min_ry = static_cast<fix>(FSPACY(12) * F1_0);
+	const auto &game_font = *GAME_FONT;
 	if (CGameArg.NetDebugHud)
 		net_smooth_draw_debug_hud(canvas);
 	for (playernum_t pnum = 0;pnum < N_players; ++pnum)
@@ -3704,12 +3707,12 @@ void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, co
 			objnum = plr.objnum;
 
 		const auto &&objp = vcobjptridx(objnum);
+		if (objp->type != object_type::OBJ_PLAYER)
+			continue;
 		const auto &pl_flags = objp->ctype.player_info.powerup_flags;
 		const auto is_friend{(+(Game_mode & GM_MULTI_COOP) || (+(Game_mode & GM_TEAM) && multi_get_team_from_player(Netgame, pnum) == multi_get_team_from_player(Netgame, Player_num)))};
-		const auto show_friend_name{Show_reticle_name};
 		const auto is_cloaked = pl_flags & player_flag::cloaked;
-		const auto show_enemy_name = Show_reticle_name && Netgame.ShowEnemyNames && !is_cloaked;
-		const auto show_name = is_friend ? show_friend_name : show_enemy_name;
+		const auto allow_name = Show_reticle_name && (is_friend || (Netgame.ShowEnemyNames && !is_cloaked));
 		const auto show_typing = is_friend || !is_cloaked;
 		const auto is_bounty_target{+(Game_mode & GM_BOUNTY) && pnum == Bounty_target};
 		const auto show_indi = (is_friend || !is_cloaked) &&
@@ -3719,7 +3722,7 @@ void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, co
 			(is_bounty_target || ((game_mode_capture_flag(Game_mode) || game_mode_hoard(Game_mode)) && +(pl_flags & player_flag::has_team_flag)));
 #endif
 
-		if ((show_name || show_typing || show_indi) && see_object(Robot_info, vcobjptridx, objp))
+		if ((allow_name || show_typing || show_indi) && see_object(Robot_info, vcobjptridx, objp))
 		{
 			// The label follows the ship as it is drawn.  Visibility above was tested against the real position.
 			auto player_point = g3_rotate_point(get_smoothed_render_pose(objp).pos);
@@ -3730,10 +3733,11 @@ void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, co
 				{
 					const fix x = player_point.p3_sx;
 					const fix y = player_point.p3_sy;
-					const fix dy = -fixmuldiv(fixmul(objp->size, Matrix_scale.y), i2f(canvas.cv_bitmap.bm_h) / 2, player_point.p3_vec.z);
+					const fix dy = -fixmuldiv(fixmul(objp->size, Matrix_scale.y), cy, player_point.p3_vec.z);
 					const fix dx = fixmul(dy, grd_curscreen->sc_aspect);
 					/* Set the text to show */
-					const auto name = is_bounty_target
+					const auto show_name = allow_name && multi_reticle_over_ship(x, y, cx, cy, dx, dy, min_rx, min_ry);
+					const auto name = is_bounty_target && show_indi
 						? "Target"
 						: (show_name
 							? plr.callsign.operator const char *()
@@ -3781,13 +3785,13 @@ void show_HUD_names(const d_robot_info_array &Robot_info, grs_canvas &canvas, co
 						)
 					)
 					{
-						const auto &&[w, h] = gr_get_string_size(*canvas.cv_font, s);
+						const auto &&[w, h] = gr_get_string_size(game_font, s);
 						const auto color{get_player_or_team_color(Netgame, Game_mode, pnum)};
 						auto &c = player_rgb[color];
 						gr_set_fontcolor(canvas, BM_XRGB(c.r, c.g, c.b), TRANSPARENCY_COLOR);
-						const int x1 = f2i(x) - w / 2;
-						const int y1 = f2i(y - dy) + FSPACY(1);
-						gr_string(canvas, *canvas.cv_font, x1, y1, s, w, h);
+						const int x1 = f2i(x) - static_cast<int>(w / 2);
+						const int y1 = std::max(0, static_cast<int>(f2i(y + dy) - static_cast<int>(h) - FSPACY(2)));
+						gr_string(canvas, game_font, x1, y1, s, w, h);
 					}
 
 					/* Draw box on HUD */

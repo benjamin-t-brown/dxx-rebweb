@@ -1170,6 +1170,12 @@ static void multi_compute_kill_impl(const d_robot_info_array &Robot_info, const 
 
 	kill_name_storage killer_buf;
 	const auto killer_name = prepare_kill_name(vcplayerptr, Game_mode, Netgame, killer_pnum, killer_buf);
+	const auto player_hud_color = [&](const playernum_t pnum) {
+		const auto &c = player_rgb[get_player_or_team_color(Netgame, Game_mode, pnum)];
+		return BM_XRGB(c.r, c.g, c.b);
+	};
+	const auto victim_color = player_hud_color(killed_pnum);
+	const auto hud_green = BM_XRGB(0, 31, 0);
 
 	// Beyond this point, it was definitely a player-player kill situation
 
@@ -1193,11 +1199,11 @@ static void multi_compute_kill_impl(const d_robot_info_array &Robot_info, const 
 		}
 		if (killer_pnum == Player_num)
 		{
-			HUD_init_message(HM_MULTI, "%s %s %s!", TXT_YOU, TXT_KILLED, TXT_YOURSELF );
+			HUD_init_message_literal(HM_MULTI, multi_hud_kill_message(TXT_YOU, victim_color, TXT_KILLED, TXT_YOURSELF, victim_color, hud_green));
 			multi_add_lifetime_killed();
 		}
 		else
-			HUD_init_message(HM_MULTI, "%s %s", killed_name, TXT_SUICIDE);
+			HUD_init_message(HM_MULTI, "%s %s", multi_hud_colored_name(killed_name, victim_color, hud_green).c_str(), TXT_SUICIDE);
 
 		/* Bounty mode needs some lovin' */
 		if (+(Game_mode & GM_BOUNTY) && killed_pnum == Bounty_target && multi_i_am_master() )
@@ -1278,10 +1284,12 @@ static void multi_compute_kill_impl(const d_robot_info_array &Robot_info, const 
 		{
 			multi_add_lifetime_killed();
 			name1 = TXT_YOU;
+			if (std::string_view{name1} == "You")
+				name1 = "you";
 		}
 		else
 			name1 = killed_name;
-		HUD_init_message(HM_MULTI, "%s %s %s!", name0, TXT_KILLED, name1);
+		HUD_init_message_literal(HM_MULTI, multi_hud_kill_message(name0, player_hud_color(killer_pnum), TXT_KILLED, name1, victim_color, hud_green));
 	}
 
 	if (Netgame.KillGoal > 0 && !multi_has_dedicated_host(Netgame))
@@ -5379,24 +5387,12 @@ namespace dcx {
 // Decide if fire from "killer" is friendly. If yes return 1 (no harm to me) otherwise 0 (damage me)
 int multi_maybe_disable_friendly_fire(const object_base *const killer)
 {
-	if (!(Game_mode & GM_NETWORK)) // no Multiplayer game -> always harm me!
+	if (!killer || killer->type != object_type::OBJ_PLAYER)
 		return 0;
-	if (!Netgame.NoFriendlyFire) // friendly fire is activated -> harm me!
-		return 0;
-	if (!killer) // no actual killer -> harm me!
-		return 0;
-	if (killer->type != object_type::OBJ_PLAYER) // not a player -> harm me!
-		return 0;
-	if (const auto is_coop{+(Game_mode & GM_MULTI_COOP)}) // coop mode -> don't harm me!
-		return is_coop;
-	else if (+(Game_mode & GM_TEAM)) // team mode - find out if killer is in my team
-	{
-		if (multi_get_team_from_player(Netgame, Player_num) == multi_get_team_from_player(Netgame, get_player_id(*killer))) // in my team -> don't harm me!
-			return 1;
-		else // opposite team -> harm me!
-			return 0;
-	}
-	return 0; // all other cases -> harm me!
+	const auto attacker = get_player_id(*killer);
+	const auto same_team = +(Game_mode & GM_TEAM) &&
+		multi_get_team_from_player(Netgame, Player_num) == multi_get_team_from_player(Netgame, attacker);
+	return multi_blocks_friendly_fire(Game_mode, Netgame.NoFriendlyFire, Player_num, attacker, same_team);
 }
 
 namespace {

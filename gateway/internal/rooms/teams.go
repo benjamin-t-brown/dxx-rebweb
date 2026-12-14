@@ -15,6 +15,8 @@ import (
 const (
 	blueTeam = "blue"
 	redTeam  = "red"
+
+	lobbyTeamMoveForbidden = "players can only switch their own team"
 )
 
 // lobbyTeams remembers a pilot's choice even when their lobby socket closes.
@@ -123,13 +125,7 @@ func (m *Manager) switchLobbyTeam(id string, mem *member) {
 		m.sendLocked(mem, errorFrame(err.Error()))
 		return
 	}
-	m.moveLobbyTeamLocked(r, mem, otherTeam(mem.team))
-}
-
-func (m *Manager) moveLobbyTeamLocked(r *room, mem *member, team string) {
-	if mem.team == team {
-		return
-	}
+	team := otherTeam(mem.team)
 	r.lobby.teams.set(mem, team)
 	label := "Blue"
 	if team == redTeam {
@@ -144,16 +140,17 @@ func (m *Manager) announceTeamsLocked(r *room, line string) {
 	m.syncLobbyLocked(r)
 }
 
-// Host actions use callsign and team for move-team, and autoBalance for
-// auto-balance. balance-teams needs no body.
+// Auto-balance requires an autoBalance value. Balance-teams needs no body.
 func (m *Manager) handleLobbyTeams(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		var body struct {
-			Callsign    string `json:"callsign"`
-			Team        string `json:"team"`
-			AutoBalance *bool  `json:"autoBalance"`
+		if action == "move" {
+			writeError(w, &Error{http.StatusForbidden, lobbyTeamMoveForbidden})
+			return
 		}
-		if action != "balance" {
+		var body struct {
+			AutoBalance *bool `json:"autoBalance"`
+		}
+		if action == "auto-balance" {
 			if err := decodeBody(w, req, &body); err != nil {
 				writeError(w, err)
 				return
@@ -166,8 +163,6 @@ func (m *Manager) handleLobbyTeams(action string) http.HandlerFunc {
 		}
 		if err == nil {
 			switch action {
-			case "move":
-				err = m.hostMoveLobbyTeamLocked(r, body.Callsign, body.Team)
 			case "balance":
 				m.balanceLobbyTeamsLocked(r)
 			case "auto-balance":
@@ -190,19 +185,6 @@ func (m *Manager) handleLobbyTeams(action string) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func (m *Manager) hostMoveLobbyTeamLocked(r *room, name, team string) error {
-	if team != blueTeam && team != redTeam {
-		return invalid("team must be blue or red")
-	}
-	for _, mem := range r.lobby.members {
-		if strings.EqualFold(mem.name, name) {
-			m.moveLobbyTeamLocked(r, mem, team)
-			return nil
-		}
-	}
-	return &Error{http.StatusNotFound, "no player by that callsign is in this lobby"}
 }
 
 func (m *Manager) balanceLobbyTeamsLocked(r *room) {

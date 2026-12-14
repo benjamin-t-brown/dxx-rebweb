@@ -864,13 +864,24 @@ func TestHTTPCreateEndpoint(t *testing.T) {
 		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/rooms", strings.NewReader(body)))
 		return rec
 	}
-	rec := post(`{"game":"d1","name":"Holesky Fun","mode":"team_anarchy","mission":"holesky1","max_players":3,"kill_goal":0,"time_limit":0,"password":"open-sesame"}`)
+	rec := post(`{"game":"d1","name":"Holesky Fun","mode":"team_anarchy","mission":"holesky1","max_players":3,"kill_goal":0,"time_limit":0,"password":"open-sesame","team_damage":false}`)
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	var out Response
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" || out.Token == "" || out.Game != "d1x" || !out.PasswordRequired {
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.ID == "" || out.Token == "" || out.Game != "d1x" || !out.PasswordRequired || out.TeamDamage {
 		t.Fatalf("response: %s", rec.Body)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, out.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["team_damage"] != false {
+		t.Fatalf("server.json team_damage = %v, want false", cfg["team_damage"])
 	}
 	if rec := post(`{"game":"d1","name":"Zero Level","mode":"team_anarchy","mission":"holesky1","level":0,"max_players":3}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("explicit level 0 should be rejected: %d %s", rec.Code, rec.Body)
@@ -1029,6 +1040,9 @@ func TestLiveRoomIssuesHostToken(t *testing.T) {
 	if resp.HostToken == "" {
 		t.Fatal("a live room must issue its creator a host token")
 	}
+	if !resp.TeamDamage {
+		t.Fatal("team damage should default to true")
+	}
 	dir := filepath.Join(h.work, resp.ID)
 	raw, err := os.ReadFile(filepath.Join(dir, "server.json"))
 	if err != nil {
@@ -1040,6 +1054,9 @@ func TestLiveRoomIssuesHostToken(t *testing.T) {
 	}
 	if sc["allow_join_in_progress"] != true {
 		t.Fatalf("server.json allow_join_in_progress = %v, want true by default", sc["allow_join_in_progress"])
+	}
+	if sc["team_damage"] != true {
+		t.Fatalf("server.json team_damage = %v, want true by default", sc["team_damage"])
 	}
 }
 
@@ -1442,15 +1459,22 @@ func TestReaperKeepsHeldRoomStarting(t *testing.T) {
 
 func TestNextMatchUsesCurrentLobbyHoldRoster(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{StartHoldSeconds: new(9)})
-	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: lobbyIP, Session: "previous-pilot"}, sampleRequest())
+	req := sampleRequest()
+	req.Mode = "team_anarchy"
+	req.TeamDamage = boolPtr(false)
+	resp, err := h.m.CreateRequest(t.Context(), Requester{IP: lobbyIP, Session: "previous-pilot"}, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	guest := openPostGameLobby(t, h, srv, resp.ID)
 	h.m.mu.Lock()
 	r := h.m.rooms[resp.ID]
+	teamDamage := h.m.lobbyStateLocked(r).TeamDamage
 	r.lobby.members[0].sid = "returning-pilot"
 	h.m.mu.Unlock()
+	if teamDamage {
+		t.Fatal("team damage should stay off in the post-game lobby")
+	}
 	startNextRound(t, srv, guest, resp.HostToken, resp.ID)
 
 	h.m.mu.Lock()
@@ -1463,6 +1487,9 @@ func TestNextMatchUsesCurrentLobbyHoldRoster(t *testing.T) {
 	var cfg serverConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)
+	}
+	if cfg.TeamDamage {
+		t.Fatal("team damage should stay off in the next round")
 	}
 	session, _ := bridge.Identity("returning-pilot", "")
 	if cfg.StartHoldSeconds != 9 || len(cfg.StartHoldRoster) != 1 || cfg.StartHoldRoster[0] != fmt.Sprintf("%x", session) {

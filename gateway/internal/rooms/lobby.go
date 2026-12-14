@@ -158,6 +158,7 @@ type lobbyPatch struct {
 	Unlisted   *bool   `json:"unlisted"`
 	// AllowJoinInProgress changes whether a newcomer may enter the live match.
 	AllowJoinInProgress *bool `json:"allow_join_in_progress"`
+	TeamDamage          *bool `json:"team_damage,omitempty"`
 }
 
 // lobbyState is the roster and settings every member sees.  It never carries a
@@ -180,6 +181,7 @@ type lobbyState struct {
 	// AllowJoinInProgress tells the players whether the host admits latecomers
 	// once the match is live.
 	AllowJoinInProgress bool   `json:"allow_join_in_progress"`
+	TeamDamage          bool   `json:"team_damage"`
 	InviteURL           string `json:"invite_url,omitempty"`
 	// State reports the room phase. The lobby is read-only while the match
 	// is starting or playing.
@@ -322,7 +324,7 @@ func (m *Manager) openLobby(r *room, req Request, v validated, hostTok string) (
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.lobbyWSURL(r.id),
 		PasswordRequired: lb.protected, Lobby: true, HostToken: hostTok,
-		Unlisted: v.unlisted, RequireLogin: v.requireLogin, AllowJoinInProgress: v.allowJoinInProgress}
+		Unlisted: v.unlisted, RequireLogin: v.requireLogin, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage}
 	if v.unlisted {
 		resp.InviteURL = m.inviteURL(r.id)
 	}
@@ -374,7 +376,7 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		Mission: lb.v.mission, MissionTitle: m.missionTitle(lb.v.mission), Level: lb.v.level,
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
-		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress,
+		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress, TeamDamage: lb.v.teamDamage,
 		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary,
 		Countdown: lb.cd != nil, HostAway: lb.hostAway}
 	if lb.live && !r.wasLive && r.expectedPlayers > 0 {
@@ -758,6 +760,8 @@ func (m *Manager) lobbyMessage(id string, mem *member, data []byte) {
 		m.chat(id, mem, msg.Text)
 	case "switch_team":
 		m.switchLobbyTeam(id, mem)
+	case "move_team":
+		m.notify(id, mem, lobbyTeamMoveForbidden)
 	case "auth":
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -1372,6 +1376,9 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	}
 	if p.AllowJoinInProgress != nil {
 		next.AllowJoinInProgress = p.AllowJoinInProgress
+	}
+	if p.TeamDamage != nil {
+		next.TeamDamage = p.TeamDamage
 	}
 	if p.Password != nil && (len(*p.Password) > maxPasswordLen || !printable(*p.Password)) {
 		return invalid("password must be up to %d printable characters", maxPasswordLen)

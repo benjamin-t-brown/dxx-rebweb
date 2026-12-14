@@ -113,9 +113,14 @@ func TestLobbyTeamActions(t *testing.T) {
 		post("/balance-teams", token, "", http.StatusForbidden)
 		post("/auto-balance", token, `{"autoBalance":false}`, http.StatusForbidden)
 	}
-	post("/move-team", resp.HostToken, `{"callsign":"Ace","team":"green"}`, http.StatusBadRequest)
-	post("/move-team", resp.HostToken, `{"callsign":"Ghost","team":"blue"}`, http.StatusNotFound)
-	post("/move-team", resp.HostToken, move, http.StatusNoContent)
+	post("/move-team", resp.HostToken, move, http.StatusForbidden)
+	host.send(`{"type":"move_team","callsign":"Ace","team":"blue"}`)
+	if ev := host.next("error"); ev["message"] != "players can only switch their own team" {
+		t.Fatalf("host move via lobby socket: %v", ev)
+	}
+	assertTeamListing(t, srv, resp.ID, &registry.TeamCounts{Blue: 3, Red: 1})
+
+	ace.send(`{"type":"switch_team"}`)
 	teams["Ace"] = "blue"
 	expectTeamChat(t, host, "Ace joined Blue.")
 	waitTeams(host, teams, true)
@@ -150,7 +155,7 @@ func TestLobbyTeamActions(t *testing.T) {
 	if ev := rejoined.next("error"); ev["message"] != errCountdown.Error() {
 		t.Fatalf("switch during countdown: %v", ev)
 	}
-	post("/move-team", resp.HostToken, move, http.StatusConflict)
+	post("/move-team", resp.HostToken, move, http.StatusForbidden)
 	post("/balance-teams", resp.HostToken, "", http.StatusConflict)
 	post("/auto-balance", resp.HostToken, `{"autoBalance":true}`, http.StatusConflict)
 	post("/start/cancel", resp.HostToken, "", http.StatusOK)

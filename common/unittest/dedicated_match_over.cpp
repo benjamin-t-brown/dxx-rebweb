@@ -107,6 +107,47 @@ BOOST_AUTO_TEST_CASE(team_hud_labels_use_the_full_names_and_mark_the_local_team)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(reticle_hit_uses_projected_ship_size_with_a_scaled_minimum)
+{
+	constexpr auto cx = i2f(320), cy = i2f(240);
+	constexpr auto min_rx = i2f(12), min_ry = i2f(18);
+	BOOST_TEST(multi_reticle_over_ship(cx, cy, cx, cy, -i2f(2), -i2f(1), min_rx, min_ry));
+	BOOST_TEST(multi_reticle_over_ship(cx + min_rx, cy - min_ry, cx, cy, -i2f(2), -i2f(1), min_rx, min_ry));
+	BOOST_TEST(!multi_reticle_over_ship(cx + min_rx + 1, cy, cx, cy, -i2f(2), -i2f(1), min_rx, min_ry));
+	BOOST_TEST(!multi_reticle_over_ship(cx, cy - min_ry - 1, cx, cy, -i2f(2), -i2f(1), min_rx, min_ry));
+	BOOST_TEST(multi_reticle_over_ship(cx - i2f(30), cy + i2f(24), cx, cy, -i2f(30), -i2f(24), min_rx, min_ry));
+	BOOST_TEST(!multi_reticle_over_ship(cx - i2f(30) - 1, cy, cx, cy, -i2f(30), -i2f(24), min_rx, min_ry));
+}
+
+BOOST_AUTO_TEST_CASE(kill_messages_restore_hud_green_after_each_colored_name)
+{
+	BOOST_TEST(multi_hud_kill_message("You", 42, "killed", "BRAVO", 150, 16) ==
+		"\x01\x2a" "You" "\x01\x10" " killed " "\x01\x96" "BRAVO" "\x01\x10" "!");
+	BOOST_TEST(multi_hud_kill_message("BRAVO", 150, "killed", "you", 42, 16) ==
+		"\x01\x96" "BRAVO" "\x01\x10" " killed " "\x01\x2a" "you" "\x01\x10" "!");
+	BOOST_TEST(multi_hud_kill_message("You", 42, "killed", "yourself", 42, 16) ==
+		"\x01\x2a" "You" "\x01\x10" " killed " "\x01\x2a" "yourself" "\x01\x10" "!");
+	BOOST_TEST(multi_hud_colored_name("BRAVO", 150, 16) == "\x01\x96" "BRAVO" "\x01\x10");
+}
+
+BOOST_AUTO_TEST_CASE(no_friendly_fire_only_blocks_damage_from_other_teammates)
+{
+	constexpr auto team = game_mode_flags::team_anarchy_no_robots;
+	constexpr auto coop = game_mode_flags::cooperative;
+	constexpr auto anarchy = game_mode_flags::anarchy_no_robots;
+	for (const bool team_damage : {true, false})
+	{
+		netgame_info game{};
+		game.NoFriendlyFire = !team_damage;
+		BOOST_TEST(multi_blocks_friendly_fire(team, game.NoFriendlyFire, 1, 2, true) == !team_damage);
+		BOOST_TEST(!multi_blocks_friendly_fire(team, game.NoFriendlyFire, 1, 2, false));
+		BOOST_TEST(!multi_blocks_friendly_fire(team, game.NoFriendlyFire, 1, 1, true));
+		BOOST_TEST(multi_blocks_friendly_fire(coop, game.NoFriendlyFire, 1, 2, false) == !team_damage);
+		BOOST_TEST(!multi_blocks_friendly_fire(coop, game.NoFriendlyFire, 1, 1, true));
+		BOOST_TEST(!multi_blocks_friendly_fire(anarchy, game.NoFriendlyFire, 1, 2, true));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(team_change_refreshes_connected_ships_and_the_cockpit_once)
 {
 	object_array objects{};

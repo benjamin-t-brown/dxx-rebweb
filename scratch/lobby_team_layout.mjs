@@ -15,8 +15,21 @@ export const TEAM_LOBBY = `(() => {
 	localStorage.setItem('dxx.callsign', 'Pilot1');
 	DxxShell.showLobbyWindow(room, '', 'layout-host');
 	const {ws} = DxxShell.lobby();
-	ws.onmessage({data: JSON.stringify({type: 'state', state: 'lobby', game: 'd2x', mode: 'team_anarchy',
-		name: room.name, host: 'Pilot1', level: 1, kill_goal: 20, max_players: 8, players, autoBalance: true})});
+	const state = {type: 'state', state: 'lobby', game: 'd2x', mode: 'team_anarchy',
+		name: room.name, host: 'Pilot1', level: 1, kill_goal: 20, max_players: 8, players, autoBalance: true};
+	const receiveState = (roster) => ws.onmessage({data: JSON.stringify({...state, players: roster})});
+	const sent = [];
+	ws.readyState = 1;
+	ws.send = (payload) => sent.push(JSON.parse(payload).type);
+	const blue = document.getElementById('lb-switch-blue'), red = document.getElementById('lb-switch-red');
+	receiveState(players);
+	const offersRed = blue.hidden && !red.hidden;
+	red.click();
+	receiveState([{...players[0], team: 'red'}, ...players.slice(1)]);
+	const offersBlue = !blue.hidden && red.hidden;
+	blue.click();
+	window.teamSwitchWorks = offersRed && offersBlue && sent.join('/') === 'switch_team/switch_team';
+	receiveState(players);
 	ws.onmessage({data: JSON.stringify({type: 'chat_history', messages: Array.from({length: 40}, (_, i) => ({
 		from: players[i % 8].name, text: 'Line ' + (i + 1) + ' of the layout test chat', ts: Date.now(), badge: 'Lobby'
 	}))})});
@@ -27,7 +40,7 @@ export const TEAM_LAYOUT = `(() => {
 	const panel = document.getElementById('lb-teams');
 	const lists = [...panel.querySelectorAll('ul')];
 	const headings = [...panel.querySelectorAll('.lb-team h4')];
-	const rowButtons = [...panel.querySelectorAll('.lb-team button')];
+	const rowButtons = [...panel.querySelectorAll('.lb-team li button')];
 	const fontSize = (element) => parseFloat(getComputedStyle(element).fontSize);
 	const rects = lists.map((list) => list.getBoundingClientRect());
 	const sideBySide = rects[0].left < rects[1].left;
@@ -39,6 +52,11 @@ export const TEAM_LAYOUT = `(() => {
 			[list.id + ' has ' + list.clientWidth + '×' + list.clientHeight + 'px for a ' +
 				list.scrollWidth + 'px-wide list with a ' + Math.round(rowHeight) + 'px first row'];
 	});
+	const switches = [...panel.querySelectorAll('.lb-team-switch')].filter((button) => button.offsetHeight > 0);
+	const switchButton = switches[0];
+	const switchRect = switchButton?.getBoundingClientRect();
+	const redBox = panel.querySelector('.lb-team-red');
+	const redBoxRect = redBox.getBoundingClientRect();
 	return {
 		counts: headings.map((heading) => heading.textContent),
 		players: lists.map((list) => list.children.length),
@@ -47,12 +65,18 @@ export const TEAM_LAYOUT = `(() => {
 			return family === 'DescentSmall' && [...heading.parentElement.querySelectorAll('.lb-team-player')]
 				.every((player) => fontSize(heading) >= fontSize(player));
 		}),
-		textButtons: rowButtons.length === 15 && rowButtons.every((button) => {
+		kickButtons: rowButtons.length === 7 && rowButtons.every((button) => {
 			const style = getComputedStyle(button);
-			return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
+			return button.classList.contains('lb-kick') && button.textContent === 'X' &&
+				style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
 				['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'].every((side) => style[side] === '0px') &&
 				style.minWidth === '0px' && style.minHeight === '0px' && button.offsetHeight > 0 && button.offsetHeight < 36;
 		}),
+		switchWorks: window.teamSwitchWorks,
+		switchFits: switches.length === 1 && switchButton.textContent === 'Switch to Red Team' &&
+			switchButton === redBox.lastElementChild && switchRect.top >= rects[1].bottom &&
+			switchRect.bottom <= redBoxRect.bottom && switchRect.left >= redBoxRect.left &&
+			switchRect.right <= redBoxRect.right,
 		listFailures,
 		sideBySide,
 		shouldBeSideBySide: innerWidth <= 800 && panel.parentElement.clientWidth >= 300,
@@ -69,7 +93,9 @@ export function teamLayoutFailures(result) {
 	if (result.counts.join('/') !== 'BLUE TEAM (4)/RED TEAM (4)' || result.players.join('/') !== '4/4')
 		failures.push('expected four pilots in each team');
 	if (!result.headingsFit) failures.push('team headings must use DescentSmall at least as large as player names');
-	if (!result.textButtons) failures.push('team row buttons must be compact, borderless and transparent');
+	if (!result.kickButtons) failures.push('team rows should have only compact host kick buttons for other pilots');
+	if (!result.switchWorks) failures.push('only the opposite team should offer a switch that sends switch_team');
+	if (!result.switchFits) failures.push('the visible switch must fit below the list inside the opposite team box');
 	failures.push(...result.listFailures);
 	if (result.sideBySide !== result.shouldBeSideBySide) failures.push('team list orientation does not fit the roster width');
 	if (!result.tapTargets) failures.push('team control smaller than 36px');

@@ -268,6 +268,46 @@ func TestLobbyCreateListsWithoutSpawning(t *testing.T) {
 	}
 }
 
+func TestLobbyTeamDamage(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	req := lobbyRequest()
+	req.Mode = "capture_flag"
+	resp, host := hostedLobby(t, h, srv, req, "Ace")
+	if !resp.TeamDamage {
+		t.Fatalf("staging lobby should default to team damage on: %+v", resp)
+	}
+	path := "/api/rooms/" + resp.ID
+	for _, patch := range []struct {
+		body string
+		want bool
+	}{
+		{`{"team_damage":false}`, false},
+		{`{"kill_goal":20}`, false},
+		{`{"team_damage":true}`, true},
+		{`{"team_damage":false}`, false},
+	} {
+		status, state, raw := api(t, srv, "PATCH", path, resp.HostToken, patch.body)
+		if status != http.StatusOK || state["team_damage"] != patch.want {
+			t.Fatalf("PATCH %s: %d %s, want team_damage=%v", patch.body, status, raw, patch.want)
+		}
+		host.waitState("team damage update", func(ev map[string]any) bool { return ev["team_damage"] == patch.want })
+	}
+	if status, _, raw := startRound(t, h, srv, path+"/start", resp.HostToken); status != http.StatusAccepted {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, resp.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["team_damage"] != false {
+		t.Fatalf("server.json team_damage = %v, want false after PATCH", cfg["team_damage"])
+	}
+}
+
 func TestLobbyPasswordGatesJoin(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	req := lobbyRequest()

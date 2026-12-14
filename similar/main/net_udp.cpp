@@ -4673,6 +4673,11 @@ bool dedicated_udp_set_team(const unsigned pnum, const bool red)
 	return true;
 }
 
+void dedicated_udp_send_netgame_update()
+{
+	net_udp_send_netgame_update();
+}
+
 void dedicated_udp_kick_player(const unsigned pnum)
 {
 	if (pnum < 1 || pnum >= N_players)

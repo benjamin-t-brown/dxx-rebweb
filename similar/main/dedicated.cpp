@@ -102,6 +102,7 @@ struct server_config
 	 * the next round; a retained slot may still be reclaimed by its owner.
 	 */
 	bool allow_join_in_progress = true;
+	bool team_damage = true;
 	/* The process serves exactly one match.  When the match ends (or its last
 	 * player leaves) the engine writes state_dir/final.json and exits; the
 	 * gateway treats the exit as "game over" and spawns a fresh process for
@@ -244,6 +245,7 @@ server_config read_config(const std::string &path)
 	config.prune_disconnected_players = bool_value("prune_disconnected_players", config.visibility_public);
 	config.reconnect_grace_seconds = unsigned_value("reconnect_grace_seconds", config.reconnect_grace_seconds, 0, 600);
 	config.allow_join_in_progress = bool_value("allow_join_in_progress", config.allow_join_in_progress);
+	config.team_damage = bool_value("team_damage", config.team_damage);
 	config.single_session = bool_value("single_session", config.single_session);
 	config.startup_grace_seconds = unsigned_value("startup_grace_sec", config.startup_grace_seconds, 0, 86400);
 	config.start_hold_seconds = unsigned_value("start_hold_seconds", config.start_hold_seconds, 0, 60);
@@ -1032,6 +1034,7 @@ public:
 		o.set("prune_disconnected_players", config.prune_disconnected_players);
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
+		o.set("team_damage", config.team_damage);
 		o.set("udp_port", config.udp_port);
 		o.set("replays_enabled", config.replays_enabled);
 		if (config.replays_enabled)
@@ -1089,6 +1092,7 @@ public:
 		o.set("prune_disconnected_players", config.prune_disconnected_players);
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
+		o.set("team_damage", config.team_damage);
 		o.set("max_players", config.max_players);
 		o.set("max_spectators", config.max_spectators);
 		o.set("pps", config.pps);
@@ -1283,6 +1287,12 @@ public:
 					return admin::result::fail("allow_join_in_progress must be a boolean");
 				next.allow_join_in_progress = v.as_bool();
 			}
+			else if (key == "team_damage")
+			{
+				if (!v.is_bool())
+					return admin::result::fail("team_damage must be a boolean");
+				next.team_damage = v.as_bool();
+			}
 			else if (key == "playtime_seconds")
 			{
 				if (integer() > std::numeric_limits<fix>::max() / F1_0)
@@ -1341,6 +1351,7 @@ public:
 				}
 			}
 		}
+		const bool team_damage_changed = next.team_damage != config.team_damage;
 		config = std::move(next);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
@@ -1350,6 +1361,9 @@ public:
 		Netgame.max_numplayers = config.max_players + 1;
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
 		Netgame.KillGoal = config.kill_goal % 5 == 0 ? config.kill_goal / 5 : 0;
+		Netgame.NoFriendlyFire = !config.team_damage;
+		if (team_damage_changed)
+			dedicated_udp_send_netgame_update();
 		dedicated_mapvote().set_config(config.mapvote);
 		return admin::result::success(rules());
 	}
@@ -1892,6 +1906,8 @@ int run_dedicated_server(char *base_hog)
 		Netgame.PacketLossPrevention = 1;
 		Netgame.AllowedItems = Netgame.MaskAllKnownAllowedItems;
 		Netgame.BrightPlayers = 1;
+		Netgame.ShowEnemyNames = 1;
+		Netgame.NoFriendlyFire = !config.team_damage;
 		Netgame.InvulAppear = 4;
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
 		Netgame.KillGoal = config.kill_goal % 5 == 0 ? config.kill_goal / 5 : 0;

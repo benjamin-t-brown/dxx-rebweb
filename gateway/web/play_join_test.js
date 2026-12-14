@@ -144,7 +144,7 @@ for (const id of ['lb-fullscreen', 'lb-rejoin', 'lb-start', 'lb-settings', 'lb-c
 			hostTokenCalls.push({url, token: opts.headers && opts.headers['X-Host-Token'], method: opts.method});
 			return reply(await replies.hostToken(url, opts));
 		}
-		if (/^\/api\/rooms\/[^/]+(\/(start|start\/cancel|kick|close|move-team|balance-teams|auto-balance))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
+		if (/^\/api\/rooms\/[^/]+(\/(start|start\/cancel|kick|close|balance-teams|auto-balance))?$/.test(url)) return reply(await replies.lobby(url, opts, body));
 		return reply({status: 404, body: {error: 'not found'}});
 	};
 	sandbox.WebSocket = fakeSocketClass(sockets);
@@ -397,7 +397,7 @@ async function createScenarios() {
 	assert.strictEqual(stub.fullscreen, 1, 'fullscreen requested once the room is accepted');
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.strictEqual(post.method, 'POST');
-	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false, allow_join_in_progress: true});
+	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'hoard', mission: '', level: 1, max_players: 4, kill_goal: 15, time_limit: 10, password: 'sesame', wait_in_lobby: false, allow_join_in_progress: true, team_damage: true});
 	assert.strictEqual(scripts.length, 1, 'boots into the new room');
 	assert.strictEqual(el('cg-password').value, '', 'the room password is cleared from the form');
 	const joined = [];
@@ -489,7 +489,7 @@ async function missionPickerScenarios() {
 	await wait();
 	const post = net.filter((c) => c.url === '/api/rooms').pop();
 	assert.deepStrictEqual(post.body, {game: 'd2', name: 'Lab Arena', mode: 'anarchy', mission: 'adak', level: 3,
-		max_players: 8, kill_goal: 20, time_limit: 0, password: '', wait_in_lobby: false, allow_join_in_progress: true}, 'the mission and starting level are sent');
+		max_players: 8, kill_goal: 20, time_limit: 0, password: '', wait_in_lobby: false, allow_join_in_progress: true, team_damage: true}, 'the mission and starting level are sent');
 	assert.strictEqual(scripts.length, 1, 'boots into the room at the chosen level');
 
 	// The built-in campaign at its last level: an empty mission and level 24.
@@ -929,32 +929,40 @@ async function lobbyTeamScenarios() {
 	assert.strictEqual(el('lb-red-heading').textContent, 'RED TEAM (1)');
 	assert.strictEqual(el('lb-team-controls').hidden, false);
 	assert.strictEqual(el('lb-auto-balance').checked, true);
-	const buttons = (team) => descend(el('lb-' + team + '-roster')).filter((e) => e.className === 'lb-team-move');
-	assert.deepStrictEqual(buttons('blue').map((e) => e.textContent), ['⇄ Switch', '⇄ Move']);
-	buttons('blue')[0].listeners.click();
+	const buttons = (team) => descend(el('lb-' + team + '-roster')).filter((e) => e.tag === 'button');
+	assert.deepStrictEqual(buttons('blue').map((e) => e.textContent), ['X']);
+	assert.deepStrictEqual(buttons('red').map((e) => e.textContent), ['X']);
+	const blueSwitch = el('lb-switch-blue'), redSwitch = el('lb-switch-red');
+	assert.strictEqual(blueSwitch.hidden, true);
+	assert.strictEqual(redSwitch.hidden, false);
+	redSwitch.listeners.click();
 	assert.deepStrictEqual(ws.sent.at(-1), {type: 'switch_team'});
+	assert.strictEqual(redSwitch.disabled, true, 'the switch waits for the gateway state');
 	ws.receive(teamState({players: [{...players[0], team: 'red'}, ...players.slice(1)]}));
 	assert.strictEqual(el('lb-red-heading').textContent, 'RED TEAM (2)');
 	assert.strictEqual(el('lb-blue-heading').textContent, 'BLUE TEAM (1)');
+	assert.strictEqual(blueSwitch.hidden, false);
+	assert.strictEqual(redSwitch.hidden, true);
 	const calls = [];
 	replies.lobby = (url, opts, body) => {
 		calls.push([url.split('/').pop(), opts.method, opts.headers['X-Host-Token'], body]);
 		return {status: 204, body: {}};
 	};
-	await buttons('red')[1].listeners.click();
 	await el('lb-balance').listeners.click();
 	el('lb-auto-balance').checked = false;
 	await el('lb-auto-balance').listeners.change();
 	assert.deepStrictEqual(calls, [
-		['move-team', 'POST', 'host-tok', {callsign: 'Bo', team: 'blue'}],
 		['balance-teams', 'POST', 'host-tok', undefined],
 		['auto-balance', 'POST', 'host-tok', {autoBalance: false}],
 	]);
 	ws.receive(teamState({mode: 'capture_flag', countdown: true, autoBalance: false}));
 	assert.strictEqual(el('lb-auto-balance').checked, false);
-	assert.ok([...buttons('blue'), ...buttons('red'), el('lb-balance'), el('lb-auto-balance')].every((b) => b.disabled));
+	assert.ok([redSwitch, el('lb-balance'), el('lb-auto-balance')].every((b) => b.disabled));
+	const sent = ws.sent.length;
+	redSwitch.listeners.click();
+	assert.strictEqual(ws.sent.length, sent);
 	await el('lb-balance').listeners.click();
-	assert.strictEqual(calls.length, 3);
+	assert.strictEqual(calls.length, 2);
 	ws.receive(teamState());
 	replies.lobby = () => ({status: 409, body: {error: 'Team changes are locked'}});
 	await el('lb-balance').listeners.click();
@@ -972,13 +980,17 @@ async function lobbyTeamScenarios() {
 	assert.strictEqual(guest.el('lb-team-controls').hidden, true);
 	const guestButtons = (team) => descend(guest.el('lb-' + team + '-roster')).filter((e) => e.tag === 'button');
 	assert.deepStrictEqual(guestButtons('blue'), []);
-	assert.deepStrictEqual(guestButtons('red').map((e) => e.textContent), ['⇄ Switch']);
-	guestButtons('red')[0].listeners.click();
+	assert.deepStrictEqual(guestButtons('red'), []);
+	const guestSwitch = guest.el('lb-switch-blue');
+	assert.strictEqual(guestSwitch.hidden, false);
+	assert.strictEqual(guest.el('lb-switch-red').hidden, true);
+	guestSwitch.listeners.click();
+	assert.deepStrictEqual(guest.ws.sent.at(-1), {type: 'switch_team'});
 	guest.ws.receive({type: 'error', message: 'Countdown has started'});
 	assert.strictEqual(guest.el('lb-error').textContent, 'Countdown has started');
-	assert.strictEqual(guestButtons('red')[0].disabled, true);
+	assert.strictEqual(guestSwitch.disabled, true);
 	guest.ws.receive(teamState({host: 'Bo', players: guestPlayers, state: 'starting'}));
-	assert.strictEqual(guestButtons('red')[0].disabled, true);
+	assert.strictEqual(guestSwitch.disabled, true);
 }
 
 // The Level Viewer's powerup totals panel: rows per label in category order with colour keys, a total, 'No powerups',

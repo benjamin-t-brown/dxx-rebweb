@@ -8,10 +8,46 @@
 #include "multi.h"
 
 #if DXX_USE_MULTIPLAYER
+#include "fwd-gr.h"
 #include "object.h"
+#include <cstdlib>
+#include <string>
 #include <string_view>
 
 namespace dsx {
+
+inline bool multi_reticle_over_ship(const fix x, const fix y, const fix cx, const fix cy,
+	const fix dx, const fix dy, const fix min_rx, const fix min_ry)
+{
+	const auto hit_rx = std::max(std::abs(static_cast<int64_t>(dx)), static_cast<int64_t>(min_rx));
+	const auto hit_ry = std::max(std::abs(static_cast<int64_t>(dy)), static_cast<int64_t>(min_ry));
+	return std::abs(static_cast<int64_t>(x) - cx) <= hit_rx && std::abs(static_cast<int64_t>(y) - cy) <= hit_ry;
+}
+
+inline std::string multi_hud_colored_name(const std::string_view name, const uint8_t color, const uint8_t hud_green)
+{
+	std::string text{CC_COLOR, static_cast<char>(color)};
+	text.append(name);
+	text.append({CC_COLOR, static_cast<char>(hud_green)});
+	return text;
+}
+
+inline std::string multi_hud_kill_message(const std::string_view killer, const uint8_t killer_color,
+	const std::string_view verb, const std::string_view victim, const uint8_t victim_color, const uint8_t hud_green)
+{
+	auto text = multi_hud_colored_name(killer, killer_color, hud_green);
+	text.append(" ").append(verb).append(" ");
+	text += multi_hud_colored_name(victim, victim_color, hud_green);
+	text += '!';
+	return text;
+}
+
+inline constexpr bool multi_blocks_friendly_fire(const game_mode_flags mode, const bool no_friendly_fire,
+	const playernum_t victim, const playernum_t attacker, const bool same_team)
+{
+	return +(mode & GM_NETWORK) && no_friendly_fire && victim != attacker &&
+		(+(mode & GM_MULTI_COOP) || (+(mode & GM_TEAM) && same_team));
+}
 
 inline void multi_set_default_team_names(per_team_array<callsign_t> &names)
 {

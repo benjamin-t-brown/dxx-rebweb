@@ -162,6 +162,8 @@ type Request struct {
 	// to true.  When false, a newcomer waits for the next round while an
 	// already-rostered participant may still reclaim a disconnected slot.
 	AllowJoinInProgress *bool `json:"allow_join_in_progress,omitempty"`
+	// TeamDamage allows direct damage between teammates. Nil defaults to true.
+	TeamDamage *bool `json:"team_damage,omitempty"`
 }
 
 // Response is the reply to a successful POST /api/rooms.  Token is set only
@@ -184,6 +186,7 @@ type Response struct {
 	// AllowJoinInProgress mirrors the room setting.  It is false when
 	// newcomers must wait for the next round.
 	AllowJoinInProgress bool `json:"allow_join_in_progress"`
+	TeamDamage          bool `json:"team_damage"`
 }
 
 // Requester is the authenticated context of a room creation or lobby join.
@@ -877,7 +880,7 @@ func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request)
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.wsURL(r.id),
 		PasswordRequired: v.password != "", Unlisted: v.unlisted, RequireLogin: v.requireLogin,
-		HostToken: hostTok, AllowJoinInProgress: v.allowJoinInProgress}
+		HostToken: hostTok, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage}
 	if v.unlisted {
 		resp.InviteURL = m.inviteURL(r.id)
 	}
@@ -954,6 +957,7 @@ type validated struct {
 	requireLogin bool
 	// allowJoinInProgress admits a newcomer mid-match.
 	allowJoinInProgress bool
+	teamDamage          bool
 }
 
 func printable(s string) bool {
@@ -1019,6 +1023,7 @@ func (m *Manager) validate(req Request) (validated, error) {
 	v.maxPlayers, v.killGoal, v.timeLimit, v.password = req.MaxPlayers, req.KillGoal, req.TimeLimit, req.Password
 	v.unlisted, v.requireLogin = req.Unlisted, req.RequireLogin
 	v.allowJoinInProgress = req.AllowJoinInProgress == nil || *req.AllowJoinInProgress
+	v.teamDamage = req.TeamDamage == nil || *req.TeamDamage
 	return v, nil
 }
 
@@ -1179,6 +1184,7 @@ type serverConfig struct {
 	// new player waits for the next round; a retained slot may still be
 	// reclaimed by its identified owner.
 	AllowJoinInProgress bool `json:"allow_join_in_progress"`
+	TeamDamage          bool `json:"team_damage"`
 	// JoinRoster names the gateway identities the host admitted before the
 	// match.  dxx-dedicated admits those players' first connection even after
 	// the round went live.
@@ -1244,7 +1250,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		Intermission: 20, VoteSec: 15, UDPPort: udpPort, UDPBindAddress: "127.0.0.1", RPCPort: rpcPort, IPCPort: ipcPort,
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
-		AllowJoinInProgress: v.allowJoinInProgress, SingleSession: true,
+		AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage, SingleSession: true,
 		StartupGraceSec:  int(m.grace / time.Second),
 		StartHoldSeconds: *m.cfg.StartHoldSeconds,
 		StartHoldRoster:  []string{},

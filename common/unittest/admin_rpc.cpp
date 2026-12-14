@@ -518,6 +518,7 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 	BOOST_TEST(h.match.last.starts_with("rules "));
 	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"visibility":"private","prune_disconnected_players":false,"reconnect_grace_seconds":30}}})"));
 	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"allow_join_in_progress":false}}})"));
+	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"team_damage":false}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"kill_goal":-1}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"rtv_threshold":0}}})"));
@@ -529,6 +530,7 @@ BOOST_AUTO_TEST_CASE(rpc_dispatch_mutations)
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"prune_disconnected_players":"yes"}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"reconnect_grace_seconds":601}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"allow_join_in_progress":"no"}}})"));
+	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"team_damage":"no"}}})"));
 	// Spectating is parked: only max_spectators 0 is accepted.
 	BOOST_TEST(ok(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":0}}})"));
 	BOOST_TEST(invalid(R"({"id":1,"method":"set_rules","params":{"patch":{"max_spectators":1}}})"));
