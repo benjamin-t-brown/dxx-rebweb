@@ -2120,6 +2120,10 @@
 		refreshCreatePreview();
 	}
 
+	function supportsInvincibleReactor(mode) {
+		return mode === 'anarchy' || mode === 'team_anarchy' || mode === 'capture_flag';
+	}
+
 	// An anarchy-only mission cannot run Cooperative: that option is disabled, and a
 	// Cooperative choice falls back to Anarchy.
 	function updateModes() {
@@ -2132,6 +2136,7 @@
 				select.value = 'anarchy';
 		}
 		$('cg-teamdamage-row').hidden = !DxxBrowser.isTeamMode(select.value);
+		$('cg-reactorinvul-row').hidden = !supportsInvincibleReactor(select.value);
 	}
 
 	// Create Game is offered only when the gateway lists rooms for this game.
@@ -2219,6 +2224,7 @@
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = st.allow_join_in_progress !== false;
 		$('cg-teamdamage').checked = st.team_damage !== false;
+		$('cg-reactorinvul').checked = !!st.reactor_invincible;
 		$('cg-unlisted').checked = !!st.unlisted;
 		$('cg-login-row').hidden = true;
 		setFormError('cg-error', '');
@@ -2236,6 +2242,7 @@
 		const body = {mission: $('cg-mission').value, level: Number($('cg-level').value) || 1, mode: $('cg-mode').value,
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), max_players: Number($('cg-players').value),
 			allow_join_in_progress: $('cg-joinprogress').checked, team_damage: $('cg-teamdamage').checked, unlisted: $('cg-unlisted').checked};
+		body.reactor_invincible = $('cg-reactorinvul').checked;
 		if ($('cg-password').value)
 			body.password = $('cg-password').value;
 		$('cg-submit').disabled = true;
@@ -2283,6 +2290,7 @@
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = true;
 		$('cg-teamdamage').checked = true;
+		$('cg-reactorinvul').checked = false;
 		$('cg-unlisted').checked = false;
 		$('cg-login').checked = false;
 		$('cg-login-row').hidden = !webConfig.login_enabled;
@@ -2328,6 +2336,8 @@
 			max_players: Number($('cg-players').value),
 			kill_goal: Number($('cg-kills').value), time_limit: Number($('cg-time').value), password: $('cg-password').value,
 			wait_in_lobby: $('cg-lobby').checked, allow_join_in_progress: $('cg-joinprogress').checked, team_damage: $('cg-teamdamage').checked};
+		if (!$('cg-reactorinvul-row').hidden)
+			req.reactor_invincible = $('cg-reactorinvul').checked;
 		if ($('cg-unlisted').checked)
 			req.unlisted = true;
 		if (!$('cg-login-row').hidden && $('cg-login').checked)
@@ -2637,7 +2647,8 @@
 		const teams = DxxBrowser.isTeamMode(st.mode);
 		$('lb-rules').textContent = 'Kill goal ' + (st.kill_goal || 'none') + ', time limit ' + (st.time_limit ? st.time_limit + ' minutes' : 'none') +
 			', join in progress ' + (st.allow_join_in_progress === false ? 'off' : 'on') +
-			(teams ? ', team damage ' + (st.team_damage === false ? 'off' : 'on') : '');
+			(teams ? ', team damage ' + (st.team_damage === false ? 'off' : 'on') : '') +
+			(st.reactor_invincible && supportsInvincibleReactor(st.mode) ? ', invincible reactor' : '');
 		// Every lobby has an invite link; an unlisted room is reachable only by it.
 		const invite = st.invite_url || DxxBrowser.inviteUrl({id: lobby.id}, location);
 		$('lb-invite-row').hidden = !invite;

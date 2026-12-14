@@ -3,6 +3,7 @@
  */
 #include "dxxsconf.h"
 #include "dedicated.h"
+#include "dedicated_config.h"
 
 #include <algorithm>
 #include <array>
@@ -24,8 +25,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#include <json/json.h>
 
 #ifndef _WIN32
 #include <sys/socket.h>
@@ -103,6 +102,7 @@ struct server_config
 	 */
 	bool allow_join_in_progress = true;
 	bool team_damage = true;
+	bool reactor_invincible = false;
 	/* The process serves exactly one match.  When the match ends (or its last
 	 * player leaves) the engine writes state_dir/final.json and exits; the
 	 * gateway treats the exit as "game over" and spawns a fresh process for
@@ -199,12 +199,7 @@ server_config read_config(const std::string &path)
 		return value.asDouble();
 	};
 	const auto bool_value = [&](const char *key, const bool fallback) {
-		if (!root.isMember(key))
-			return fallback;
-		const auto &value = root[key];
-		if (!value.isBool())
-			throw std::runtime_error(std::string(key) + " must be a boolean");
-		return value.asBool();
+		return read_dedicated_config_bool(root, key, fallback);
 	};
 	const auto string_value = [&](const char *key, const std::string &fallback) {
 		if (!root.isMember(key))
@@ -246,6 +241,7 @@ server_config read_config(const std::string &path)
 	config.reconnect_grace_seconds = unsigned_value("reconnect_grace_seconds", config.reconnect_grace_seconds, 0, 600);
 	config.allow_join_in_progress = bool_value("allow_join_in_progress", config.allow_join_in_progress);
 	config.team_damage = bool_value("team_damage", config.team_damage);
+	config.reactor_invincible = bool_value("reactor_invincible", config.reactor_invincible);
 	config.single_session = bool_value("single_session", config.single_session);
 	config.startup_grace_seconds = unsigned_value("startup_grace_sec", config.startup_grace_seconds, 0, 86400);
 	config.start_hold_seconds = unsigned_value("start_hold_seconds", config.start_hold_seconds, 0, 60);
@@ -1035,6 +1031,7 @@ public:
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("team_damage", config.team_damage);
+		o.set("reactor_invincible", multi_reactor_is_invulnerable(Game_mode, Netgame.game_flag));
 		o.set("udp_port", config.udp_port);
 		o.set("replays_enabled", config.replays_enabled);
 		if (config.replays_enabled)
@@ -1093,6 +1090,7 @@ public:
 		o.set("reconnect_grace_seconds", config.reconnect_grace_seconds);
 		o.set("allow_join_in_progress", config.allow_join_in_progress);
 		o.set("team_damage", config.team_damage);
+		o.set("reactor_invincible", config.reactor_invincible);
 		o.set("max_players", config.max_players);
 		o.set("max_spectators", config.max_spectators);
 		o.set("pps", config.pps);
@@ -1293,6 +1291,12 @@ public:
 					return admin::result::fail("team_damage must be a boolean");
 				next.team_damage = v.as_bool();
 			}
+			else if (key == "reactor_invincible")
+			{
+				if (!v.is_bool())
+					return admin::result::fail("reactor_invincible must be a boolean");
+				next.reactor_invincible = v.as_bool();
+			}
 			else if (key == "playtime_seconds")
 			{
 				if (integer() > std::numeric_limits<fix>::max() / F1_0)
@@ -1351,7 +1355,8 @@ public:
 				}
 			}
 		}
-		const bool team_damage_changed = next.team_damage != config.team_damage;
+		const auto game_flags = dedicated_reactor_rule(Netgame.game_flag, next.mode, next.reactor_invincible);
+		const bool netgame_rules_changed = next.team_damage != config.team_damage || game_flags != Netgame.game_flag;
 		config = std::move(next);
 		dedicated_udp_configure_disconnected_players(config.prune_disconnected_players, config.reconnect_grace_seconds);
 		dedicated_udp_configure_join_in_progress(config.allow_join_in_progress);
@@ -1362,7 +1367,8 @@ public:
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
 		Netgame.KillGoal = config.kill_goal % 5 == 0 ? config.kill_goal / 5 : 0;
 		Netgame.NoFriendlyFire = !config.team_damage;
-		if (team_damage_changed)
+		Netgame.game_flag = game_flags;
+		if (netgame_rules_changed)
 			dedicated_udp_send_netgame_update();
 		dedicated_mapvote().set_config(config.mapvote);
 		return admin::result::success(rules());
@@ -1556,6 +1562,7 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			{
 				config.mode = *mode;
 				Netgame.gamemode = *mode;
+				Netgame.game_flag = dedicated_reactor_rule(Netgame.game_flag, config.mode, config.reactor_invincible);
 			}
 			load_rotation_level(rotation[current]);
 			dedicated_udp_reset_round_occupancy();
@@ -1908,6 +1915,7 @@ int run_dedicated_server(char *base_hog)
 		Netgame.BrightPlayers = 1;
 		Netgame.ShowEnemyNames = 1;
 		Netgame.NoFriendlyFire = !config.team_damage;
+		Netgame.game_flag = dedicated_reactor_rule(Netgame.game_flag, config.mode, config.reactor_invincible);
 		Netgame.InvulAppear = 4;
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
 		Netgame.KillGoal = config.kill_goal % 5 == 0 ? config.kill_goal / 5 : 0;

@@ -159,6 +159,7 @@ type lobbyPatch struct {
 	// AllowJoinInProgress changes whether a newcomer may enter the live match.
 	AllowJoinInProgress *bool `json:"allow_join_in_progress"`
 	TeamDamage          *bool `json:"team_damage,omitempty"`
+	ReactorInvincible   *bool `json:"reactor_invincible,omitempty"`
 }
 
 // lobbyState is the roster and settings every member sees.  It never carries a
@@ -182,6 +183,7 @@ type lobbyState struct {
 	// once the match is live.
 	AllowJoinInProgress bool   `json:"allow_join_in_progress"`
 	TeamDamage          bool   `json:"team_damage"`
+	ReactorInvincible   bool   `json:"reactor_invincible"`
 	InviteURL           string `json:"invite_url,omitempty"`
 	// State reports the room phase. The lobby is read-only while the match
 	// is starting or playing.
@@ -324,7 +326,7 @@ func (m *Manager) openLobby(r *room, req Request, v validated, hostTok string) (
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.lobbyWSURL(r.id),
 		PasswordRequired: lb.protected, Lobby: true, HostToken: hostTok,
-		Unlisted: v.unlisted, RequireLogin: v.requireLogin, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage}
+		Unlisted: v.unlisted, RequireLogin: v.requireLogin, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage, ReactorInvincible: v.reactorInvincible}
 	if v.unlisted {
 		resp.InviteURL = m.inviteURL(r.id)
 	}
@@ -377,7 +379,8 @@ func (m *Manager) lobbyStateLocked(r *room) lobbyState {
 		KillGoal: lb.v.killGoal, TimeLimit: lb.v.timeLimit, MaxPlayers: lb.v.maxPlayers,
 		PasswordRequired: m.deps.Auth.Required(r.id), Host: lb.hostName, Players: make([]lobbyPlayer, 0, len(lb.members)),
 		Unlisted: r.unlisted, RequireLogin: r.requireLogin, AllowJoinInProgress: lb.v.allowJoinInProgress, TeamDamage: lb.v.teamDamage,
-		State: lb.phase(), PostGame: lb.postGame, Summary: lb.summary,
+		ReactorInvincible: lb.v.reactorInvincible,
+		State:             lb.phase(), PostGame: lb.postGame, Summary: lb.summary,
 		Countdown: lb.cd != nil, HostAway: lb.hostAway}
 	if lb.live && !r.wasLive && r.expectedPlayers > 0 {
 		st.State = "starting"
@@ -1379,6 +1382,9 @@ func (m *Manager) patchLobbyLocked(r *room, p lobbyPatch) error {
 	}
 	if p.TeamDamage != nil {
 		next.TeamDamage = p.TeamDamage
+	}
+	if p.ReactorInvincible != nil {
+		next.ReactorInvincible = p.ReactorInvincible
 	}
 	if p.Password != nil && (len(*p.Password) > maxPasswordLen || !printable(*p.Password)) {
 		return invalid("password must be up to %d printable characters", maxPasswordLen)

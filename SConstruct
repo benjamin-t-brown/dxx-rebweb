@@ -1785,7 +1785,7 @@ static void terminate_handler()
 		if e:
 			raise SCons.Errors.StopError(e[1])
 
-	@GuardedCollector(_custom_test, lambda user_settings: user_settings.dedicated)
+	@GuardedCollector(_custom_test, lambda user_settings: user_settings.dedicated or user_settings.register_runtime_test_link_targets)
 	def check_jsoncpp(self, context):
 		flags = self.pkgconfig.merge(context, self.msgprefix, self.user_settings, 'jsoncpp', 'jsoncpp', {'LIBS': ['jsoncpp']})
 		self._check_system_library(context, header=('json/json.h',), main='Json::CharReaderBuilder reader;', lib='jsoncpp', successflags=flags)
@@ -5220,8 +5220,8 @@ class DXXArchive(DXXCommon):
 		RuntimeTest('test-net-udp-authorization-d2x', ('common/unittest/net_udp_authorization.cpp',), descent=2),
 		RuntimeTest('test-net-udp-v17-d1x', ('common/unittest/net_udp_v17.cpp',), descent=1),
 		RuntimeTest('test-net-udp-v17-d2x', ('common/unittest/net_udp_v17.cpp',), descent=2),
-		RuntimeTest('test-dedicated-match-over-d1x', ('common/unittest/dedicated_match_over.cpp',), descent=1),
-		RuntimeTest('test-dedicated-match-over-d2x', ('common/unittest/dedicated_match_over.cpp',), descent=2),
+		RuntimeTest('test-dedicated-match-over-d1x', ('common/unittest/dedicated_match_over.cpp',), use_default_libs=True, descent=1),
+		RuntimeTest('test-dedicated-match-over-d2x', ('common/unittest/dedicated_match_over.cpp',), use_default_libs=True, descent=2),
 		RuntimeTest('test-net-rejoin-d1x', ('common/unittest/net_rejoin.cpp',), descent=1),
 		RuntimeTest('test-net-rejoin-d2x', ('common/unittest/net_rejoin.cpp',), descent=2),
 		RuntimeTest('test-net-anticheat-d1x', ('common/unittest/net_anticheat.cpp',), descent=1),

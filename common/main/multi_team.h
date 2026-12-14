@@ -6,6 +6,16 @@
 #pragma once
 
 #include "multi.h"
+#include "sounds.h"
+
+namespace dsx {
+
+inline constexpr sound_effect player_weapon_hit_sound(const bool invulnerable, const bool friendly_fire_blocked)
+{
+	return (invulnerable || friendly_fire_blocked) ? sound_effect::SOUND_WEAPON_HIT_DOOR : sound_effect::SOUND_PLAYER_GOT_HIT;
+}
+
+}
 
 #if DXX_USE_MULTIPLAYER
 #include "fwd-gr.h"
@@ -47,6 +57,18 @@ inline constexpr bool multi_blocks_friendly_fire(const game_mode_flags mode, con
 {
 	return +(mode & GM_NETWORK) && no_friendly_fire && victim != attacker &&
 		(+(mode & GM_MULTI_COOP) || (+(mode & GM_TEAM) && same_team));
+}
+
+inline constexpr bool multi_should_observe_player_hit(const game_mode_flags mode, const bool no_friendly_fire,
+	const playernum_t victim, const playernum_t attacker, const bool same_team)
+{
+	return victim != attacker && !multi_blocks_friendly_fire(mode, no_friendly_fire, victim, attacker, same_team);
+}
+
+inline constexpr bool multi_reactor_is_invulnerable(const game_mode_flags mode, const netgame_rule_flags rules)
+{
+	return +(mode & GM_MULTI) && !(mode & GM_MULTI_COOP) &&
+		(rules & netgame_rule_flags::reactor_invincible) != netgame_rule_flags::None;
 }
 
 inline void multi_set_default_team_names(per_team_array<callsign_t> &names)

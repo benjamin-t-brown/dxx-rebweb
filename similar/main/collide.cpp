@@ -62,6 +62,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "effects.h"
 #include "textures.h"
 #include "multi.h"
+#include "multi_team.h"
 #include "cntrlcen.h"
 #include "newdemo.h"
 #include "replay.h"
@@ -1172,6 +1173,15 @@ void net_destroy_controlcen_object(const d_robot_info_array &Robot_info, const i
 }
 
 //	-----------------------------------------------------------------------------
+static bool reactor_is_invulnerable()
+{
+#if DXX_USE_MULTIPLAYER
+	return multi_reactor_is_invulnerable(Game_mode, Netgame.game_flag);
+#else
+	return false;
+#endif
+}
+
 void apply_damage_to_controlcen(const d_robot_info_array &Robot_info, const vmobjptridx_t controlcen, fix damage, const object &who)
 {
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
@@ -1180,6 +1190,13 @@ void apply_damage_to_controlcen(const d_robot_info_array &Robot_info, const vmob
 	//	Only allow a player to damage the control center.
 	whotype = who.type;
 	if (whotype != object_type::OBJ_PLAYER) {
+		return;
+	}
+
+	if (reactor_is_invulnerable())
+	{
+		if (get_player_id(who) == Player_num)
+			HUD_init_message_literal(HM_DEFAULT, "Reactor is invulnerable.");
 		return;
 	}
 
@@ -1372,7 +1389,8 @@ static void collide_weapon_and_controlcen(const d_robot_info_array &Robot_info, 
 		else
 			object_create_explosion_without_damage(Vclip, vmsegptridx(controlcen->segnum), collision_point, explosion_size, vclip_index::small_explosion);
 
-		digi_link_sound_to_pos(sound_effect::SOUND_CONTROL_CENTER_HIT, vmsegptridx(controlcen->segnum), sidenum_t::WLEFT, collision_point, 0, F1_0);
+		const auto sound = reactor_is_invulnerable() ? sound_effect::SOUND_WEAPON_HIT_DOOR : sound_effect::SOUND_CONTROL_CENTER_HIT;
+		digi_link_sound_to_pos(sound, vmsegptridx(controlcen->segnum), sidenum_t::WLEFT, collision_point, 0, F1_0);
 
 		damage = fixmul(damage, weapon->ctype.laser_info.multiplier);
 
@@ -2276,11 +2294,18 @@ static void collide_player_and_weapon(const d_robot_info_array &Robot_info, cons
 	}
 #endif
 
+	const auto parent = weapon->ctype.laser_info.parent_num;
+	imobjptridx_t killer = object_none;
+	if (parent != object_none && parent < Objects.get_count())
+		killer = imobjptridx(parent);
+	const auto *const killer_ptr = static_cast<const object *>(killer);
 	const auto &&player_segp = vmsegptridx(playerobj->segnum);
 	if (get_player_id(playerobj) == Player_num)
 	{
 		auto &player_info = playerobj->ctype.player_info;
-		multi_digi_link_sound_to_pos(+(player_info.powerup_flags & player_flag::invulnerable) ? sound_effect::SOUND_WEAPON_HIT_DOOR : sound_effect::SOUND_PLAYER_GOT_HIT, player_segp, sidenum_t::WLEFT, collision_point, 0, F1_0);
+		const auto sound = player_weapon_hit_sound(+(player_info.powerup_flags & player_flag::invulnerable),
+			multi_maybe_disable_friendly_fire(killer_ptr));
+		multi_digi_link_sound_to_pos(sound, player_segp, sidenum_t::WLEFT, collision_point, 0, F1_0);
 	}
 
 	object_create_explosion_without_damage(Vclip, player_segp, collision_point, i2f(10) / 2, vclip_index::player_hit);
@@ -2314,28 +2339,21 @@ static void collide_player_and_weapon(const d_robot_info_array &Robot_info, cons
 	if (+(Game_mode & GM_NETWORK) && multi_i_am_master())
 	{
 		const auto victim = get_player_id(playerobj);
-		const auto parent = weapon->ctype.laser_info.parent_num;
-		if (victim < MAX_PLAYERS && victim != Player_num && parent != object_none && parent < Objects.get_count() &&
+		if (victim < MAX_PLAYERS && victim != Player_num && killer_ptr && killer_ptr->type == object_type::OBJ_PLAYER &&
 			vcplayerptr(victim)->connected == player_connection_status::playing &&
 			!(playerobj->ctype.player_info.powerup_flags & player_flag::invulnerable))
 		{
-			const auto &shooter = *Objects.vcptr(parent);
-			if (shooter.type == object_type::OBJ_PLAYER && get_player_id(shooter) != victim)
+			const auto shooter = get_player_id(*killer_ptr);
+			const bool same_team = +(Game_mode & GM_TEAM) &&
+				multi_get_team_from_player(Netgame, victim) == multi_get_team_from_player(Netgame, shooter);
+			if (multi_should_observe_player_hit(Game_mode, Netgame.NoFriendlyFire, victim, shooter, same_team))
 				::dcx::anticheat::runtime::observe_hit(victim, ::dcx::anticheat::fix_to_units(damage));
 		}
 	}
 #endif
 
-	if ( !Weapon_info[get_weapon_id(weapon)].damage_radius ) {
-		imobjptridx_t killer = object_none;
-		if ( weapon->ctype.laser_info.parent_num != object_none )
-			killer = imobjptridx(weapon->ctype.laser_info.parent_num);
-
-//		if (weapon->id == SMART_HOMING_ID)
-//			damage /= 4;
-
+	if (!Weapon_info[get_weapon_id(weapon)].damage_radius)
 		apply_damage_to_player(playerobj, killer, damage, apply_damage_player::check_for_friendly);
-	}
 
 	//	Robots become aware of you if you get hit.
 	ai_do_cloak_stuff();

@@ -5,8 +5,10 @@
 #include "dxxsconf.h"
 
 #if DXX_USE_UDP
+#include "dedicated_config.h"
 #include "dedicated_match_over.h"
 #include "multi_team.h"
+#include <sstream>
 #endif
 
 #undef main
@@ -146,6 +148,63 @@ BOOST_AUTO_TEST_CASE(no_friendly_fire_only_blocks_damage_from_other_teammates)
 		BOOST_TEST(!multi_blocks_friendly_fire(coop, game.NoFriendlyFire, 1, 1, true));
 		BOOST_TEST(!multi_blocks_friendly_fire(anarchy, game.NoFriendlyFire, 1, 2, true));
 	}
+}
+
+BOOST_AUTO_TEST_CASE(blocked_friendly_hits_clang_and_skip_shadow_registration)
+{
+	constexpr auto team = game_mode_flags::team_anarchy_no_robots;
+	constexpr auto coop = game_mode_flags::cooperative;
+	constexpr auto anarchy = game_mode_flags::anarchy_no_robots;
+	for (const auto &[mode, no_friendly_fire, attacker, same_team, blocked] : {
+		std::tuple{team, true, 2u, true, true},
+		std::tuple{team, false, 2u, true, false},
+		std::tuple{team, true, 2u, false, false},
+		std::tuple{team, true, 1u, true, false},
+		std::tuple{coop, true, 2u, false, true},
+		std::tuple{coop, false, 2u, false, false},
+		std::tuple{coop, true, 1u, true, false},
+		std::tuple{anarchy, true, 2u, true, false},
+	})
+	{
+		const bool friendly_fire_blocked = multi_blocks_friendly_fire(mode, no_friendly_fire, 1, attacker, same_team);
+		BOOST_TEST(friendly_fire_blocked == blocked);
+		BOOST_TEST(player_weapon_hit_sound(false, friendly_fire_blocked) ==
+			(blocked ? sound_effect::SOUND_WEAPON_HIT_DOOR : sound_effect::SOUND_PLAYER_GOT_HIT));
+		BOOST_TEST(multi_should_observe_player_hit(mode, no_friendly_fire, 1, attacker, same_team) == (attacker != 1 && !blocked));
+	}
+	BOOST_TEST(player_weapon_hit_sound(true, false) == sound_effect::SOUND_WEAPON_HIT_DOOR);
+}
+
+BOOST_AUTO_TEST_CASE(reactor_invincibility_is_opt_in_and_is_cleared_in_coop)
+{
+	const auto read_option = [](const char *text) {
+		std::istringstream input{text};
+		Json::CharReaderBuilder reader;
+		Json::Value root;
+		BOOST_REQUIRE(Json::parseFromStream(reader, input, &root, nullptr));
+		return read_dedicated_config_bool(root, "reactor_invincible", false);
+	};
+	BOOST_TEST(!read_option("{}"));
+	BOOST_TEST(!read_option(R"({"reactor_invincible":false})"));
+	BOOST_CHECK_THROW(read_option(R"({"reactor_invincible":"true"})"), std::runtime_error);
+	BOOST_CHECK_THROW(read_option(R"({"reactor_invincible":null})"), std::runtime_error);
+	const auto enabled = read_option(R"({"reactor_invincible":true})");
+	BOOST_REQUIRE(enabled);
+
+	using enum netgame_rule_flags;
+	BOOST_TEST(static_cast<unsigned>(reactor_invincible) == 0x02u);
+	const auto flags = dedicated_reactor_rule(closed, network_game_type::anarchy, enabled);
+	BOOST_CHECK(flags == (closed | reactor_invincible));
+	BOOST_CHECK(dedicated_reactor_rule(flags, network_game_type::anarchy, false) == closed);
+	BOOST_CHECK(dedicated_reactor_rule(flags, network_game_type::cooperative, enabled) == closed);
+	BOOST_TEST(!multi_reactor_is_invulnerable(game_mode_flags::anarchy_no_robots, closed));
+	BOOST_TEST(multi_reactor_is_invulnerable(game_mode_flags::anarchy_no_robots, flags));
+	BOOST_TEST(multi_reactor_is_invulnerable(game_mode_flags::team_anarchy_no_robots, flags));
+#if DXX_BUILD_DESCENT == 2
+	BOOST_TEST(multi_reactor_is_invulnerable(game_mode_flags::capture_flag, flags));
+#endif
+	BOOST_TEST(!multi_reactor_is_invulnerable(game_mode_flags::normal, flags));
+	BOOST_TEST(!multi_reactor_is_invulnerable(game_mode_flags::cooperative, flags));
 }
 
 BOOST_AUTO_TEST_CASE(team_change_refreshes_connected_ships_and_the_cockpit_once)

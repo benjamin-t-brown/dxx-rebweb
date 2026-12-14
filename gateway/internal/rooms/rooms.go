@@ -164,6 +164,8 @@ type Request struct {
 	AllowJoinInProgress *bool `json:"allow_join_in_progress,omitempty"`
 	// TeamDamage allows direct damage between teammates. Nil defaults to true.
 	TeamDamage *bool `json:"team_damage,omitempty"`
+	// ReactorInvincible prevents reactor damage in Anarchy, Team Anarchy, and CTF. Nil defaults to false.
+	ReactorInvincible *bool `json:"reactor_invincible,omitempty"`
 }
 
 // Response is the reply to a successful POST /api/rooms.  Token is set only
@@ -187,6 +189,7 @@ type Response struct {
 	// newcomers must wait for the next round.
 	AllowJoinInProgress bool `json:"allow_join_in_progress"`
 	TeamDamage          bool `json:"team_damage"`
+	ReactorInvincible   bool `json:"reactor_invincible"`
 }
 
 // Requester is the authenticated context of a room creation or lobby join.
@@ -880,7 +883,7 @@ func (m *Manager) CreateRequest(ctx context.Context, who Requester, req Request)
 	}
 	resp := Response{ID: r.id, Name: r.name, Game: m.games[v.game].key, WSURL: m.wsURL(r.id),
 		PasswordRequired: v.password != "", Unlisted: v.unlisted, RequireLogin: v.requireLogin,
-		HostToken: hostTok, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage}
+		HostToken: hostTok, AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage, ReactorInvincible: v.reactorInvincible}
 	if v.unlisted {
 		resp.InviteURL = m.inviteURL(r.id)
 	}
@@ -958,6 +961,7 @@ type validated struct {
 	// allowJoinInProgress admits a newcomer mid-match.
 	allowJoinInProgress bool
 	teamDamage          bool
+	reactorInvincible   bool
 }
 
 func printable(s string) bool {
@@ -1024,6 +1028,10 @@ func (m *Manager) validate(req Request) (validated, error) {
 	v.unlisted, v.requireLogin = req.Unlisted, req.RequireLogin
 	v.allowJoinInProgress = req.AllowJoinInProgress == nil || *req.AllowJoinInProgress
 	v.teamDamage = req.TeamDamage == nil || *req.TeamDamage
+	switch req.Mode {
+	case "anarchy", "team_anarchy", "capture_flag":
+		v.reactorInvincible = req.ReactorInvincible != nil && *req.ReactorInvincible
+	}
 	return v, nil
 }
 
@@ -1185,6 +1193,7 @@ type serverConfig struct {
 	// reclaimed by its identified owner.
 	AllowJoinInProgress bool `json:"allow_join_in_progress"`
 	TeamDamage          bool `json:"team_damage"`
+	ReactorInvincible   bool `json:"reactor_invincible"`
 	// JoinRoster names the gateway identities the host admitted before the
 	// match.  dxx-dedicated admits those players' first connection even after
 	// the round went live.
@@ -1250,7 +1259,7 @@ func (m *Manager) spawn(ctx context.Context, r *room, v validated) error {
 		Intermission: 20, VoteSec: 15, UDPPort: udpPort, UDPBindAddress: "127.0.0.1", RPCPort: rpcPort, IPCPort: ipcPort,
 		AdminPass: pass, StateDir: state, StartLevel: v.level,
 		Visibility: "private", PruneDisconnectedPlayers: false, ReconnectGraceSec: 45,
-		AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage, SingleSession: true,
+		AllowJoinInProgress: v.allowJoinInProgress, TeamDamage: v.teamDamage, ReactorInvincible: v.reactorInvincible, SingleSession: true,
 		StartupGraceSec:  int(m.grace / time.Second),
 		StartHoldSeconds: *m.cfg.StartHoldSeconds,
 		StartHoldRoster:  []string{},

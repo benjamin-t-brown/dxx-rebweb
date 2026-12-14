@@ -1727,7 +1727,8 @@ public:
 				if (!v.is_number() || v.as_number() <= 0.0 || v.as_number() > 1.0)
 					return key + " must be a number in (0, 1]";
 			}
-			else if (key == "allow_extend_current" || key == "prune_disconnected_players" || key == "allow_join_in_progress" || key == "team_damage")
+			else if (key == "allow_extend_current" || key == "prune_disconnected_players" || key == "allow_join_in_progress" ||
+				key == "team_damage" || key == "reactor_invincible")
 			{
 				known = true;
 				if (!v.is_bool())

@@ -42,6 +42,7 @@ jobs:
           libsdl2-image-dev
           libsdl2-mixer-dev
           libphysfs-dev
+          libjsoncpp-dev
           libpng-dev
           libgl-dev
           libglu1-mesa-dev

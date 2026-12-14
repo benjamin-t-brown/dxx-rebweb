@@ -81,7 +81,7 @@ const idsInOrder = (chunk, ids) => ids.map((id) => chunk.indexOf('id="' + id + '
 const ascending = (list) => list.every((v, i) => v >= 0 && (i === 0 || v > list[i - 1]));
 assert.ok(cgHtml.indexOf('class="cg-header"') < cgHtml.indexOf('id="cg-name"') && cgHtml.indexOf('id="cg-name"') < cgHtml.indexOf('class="cg-columns"'),
 	'Create Game: the server name sits in a full-width header above the columns');
-assert.ok(ascending(idsInOrder(cgLeft, ['cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-lobby', 'cg-teamdamage', 'cg-joinprogress', 'cg-unlisted', 'cg-login-row'])),
+assert.ok(ascending(idsInOrder(cgLeft, ['cg-mode', 'cg-players', 'cg-kills', 'cg-time', 'cg-password', 'cg-lobby', 'cg-teamdamage', 'cg-reactorinvul', 'cg-joinprogress', 'cg-unlisted', 'cg-login-row'])),
 	'the left column holds Mode, Max Players, Kill Goal, Time Limit, password, the three checkboxes and the conditional login row in order');
 assert.ok(ascending(idsInOrder(cgRight, ['cg-pack', 'cg-mission-search', 'cg-mission', 'cg-level-row', 'cg-map-preview'])),
 	'the right column holds the pack/search filter, Map / Mission, Starting Level and the preview in order');
@@ -3838,7 +3838,7 @@ setImmediate(async () => {
 	// Join and boot need retail data cached (a demo-only cache opens Game Data instead, see below).
 	cacheState.files = RETAIL_D2;
 	await sandbox.DxxShell.refreshData();
-	// Create defaults to team damage on and submits an explicit false when unchecked.
+	// Create and Edit send the room-rule checkboxes to the gateway.
 	{
 		const {createRoom, lobbyHostCall} = sandbox.DxxBrowser;
 		const WebSocket = sandbox.WebSocket;
@@ -3859,33 +3859,47 @@ setImmediate(async () => {
 			assert.strictEqual(el('create-modal').hidden, false);
 			assert.strictEqual(el('cg-teamdamage').checked, true);
 			assert.strictEqual(el('cg-teamdamage-row').hidden, true);
+			assert.strictEqual(el('cg-reactorinvul').checked, false);
 			const mode = el('cg-mode');
-			for (const [value, hidden] of [['team_anarchy', false], ['anarchy', true], ['capture_flag', false]]) {
+			for (const [value, teamDamageHidden, reactorHidden] of [
+				['team_anarchy', false, false], ['anarchy', true, false], ['coop', true, true], ['hoard', true, true], ['capture_flag', false, false],
+			]) {
 				mode.value = value;
 				mode.listeners.change();
-				assert.strictEqual(el('cg-teamdamage-row').hidden, hidden, value);
+				assert.strictEqual(el('cg-teamdamage-row').hidden, teamDamageHidden, value);
+				assert.strictEqual(el('cg-reactorinvul-row').hidden, reactorHidden, value);
 			}
 			el('cg-teamdamage').checked = false;
+			el('cg-reactorinvul').checked = true;
 			await el('create-form').listeners.submit({preventDefault() {}});
 			assert.strictEqual(requests.length, 1);
 			assert.strictEqual(requests[0].mode, 'capture_flag');
 			assert.strictEqual(requests[0].team_damage, false);
+			assert.strictEqual(requests[0].reactor_invincible, true);
 			const state = {type: 'state', state: 'lobby', game: 'd2x', name: 'Test', mode: 'capture_flag',
-				level: 1, max_players: 8, kill_goal: 0, time_limit: 0, host: 'Ace', team_damage: false,
+				level: 1, max_players: 8, kill_goal: 0, time_limit: 0, host: 'Ace', team_damage: false, reactor_invincible: true,
 				players: [{slot: 1, name: 'Ace', host: true, team: 'blue'}]};
 			socket.onmessage({data: JSON.stringify(state)});
+			assert.match(el('lb-rules').textContent, /, invincible reactor$/);
 			el('lb-edit').listeners.click();
 			assert.strictEqual(el('cg-teamdamage').checked, false);
+			assert.strictEqual(el('cg-reactorinvul-row').hidden, false);
+			assert.strictEqual(el('cg-reactorinvul').checked, true);
 			sandbox.DxxBrowser.lobbyHostCall = async (_deps, _base, _id, _token, method, _suffix, body) => {
 				edits.push({method, body});
-				return {ok: true, status: 200, body: {...state, team_damage: body.team_damage}};
+				return {ok: true, status: 200, body: {...state, team_damage: body.team_damage, reactor_invincible: body.reactor_invincible}};
 			};
 			el('cg-teamdamage').checked = true;
+			el('cg-reactorinvul').checked = false;
 			await el('create-form').listeners.submit({preventDefault() {}});
 			assert.strictEqual(edits.length, 1);
 			assert.strictEqual(edits[0].method, 'PATCH');
 			assert.strictEqual(edits[0].body.team_damage, true);
+			assert.strictEqual(edits[0].body.reactor_invincible, false);
 			assert.match(el('lb-rules').textContent, /, team damage on$/);
+			assert.doesNotMatch(el('lb-rules').textContent, /invincible reactor/);
+			socket.onmessage({data: JSON.stringify({...state, mode: 'hoard'})});
+			assert.doesNotMatch(el('lb-rules').textContent, /invincible reactor/);
 			el('lb-leave').listeners.click();
 			el('btn-create').listeners.click();
 			assert.strictEqual(el('cg-teamdamage').checked, true, 'reopening Create restores the default');

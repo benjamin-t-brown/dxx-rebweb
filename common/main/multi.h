@@ -760,6 +760,7 @@ enum class netgame_rule_flags : uint8_t
 	 * Changing them breaks ABI compatibility.
 	 */
 	closed = 1,
+	reactor_invincible = 2,
 	show_all_players_on_automap = 4,
 	/* if DXX_BUILD_DESCENT == 2 */
 	hoard = 8,

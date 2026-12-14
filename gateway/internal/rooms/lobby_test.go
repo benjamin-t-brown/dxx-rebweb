@@ -308,6 +308,50 @@ func TestLobbyTeamDamage(t *testing.T) {
 	}
 }
 
+func TestLobbyReactorInvincible(t *testing.T) {
+	h, srv := newLobbyHarness(t, Config{D2Retail: true})
+	req := lobbyRequest()
+	req.Mode = "capture_flag"
+	resp, host := hostedLobby(t, h, srv, req, "Ace")
+	if resp.ReactorInvincible {
+		t.Fatal("reactor invincibility should default to false in a staging lobby")
+	}
+	path := "/api/rooms/" + resp.ID
+	for _, patch := range []struct {
+		body string
+		want bool
+	}{
+		{`{"time_limit":15}`, false},
+		{`{"reactor_invincible":true}`, true},
+		{`{"kill_goal":20}`, true},
+		{`{"mode":"coop"}`, false},
+		{`{"mode":"hoard"}`, false},
+		{`{"mode":"anarchy"}`, true},
+		{`{"reactor_invincible":false}`, false},
+		{`{"reactor_invincible":true}`, true},
+	} {
+		status, state, raw := api(t, srv, "PATCH", path, resp.HostToken, patch.body)
+		if status != http.StatusOK || state["reactor_invincible"] != patch.want {
+			t.Fatalf("PATCH %s: %d %s, want reactor_invincible=%v", patch.body, status, raw, patch.want)
+		}
+		host.waitState("reactor invincibility update", func(ev map[string]any) bool { return ev["reactor_invincible"] == patch.want })
+	}
+	if status, _, raw := startRound(t, h, srv, path+"/start", resp.HostToken); status != http.StatusAccepted {
+		t.Fatalf("start: %d %s", status, raw)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.work, resp.ID, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg serverConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ReactorInvincible {
+		t.Fatal("server.json should enable reactor invincibility after PATCH")
+	}
+}
+
 func TestLobbyPasswordGatesJoin(t *testing.T) {
 	h, srv := newLobbyHarness(t, Config{D2Retail: true})
 	req := lobbyRequest()
