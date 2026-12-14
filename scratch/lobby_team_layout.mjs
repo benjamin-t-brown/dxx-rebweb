@@ -26,18 +26,38 @@ export const TEAM_LAYOUT = `(() => {
 	const box = document.querySelector('.lb-box'), chat = document.querySelector('.lb-chat');
 	const panel = document.getElementById('lb-teams');
 	const lists = [...panel.querySelectorAll('ul')];
+	const headings = [...panel.querySelectorAll('.lb-team h4')];
+	const rowButtons = [...panel.querySelectorAll('.lb-team button')];
+	const fontSize = (element) => parseFloat(getComputedStyle(element).fontSize);
 	const rects = lists.map((list) => list.getBoundingClientRect());
 	const sideBySide = rects[0].left < rects[1].left;
-	const listsFit = lists.every((list) => list.clientHeight >= 36 && list.scrollWidth <= list.clientWidth &&
-		(list.scrollHeight <= list.clientHeight || getComputedStyle(list).overflowY === 'auto'));
+	const listFailures = lists.flatMap((list) => {
+		const rowHeight = list.firstElementChild?.getBoundingClientRect().height ?? 0;
+		const canScroll = getComputedStyle(list).overflowY === 'auto';
+		return list.clientHeight >= Math.round(rowHeight) && list.scrollWidth <= list.clientWidth &&
+			(list.scrollHeight <= list.clientHeight || canScroll) ? [] :
+			[list.id + ' has ' + list.clientWidth + '×' + list.clientHeight + 'px for a ' +
+				list.scrollWidth + 'px-wide list with a ' + Math.round(rowHeight) + 'px first row'];
+	});
 	return {
-		counts: [...panel.querySelectorAll('h4')].map((h) => h.textContent),
+		counts: headings.map((heading) => heading.textContent),
 		players: lists.map((list) => list.children.length),
-		listsFit,
+		headingsFit: headings.every((heading) => {
+			const family = getComputedStyle(heading).fontFamily.split(',')[0].trim().replace(/["']/g, '');
+			return family === 'DescentSmall' && [...heading.parentElement.querySelectorAll('.lb-team-player')]
+				.every((player) => fontSize(heading) >= fontSize(player));
+		}),
+		textButtons: rowButtons.length === 15 && rowButtons.every((button) => {
+			const style = getComputedStyle(button);
+			return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
+				['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'].every((side) => style[side] === '0px') &&
+				style.minWidth === '0px' && style.minHeight === '0px' && button.offsetHeight > 0 && button.offsetHeight < 36;
+		}),
+		listFailures,
 		sideBySide,
 		shouldBeSideBySide: innerWidth <= 800 && panel.parentElement.clientWidth >= 300,
 		chatShare: chat.clientHeight / box.clientHeight,
-		tapTargets: [...panel.querySelectorAll('button'), panel.querySelector('label')].every((el) =>
+		tapTargets: [...panel.querySelectorAll('#lb-team-controls button, #lb-team-controls label')].every((el) =>
 			el.offsetHeight >= 36 && el.offsetWidth >= 36),
 		actions: new Set([...box.querySelectorAll('.lb-actions button')].filter((el) => el.offsetParent)
 			.map((el) => Math.round(el.getBoundingClientRect().top / 4))).size
@@ -48,7 +68,9 @@ export function teamLayoutFailures(result) {
 	const failures = [];
 	if (result.counts.join('/') !== 'BLUE TEAM (4)/RED TEAM (4)' || result.players.join('/') !== '4/4')
 		failures.push('expected four pilots in each team');
-	if (!result.listsFit) failures.push('team lists must fit horizontally and scroll vertically with room for a row');
+	if (!result.headingsFit) failures.push('team headings must use DescentSmall at least as large as player names');
+	if (!result.textButtons) failures.push('team row buttons must be compact, borderless and transparent');
+	failures.push(...result.listFailures);
 	if (result.sideBySide !== result.shouldBeSideBySide) failures.push('team list orientation does not fit the roster width');
 	if (!result.tapTargets) failures.push('team control smaller than 36px');
 	if (result.actions > 2) failures.push('lobby actions use more than two rows');

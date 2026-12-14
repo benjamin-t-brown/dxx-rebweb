@@ -200,7 +200,7 @@ class UDPPlayer:
             self.ack_mdata(packet)
         self.keepalive()
 
-    def receive(self, opcodes, timeout=5):
+    def receive(self, opcodes, timeout=5, ack=True):
         deadline = time.monotonic() + timeout
         while (remaining := deadline - time.monotonic()) > 0:
             self.sock.settimeout(remaining)
@@ -209,7 +209,8 @@ class UDPPlayer:
             except TimeoutError:
                 break
             self.reply_to_ping(packet)
-            self.ack_mdata(packet)
+            if ack:
+                self.ack_mdata(packet)
             if packet and packet[0] in opcodes:
                 return packet
         raise TimeoutError(f"{self.callsign} timed out waiting for UDP opcode(s) {opcodes}")
@@ -227,6 +228,7 @@ class UDPPlayer:
         # Confirm sync with a valid identity quaternion in segment zero.
         self.sock.send(struct.pack("<BBB4h3ih6iHI", 16, self.slot, 1, 32767, 0, 0, 0,
                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1))
+        return packet
 
     def chat(self, message):
         command = bytes((6, self.slot)) + message.encode().ljust(35, b"\0")
@@ -523,6 +525,50 @@ def verify_match_over(start, pilots, level_of, call, finish, result_of, processe
     print("match over: admin close and the last pilot leaving both end the hold immediately", flush=True)
 
 
+def verify_team_match(start, level_of, call, finish, result_of, processes):
+    directory, udp_port, rpc, process, _ = start("team-match", extra={
+        "mode": "team_anarchy", "playtime_seconds": 6, "match_over_hold_ms": 500,
+    })
+    processes.append(process)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((LOOPBACK, udp_port))
+        pilot = UDPPlayer(sock, "alpha")
+        sync = pilot.join(level_of(rpc))
+        names = b"Blue Team".ljust(21, b"\0") + b"Red Team".ljust(21, b"\0")
+        require(names in sync, "Team names missing from sync")
+        # Header (9), nine roster slots (23 each), then level/mode/status fields (14).
+        team_vector_offset = 9 + 9 * 23 + 14
+        team_bit = 1 << (pilot.slot - 1)
+        current_vector = sync[team_vector_offset]
+        red = not (current_vector & team_bit)
+        new_vector = current_vector ^ team_bit
+        reply = call(rpc, "move_team", {"slot_or_name": pilot.slot, "team": "red" if red else "blue"})
+        require("error" not in reply, f"move_team was rejected: {reply}")
+        saw_info = saw_retry = False
+        first_update = None
+        deadline = time.monotonic() + 1.5
+        while not (saw_info and saw_retry):
+            packet = pilot.receive({3, 18}, timeout=max(0, deadline - time.monotonic()), ack=False)
+            if packet[0] == 3:
+                saw_info |= packet[team_vector_offset] == new_vector and names in packet
+            elif len(packet) >= 9 and packet[1] == 0 and packet[-3:-1] == bytes((39, new_vector)):
+                # Simulate packet loss by withholding the first update's ACK.
+                if first_update is None:
+                    first_update = packet
+                elif packet == first_update:
+                    saw_retry = True
+                    pilot.ack_mdata(packet)
+            else:
+                pilot.ack_mdata(packet)
+        match_over = pilot.receive({UPID_MATCH_OVER}, timeout=10)
+        require(match_over == bytes((UPID_MATCH_OVER, 1, 2, 0, 0, 2, 9)) + b"Blue Team\x08Red Team",
+                f"Expected a scoreless tie with both team names, got {match_over!r}")
+        require(finish(process, [pilot]) == 0, "Team match did not exit cleanly")
+    result = result_of(directory)
+    require(result["team_scores"] == {"blue": 0, "red": 0}, f"Unexpected team scores: {result}")
+    print("team match: sync labels, team update and final result passed", flush=True)
+
+
 def verify_single_session(game, work, binary, data, data_mode, pool, catalog, env, flags):
     """A single_session engine serves one match, writes final.json and exits."""
     def start(name, poison=False, hold=None, extra=None):
@@ -567,11 +613,14 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         return directory, udp_port, rpc, process, ipc
 
-    def call(rpc, method):
+    def call(rpc, method, params=None):
         with socket.socket(rpc[0], socket.SOCK_STREAM) as sock:
             sock.settimeout(5)
             sock.connect(rpc[1])
-            sock.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode() + b"\n")
+            request = {"jsonrpc": "2.0", "id": 1, "method": method}
+            if params is not None:
+                request["params"] = params
+            sock.sendall(json.dumps(request).encode() + b"\n")
             reply = b""
             while not reply.endswith(b"\n"):
                 chunk = sock.recv(65536)
@@ -736,6 +785,7 @@ def verify_single_session(game, work, binary, data, data_mode, pool, catalog, en
                 f"{game}: unexpected admin-ended result {result}")
 
         verify_match_over(start, pilots, level_of, call, finish, result_of, processes)
+        verify_team_match(start, level_of, call, finish, result_of, processes)
 
         # A result that cannot be published must not look like a clean exit.
         directory, udp_port, rpc, process, _ = start("poison", poison=True)

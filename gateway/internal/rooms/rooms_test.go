@@ -459,10 +459,10 @@ func TestOptionsDescribeModesAndMissions(t *testing.T) {
 	h := newHarness(t, Config{}, nil)
 	opts := h.m.Options()
 	d1, d2 := opts["d1"], opts["d2"]
-	if strings.Join(d1.Modes, ",") != "anarchy,coop,team_anarchy" {
+	if strings.Join(d1.Modes, ",") != "anarchy,team_anarchy,coop" {
 		t.Fatalf("d1 modes %v", d1.Modes)
 	}
-	if strings.Join(d2.Modes, ",") != "anarchy,capture_flag,coop,hoard,team_anarchy" {
+	if strings.Join(d2.Modes, ",") != "anarchy,team_anarchy,capture_flag,coop,hoard" {
 		t.Fatalf("d2 modes %v", d2.Modes)
 	}
 	if len(d1.Missions) != 1 || d1.Missions[0].Slug != "d1sw" || len(d2.Missions) != 1 || d2.Missions[0].Slug != "d2sw" {

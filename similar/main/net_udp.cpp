@@ -3865,8 +3865,11 @@ static bool net_udp_process_game_info_heavy(const std::span<const uint8_t> data,
 	}
 
 	game.protocol.udp.valid = 1;
+	const bool live_update = !sync && (Network_status == network_state::playing || Network_status == network_state::endlevel);
+	if (live_update)
+		multi_apply_team_vector(game.team_vector);
 	Netgame = game;
-	if (!sync && (Network_status == network_state::playing || Network_status == network_state::endlevel))
+	if (live_update)
 	{
 		/* The host is authoritative for the roster.  Mirror its names and
 		 * vacated flags onto the local player array, which is what
@@ -4666,6 +4669,7 @@ bool dedicated_udp_set_team(const unsigned pnum, const bool red)
 	else
 		Netgame.team_vector &= static_cast<ubyte>(~bit);
 	net_udp_send_netgame_update();
+	multi_send_gmode_update();
 	return true;
 }
 

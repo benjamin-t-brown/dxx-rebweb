@@ -264,6 +264,8 @@ var modeTable = map[string]map[string]string{
 	},
 }
 
+var modeOrder = [...]string{"anarchy", "team_anarchy", "capture_flag", "coop", "hoard"}
+
 type game struct {
 	key    string // registry game id: "d1x" or "d2x"
 	bin    string
@@ -521,10 +523,11 @@ func (m *Manager) Options() map[string]GameOptions {
 	out := map[string]GameOptions{}
 	for g := range m.games {
 		var modes []string
-		for api := range m.modes[g] {
-			modes = append(modes, api)
+		for _, api := range modeOrder {
+			if _, supported := m.modes[g][api]; supported {
+				modes = append(modes, api)
+			}
 		}
-		sort.Strings(modes)
 		missions := make([]MissionOption, 0)
 		for _, mi := range m.sortedMissions() {
 			if mi.Game == g {
@@ -1639,10 +1642,12 @@ type finalResult struct {
 	Level   *int   `json:"level"`
 	Players *[]struct {
 		Name   *string `json:"name"`
+		Slot   *int    `json:"slot"`
 		Team   *string `json:"team"`
 		Kills  *int    `json:"kills"`
 		Deaths *int    `json:"deaths"`
 	} `json:"players"`
+	TeamScores *teamScorePair `json:"team_scores,omitempty"`
 }
 
 // complete reports whether every field a result must carry is present.
@@ -1787,6 +1792,9 @@ func (m *Manager) endSession(now time.Time, r *room) {
 	scores := make([]matchScore, 0, len(*fin.Players))
 	for _, p := range *fin.Players {
 		row := matchScore{Name: r.rosterName(cleanChat(*p.Name)), Kills: *p.Kills, Deaths: *p.Deaths}
+		if p.Slot != nil {
+			row.Slot = *p.Slot
+		}
 		if p.Team != nil {
 			row.Team = cleanChat(*p.Team)
 		}
@@ -1797,7 +1805,23 @@ func (m *Manager) endSession(now time.Time, r *room) {
 		levelCount = mi.LevelCount
 	}
 	summary := &matchSummary{Mission: mission, MissionTitle: title, Level: played, LevelCount: levelCount, Players: scores}
-	summary.Winner = winningName(summary.Players)
+	if registry.IsTeamMode(r.v.mode) {
+		summary.TeamScores = fin.TeamScores
+		if summary.TeamScores == nil {
+			summary.TeamScores = &teamScorePair{}
+			for _, row := range scores {
+				switch strings.ToLower(row.Team) {
+				case blueTeam:
+					summary.TeamScores.Blue += row.Kills
+				case redTeam:
+					summary.TeamScores.Red += row.Kills
+				}
+			}
+		}
+		summary.Winner = summary.TeamScores.winner()
+	} else {
+		summary.Winner = winningName(summary.Players)
+	}
 	// The next match defaults to the map just played; the host may change it.
 	req.Mission = mission
 	req.Level = &played
@@ -1851,42 +1875,71 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 		return a.Name < b.Name
 	})
 	var spans []chatSpan
-	add := func(t string, hl bool) {
-		if n := len(spans); n > 0 && spans[n-1].Hl == hl {
+	add := func(t string, hl bool, color string) {
+		if n := len(spans); n > 0 && spans[n-1].Hl == hl && spans[n-1].Color == color {
 			spans[n-1].T += t
 			return
 		}
-		spans = append(spans, chatSpan{T: t, Hl: hl})
+		spans = append(spans, chatSpan{T: t, Hl: hl, Color: color})
+	}
+	playerColor := func(row matchScore) string {
+		if s.TeamScores != nil {
+			switch strings.ToLower(strings.TrimSpace(row.Team)) {
+			case blueTeam:
+				return "team-blue"
+			case redTeam:
+				return "team-red"
+			}
+		} else if row.Slot > 0 {
+			return fmt.Sprintf("ship-%d", row.Slot%8)
+		}
+		return ""
 	}
 	if title := cleanChat(s.MissionTitle); title != "" {
-		add("Game on ", false)
-		add(title, true)
+		add("Game on ", false, "")
+		add(title, true, "")
 		if s.LevelCount > 1 && s.Level > 0 {
-			add(fmt.Sprintf(" level %d", s.Level), false)
+			add(fmt.Sprintf(" level %d", s.Level), false, "")
 		}
-		add(" complete!", false)
+		add(" complete!", false, "")
 	} else {
-		add("Game complete!", false)
+		add("Game complete!", false, "")
 	}
 	switch {
+	case s.TeamScores != nil:
+		switch s.Winner {
+		case "":
+			add(" No winner", false, "")
+		case "Tie":
+			add(" Tie: ", false, "")
+			add(blueTeamName, true, "team-blue")
+			add(", ", false, "")
+			add(redTeamName, true, "team-red")
+		case blueTeamName:
+			add(" Winner: ", false, "")
+			add(blueTeamName, true, "team-blue")
+		case redTeamName:
+			add(" Winner: ", false, "")
+			add(redTeamName, true, "team-red")
+		}
 	case len(rows) == 0:
 	case rows[0].Kills == 0:
-		add(" No winner", false)
+		add(" No winner", false, "")
 	case s.Winner == "Tie":
-		add(" Tie: ", false)
+		add(" Tie: ", false, "")
 		first := true
 		for _, row := range rows {
 			if row.Kills == rows[0].Kills {
 				if !first {
-					add(", ", false)
+					add(", ", false, "")
 				}
 				first = false
-				add(row.Name, true)
+				add(row.Name, true, playerColor(row))
 			}
 		}
 	case s.Winner != "":
-		add(" Winner: ", false)
-		add(s.Winner, true)
+		add(" Winner: ", false, "")
+		add(s.Winner, true, playerColor(rows[0]))
 	}
 	var head strings.Builder
 	for _, sp := range spans {
@@ -1896,7 +1949,25 @@ func (m *Manager) publishSummaryLocked(r *room, s *matchSummary) {
 	for _, row := range rows {
 		tail := fmt.Sprintf(" | k/d %d/%d", row.Kills, row.Deaths)
 		m.publishLineLocked(r, chatLine{Text: "- " + row.Name + tail, Cue: "summary",
-			Spans: []chatSpan{{T: "- "}, {T: row.Name, Hl: true}, {T: tail}}})
+			Spans: []chatSpan{{T: "- "}, {T: row.Name, Hl: true, Color: playerColor(row)}, {T: tail}}})
+	}
+}
+
+const (
+	blueTeamName = "Blue Team"
+	redTeamName  = "Red Team"
+)
+
+func (s teamScorePair) winner() string {
+	switch {
+	case s.Blue == 0 && s.Red == 0:
+		return ""
+	case s.Blue == s.Red:
+		return "Tie"
+	case s.Blue > s.Red:
+		return blueTeamName
+	default:
+		return redTeamName
 	}
 }
 

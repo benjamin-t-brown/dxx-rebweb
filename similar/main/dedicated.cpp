@@ -40,6 +40,7 @@
 #include "config.h"
 #include "d_levelstate.h"
 #include "dedicated_match_over.h"
+#include "multi_team.h"
 #include "endlevel.h"
 #include "game.h"
 #include "mapvote.h"
@@ -1415,6 +1416,12 @@ void write_final_result(const server_config &config, const rotation_level &level
 	if (!Json::parseFromStream(reader, input, &players, &errors) || !players.isArray())
 		players = Json::Value(Json::arrayValue);
 	root["players"] = players;
+	if (+(Game_mode & GM_TEAM))
+	{
+		auto &scores = root["team_scores"];
+		scores["blue"] = team_kills[team_number::blue];
+		scores["red"] = team_kills[team_number::red];
+	}
 	const std::filesystem::path dir = config.state_dir.empty() ? std::filesystem::path{"."} : std::filesystem::path{config.state_dir};
 	const auto final_path = dir / "final.json";
 	const auto temp_path = dir / "final.json.tmp";
@@ -1673,8 +1680,10 @@ void run_matches(server_config &config, const std::vector<rotation_level> &rotat
 			if (const auto code = match_over_reason_code(end_reason))
 			{
 				auto scoreboard = dedicated_admin_scoreboard_json();
-				const auto scores = scores_from_scoreboard(scoreboard);
-				if (match_over.begin(now_ms, end_reason, *code, std::move(scoreboard), scores))
+				auto result = +(Game_mode & GM_TEAM)
+					? ::dcx::compute_team_match_result(Netgame.team_name, team_kills)
+					: ::dcx::compute_match_result(scores_from_scoreboard(scoreboard));
+				if (match_over.begin(now_ms, end_reason, *code, std::move(scoreboard), std::move(result)))
 				{
 					dedicated_udp_set_match_frozen(true);
 					dedicated_udp_send_match_over(match_over.packet());
@@ -1887,6 +1896,7 @@ int run_dedicated_server(char *base_hog)
 		Netgame.PlayTimeAllowed = d_time_fix{i2f(config.playtime)};
 		Netgame.KillGoal = config.kill_goal % 5 == 0 ? config.kill_goal / 5 : 0;
 		Netgame.team_vector = 0xaa;
+		multi_set_default_team_names(Netgame.team_name);
 		GameUniqueState.Difficulty_level = Netgame.difficulty;
 
 		match_controller control(config, catalog, rotation, start_index);

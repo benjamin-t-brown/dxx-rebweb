@@ -47,7 +47,7 @@ canvas { display: block; background: #000; outline: none; max-width: 100%; max-h
 }
 body:not(.in-game) #transport-hud { display: none; }
 #capture-hint {
-	position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 15; display: none;
+	position: absolute; left: 50%; top: 112px; transform: translateX(-50%); z-index: 15; display: none;
 	padding: 7px 12px; background: rgba(0, 0, 0, 0.72); border: 1px solid #666; color: #eee;
 	pointer-events: none; white-space: nowrap;
 }
@@ -759,20 +759,30 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-team-lists { flex: 1 1 0; min-height: 124px; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .lb-team { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 2px 4px;
 	background: color-mix(in srgb, var(--team-color) 9%, transparent); }
-.lb-team h4 { color: var(--team-color); margin: 0; font-size: 12px; }
+.lb-team h4 { color: var(--team-color); margin: 0 0 3px; font: normal 16px/1.2 'DescentSmall', 'NotoSans', sans-serif; }
 .lb-team ul { min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0; padding: 0; list-style: none; }
-.lb-team li { display: flex; align-items: center; gap: 3px; min-height: 36px; }
-.lb-team-player { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
-.lb-team button, #lb-balance { min-height: 36px; min-width: 36px; background: #161616; color: #ddd;
+.lb-team li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.lb-team-player { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.2; }
+.lb-team button { flex: none; min-height: 0; min-width: 0; background: transparent; color: #ddd;
+	border: 0; padding: 2px 4px; font: 12px/1.2 'NotoSans', sans-serif; cursor: pointer; }
+.lb-team button.lb-kick { margin: 0; color: #f88; }
+.lb-team button:enabled:hover, .lb-team button:focus-visible { color: #fff; text-decoration: underline; }
+.lb-team button:focus-visible { outline: 1px dotted currentColor; outline-offset: -1px; }
+#lb-balance { min-height: 36px; min-width: 36px; background: #161616; color: #ddd;
 	border: 1px solid #555; padding: 0 4px; font: 12px 'NotoSans', sans-serif; cursor: pointer; }
-.lb-team button.lb-kick { margin: 0; color: #f88; border-color: #844; }
 .lb-team button:disabled, #lb-balance:disabled { opacity: 0.55; cursor: default; }
 #lb-team-controls:not([hidden]) { display: flex; }
 #lb-team-controls { flex: none; flex-wrap: wrap; gap: 0 8px; font-size: 12px; }
 #lb-team-controls label { display: flex; align-items: center; gap: 4px; min-height: 36px; }
+@media (min-width: 641px) {
+	@container (max-width: 210px) {
+		/* A wrapped heading and a wrapped player name must fit above each list's scroll. */
+		.lb-team-lists { min-height: 176px; }
+	}
+}
 @media (max-width: 800px) {
 	@container (min-width: 300px) {
-		.lb-team-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); min-height: 60px; }
+		.lb-team-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); min-height: 82px; }
 	}
 }
 @media (max-width: 640px) {
@@ -793,6 +803,15 @@ body.sp-page #data-panel { flex-direction: column; justify-content: center; text
 .lb-chat-system { color: var(--accent-teal); }
 .lb-chat-system.lb-chat-presence { color: #8a98a0; font-style: italic; }
 .lb-chat-hl { color: #ffb020; }
+.lb-chat-c-team-blue { color: #4aa3ff; }
+.lb-chat-c-team-red, .lb-chat-c-ship-1 { color: #ff5a5a; }
+.lb-chat-c-ship-0 { color: #7b9cff; }
+.lb-chat-c-ship-2 { color: #39d65c; }
+.lb-chat-c-ship-3 { color: #f068ff; }
+.lb-chat-c-ship-4 { color: #ff9426; }
+.lb-chat-c-ship-5 { color: #d4a259; }
+.lb-chat-c-ship-6 { color: #7cd973; }
+.lb-chat-c-ship-7 { color: #f0eb3c; }
 .lb-chat-badge { color: #ffb020; font-weight: bold; margin-right: 0.5em; }
 .lb-actions { gap: 10px; flex-wrap: wrap; }
 
@@ -1020,8 +1039,8 @@ body.replay-open { overflow: hidden; }
 }
 
 /* L-41 phone type scale: one fluid set of sizes (viewport-width driven) replaces the fixed px values above, so text, DescMenu
-   tabs/buttons, modal titles and the footer notice shrink together on 300px phones and grow smoothly up to 640px.  Hit areas
-   stay >= 36px through min-height, not font size.  Inputs and selects keep 16px (iOS Safari zooms the page when a focused
+   tabs/buttons, modal titles and the footer notice shrink together on 300px phones and grow smoothly up to 640px.  Modal
+   actions keep 36px hit areas through min-height.  Inputs and selects keep 16px (iOS Safari zooms the page when a focused
    input is below 16px) and lobby chat stays >= 16px; placeholders may be smaller. */
 @media (max-width: 640px) {
 	:root {
@@ -1037,6 +1056,8 @@ body.replay-open { overflow: hidden; }
 	.map-preview-status, .map-preview-legend, .lv-powerups-inner, .rp-help { font-size: var(--fs-small); }
 	#server-status { font-size: var(--fs-small); }
 	#servers h2, .data-box h3, .lb-title, .lb-chat h3, .lb-people h3, .map-preview-title, .lv-powerups-title { font-size: var(--fs-heading); }
+	.lb-team-player { font-size: var(--fs-body); }
+	.lb-team h4 { font-size: max(14px, var(--fs-body)); letter-spacing: -0.04em; }
 	.modal-box h2 { font-size: var(--fs-heading); }
 	.modal-box, .set-pane, .set-pane label, .cg-box label, .data-box p, .pw-box label, .iv-box label { font-size: var(--fs-body); }
 	#tab-controls .set-subhead { font-size: var(--fs-small); }

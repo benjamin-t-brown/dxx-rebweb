@@ -48,6 +48,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "multi.h"
 #include "multi_authorize.h"
 #include "multi_command_decode.h"
+#include "multi_team.h"
 #include "multiinternal.h"
 #include "net_anticheat.h"
 #include "net_udp_v17.h"
@@ -420,7 +421,6 @@ namespace {
 
 static void multi_send_heartbeat();
 static void multi_send_ranking(netplayer_info::player_rank);
-static void multi_send_gmode_update();
 
 }
 
@@ -1647,7 +1647,7 @@ static void kick_player(const player &plr, netplayer_info &nplr)
 #endif
 }
 
-static void multi_send_message_end(const d_robot_info_array &Robot_info, fvmobjptr &vmobjptr, control_info &Controls)
+static void multi_send_message_end(const d_robot_info_array &Robot_info, control_info &Controls)
 {
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 #if DXX_BUILD_DESCENT == 1
@@ -1701,6 +1701,7 @@ static void multi_send_message_end(const d_robot_info_array &Robot_info, fvmobjp
 				if (player_connection_is_participant(vcplayerptr(i)->connected) && !d_strnicmp(static_cast<const char *>(vcplayerptr(i)->callsign), &Network_message[name_index], nlen - name_index))
 				{
 #if DXX_BUILD_DESCENT == 2
+					auto &vmobjptr = LevelUniqueObjectState.Objects.vmptr;
 					if (game_mode_capture_flag(Game_mode) && +(vmobjptr(vcplayerptr(i)->objnum)->ctype.player_info.powerup_flags & player_flag::has_team_flag))
 					{
 						HUD_init_message_literal(HM_MULTI, "Can't move player because s/he has a flag!");
@@ -1708,21 +1709,13 @@ static void multi_send_message_end(const d_robot_info_array &Robot_info, fvmobjp
 					}
 #endif
 					const auto team_bit = multi_team_bit(i, multi_has_dedicated_host(Netgame));
-					Netgame.team_vector ^= team_bit;
-
-					range_for (auto &t, partial_const_range(Players, N_players))
-						if (t.connected != player_connection_status::disconnected)
-							multi_reset_object_texture(vmobjptr(t.objnum));
-					reset_cockpit();
+					multi_apply_team_vector(Netgame.team_vector ^ team_bit);
 
 					multi_send_gmode_update();
 
 					snprintf(Network_message.data(), Network_message.size(), "%s has changed teams!", static_cast<const char *>(vcplayerptr(i)->callsign));
 					if (i==Player_num)
-					{
 						HUD_init_message_literal(HM_MULTI, "You have changed teams!");
-						reset_cockpit();
-					}
 					else
 						HUD_init_message(HM_MULTI, "Moving %s to other team.", static_cast<const char *>(vcplayerptr(i)->callsign));
 					break;
@@ -1854,8 +1847,6 @@ static void multi_define_macro_end(control_info &Controls)
 
 window_event_result multi_message_input_sub(const d_robot_info_array &Robot_info, const int key, control_info &Controls)
 {
-	auto &Objects = LevelUniqueObjectState.Objects;
-	auto &vmobjptr = Objects.vmptr;
 	switch( key )
 	{
 		case KEY_F8:
@@ -1875,7 +1866,7 @@ window_event_result multi_message_input_sub(const d_robot_info_array &Robot_info
 			return window_event_result::handled;
 		case KEY_ENTER:
 			if (multi_sending_message[Player_num] != msgsend_state::none)
-				multi_send_message_end(Robot_info, vmobjptr, Controls);
+				multi_send_message_end(Robot_info, Controls);
 			else if (multi_defining_message != multi_macro_message_index::None)
 				multi_define_macro_end(Controls);
 			game_flush_inputs(Controls);
@@ -1918,7 +1909,7 @@ window_event_result multi_message_input_sub(const d_robot_info_array &Robot_info
 						if (nmi == nmb)
 							break;
 					}
-					multi_send_message_end(Robot_info, vmobjptr, Controls);
+					multi_send_message_end(Robot_info, Controls);
 					if ( ptext )    {
 						sending = msgsend_state::typing;
 						multi_send_msgsend_state(msgsend_state::typing);
@@ -2284,7 +2275,7 @@ static void multi_do_kill_host(object_array &Objects, const playernum_t pnum, co
 	const auto player = vcplayerptr.check_untrusted(victim);
 	if (!player || victim >= N_players)
 		return;
-	Netgame.team_vector = buf[5];
+	multi_apply_team_vector(buf[5]);
 	const playernum_t bounty_target = buf[6];
 	if (bounty_target < N_players && vcplayerptr.check_untrusted(bounty_target))
 		Bounty_target = bounty_target;
@@ -3028,6 +3019,12 @@ static void multi_reset_object_texture(object_base &objp)
 	}
 }
 
+}
+
+void multi_apply_team_vector(const uint8_t team_vector)
+{
+	multi_refresh_team_appearance(Game_mode, Netgame.team_vector, team_vector, partial_const_range(Players, N_players),
+		LevelUniqueObjectState.Objects, multi_reset_object_texture, reset_cockpit);
 }
 
 void multi_process_bigdata(const d_level_shared_robot_info_state &LevelSharedRobotInfoState, const playernum_t pnum, std::span<const uint8_t> buf)
@@ -5687,7 +5684,7 @@ void multi_send_msgsend_state(const msgsend_state state)
 	multi_send_data(multibuf, multiplayer_data_priority::_2);
 }
 
-namespace {
+namespace dsx {
 
 // Specific variables related to our game mode we want the clients to know about
 void multi_send_gmode_update()
@@ -5700,26 +5697,18 @@ void multi_send_gmode_update()
 	multibuf[1] = Netgame.team_vector;
 	multibuf[2] = Bounty_target;
 	
-	multi_send_data(multibuf, multiplayer_data_priority::_0);
+	multi_send_data(multibuf, multiplayer_data_priority::_2);
 }
 
-static void multi_do_gmode_update(const multiplayer_rspan<multiplayer_command_t::MULTI_GMODE_UPDATE> buf)
+}
+
+namespace {
+
+static void multi_do_gmode_update(const playernum_t pnum, const multiplayer_rspan<multiplayer_command_t::MULTI_GMODE_UPDATE> buf)
 {
-	auto &Objects = LevelUniqueObjectState.Objects;
-	auto &vmobjptr = Objects.vmptr;
-	if (multi_i_am_master())
+	if (multi_i_am_master() || pnum != multi_who_is_master())
 		return;
-	if (+(Game_mode & GM_TEAM))
-	{
-		if (buf[1] != Netgame.team_vector)
-		{
-			Netgame.team_vector = buf[1];
-			range_for (auto &t, partial_const_range(Players, N_players))
-				if (t.connected != player_connection_status::disconnected)
-					multi_reset_object_texture (vmobjptr(t.objnum));
-			reset_cockpit();
-		}
-	}
+	multi_apply_team_vector(buf[1]);
 	const playernum_t bounty_target = buf[2];
 	if (+(Game_mode & GM_BOUNTY) && bounty_target < N_players && vcplayerptr.check_untrusted(bounty_target))
 		Bounty_target = bounty_target;
@@ -6603,7 +6592,7 @@ static void multi_process_data(const d_level_shared_robot_info_state &LevelShare
 			multi_do_msgsend_state(pnum, multi_subspan_first<multiplayer_command_t::MULTI_TYPING_STATE>(data));
 			break;
 		case multiplayer_command_t::MULTI_GMODE_UPDATE:
-			multi_do_gmode_update(multi_subspan_first<multiplayer_command_t::MULTI_GMODE_UPDATE>(data));
+			multi_do_gmode_update(pnum, multi_subspan_first<multiplayer_command_t::MULTI_GMODE_UPDATE>(data));
 			break;
 		case multiplayer_command_t::MULTI_KILL_HOST:
 			multi_do_kill_host(Objects, pnum, multi_subspan_first<multiplayer_command_t::MULTI_KILL_HOST>(data));

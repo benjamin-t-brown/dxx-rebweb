@@ -18,6 +18,7 @@
 
 #include "multiinternal.h"
 #include "net_udp_v17.h"
+#include "player.h"
 #include <algorithm>
 #include <cstdint>
 #include <span>
@@ -63,6 +64,22 @@ struct match_result
 	result.outcome = std::ranges::count_if(scores, [best](const match_score &s) { return s.kills == best; }) > 1
 		? udp_packet::match_outcome::tie
 		: udp_packet::match_outcome::winner;
+	return result;
+}
+
+[[nodiscard]] inline match_result compute_team_match_result(const per_team_array<callsign_t> &names, const per_team_array<int16_t> &scores)
+{
+	const auto blue = scores[team_number::blue];
+	const auto red = scores[team_number::red];
+	match_result result;
+	result.outcome = blue == red ? udp_packet::match_outcome::tie : udp_packet::match_outcome::winner;
+	// The announcement carries an unsigned score. Compare the signed totals
+	// before flooring that field, since suicides can put either team below zero.
+	result.kills = static_cast<uint16_t>(std::max<int>({0, blue, red}));
+	if (blue >= red)
+		result.names.emplace_back(static_cast<const char *>(names[team_number::blue]));
+	if (red >= blue)
+		result.names.emplace_back(static_cast<const char *>(names[team_number::red]));
 	return result;
 }
 
@@ -119,7 +136,7 @@ public:
 	 * written from; later changes to the live one are ignored.  Returns false
 	 * if the match is already frozen. */
 	bool begin(const std::int64_t now, const char *const reason, const udp_packet::match_over_reason code,
-		std::string scoreboard, const std::span<const match_score> scores)
+		std::string scoreboard, match_result result)
 	{
 		if (frozen)
 			return false;
@@ -127,8 +144,7 @@ public:
 		end_reason = reason;
 		aborted_reason = nullptr;
 		frozen_scoreboard = std::move(scoreboard);
-		const auto result = compute_match_result(scores);
-		announcement = {code, result.outcome, result.kills, result.names};
+		announcement = {code, result.outcome, result.kills, std::move(result.names)};
 		deadline = now + hold;
 		next_send = now;
 		return true;

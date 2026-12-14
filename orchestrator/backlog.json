@@ -65,6 +65,41 @@
       "blocked_reason": null,
       "attempts": 0,
       "history": []
+    },
+    {
+      "id": "T-08",
+      "phase": "Teams: lobby team picker",
+      "title": "CTF Team-Side Spawning: Prefer Start Sites Closer to Each Team's Own Goal Segment (With Fallback)",
+      "description": "User question & decision (2026-12-14): in DXX-Rebirth / Descent 2, CTF (GM_CAPTURE) currently spawns and respawns players across all unoccupied start positions (Player_init[1..N-1]) regardless of team — initial assignment in similar/main/net_udp.cpp (~3112, ~8788) and respawns in similar/main/gameseq.cpp (~2365-2455) ignore GM_CAPTURE and goal segments. Descent 2 .rl2 levels do not tag individual start sites by team, only the two base goal segments (segment_special::goal_blue and segment_special::goal_red).\nWhen promoted, design and implement team-side CTF spawning:\n- On level load in GM_CAPTURE (D2), compute connected distance (find_connected_distance) from each usable Player_init start site to the Blue goal segment and the Red goal segment, partitioning starts into Blue-side vs Red-side (with ties/unreachable handled gracefully, and falling back to all starts if a map lacks both goals or all same-side starts are occupied).\n- Apply team-side preference both to initial server start assignment (net_udp.cpp, once team assignments are known — note interaction with lobby move_team!) and to respawns (gameseq.cpp respawn_locations, preserving SecludedSpawns and occupied-site avoidance within the team's pool).\n- Refine exact fallback behavior, start-hold/move_team ordering, and Boost unit tests at promotion.\nHeadless & 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-04"
+      ],
+      "target_files": [
+        "similar/main/gameseq.cpp",
+        "similar/main/net_udp.cpp",
+        "common/main/multi_start_assign.h"
+      ],
+      "acceptance_criteria": [
+        "In D2 Capture the Flag maps with both Blue and Red goal segments, Blue and Red players spawn and respawn at unoccupied start sites closer to their own team's goal segment when available.",
+        "Maps without both goal segments or with all same-side sites occupied fall back cleanly to any unoccupied start site without overlapping ships.",
+        "Unit tests cover team-side partitioning, ties, occupied-site fallback, and non-CTF regression."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Touches spawn selection in both dedicated server and client (gameseq/net_udp) with level-graph distance partitioning."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
     }
   ]
 }

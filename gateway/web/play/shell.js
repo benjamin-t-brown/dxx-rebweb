@@ -2171,6 +2171,7 @@
 	// The Create Game window doubles as the host's lobby editor: the same form, filled from the lobby, saved with a
 	// PATCH.  The name and "wait in lobby" belong to creation, so they are locked or hidden while editing.
 	let editingLobby = null;
+	let autoTeamKillGoal = false;
 
 	function setEditMode(on) {
 		$('create-modal').classList.toggle('editing', on);
@@ -2212,6 +2213,7 @@
 		$('cg-players').value = String(st.max_players);
 		$('cg-name').value = st.name;
 		$('cg-kills').value = String(st.kill_goal);
+		autoTeamKillGoal = false;
 		$('cg-time').value = String(st.time_limit);
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = st.allow_join_in_progress !== false;
@@ -2274,6 +2276,7 @@
 		$('cg-players').value = '8';
 		$('cg-name').value = defaultServerName();
 		$('cg-kills').value = '20';
+		autoTeamKillGoal = false;
 		$('cg-time').value = '0';
 		$('cg-password').value = '';
 		$('cg-joinprogress').checked = true;
@@ -2903,6 +2906,9 @@
 			playLobbySound('leave1');
 	}
 
+	const CHAT_COLORS = new Set(['team-blue', 'team-red', 'ship-0', 'ship-1', 'ship-2',
+		'ship-3', 'ship-4', 'ship-5', 'ship-6', 'ship-7']);
+
 	function appendChat(log, line) {
 		const item = document.createElement('div');
 		item.className = 'lb-chat-line';
@@ -2932,6 +2938,8 @@
 					if (part && part.hl) {
 						const hl = document.createElement('span');
 						hl.className = 'lb-chat-hl';
+						if (CHAT_COLORS.has(part.color))
+							hl.classList.add('lb-chat-c-' + part.color);
 						hl.textContent = text;
 						body.appendChild(hl);
 					} else
@@ -4179,6 +4187,18 @@
 	$('data-clear-open').addEventListener('click', confirmClearGame);
 	$('btn-create').addEventListener('click', openCreate);
 	$('cg-mission').addEventListener('change', function () { updateLevels(); updateModes(); });
+	$('cg-mode').addEventListener('change', function () {
+		const kills = $('cg-kills');
+		if ($('cg-mode').value === 'team_anarchy') {
+			kills.value = '40';
+			autoTeamKillGoal = true;
+		} else {
+			if (autoTeamKillGoal && kills.value === '40')
+				kills.value = '20';
+			autoTeamKillGoal = false;
+		}
+	});
+	$('cg-kills').addEventListener('input', function () { autoTeamKillGoal = false; });
 	$('cg-level').addEventListener('change', function () { refreshPreview('cg', createPreviewRequest()); });
 	$('cg-pack').addEventListener('change', function () {
 		fillMissionSelect('cg-mission', 'cg-pack', 'cg-mission-search', '');

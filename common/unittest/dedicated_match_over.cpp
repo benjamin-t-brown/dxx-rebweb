@@ -6,6 +6,7 @@
 
 #if DXX_USE_UDP
 #include "dedicated_match_over.h"
+#include "multi_team.h"
 #endif
 
 #undef main
@@ -19,6 +20,7 @@ BOOST_TEST_DONT_PRINT_LOG_VALUE(dcx::udp_packet::match_outcome)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(dcx::udp_packet::match_over_reason)
 
 using namespace dcx;
+using namespace dsx;
 using udp_packet::match_outcome;
 using udp_packet::match_over_reason;
 using enum multiplayer_command_t;
@@ -34,7 +36,7 @@ dedicated_match_over frozen_at(const std::int64_t now, const std::span<const mat
 {
 	dedicated_match_over hold_phase;
 	hold_phase.configure(hold);
-	BOOST_REQUIRE(hold_phase.begin(now, "kill goal", match_over_reason::kill_goal, "[frozen]", scores));
+	BOOST_REQUIRE(hold_phase.begin(now, "kill goal", match_over_reason::kill_goal, "[frozen]", compute_match_result(scores)));
 	return hold_phase;
 }
 
@@ -93,6 +95,83 @@ BOOST_AUTO_TEST_CASE(the_popup_line_names_the_result)
 	BOOST_TEST(match_over_winner_line(packet) == "No winner");
 }
 
+BOOST_AUTO_TEST_CASE(team_hud_labels_use_the_full_names_and_mark_the_local_team)
+{
+	per_team_array<callsign_t> names;
+	multi_set_default_team_names(names);
+	for (const auto team : {team_number::blue, team_number::red})
+	{
+		const bool blue = team == team_number::blue;
+		BOOST_TEST(std::string_view{multi_hud_team_name(names[team], false)} == (blue ? "Blue Team" : "Red Team"));
+		BOOST_TEST(std::string_view{multi_hud_team_name(names[team], true)} == (blue ? "Blue Team (you)" : "Red Team (you)"));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(team_change_refreshes_connected_ships_and_the_cockpit_once)
+{
+	object_array objects{};
+	objects.set_count(5);
+	std::array<player, 6> players{};
+	for (unsigned i = 0; i < players.size(); ++i)
+	{
+		const objnum_t num{static_cast<uint16_t>(i)};
+		players[i].objnum = num;
+		players[i].connected = player_connection_status::playing;
+		if (i >= objects.get_count())
+			continue;
+		auto &ship = *objects.vmptr(num);
+		ship.type = object_type::OBJ_PLAYER;
+		ship.id = i;
+	}
+	objects.vmptr(objnum_t{2})->type = object_type::OBJ_GHOST;
+	players[3].connected = player_connection_status::disconnected;
+	objects.vmptr(objnum_t{4})->id = 1;
+	uint8_t team_vector = 0;
+	std::vector<unsigned> refreshed;
+	unsigned cockpit_refreshes = 0;
+	const auto refresh_ship = [&](const object &ship) {
+		BOOST_TEST(team_vector == 3);
+		refreshed.push_back(ship.id);
+	};
+	const auto refresh_cockpit = [&] { ++cockpit_refreshes; };
+
+	multi_refresh_team_appearance(game_mode_flags::anarchy_no_robots, team_vector, 3, players, objects, refresh_ship, refresh_cockpit);
+	BOOST_TEST(team_vector == 0);
+	BOOST_TEST(refreshed.empty());
+	BOOST_TEST(cockpit_refreshes == 0);
+	for (unsigned i = 0; i != 2; ++i)
+		multi_refresh_team_appearance(game_mode_flags::team_anarchy_no_robots, team_vector, 3, players, objects, refresh_ship, refresh_cockpit);
+	BOOST_TEST(team_vector == 3);
+	BOOST_TEST(refreshed == (std::vector<unsigned>{0, 1}));
+	BOOST_TEST(cockpit_refreshes == 1);
+}
+
+BOOST_AUTO_TEST_CASE(team_match_over_uses_authoritative_totals_including_ties_and_negative_scores)
+{
+	per_team_array<callsign_t> names;
+	multi_set_default_team_names(names);
+	for (const auto &[blue, red, expected] : {
+		std::tuple{5, 3, "Winner: Blue Team"},
+		std::tuple{-3, -1, "Winner: Red Team"},
+		std::tuple{0, 0, "Tie: Blue Team, Red Team"},
+		std::tuple{7, 7, "Tie: Blue Team, Red Team"},
+	})
+	{
+		per_team_array<int16_t> scores;
+		scores[team_number::blue] = blue;
+		scores[team_number::red] = red;
+		dedicated_match_over hold;
+		BOOST_REQUIRE(hold.begin(t0, "playtime", match_over_reason::playtime, "[frozen]", compute_team_match_result(names, scores)));
+		std::array<uint8_t, udp_packet::match_over_max_size> wire;
+		const auto length = udp_packet::write_match_over(wire, hold.packet());
+		BOOST_REQUIRE(length.has_value());
+		const auto packet = udp_packet::read_match_over(std::span{wire}.first(*length));
+		BOOST_REQUIRE(packet.has_value());
+		BOOST_TEST(match_over_winner_line(*packet) == expected);
+		BOOST_TEST(packet->kills == std::max({0, blue, red}));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(freezing_announces_the_result_and_keeps_the_scoreboard)
 {
 	auto hold = frozen_at(t0);
@@ -107,7 +186,7 @@ BOOST_AUTO_TEST_CASE(freezing_announces_the_result_and_keeps_the_scoreboard)
 	BOOST_TEST(udp_packet::valid_match_over(packet));
 	// A second end reason does not restart the hold or replace the frozen result.
 	const std::vector<match_score> later{{"BRAVO", 99}};
-	BOOST_TEST(!hold.begin(t0 + 100, "playtime", match_over_reason::playtime, "[later]", later));
+	BOOST_TEST(!hold.begin(t0 + 100, "playtime", match_over_reason::playtime, "[later]", compute_match_result(later)));
 	BOOST_TEST(hold.scoreboard() == "[frozen]");
 	BOOST_TEST(hold.packet().names == (std::vector<std::string>{"ALPHA"}));
 	BOOST_TEST(std::string_view{hold.finish_reason()} == "kill goal");

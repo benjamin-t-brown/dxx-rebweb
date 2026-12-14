@@ -363,6 +363,11 @@ assert.ok(/\.lb-map-canvas\s*\{[^}]*pointer-events:\s*none/.test(css) && /kind =
 	assert.ok(/#lb-roster\s*\{[^}]*overflow-y:\s*auto/.test(css) && /\.lb-chat-log\s*\{[^}]*flex:\s*1 1 0/.test(css) && /\.lb-box\s*\{[^}]*100dvh/.test(css), 'only the chat log and roster shrink and scroll inside a viewport-bounded lobby');
 }
 
+assert.ok(/\.lb-team h4\s*\{[^}]*color:\s*var\(--team-color\)[^}]*'DescentSmall',\s*'NotoSans',\s*sans-serif/.test(css),
+	'team headings use DescentSmall and their team color');
+assert.ok(/\.lb-team button:focus-visible\s*\{[^}]*outline:\s*1px dotted/.test(css),
+	'compact team row buttons have a visible keyboard focus outline');
+
 // ---- persistent post-game lobby and invite links ----
 for (const id of ['lb-view-level', 'level-modal', 'lv-map-canvas', 'lv-ok'])
 	assert.ok(lobbyHtml.includes('id="' + id + '"'), 'post-game lobby has #' + id);
@@ -1940,7 +1945,8 @@ const queryAll = (roots, sel) => {
 };
 const calls = [];
 const mk = (g, names) => names.map((n) => ({name: n, url: '/shareware/' + g + '/' + n, sha256: 'a'.repeat(64), size: 1}));
-const SW = {shareware: {d1: mk('d1', ['descent.hog', 'descent.pig']), d2: mk('d2', ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])}, game_base: '/game'};
+const SW = {shareware: {d1: mk('d1', ['descent.hog', 'descent.pig']), d2: mk('d2', ['d2demo.hog', 'd2demo.ham', 'd2demo.pig'])}, game_base: '/game',
+	rooms: {d2: {modes: ['anarchy', 'team_anarchy']}}};
 const storeMap = new Map();
 const docListeners = {};
 const doc = {
@@ -4184,12 +4190,47 @@ setImmediate(async () => {
 				sandbox.DxxBrowser.lobbyHostCall = async () => ({ok: true, status: 200, body: {}});
 				sockets.length = 0;
 				const pre = await enterLobby('s');
-				phaseState(pre, me(), 'lobby');
+				phaseState(pre, me(), 'lobby', {mode: 'team_anarchy', kill_goal: 30});
+				el('lb-edit').listeners.click();
+				const mode = el('cg-mode'), kills = el('cg-kills');
+				const selectMode = (value) => { mode.value = value; mode.listeners.change(); };
+				assert.strictEqual(mode.value, 'team_anarchy', 'Edit Game opens in the saved mode');
+				assert.strictEqual(kills.value, '30', 'Edit Game preserves the saved Team Anarchy goal');
+				selectMode('anarchy');
+				assert.strictEqual(kills.value, '30', 'leaving the saved mode preserves its goal');
+				selectMode('team_anarchy');
+				assert.strictEqual(kills.value, '40', 'selecting Team Anarchy applies its default goal');
+				selectMode('anarchy');
+				assert.strictEqual(kills.value, '20', 'leaving Team Anarchy restores the Anarchy default');
+				selectMode('team_anarchy');
+				kills.value = '39';
+				kills.listeners.input();
+				kills.value = '40';
+				kills.listeners.input();
+				selectMode('anarchy');
+				assert.strictEqual(kills.value, '40', 'a manually entered 40 survives a mode change');
+				selectMode('team_anarchy');
+				el('cg-cancel').listeners.click();
+				phaseState(pre, me(), 'lobby', {mode: 'team_anarchy', kill_goal: 40});
+				el('lb-edit').listeners.click();
+				selectMode('anarchy');
+				assert.strictEqual(kills.value, '40', 'a saved 40 survives reopening and changing mode');
+				el('cg-cancel').listeners.click();
 				el('lb-start').listeners.click();
 				await settle();
 				assert.strictEqual(el('lb-start').disabled, true, 'Start is pending until the match boots');
 				phaseState(pre, me(), 'postgame', {post_game: true});
 				assert.strictEqual(el('lb-start').disabled, false, 'Start Next Match is enabled after the phase change');
+				const colors = ['team-blue', 'team-red', 'ship-0', 'ship-1', 'ship-2',
+					'ship-3', 'ship-4', 'ship-5', 'ship-6', 'ship-7'];
+				const invalid = ['ship-8', 'team-blue injected-class', 'constructor', ['team-blue']];
+				const spans = colors.concat(invalid).map((color, i) => ({t: 'Name ' + i, hl: true, color}));
+				pre.onmessage({data: JSON.stringify({type: 'chat_history', messages: [{ts: 0, cue: 'summary', spans}]})});
+				const line = el('lb-chat-log').children[0];
+				const names = line.children[line.children.length - 1].children;
+				assert.deepStrictEqual(names.map((name) => name.textContent), spans.map((span) => span.t));
+				assert.deepStrictEqual(names.map((name) => name.className),
+					colors.map((color) => 'lb-chat-hl lb-chat-c-' + color).concat(invalid.map(() => 'lb-chat-hl')));
 				sandbox.DxxBrowser.lobbyHostCall = realCall;
 			}
 

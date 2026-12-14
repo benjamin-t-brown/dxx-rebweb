@@ -90,14 +90,15 @@ func TestLiveChatBridgeAcrossProcesses(t *testing.T) {
 	}
 	h.m.reapOnce(now)
 	guest.waitState("post-game", func(ev map[string]any) bool { return ev["post_game"] == true })
+	shipColors := map[string]string{"Ace": "ship-1", "Bolt": "ship-2"}
 	for _, text := range []string{"Game on Built-in Campaign level 1 complete! Winner: Ace", "- Ace | k/d 7/2", "- Bolt | k/d 3/5"} {
 		line := chatLine{TS: now.UnixMilli(), Text: text, Cue: "summary"}
 		if strings.HasPrefix(text, "Game on ") {
-			line.Spans = []chatSpan{{T: "Game on "}, {T: "Built-in Campaign", Hl: true}, {T: " level 1 complete! Winner: "}, {T: "Ace", Hl: true}}
+			line.Spans = []chatSpan{{T: "Game on "}, {T: "Built-in Campaign", Hl: true}, {T: " level 1 complete! Winner: "}, {T: "Ace", Hl: true, Color: shipColors["Ace"]}}
 		}
 		if rest, ok := strings.CutPrefix(text, "- "); ok {
 			name, tail, _ := strings.Cut(rest, " |")
-			line.Spans = []chatSpan{{T: "- "}, {T: name, Hl: true}, {T: " |" + tail}}
+			line.Spans = []chatSpan{{T: "- "}, {T: name, Hl: true, Color: shipColors[name]}, {T: " |" + tail}}
 		}
 		history = append(history, line)
 	}

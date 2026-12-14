@@ -10622,6 +10622,775 @@
         }
       ],
       "total_duration_sec": 565.77
+    },
+    {
+      "id": "T-04",
+      "phase": "Teams: lobby team picker",
+      "title": "Team Mode Polish in Engine & Dedicated Server: Reliable Team Color Sync at Spawn, 'Blue Team' / 'Red Team' HUD Labels, and Team Scores in Match-End Result",
+      "description": "Smoke-test feedback from a 3-player team match (1 Blue, 2 Red; user, 2026-12-13) turned up three engine/dedicated-server issues:\n1. Ship UI color vs 3D ship color mismatch at spawn (fixed only when the player died): when T-01 calls admin RPC move_team -> dedicated_udp_set_team (similar/main/net_udp.cpp ~4659), the server updates Netgame.team_vector and only sends a single best-effort upid::game_info UDP datagram via net_udp_send_netgame_update(). It never calls multi_send_gmode_update() (and multi_send_gmode_update at similar/main/multi.cpp ~5703 uses priority::_0 instead of reliable priority::_2). On the client, net_udp_process_game_info_heavy (similar/main/net_udp.cpp ~3868) overwrites Netgame = game without checking whether Netgame.team_vector changed, so it never refreshes connected players' 3D ship textures (multi_reset_object_texture) or calls reset_cockpit(). Similarly, multi_do_kill_host (similar/main/multi.cpp ~2287) overwrote Netgame.team_vector = buf[5] (which is why dying fixed the stale team_vector on the affected client!) without calling multi_reset_object_texture / reset_cockpit().\n   Fix:\n   - Add a shared helper (e.g. multi_apply_team_vector(uint8_t) in similar/main/multi.cpp, declared in common/main/multi.h) that, when +(Game_mode & GM_TEAM) and the new team_vector differs from Netgame.team_vector, updates Netgame.team_vector, calls multi_reset_object_texture(vmobjptr(t.objnum)) for every connected player with a valid non-ghost object, and calls reset_cockpit().\n   - Call this helper from multi_do_gmode_update, multi_do_kill_host, and net_udp_process_game_info_heavy (when !sync and Network_status is playing or endlevel, comparing the pre-update team_vector against game.team_vector so Netgame = game does not hide the change).\n   - Change multi_send_gmode_update() to send with multiplayer_data_priority::_2 (reliable/retransmitted) and call multi_send_gmode_update() from dedicated_udp_set_team() alongside net_udp_send_netgame_update(), so a single dropped UDP packet or start-hold timing race cannot leave any client with a stale Netgame.team_vector.\n2. Blank team labels + '(you)' indicator in the in-game score HUD: similar/main/gauges.cpp ~3570 (F7 team_kills HUD), similar/main/gamerend.cpp ~279/283 (scoreboard), similar/main/multi.cpp ~461 (kill messages), and similar/main/multi.cpp ~2003 (team chat) all read Netgame.team_name[team_number::blue] and Netgame.team_name[team_number::red], which are transmitted over the wire in game_info/sync (CALLSIGN_LEN == 20). However, similar/main/dedicated.cpp ~1889 never initializes Netgame.team_name, leaving both empty so the in-game team score HUD shows only red and blue numbers with no team text.\n   Fix:\n   - Initialize Netgame.team_name[team_number::blue] = \"Blue Team\"; and Netgame.team_name[team_number::red] = \"Red Team\"; in similar/main/dedicated.cpp right next to Netgame.team_vector = 0xaa;.\n   - In similar/main/gauges.cpp (~3569-3575), when `team_list` is true and the local player is on `team_number{i}` (i.e. `multi_get_team_from_player(Netgame, Player_num) == team_number{i}`), append `\" (you)\"` after the team name (e.g. `Blue Team (you)` / `Red Team (you)`). Do NOT truncate `team_list` rows at 10 chars (`row.name.buffer()[10] = 0` must only apply when `!team_list`, since `Blue Team (you)` is 15 chars and `callsign_t` holds 20).\n3. Authoritative team scores in final.json and in-game match-over banner: in similar/main/dedicated.cpp write_final_result (~1402), when +(Game_mode & GM_TEAM), include \"team_scores\": {\"blue\": team_kills[team_number::blue], \"red\": team_kills[team_number::red]} in final.json so the gateway has the authoritative team scores (including CTF flag captures and team suicides). Also update scores_from_scoreboard / match_over feeding in dedicated.cpp so that in GM_TEAM matches the in-game match-over banner announces the winning team (\"Blue Team\" / \"Red Team\" or Tie) instead of an individual player.\nAdd/update Boost unit tests (and e2e check if appropriate) covering team_vector refresh, default team_name initialization, '(you)' label formatting, and team_scores in final.json / match_over. Headless & 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-01"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "similar/main/gauges.cpp",
+        "similar/main/multi.cpp",
+        "similar/main/net_udp.cpp",
+        "common/main/multi.h",
+        "common/unittest/multi.cpp"
+      ],
+      "acceptance_criteria": [
+        "In dedicated team games (D1 and D2), Netgame.team_name is initialized to 'Blue Team' and 'Red Team', and the in-game corner team score HUD (gauges.cpp) displays 'Blue Team' and 'Red Team' with ' (you)' appended to whichever team the local player is on (untruncated, e.g. 'Blue Team (you)' / 'Red Team (you)').",
+        "dedicated_udp_set_team sends both net_udp_send_netgame_update() and reliable multi_send_gmode_update() (priority::_2), and clients refresh all connected players' ship textures and call reset_cockpit() whenever Netgame.team_vector changes via game_info, MULTI_GMODE_UPDATE, or MULTI_KILL_HOST — eliminating UI/3D ship color mismatches at spawn without needing a death.",
+        "In team modes, write_final_result writes team_scores ({blue, red}) to final.json, and the in-game match-over banner reports the winning team ('Blue Team' / 'Red Team' or Tie) rather than an individual player.",
+        "Dedicated, unit-test (check), and WASM builds and tests pass cleanly for both D1 and D2."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Touches dedicated server, multiplayer wire/state sync (net_udp/multi), and WASM client builds across D1 and D2."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T06:28:25Z",
+          "finished_at": "2026-12-14T06:41:46Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-04\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 801.24,
+            "status": "BLOCKED",
+            "summary": "Implemented reliable team color refresh, full team HUD labels with a local-player marker, authoritative team scores in final.json, and team winners or ties in the match-over banner. Boost tests, both WASM builds, and headless gameplay checks passed. The new loopback team-match test awaits rebuilt dedicated executables.",
+            "files_changed": [
+              "common/main/dedicated_match_over.h",
+              "common/main/multi.h",
+              "common/main/multi_team.h",
+              "common/unittest/dedicated_match_over.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/gauges.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": false,
+                "notes": "All changed dedicated source files compiled for D1X and D2X. Linking failed because a running server held the D1X executable open."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "The full Boost suite passed, including the new team refresh, HUD label, and match-over cases for both games."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Both WASM clients built successfully."
+              },
+              {
+                "command": "node scratch/verify_wasm_headless.mjs",
+                "passed": false,
+                "notes": "The launch-screen test expected F11 to select play-surface, but it selected viewport before the game engine loaded."
+              },
+              {
+                "command": "node --input-type=module -e \"import {main} from './scratch/verify_wasm_headless.mjs'; await main(true)\"",
+                "passed": true,
+                "notes": "Silent headless boot, movement, firing, and input transitions passed for both WASM clients."
+              }
+            ],
+            "blocked_reason": "Running D1X and D2X dedicated processes still hold the verification executables open. The repository requires leaving those processes running. The full dedicated build and loopback team-match test can run once the executables are released.",
+            "error": null
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-14T06:47:27Z",
+          "note": "User stopped running dedicated server executables",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T06:47:36Z",
+          "finished_at": "2026-12-14T06:54:31Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-04\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 259.91,
+            "status": "DONE",
+            "summary": "D1X and D2X now refresh ship colors and the cockpit when team assignments change. Dedicated servers send reliable team updates, the HUD shows full team names with a local-player marker, and match results use authoritative team totals for final.json and winner or tie announcements. Winner selection uses signed totals, while the existing unsigned announcement score floors negative values at zero.",
+            "files_changed": [
+              "common/main/dedicated_match_over.h",
+              "common/main/multi.h",
+              "common/main/multi_team.h",
+              "common/unittest/dedicated_match_over.cpp",
+              "similar/main/dedicated.cpp",
+              "similar/main/gauges.cpp",
+              "similar/main/multi.cpp",
+              "similar/main/net_udp.cpp",
+              "tests/e2e_server_test.py"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "notes": "Both dedicated binaries linked successfully."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "notes": "The full Boost suite passed with normal Windows profile access, including team appearance, HUD labels, and signed score comparisons."
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "SCons verified both WASM build targets."
+              },
+              {
+                "command": "python tests/e2e_server_test.py",
+                "passed": true,
+                "notes": "Both loopback team matches verified sync labels, retransmission after withholding an ACK, a tie announcement, and final.json team scores."
+              },
+              {
+                "command": "node --input-type=module -e \"import {main} from './scratch/verify_wasm_headless.mjs'; await main(true)\"",
+                "passed": true,
+                "notes": "Both games passed the muted headless gameplay smoke test. This run skipped the separate launch-gate check that previously failed on F11 behavior."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 98.48,
+            "verdict": "APPROVE",
+            "summary": "All acceptance criteria for T-04 are met cleanly across D1X and D2X. Shared helpers in common/main/multi_team.h and common/main/dedicated_match_over.h handle default team names, untruncated HUD '(you)' labeling, reliable ship/cockpit refreshes on team_vector updates, and authoritative team match-over results, with passing dedicated, Boost unit-test, and WASM builds.",
+            "acceptance_checks": [
+              {
+                "criterion": "In dedicated team games (D1 and D2), Netgame.team_name is initialized to 'Blue Team' and 'Red Team', and the in-game corner team score HUD (gauges.cpp) displays 'Blue Team' and 'Red Team' with ' (you)' appended to whichever team the local player is on (untruncated, e.g. 'Blue Team (you)' / 'Red Team (you)').",
+                "evidence": "similar/main/dedicated.cpp initializes Netgame.team_name via multi_set_default_team_names ('Blue Team'/'Red Team') alongside Netgame.team_vector = 0xaa. similar/main/gauges.cpp uses multi_hud_team_name(Netgame.team_name[team], local_team) (excluding spectators) and restricts the 10-char truncation to !team_list, while multi_hud_team_name safely bounds the result to CALLSIGN_LEN (20) with null termination. Verified by team_hud_labels_use_the_full_names_and_mark_the_local_team (D1/D2) and tests/e2e_server_test.py.",
+                "passed": true
+              },
+              {
+                "criterion": "dedicated_udp_set_team sends both net_udp_send_netgame_update() and reliable multi_send_gmode_update() (priority::_2), and clients refresh all connected players' ship textures and call reset_cockpit() whenever Netgame.team_vector changes via game_info, MULTI_GMODE_UPDATE, or MULTI_KILL_HOST — eliminating UI/3D ship color mismatches at spawn without needing a death.",
+                "evidence": "similar/main/net_udp.cpp calls both net_udp_send_netgame_update() and multi_send_gmode_update() in dedicated_udp_set_team, and calls multi_apply_team_vector(game.team_vector) before Netgame = game on live game_info updates. similar/main/multi.cpp sends MULTI_GMODE_UPDATE at multiplayer_data_priority::_2, restricts multi_do_gmode_update to the master, and invokes multi_apply_team_vector from multi_do_gmode_update, multi_do_kill_host, and multi_send_message_end. common/main/multi_team.h validates player connection, object bounds, OBJ_PLAYER type, and slot id before refreshing ships and cockpit. Verified by team_change_refreshes_connected_ships_and_the_cockpit_once (D1/D2) and e2e retransmission check.",
+                "passed": true
+              },
+              {
+                "criterion": "In team modes, write_final_result writes team_scores ({blue, red}) to final.json, and the in-game match-over banner reports the winning team ('Blue Team' / 'Red Team' or Tie) rather than an individual player.",
+                "evidence": "similar/main/dedicated.cpp writes root['team_scores'] = {blue, red} from team_kills when +(Game_mode & GM_TEAM), and feeds compute_team_match_result(Netgame.team_name, team_kills) into match_over.begin() in team modes. common/main/dedicated_match_over.h compares signed team totals before flooring the unsigned wire score at 0 and emits winning/tied team names. Verified by team_match_over_uses_authoritative_totals_including_ties_and_negative_scores (D1/D2) and tests/e2e_server_test.py.",
+                "passed": true
+              },
+              {
+                "criterion": "Dedicated, unit-test (check), and WASM builds and tests pass cleanly for both D1 and D2.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/T-04/attempt_1/verify.log) confirms exit 0 for build-dedicated (1.35s), build-tests check including test-dedicated-match-over-d1x and test-dedicated-match-over-d2x (2.7s), and build-wasm for both d1x-rebirth and d2x-rebirth (51.75s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 55.81,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-04\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 1.35,
+                "tail": "DXX-Archive.3: $CCACHE_PREFIX: None\nDXX-Archive.3: $DISTCC_HOSTS: None\nD1X-Rebirth.1: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d1x', '')\nD1X-Rebirth.1: default sharepath is None\nD1X-Rebirth.1: CHOST: 'x86_64-w64-mingw32'\nD1X-Rebirth.1: CXX: 'x86_64-w64-mingw32-g++'\nD1X-Rebirth.1: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 1), ('__STDC_FORMAT_MACROS',)])\nD1X-Rebirth.1: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd1x-rebirth/main']\nD1X-Rebirth.1: CPPFLAGS: []\nD1X-Rebirth.1: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD1X-Rebirth.1: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD1X-Rebirth.1: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD1X-Rebirth.1: RC: 'windres'\nD1X-Rebirth.1: RCFLAGS: []\nD1X-Rebirth.1: $CCACHE_PREFIX: None\nD1X-Rebirth.1: $DISTCC_HOSTS: None\nD2X-Rebirth.2: dedicated=1: forcing opengl=False\nD2X-Rebirth.2: dedicated=1: forcing sdlimage=False\nD2X-Rebirth.2: dedicated=1: forcing sdlmixer=False\nD2X-Rebirth.2: dedicated=1: forcing screenshot='none'\nD2X-Rebirth.2: dedicated=1: forcing max_joysticks=0\nD2X-Rebirth.2: dedicated=1: forcing windows_minidump=False\nD2X-Rebirth.2: compiling on 'win32'/None for 'win64' into build-dedicated/ with prefix list ('d2x', '')\nD2X-Rebirth.2: default sharepath is None\nD2X-Rebirth.2: CHOST: 'x86_64-w64-mingw32'\nD2X-Rebirth.2: CXX: 'x86_64-w64-mingw32-g++'\nD2X-Rebirth.2: CPPDEFINES: deque(['_WIN32', 'WIN32_LEAN_AND_MEAN', ('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 1), ('DXX_MAX_JOYSTICKS', 0), ('DXX_MAX_AXES_PER_JOYSTICK', 0), ('DXX_MAX_BUTTONS_PER_JOYSTICK', 0), ('DXX_MAX_HATS_PER_JOYSTICK', 0), ('DXX_USE_SDL_REDBOOK_AUDIO', 0), ('NDEBUG',), ('RELEASE',), ('_WIN32_WINNT', 1536), ('DXX_BUILD_DESCENT', 2), ('__STDC_FORMAT_MACROS',)])\nD2X-Rebirth.2: CPPPATH: ['common/include', 'common/main', '.', 'build-dedicated/', 'common/arch/headless/include', 'd2x-rebirth/main']\nD2X-Rebirth.2: CPPFLAGS: []\nD2X-Rebirth.2: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-fno-omit-frame-pointer', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wimplicit-fallthrough=5', '-fstrict-flex-arrays', '-fvisibility=hidden', '-Wduplicated-branches', '-Wduplicated-cond', '-Wstrict-flex-arrays', '-Wsuggest-attribute=noreturn', '-Wsuggest-final-types', '-Wsuggest-override', '-Wlogical-op', '-Wold-style-cast', '-Wredundant-decls']\nD2X-Rebirth.2: LIBS: ['wsock32', 'physfs', 'jsoncpp', 'ws2_32', 'm']\nD2X-Rebirth.2: LINKFLAGS: ['-Wl,--dynamicbase', '-Wl,--insert-timestamp', '-Wl,--nxcompat']\nD2X-Rebirth.2: RC: 'windres'\nD2X-Rebirth.2: RCFLAGS: []\nD2X-Rebirth.2: $CCACHE_PREFIX: None\nD2X-Rebirth.2: $DISTCC_HOSTS: None\nscons: done reading SConscript files.\nscons: Building targets ...\nscons: `.' is up to date.\nscons: done building targets."
+              },
+              {
+                "command": "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 2.71,
+                "tail": "\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected\n\n*** No errors detected"
+              },
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 51.75,
+                "tail": "C:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/cntrlcen.cpp -o build-wasm/similar/main/d2x-rebirth.cntrlcen.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/collide.cpp -o build-wasm/similar/main/d2x-rebirth.collide.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/controls.cpp -o build-wasm/similar/main/d2x-rebirth.controls.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/endlevel.cpp -o build-wasm/similar/main/d2x-rebirth.endlevel.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/fireball.cpp -o build-wasm/similar/main/d2x-rebirth.fireball.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/fuelcen.cpp -o build-wasm/similar/main/d2x-rebirth.fuelcen.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/game.cpp -o build-wasm/similar/main/d2x-rebirth.game.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gamecntl.cpp -o build-wasm/similar/main/d2x-rebirth.gamecntl.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gamerend.cpp -o build-wasm/similar/main/d2x-rebirth.gamerend.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gamesave.cpp -o build-wasm/similar/main/d2x-rebirth.gamesave.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gameseq.cpp -o build-wasm/similar/main/d2x-rebirth.gameseq.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gauges.cpp -o build-wasm/similar/main/d2x-rebirth.gauges.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/hud.cpp -o build-wasm/similar/main/d2x-rebirth.hud.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/kmatrix.cpp -o build-wasm/similar/main/d2x-rebirth.kmatrix.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/laser.cpp -o build-wasm/similar/main/d2x-rebirth.laser.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/lighting.cpp -o build-wasm/similar/main/d2x-rebirth.lighting.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/menu.cpp -o build-wasm/similar/main/d2x-rebirth.menu.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/net_smooth.cpp -o build-wasm/similar/main/d2x-rebirth.net_smooth.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js --js-library C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d1x-rebirth.palette.o build-wasm/similar/2d/d1x-rebirth.pcx.o build-wasm/similar/3d/d1x-rebirth.interp.o build-wasm/similar/main/d1x-rebirth.ai.o build-wasm/similar/main/d1x-rebirth.aipath.o build-wasm/similar/main/d1x-rebirth.automap.o build-wasm/similar/main/d1x-rebirth.bm.o build-wasm/similar/main/d1x-rebirth.cntrlcen.o build-wasm/similar/main/d1x-rebirth.collide.o build-wasm/similar/main/d1x-rebirth.config.o build-wasm/similar/main/d1x-rebirth.console.o build-wasm/similar/main/d1x-rebirth.controls.o build-wasm/similar/main/d1x-rebirth.credits.o build-wasm/similar/main/d1x-rebirth.digiobj.o build-wasm/similar/main/d1x-rebirth.effects.o build-wasm/similar/main/d1x-rebirth.endlevel.o build-wasm/similar/main/d1x-rebirth.fireball.o build-wasm/similar/main/d1x-rebirth.fuelcen.o build-wasm/similar/main/d1x-rebirth.fvi.o build-wasm/similar/main/d1x-rebirth.game.o build-wasm/similar/main/d1x-rebirth.gamecntl.o build-wasm/common/arch/sdl/d1x-rebirth.touch_input.o build-wasm/similar/main/d1x-rebirth.gamefont.o build-wasm/similar/main/d1x-rebirth.gamemine.o build-wasm/similar/main/d1x-rebirth.gamerend.o build-wasm/similar/main/d1x-rebirth.gamesave.o build-wasm/similar/main/d1x-rebirth.gameseg.o build-wasm/similar/main/d1x-rebirth.gameseq.o build-wasm/similar/main/d1x-rebirth.gauges.o build-wasm/similar/main/d1x-rebirth.hostage.o build-wasm/similar/main/d1x-rebirth.hud.o build-wasm/similar/main/d1x-rebirth.iff.o build-wasm/similar/main/d1x-rebirth.kmatrix.o build-wasm/similar/main/d1x-rebirth.laser.o build-wasm/similar/main/d1x-rebirth.lighting.o build-wasm/similar/main/d1x-rebirth.menu.o build-wasm/similar/main/d1x-rebirth.mglobal.o build-wasm/similar/main/d1x-rebirth.mission.o build-wasm/similar/main/d1x-rebirth.morph.o build-wasm/similar/main/d1x-rebirth.net_smooth.o build-wasm/similar/main/d1x-rebirth.newdemo.o build-wasm/similar/main/d1x-rebirth.newmenu.o build-wasm/similar/main/d1x-rebirth.replay.o build-wasm/similar/main/d1x-rebirth.object.o build-wasm/similar/main/d1x-rebirth.paging.o build-wasm/similar/main/d1x-rebirth.physics.o build-wasm/similar/main/d1x-rebirth.piggy.o build-wasm/similar/main/d1x-rebirth.player.o build-wasm/similar/main/d1x-rebirth.polyobj.o build-wasm/similar/main/d1x-rebirth.powerup.o build-wasm/similar/main/d1x-rebirth.render.o build-wasm/similar/main/d1x-rebirth.robot.o build-wasm/similar/main/d1x-rebirth.scores.o build-wasm/similar/main/d1x-rebirth.segment.o build-wasm/similar/main/d1x-rebirth.slew.o build-wasm/similar/main/d1x-rebirth.songs.o build-wasm/similar/main/d1x-rebirth.state.o build-wasm/similar/main/d1x-rebirth.switch.o build-wasm/similar/main/d1x-rebirth.terrain.o build-wasm/similar/main/d1x-rebirth.texmerge.o build-wasm/similar/main/d1x-rebirth.text.o build-wasm/similar/main/d1x-rebirth.vclip.o build-wasm/similar/main/d1x-rebirth.wall.o build-wasm/similar/main/d1x-rebirth.weapon.o build-wasm/similar/misc/d1x-rebirth.args.o build-wasm/similar/main/d1x-rebirth.inferno.o build-wasm/similar/main/d1x-rebirth.kconfig.o build-wasm/similar/misc/d1x-rebirth.physfsx.o build-wasm/similar/main/d1x-rebirth.playsave.o build-wasm/similar/main/d1x-rebirth.multi.o build-wasm/similar/main/d1x-rebirth.multibot.o build-wasm/similar/main/d1x-rebirth.net_anticheat.o build-wasm/similar/main/d1x-rebirth.net_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_ipc.o build-wasm/similar/main/d1x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d1x-rebirth.digi.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d1x-rebirth.init.o build-wasm/similar/main/d1x-rebirth.titles.o build-wasm/d1x-rebirth/main/custom.o build-wasm/d1x-rebirth/main/snddecom.o build-wasm/similar/main/d1x-rebirth.bmread.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder8.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder16.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mve_audio.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mvelib.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mveplay.o build-wasm/d1x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d1x-rebirth.gr.o build-wasm/similar/arch/ogl/d1x-rebirth.ogl.o build-wasm/similar/main/d1x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d1x-rebirth/d1x-rebirth.js\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/newdemo.cpp -o build-wasm/similar/main/d2x-rebirth.newdemo.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/replay.cpp -o build-wasm/similar/main/d2x-rebirth.replay.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/object.cpp -o build-wasm/similar/main/d2x-rebirth.object.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/powerup.cpp -o build-wasm/similar/main/d2x-rebirth.powerup.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/render.cpp -o build-wasm/similar/main/d2x-rebirth.render.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/state.cpp -o build-wasm/similar/main/d2x-rebirth.state.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/switch.cpp -o build-wasm/similar/main/d2x-rebirth.switch.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/wall.cpp -o build-wasm/similar/main/d2x-rebirth.wall.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/weapon.cpp -o build-wasm/similar/main/d2x-rebirth.weapon.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/misc/args.cpp -o build-wasm/similar/misc/d2x-rebirth.args.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_git_commit -DDXX_git_describe -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/inferno.cpp -o build-wasm/similar/main/d2x-rebirth.inferno.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -include build-wasm/d2x-rebirth/kconfig.udlr.h -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/kconfig.cpp -o build-wasm/similar/main/d2x-rebirth.kconfig.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/playsave.cpp -o build-wasm/similar/main/d2x-rebirth.playsave.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/multi.cpp -o build-wasm/similar/main/d2x-rebirth.multi.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/multibot.cpp -o build-wasm/similar/main/d2x-rebirth.multibot.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/net_anticheat.cpp -o build-wasm/similar/main/d2x-rebirth.net_anticheat.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/net_udp.cpp -o build-wasm/similar/main/d2x-rebirth.net_udp.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/titles.cpp -o build-wasm/similar/main/d2x-rebirth.titles.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main d2x-rebirth/main/escort.cpp -o build-wasm/d2x-rebirth/main/escort.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js --js-library C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d2x-rebirth.palette.o build-wasm/similar/2d/d2x-rebirth.pcx.o build-wasm/similar/3d/d2x-rebirth.interp.o build-wasm/similar/main/d2x-rebirth.ai.o build-wasm/similar/main/d2x-rebirth.aipath.o build-wasm/similar/main/d2x-rebirth.automap.o build-wasm/similar/main/d2x-rebirth.bm.o build-wasm/similar/main/d2x-rebirth.cntrlcen.o build-wasm/similar/main/d2x-rebirth.collide.o build-wasm/similar/main/d2x-rebirth.config.o build-wasm/similar/main/d2x-rebirth.console.o build-wasm/similar/main/d2x-rebirth.controls.o build-wasm/similar/main/d2x-rebirth.credits.o build-wasm/similar/main/d2x-rebirth.digiobj.o build-wasm/similar/main/d2x-rebirth.effects.o build-wasm/similar/main/d2x-rebirth.endlevel.o build-wasm/similar/main/d2x-rebirth.fireball.o build-wasm/similar/main/d2x-rebirth.fuelcen.o build-wasm/similar/main/d2x-rebirth.fvi.o build-wasm/similar/main/d2x-rebirth.game.o build-wasm/similar/main/d2x-rebirth.gamecntl.o build-wasm/common/arch/sdl/d2x-rebirth.touch_input.o build-wasm/similar/main/d2x-rebirth.gamefont.o build-wasm/similar/main/d2x-rebirth.gamemine.o build-wasm/similar/main/d2x-rebirth.gamerend.o build-wasm/similar/main/d2x-rebirth.gamesave.o build-wasm/similar/main/d2x-rebirth.gameseg.o build-wasm/similar/main/d2x-rebirth.gameseq.o build-wasm/similar/main/d2x-rebirth.gauges.o build-wasm/similar/main/d2x-rebirth.hostage.o build-wasm/similar/main/d2x-rebirth.hud.o build-wasm/similar/main/d2x-rebirth.iff.o build-wasm/similar/main/d2x-rebirth.kmatrix.o build-wasm/similar/main/d2x-rebirth.laser.o build-wasm/similar/main/d2x-rebirth.lighting.o build-wasm/similar/main/d2x-rebirth.menu.o build-wasm/similar/main/d2x-rebirth.mglobal.o build-wasm/similar/main/d2x-rebirth.mission.o build-wasm/similar/main/d2x-rebirth.morph.o build-wasm/similar/main/d2x-rebirth.net_smooth.o build-wasm/similar/main/d2x-rebirth.newdemo.o build-wasm/similar/main/d2x-rebirth.newmenu.o build-wasm/similar/main/d2x-rebirth.replay.o build-wasm/similar/main/d2x-rebirth.object.o build-wasm/similar/main/d2x-rebirth.paging.o build-wasm/similar/main/d2x-rebirth.physics.o build-wasm/similar/main/d2x-rebirth.piggy.o build-wasm/similar/main/d2x-rebirth.player.o build-wasm/similar/main/d2x-rebirth.polyobj.o build-wasm/similar/main/d2x-rebirth.powerup.o build-wasm/similar/main/d2x-rebirth.render.o build-wasm/similar/main/d2x-rebirth.robot.o build-wasm/similar/main/d2x-rebirth.scores.o build-wasm/similar/main/d2x-rebirth.segment.o build-wasm/similar/main/d2x-rebirth.slew.o build-wasm/similar/main/d2x-rebirth.songs.o build-wasm/similar/main/d2x-rebirth.state.o build-wasm/similar/main/d2x-rebirth.switch.o build-wasm/similar/main/d2x-rebirth.terrain.o build-wasm/similar/main/d2x-rebirth.texmerge.o build-wasm/similar/main/d2x-rebirth.text.o build-wasm/similar/main/d2x-rebirth.vclip.o build-wasm/similar/main/d2x-rebirth.wall.o build-wasm/similar/main/d2x-rebirth.weapon.o build-wasm/similar/misc/d2x-rebirth.args.o build-wasm/similar/main/d2x-rebirth.inferno.o build-wasm/similar/main/d2x-rebirth.kconfig.o build-wasm/similar/misc/d2x-rebirth.physfsx.o build-wasm/similar/main/d2x-rebirth.playsave.o build-wasm/similar/main/d2x-rebirth.multi.o build-wasm/similar/main/d2x-rebirth.multibot.o build-wasm/similar/main/d2x-rebirth.net_anticheat.o build-wasm/similar/main/d2x-rebirth.net_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_ipc.o build-wasm/similar/main/d2x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d2x-rebirth.digi.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d2x-rebirth.init.o build-wasm/similar/main/d2x-rebirth.titles.o build-wasm/d2x-rebirth/main/escort.o build-wasm/d2x-rebirth/main/gamepal.o build-wasm/d2x-rebirth/libmve/decoder8.o build-wasm/d2x-rebirth/libmve/decoder16.o build-wasm/d2x-rebirth/libmve/mve_audio.o build-wasm/d2x-rebirth/libmve/mvelib.o build-wasm/d2x-rebirth/libmve/mveplay.o build-wasm/d2x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d2x-rebirth.gr.o build-wasm/similar/arch/ogl/d2x-rebirth.ogl.o build-wasm/similar/main/d2x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d2x-rebirth/d2x-rebirth.js\nscons: done building targets."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 1216.2
+    },
+    {
+      "id": "T-05",
+      "phase": "Teams: lobby team picker",
+      "title": "Post-Game Lobby Chat Winner Reports Winning Team ('Blue Team' / 'Red Team') in Team Modes",
+      "description": "Smoke-test feedback (user, 2026-12-13): 'when the game ends the chat log still says the individual player who won not the team, if red team/blue team won it should say Game on Athena complete! Winner: Red/Blue Team.'\nRoot cause: gateway/internal/rooms/rooms.go endSession (~1799) always sets summary.Winner = winningName(summary.Players) (individual callsign) and publishSummaryLocked (~1871) only checks individual rows[0].Kills and s.Winner.\nFix:\n- Extend finalResult (rooms.go ~1635) and matchSummary (lobby.go ~105) with optional TeamScores (e.g. *teamScorePair {Blue, Red int}, json:\"team_scores,omitempty\") and a team-mode flag or team winner handling.\n- In endSession (rooms.go ~1799), when registry.IsTeamMode(r.v.mode): determine Blue and Red team scores from fin.TeamScores when present, otherwise fall back to summing row.Kills by normalized row.Team ('blue' / 'red').\n- Compute the team winner for summary.Winner and publishSummaryLocked:\n  - Blue > Red (and not both 0 with no negative? i.e., if Blue == 0 && Red == 0 -> 'No winner'; if Blue == Red -> 'Tie: Blue Team, Red Team'; if Blue > Red -> 'Winner: Blue Team'; if Red > Blue -> 'Winner: Red Team').\n  - Exact headline format: 'Game on <MissionTitle>[ level <N>] complete! Winner: Red Team' / 'Winner: Blue Team' / 'Tie: Blue Team, Red Team' / 'No winner', with the same highlight spans used for individual winners (mission title highlighted, team name(s) highlighted).\n  - Keep individual player breakdown lines ('- <Name> | k/d <k>/<d>') below the headline unchanged.\n- Non-team modes (anarchy, coop, bounty, etc.) must keep their exact existing individual winner / tie / no-winner behavior.\n- Add unit tests in gateway/internal/rooms/postgame_test.go covering Blue Team win, Red Team win, team tie, 0-0 no winner, authoritative team_scores overriding raw kill sums (e.g. CTF flag captures), fallback summing when team_scores is omitted, and non-team regression.\nLoopback 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-04"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/postgame_test.go"
+      ],
+      "acceptance_criteria": [
+        "When a team-mode match ends, the post-game lobby chat headline reads 'Game on <Mission> complete! Winner: Blue Team' or 'Winner: Red Team' (or 'Tie: Blue Team, Red Team' on a non-zero tie, 'No winner' on 0-0), with highlight spans on the mission and team name(s).",
+        "Uses authoritative team_scores from final.json when present (handling CTF captures / team suicides) and falls back to summing player kills by team when omitted.",
+        "Non-team modes retain their exact existing individual-winner chat summary behavior.",
+        "go test -race and gofmt pass cleanly."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+        "cd gateway && test -z \"$(gofmt -l .)\""
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused Go gateway summary formatting + unit tests with clear contract from T-04."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T06:54:31Z",
+          "finished_at": "2026-12-14T07:00:16Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-05\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 227.32,
+            "status": "DONE",
+            "summary": "Post-game lobby chat now reports Blue Team or Red Team as the winner, lists both teams on a nonzero tie, and reports no winner at 0–0. It highlights the mission and team names, uses authoritative scores from final.json when present, and falls back to summing kills by team. Regression tests cover both games, individual-mode results, and player breakdowns.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/postgame_test.go"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "notes": "All three packages passed with a temporary Go cache after the default cache denied access. The temporary cache was removed."
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "gofmt reported no files."
+              },
+              {
+                "command": "git diff --check -- gateway/internal/rooms/lobby.go gateway/internal/rooms/rooms.go gateway/internal/rooms/postgame_test.go",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 37.53,
+            "verdict": "APPROVE",
+            "summary": "T-05 cleanly implements team-mode post-game lobby chat winner reporting in gateway/internal/rooms/lobby.go and gateway/internal/rooms/rooms.go with comprehensive unit tests in gateway/internal/rooms/postgame_test.go. All acceptance criteria are met, team_scores JSON matches dedicated.cpp, non-team modes are unaffected, and both go test -race and gofmt passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "When a team-mode match ends, the post-game lobby chat headline reads 'Game on <Mission> complete! Winner: Blue Team' or 'Winner: Red Team' (or 'Tie: Blue Team, Red Team' on a non-zero tie, 'No winner' on 0-0), with highlight spans on the mission and team name(s).",
+                "evidence": "Verified in gateway/internal/rooms/rooms.go (teamScorePair.winner and publishSummaryLocked) and gateway/internal/rooms/postgame_test.go (TestPostGameTeamSummary): team matches format the headline with 'Winner: Blue Team', 'Winner: Red Team', 'Tie: Blue Team, Red Team', or 'No winner', preserve individual player breakdown lines below, and emit highlight spans on the mission title and winning/tied team name(s).",
+                "passed": true
+              },
+              {
+                "criterion": "Uses authoritative team_scores from final.json when present (handling CTF captures / team suicides) and falls back to summing player kills by team when omitted.",
+                "evidence": "Verified in gateway/internal/rooms/rooms.go (finalResult.TeamScores and endSession) and gateway/internal/rooms/lobby.go (matchSummary.TeamScores / teamScorePair): team_scores JSON keys ('blue', 'red') match dedicated.cpp's write_final_result output, authoritative team_scores are used directly when non-nil (including 0-0 and negative scores), and omitted team_scores fall back to summing row.Kills by strings.ToLower(row.Team). Covered by TestPostGameTeamSummary cases for CTF override, zero override, negative scores, and fallback summing.",
+                "passed": true
+              },
+              {
+                "criterion": "Non-team modes retain their exact existing individual-winner chat summary behavior.",
+                "evidence": "Verified in gateway/internal/rooms/rooms.go: when registry.IsTeamMode(r.v.mode) is false, summary.TeamScores remains nil and summary.Winner uses winningName(summary.Players); publishSummaryLocked skips the s.TeamScores != nil branch and executes the unchanged individual-winner branches. Verified by the 'individual winner' subtest in TestPostGameTeamSummary and existing TestPostGameSummaryChatLines.",
+                "passed": true
+              },
+              {
+                "criterion": "go test -race and gofmt pass cleanly.",
+                "evidence": "Orchestrator verification passed both 'cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/' (1m 20s) and 'cd gateway && test -z \"$(gofmt -l .)\"' (0.1s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 79.68,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-05\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 79.58,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t75.849s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t3.130s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.400s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.09,
+                "tail": ""
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 345.02
+    },
+    {
+      "id": "T-06",
+      "phase": "Teams: lobby team picker",
+      "title": "Lobby Team Panel Visual Polish: DescentSmall Team Headings (>= Player Name Size) and Compact Text Buttons for X / Switch / Move",
+      "description": "User visual feedback on the T-02 lobby team panel (2026-12-13): 'Red Team and [Blue] Team font sizes should be same or larger than the player names inside, and they should use the decent blocky font (not the weird one, the small one). The X and Switch buttons are too blocky and take up too much space they should just be text buttons.'\nCurrent issues in gateway/web/play/shell.css (~762-772):\n1. `.lb-team h4` is 12px NotoSans (smaller than `.lb-team-player` at 14px). Change `.lb-team h4` to use `'DescentSmall', 'NotoSans', sans-serif` (the blocky Descent font used on `PLAYERS` and `CHAT`, NOT `DescMenu`) with `font-size` >= `.lb-team-player` on both desktop and phone (e.g. `16px/1.2` on desktop, and ensure the L-41 phone type scale rule keeps `h4` >= `.lb-team-player`). Keep the Blue (`#4aa3ff`) and Red (`#ff5a5a`) colors via `var(--team-color)` and add a small bottom margin so headings breathe above the first player row.\n2. `.lb-team button` (the `X` kick button and `Switch` / `Move` buttons inside team rows) currently have `min-height: 36px; min-width: 36px; background: #161616; border: 1px solid #555;`, and `.lb-team li` has `min-height: 36px`, making every row bloated and crowding player names. Style `.lb-team button` (including `.lb-team button.lb-kick`) as compact inline text buttons (`background: transparent; border: 0; min-height: 0; min-width: 0; padding: 2px 4px; line-height: 1.2;`) with subtle hover/focus styling (brighter color / underline or faint hover tint, focus-visible outline), and remove the 36px row min-height on `.lb-team li` (e.g. `min-height: 0; padding: 2px 0; gap: 6px;`) so rows stay compact and player names have room without wrapping awkwardly.\n3. Update `scratch/lobby_team_layout.mjs`: remove the `>= 36px` box check on `.lb-team button` (which forced the chunky 36x36 boxes), and instead assert that `.lb-team h4` uses `DescentSmall`, its computed font-size is >= `.lb-team-player`'s computed font-size, and `.lb-team button` renders as borderless/transparent text buttons while still keeping lists fitting cleanly and chat share intact on desktop and phone.\nRe-capture `scratch/t02-lobby-desktop.png` and `scratch/t02-lobby-phone.png` via the layout scripts for visual review. Headless & 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "gateway/web/play/shell.css",
+        "scratch/lobby_team_layout.mjs",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "Blue Team and Red Team headings (.lb-team h4) use the 'DescentSmall' font and have a computed font-size >= the player names (.lb-team-player) on both desktop and phone viewports.",
+        "The X (kick) and Switch / Move buttons inside team rows (.lb-team button) are compact borderless/transparent text buttons without chunky 36x36 boxes, leaving comfortable horizontal space for player names.",
+        "Updated Node and headless Chrome layout tests pass (node gateway/web/play_shell_test.js, verify_lobby_layout.mjs, verify_mobile_layout.mjs) and refreshed desktop/phone screenshots look clean."
+      ],
+      "verification_commands": [
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+        "node scratch/verify_lobby_layout.mjs",
+        "node scratch/verify_mobile_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused CSS + layout harness polish with visual screenshot verification."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T07:00:16Z",
+          "finished_at": "2026-12-14T07:06:25Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-06\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 267.09,
+            "status": "DONE",
+            "summary": "Blue and Red team headings now use DescentSmall at least as large as player names. Kick, Switch, and Move are compact, borderless text buttons with visible keyboard focus. Updated checks verify that team lists fit and chat retains its space. Refreshed and visually reviewed both screenshots.",
+            "files_changed": [
+              "gateway/web/play/shell.css",
+              "gateway/web/play_shell_test.js",
+              "scratch/lobby_team_layout.mjs",
+              "scratch/t02-lobby-desktop.png",
+              "scratch/t02-lobby-phone.png"
+            ],
+            "checks_run": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "All three Node suites passed under cmd.exe."
+              },
+              {
+                "command": "node scratch/verify_lobby_layout.mjs",
+                "passed": true,
+                "notes": "All five viewport checks passed and the 1280×800 screenshot was refreshed."
+              },
+              {
+                "command": "node scratch/verify_mobile_layout.mjs",
+                "passed": true,
+                "notes": "Mobile layout checks passed and the 390×844 screenshot was refreshed."
+              },
+              {
+                "command": "git diff --check -- gateway/web/play/shell.css gateway/web/play_shell_test.js scratch/lobby_team_layout.mjs",
+                "passed": true,
+                "notes": "No whitespace errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 37.01,
+            "verdict": "APPROVE",
+            "summary": "All T-06 acceptance criteria are met. Blue Team and Red Team headings now use DescentSmall at sizes greater than or equal to player names across desktop and phone viewports, team row X/Switch/Move buttons are compact borderless transparent text buttons with hover and keyboard focus-visible styling, layout and Node tests were updated and passed, and the refreshed desktop and phone screenshots look clean.",
+            "acceptance_checks": [
+              {
+                "criterion": "Blue Team and Red Team headings (.lb-team h4) use the 'DescentSmall' font and have a computed font-size >= the player names (.lb-team-player) on both desktop and phone viewports.",
+                "evidence": "gateway/web/play/shell.css sets .lb-team h4 to 'font: normal 16px/1.2 \"DescentSmall\", \"NotoSans\", sans-serif' with color: var(--team-color) and margin: 0 0 3px (vs .lb-team-player at 14px), and under @media (max-width: 640px) sets .lb-team-player to var(--fs-body) and .lb-team h4 to max(14px, var(--fs-body)). Verified by play_shell_test.js, scratch/lobby_team_layout.mjs (headingsFit check across desktop and mobile viewports), and visual inspection of scratch/t02-lobby-desktop.png and scratch/t02-lobby-phone.png.",
+                "passed": true
+              },
+              {
+                "criterion": "The X (kick) and Switch / Move buttons inside team rows (.lb-team button) are compact borderless/transparent text buttons without chunky 36x36 boxes, leaving comfortable horizontal space for player names.",
+                "evidence": "gateway/web/play/shell.css styles .lb-team button with background: transparent, border: 0, min-height: 0, min-width: 0, padding: 2px 4px, hover underline/color, and :focus-visible outline, removes min-height: 36px from .lb-team li (now gap: 6px; padding: 2px 0), and keeps #lb-balance styled separately. Higher-specificity .lb-team button / .lb-team button.lb-kick cleanly override .lb-kick borders. Verified by scratch/lobby_team_layout.mjs (textButtons check on all 15 row buttons) and visual inspection of both screenshots.",
+                "passed": true
+              },
+              {
+                "criterion": "Updated Node and headless Chrome layout tests pass (node gateway/web/play_shell_test.js, verify_lobby_layout.mjs, verify_mobile_layout.mjs) and refreshed desktop/phone screenshots look clean.",
+                "evidence": "Orchestrator verification passed all three commands: node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js, node scratch/verify_lobby_layout.mjs, and node scratch/verify_mobile_layout.mjs. Direct visual inspection of scratch/t02-lobby-desktop.png and scratch/t02-lobby-phone.png confirms crisp DescentSmall team headings, compact text buttons, readable player names, and preserved chat/action layout.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 64.67,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-06\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 30.83,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: x\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_test.js ok"
+              },
+              {
+                "command": "node scratch/verify_lobby_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 4.36,
+                "tail": "  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n1280x600: docScrollH=600 modalScroll=0 boxScroll=0 input.bottom=538 actions.bottom=571 logH=183 rosterH=221 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n1024x500: docScrollH=500 modalScroll=0 boxScroll=0 input.bottom=425 actions.bottom=467 logH=60 rosterH=53 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n800x450: docScrollH=450 modalScroll=0 boxScroll=0 input.bottom=344 actions.bottom=431 logH=102 rosterH=141 font(line=16, input=20)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\n390x700: docScrollH=700 modalScroll=0 boxScroll=0 input.bottom=596 actions.bottom=681 logH=172 rosterH=94 font(line=16, input=16)\n  PASS document does not scroll\n  PASS modal and box have no scroll of their own\n  PASS chat input inside viewport\n  PASS button row inside viewport\n  PASS chat log scrolls internally\n  PASS roster scrolls internally\n  PASS chat line/time/badge/input font >= 16px\nPASS 1280x800 team lobby\nPASS 1280x600 team lobby\nPASS 1024x500 team lobby\nPASS 800x450 team lobby\nPASS 390x700 team lobby\nOK: lobby layout holds at all viewports"
+              },
+              {
+                "command": "node scratch/verify_mobile_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 29.48,
+                "tail": "ok   844x390 modal level-modal (832x378)\nok   844x390 modal data-modal (560x378)\nok   844x390 modal about-modal (520x305)\nok   844x390 modal lobby-modal (832x378)\nok   844x390 modal settings-graphics (832x378)\nok   844x390 modal settings-audio (832x378)\nok   844x390 modal settings-controls (832x378)\nok   844x390 modal settings-hud (832x378)\nok   844x390 modal settings-network (832x378)\nok   844x390 modal settings-pilot (832x378)\nok   844x390 team lobby\nok   1280x800 modal create-modal (1248x736)\nok   1280x800 modal invite-modal (560x645)\nok   1280x800 modal password-modal (420x326)\nok   1280x800 modal callsign-modal (420x329)\nok   1280x800 modal notice-modal (520x267)\nok   1280x800 modal level-modal (1100x741)\nok   1280x800 modal data-modal (560x726)\nok   1280x800 modal about-modal (520x358)\nok   1280x800 modal lobby-modal (1248x768)\nok   1280x800 modal settings-graphics (1240x620)\nok   1280x800 modal settings-audio (1240x620)\nok   1280x800 modal settings-controls (1240x620)\nok   1280x800 modal settings-hud (1240x620)\nok   1280x800 modal settings-network (1240x620)\nok   1280x800 modal settings-pilot (1240x620)\nok   1280x800 team lobby\nok   1280x800 Singleplayer d1 (40/32px)\nok   300x640 Singleplayer d1 (18/16px)\nok   360x640 Singleplayer d1 (21.6/18px)\nok   390x844 Singleplayer d1 (23.4/19.5px)\nok   640x800 Singleplayer d1 (32/26px)\nok   844x390 Singleplayer d1 (23.4/19.5px, both visible without scrolling)\nok   1280x800 Singleplayer d2 (40/32px)\nok   300x640 Singleplayer d2 (18/16px)\nok   360x640 Singleplayer d2 (21.6/18px)\nok   390x844 Singleplayer d2 (23.4/19.5px)\nok   640x800 Singleplayer d2 (32/26px)\nok   844x390 Singleplayer d2 (23.4/19.5px, both visible without scrolling)\nall mobile layout checks passed"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 369.25
+    },
+    {
+      "id": "T-07",
+      "phase": "Teams: lobby team picker",
+      "title": "Post-Game Colored Names (Team & Anarchy Ship Colors), Lower Mouse-Capture Hint, and Team Anarchy Mode Order + Default Goal 40",
+      "description": "Four focused polish items from smoke testing (user, 2026-12-14):\n1. Post-game chat log player & team name colors:\n   - `final.json` already includes `slot` (1..8) and `team` (`blue`/`red`) for every player from `match_ledger::json()` (`similar/main/admin_rpc.cpp:611`), so no C++ engine changes are needed.\n   - In `gateway/internal/rooms/rooms.go` (`finalResult`) and `gateway/internal/rooms/lobby.go` (`matchScore`, `chatSpan`): read `slot` (`Slot *int`) into `matchScore.Slot` (`json:\"slot,omitempty\"`) and add optional `Color string` (`json:\"color,omitempty\"`) to `chatSpan`.\n   - In `publishSummaryLocked` (`rooms.go`):\n     - In team modes: give `Blue Team` spans `Color: \"team-blue\"`, `Red Team` spans `Color: \"team-red\"`, and each player row's name span `Color: \"team-blue\"` or `\"team-red\"` matching their normalized `row.Team`.\n     - In non-team modes (Anarchy, etc.): give each player's name span (in both the headline winner/tie and the `- <Name> | k/d ...` rows) `Color: fmt.Sprintf(\"ship-%d\", row.Slot%8)` whenever `row.Slot > 0` (matching Descent's `multi_ship_appearance(slot) = slot % 8` ship colors from `similar/main/gauges.cpp` `player_rgb_normal`).\n   - In `gateway/web/play/shell.js` (~2930): when rendering `line.spans`, if `part.color` is in an explicit allowlist (`team-blue`, `team-red`, `ship-0`..`ship-7`), add class `lb-chat-c-<color>` alongside `lb-chat-hl` (never interpolate untrusted CSS).\n   - In `gateway/web/play/shell.css`: style `.lb-chat-c-team-blue` (`#4aa3ff`), `.lb-chat-c-team-red` (`#ff5a5a`), and `.lb-chat-c-ship-0`..`.lb-chat-c-ship-7` using legible sRGB colors faithful to Descent's 8 ship colors in `player_rgb_normal` (0: blue `#7b9cff`, 1: red `#ff5a5a`, 2: green `#39d65c`, 3: pink/magenta `#f068ff`, 4: orange `#ff9426`, 5: tan/gold `#d4a259`, 6: mint/sage `#7cd973`, 7: yellow `#f0eb3c` — all clearly legible on `#050505`).\n2. Lower `#capture-hint` by ~100px:\n   - In `gateway/web/play/shell.css` (~50), change `#capture-hint` `top: 12px;` to `top: 112px;` so the 'Click to capture mouse (Alt+Enter for Fullscreen to lock Ctrl+W)' banner no longer covers in-game chat and HUD text at the top of the screen.\n3. Put 'Team Anarchy' right after 'Anarchy' in the Create/Edit Game mode dropdown:\n   - In `gateway/internal/rooms/rooms.go` (where `/api/rooms/options` builds `Modes` from `modeTable`), return modes in canonical order instead of alphabetical: D1 `[\"anarchy\", \"team_anarchy\", \"coop\"]`, D2 `[\"anarchy\", \"team_anarchy\", \"capture_flag\", \"coop\", \"hoard\"]`. Update `gateway/internal/rooms/rooms_test.go` (~462-466) to match.\n4. Default Kill Goal to 40 when 'Team Anarchy' is selected in Create/Edit Game:\n   - In `gateway/web/play/shell.js`, on `#cg-mode` `change`, when the selected mode is `team_anarchy`, set `$('cg-kills').value = '40'` (and if switching away to another mode while `#cg-kills` is still the auto-applied `'40'` without manual user edits, restore `'20'`; opening Edit Game on an existing room must still display the room's saved `st.kill_goal` without clobbering it).\nAdd unit tests in `gateway/internal/rooms/postgame_test.go` (team and anarchy span colors), `gateway/internal/rooms/rooms_test.go` (mode order), and `gateway/web/play_shell_test.js` (span color classes + allowlist, `#cg-mode` -> `team_anarchy` sets `#cg-kills` to 40 without clobbering Edit Game's initial value). Loopback 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-05"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/postgame_test.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/web/play/shell.css",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "Post-game chat log prints team names and player names in their team color (Blue/Red) in team modes, and prints player names (headline and rows) in their Descent ship color (by slot % 8) in Anarchy/non-team modes, using allowlisted CSS classes.",
+        "#capture-hint sits ~100px lower (top: 112px) so it does not overlap top-of-screen chat/game text.",
+        "Create/Edit Game mode list puts Team Anarchy immediately after Anarchy for both D1 and D2.",
+        "Selecting Team Anarchy in Create/Edit Game sets the Kill Goal input to 40 (while opening Edit Game on an existing room preserves its saved kill goal).",
+        "Go tests (-race), gofmt, and Node shell tests all pass."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+        "cd gateway && test -z \"$(gofmt -l .)\"",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Self-contained Go + Web Shell polish with clear specs and fast unit tests (no C++ rebuilds)."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T07:46:30Z",
+          "finished_at": "2026-12-14T07:55:40Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-07\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 392.25,
+            "status": "DONE",
+            "summary": "Post-game chat now uses allowlisted team colors or ship colors based on slot modulo 8. The mouse-capture hint moved to 112px. Both games list Team Anarchy immediately after Anarchy and default its Kill Goal to 40 while preserving saved values on open and manual edits when switching away. All required checks passed.",
+            "files_changed": [
+              "gateway/internal/rooms/lobby.go",
+              "gateway/internal/rooms/rooms.go",
+              "gateway/internal/rooms/postgame_test.go",
+              "gateway/internal/rooms/regress_test.go",
+              "gateway/internal/rooms/rooms_test.go",
+              "gateway/web/play/shell.css",
+              "gateway/web/play/shell.js",
+              "gateway/web/play_shell_test.js"
+            ],
+            "checks_run": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "notes": "All three packages passed with a temporary Go cache after updating the chat-history regression test to expect ship colors."
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "No Go formatting differences."
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "notes": "All three suites passed using silent mocked-DOM verification."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 47.73,
+            "verdict": "APPROVE",
+            "summary": "All four polish items and five acceptance criteria for T-07 are implemented cleanly and verified. Post-game chat spans emit team and ship-%8 colors in Go and render via a strict Set allowlist in JS with matching CSS classes; #capture-hint is lowered to top: 112px; /api/rooms/options orders Team Anarchy right after Anarchy for both D1 and D2; and selecting Team Anarchy defaults Kill Goal to 40 while preserving saved Edit Game values and manual edits. All Go (-race), gofmt, and Node shell tests pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "Post-game chat log prints team names and player names in their team color (Blue/Red) in team modes, and prints player names (headline and rows) in their Descent ship color (by slot % 8) in Anarchy/non-team modes, using allowlisted CSS classes.",
+                "evidence": "Verified in git diff: gateway/internal/rooms/rooms.go reads finalResult slot into matchScore.Slot and publishSummaryLocked sets chatSpan.Color to team-blue/team-red in team modes (headlines and player rows) and ship-<slot%8> when row.Slot > 0 in non-team modes (winner, tie headlines, and player rows). gateway/web/play/shell.js checks CHAT_COLORS Set allowlist (team-blue, team-red, ship-0..ship-7) before adding lb-chat-c-<color>, and gateway/web/play/shell.css defines all 10 classes with the specified sRGB colors after .lb-chat-hl. Covered by postgame_test.go, regress_test.go, and play_shell_test.js (including invalid/injection color tests).",
+                "passed": true
+              },
+              {
+                "criterion": "#capture-hint sits ~100px lower (top: 112px) so it does not overlap top-of-screen chat/game text.",
+                "evidence": "Verified in gateway/web/play/shell.css: #capture-hint top changed from 12px to 112px.",
+                "passed": true
+              },
+              {
+                "criterion": "Create/Edit Game mode list puts Team Anarchy immediately after Anarchy for both D1 and D2.",
+                "evidence": "Verified in gateway/internal/rooms/rooms.go: Options() iterates canonical modeOrder [\"anarchy\", \"team_anarchy\", \"capture_flag\", \"coop\", \"hoard\"] instead of alphabetical sort, yielding D1 [\"anarchy\", \"team_anarchy\", \"coop\"] and D2 [\"anarchy\", \"team_anarchy\", \"capture_flag\", \"coop\", \"hoard\"], verified by TestOptionsDescribeModesAndMissions in gateway/internal/rooms/rooms_test.go.",
+                "passed": true
+              },
+              {
+                "criterion": "Selecting Team Anarchy in Create/Edit Game sets the Kill Goal input to 40 (while opening Edit Game on an existing room preserves its saved kill goal).",
+                "evidence": "Verified in gateway/web/play/shell.js: #cg-mode change handler sets #cg-kills to '40' and autoTeamKillGoal=true on team_anarchy, restores '20' on switching away only when autoTeamKillGoal && value==='40', resets autoTeamKillGoal on #cg-kills input and on openCreate/openEditLobby so saved values and manual edits are never clobbered. Covered by unit tests in gateway/web/play_shell_test.js.",
+                "passed": true
+              },
+              {
+                "criterion": "Go tests (-race), gofmt, and Node shell tests all pass.",
+                "evidence": "Orchestrator verification passed all three commands after implementor completion: go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/ (PASS), gofmt -l . empty (PASS), and node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js (PASS).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 109.61,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\T-07\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 78.82,
+                "tail": "ok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/rooms\t75.778s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/registry\t3.122s\nok  \tgithub.com/dxx-rebirth/dxx-gateway/internal/webshell\t1.375s"
+              },
+              {
+                "command": "cd gateway && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.09,
+                "tail": ""
+              },
+              {
+                "command": "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 30.7,
+                "tail": "Settings: Your saved pilot settings could not be read from browser storage. Wait a moment and try again.\nSettings: The selected game or pilot changed before the launch could start. Start again.\nabort: boom\nx\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: x\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nabort: boom\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_shell_test.js ok\ncannot load /game/d2x-rebirth/d2x-rebirth.js\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nexited with status 0\nplay_join_test.js ok\nplay_test.js ok"
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 550.11
+    },
+    {
+      "id": "T-09",
+      "phase": "Teams: lobby team picker",
+      "title": "In-Game HUD & Team Rules: Ship/Team-Colored Kill Messages, Reticle-Hover Pilot Name Above Ship, and Dedicated team_damage (NoFriendlyFire)",
+      "description": "Three engine / dedicated-server items from smoke testing (user, 2026-12-14):\n1. Ship/team-colored killer & victim names in kill messages (both team and regular anarchy):\n   - F8 chat (`multi_do_message` at `similar/main/multi.cpp:2080-2083`) already colors the sender's name with `CC_COLOR` + `BM_XRGB(player_rgb[color].r, player_rgb[color].g, player_rgb[color].b)` where `color = get_player_or_team_color(Netgame, Game_mode, pnum)` (which automatically returns team color in `GM_TEAM` and ship color in Anarchy), then resets to HUD green `BM_XRGB(0, 31, 0)`.\n   - Update `multi_compute_kill_impl` (`similar/main/multi.cpp:1264-1285`, plus suicide messages if applicable) so that when a player destroys another ship, BOTH the killer's name (`name0`, including `You`) and the victim's name (`name1`, including `you`) are colored with their respective `get_player_or_team_color(Netgame, Game_mode, pnum)` using `CC_COLOR`, while `TXT_KILLED` and `!` stay in HUD green `BM_XRGB(0, 31, 0)` (e.g. `\"%c%c%s%c%c %s %c%c%s%c%c!\"`). Also apply the victim's color on self-kill/suicide HUD messages in `multi_compute_kill_impl` for consistency.\n2. Reticle-hover pilot name above the ship in the small Descent font:\n   - In `similar/main/dedicated.cpp` (~1885), enable `Netgame.ShowEnemyNames = 1;` so dedicated servers allow clients to see enemy pilot names.\n   - In `similar/main/gauges.cpp` (`show_hud_names` ~3708-3791): currently `show_name` shows names on every visible ship (not gated on reticle hover) and draws them *below* the ship (`y1 = f2i(y - dy) + FSPACY(1)`, since `dy < 0`).\n   - Update `show_hud_names` so that:\n     - Check whether the reticle (canvas center `cx = i2f(canvas.cv_bitmap.bm_w) / 2`, `cy = i2f(canvas.cv_bitmap.bm_h) / 2`) is over the other player's projected ship (`std::abs(x - cx) <= hit_rx && std::abs(y - cy) <= hit_ry`, where `hit_rx = std::max(std::abs(dx), i2f(FSPACX(12)))` and `hit_ry = std::max(std::abs(dy), i2f(FSPACY(12)))` so small distant ships are still comfortably targetable, and add a pure testable helper for the reticle-over-ship hit test).\n     - Gate displaying the player's callsign (`show_name`) on `reticle_over_ship` (respecting `Show_reticle_name`, `Netgame.ShowEnemyNames` for enemies, and `!is_cloaked` for enemies; cloaked enemies must never reveal their name).\n     - Render the label **above** the ship (`y1 = std::max(0, f2i(y + dy) - h - FSPACY(2))`, since `dy < 0` puts `y + dy` at the top edge of the projected ship) using the small Descent font (`*GAME_FONT`) in the player's ship/team color (`player_rgb[get_player_or_team_color(Netgame, Game_mode, pnum)]`).\n     - Preserve `Target`, `, Typing` / `, Map` trailers, and the CTF/Hoard/Bounty indicator box.\n3. Dedicated server `team_damage` config option (`Netgame.NoFriendlyFire`):\n   - In `similar/main/dedicated.cpp`: add `bool team_damage = true;` to `server_config` (mirroring `allow_join_in_progress`), parse `\"team_damage\"` from config JSON, expose it in status/config responses, and set `Netgame.NoFriendlyFire = config.team_damage ? 0 : 1;` at startup (and on config reload if supported). `Netgame.NoFriendlyFire` is already serialized in `game_info` (`net_udp.cpp:3687`, `net_udp_game_info.h:202`).\n   - In `similar/main/multi.cpp` (`multi_maybe_disable_friendly_fire`, ~5394): check `get_player_id(*killer) != Player_num` in the `GM_TEAM` (and `GM_MULTI_COOP`) branch so disabling team damage prevents teammates from damaging *other* teammates while still allowing self-damage (e.g. own missile splash).\nAdd Boost unit tests for the reticle-hover hit test, kill-message color formatting helper, and `team_damage` / `NoFriendlyFire` teammate vs self-damage behavior. Headless & 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-04"
+      ],
+      "target_files": [
+        "similar/main/dedicated.cpp",
+        "similar/main/gauges.cpp",
+        "similar/main/multi.cpp",
+        "common/main/multi_team.h",
+        "common/unittest/dedicated_match_over.cpp"
+      ],
+      "acceptance_criteria": [
+        "In both team modes and regular anarchy, player-vs-player kill HUD messages color the killer's name in the killer's ship/team color and the victim's name in the victim's ship/team color, with 'killed' / '!' in standard HUD green.",
+        "Dedicated servers set Netgame.ShowEnemyNames = 1.",
+        "Aiming the reticle over another visible (non-cloaked) player's ship displays their name above the ship in the small Descent font (*GAME_FONT) in their ship/team color; ships not under the reticle do not show names (and cloaked enemies never reveal names).",
+        "Dedicated server config accepts boolean team_damage (default true), maps !team_damage to Netgame.NoFriendlyFire = 1, and when off prevents teammates from damaging other teammates while preserving self-damage.",
+        "Dedicated D1/D2, Boost unit tests (check), and WASM builds all pass cleanly."
+      ],
+      "verification_commands": [
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres dedicated=1 lto=0 builddir=build-dedicated",
+        "scons -j8 CHOST=x86_64-w64-mingw32 RC=windres sdl2=1 lto=0 register_runtime_test_link_targets=1 builddir=build-tests check",
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Touches D1/D2 engine HUD rendering (gauges.cpp), multiplayer kill messages (multi.cpp), dedicated server config, and WASM builds."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "T-10",
+      "phase": "Teams: lobby team picker",
+      "title": "Lobby Teams: Disallow Host Swapping Other Members' Teams, and Move Self-Switch Button to Bottom of Opposite Team Box",
+      "description": "User feedback on lobby team controls (2026-12-14): 'The host should not be able to swap teams of members. The switch button for blue and red team should be moved to the bottom of the blue/red team box such that if im on red team there's a button at bottom i click to switch to blue team and vice versa.'\nChanges:\n1. Backend (`gateway/internal/rooms/teams.go`, `gateway/internal/rooms/lobby.go`, `gateway/internal/rooms/teams_test.go`):\n   - Disallow hosts from moving other members' teams (remove/reject the host `move_team` lobby action for moving another pilot; return `403 Forbidden` or an explicit error if invoked, while keeping self `switch_team`, host `balance_teams`, and host `auto_balance` intact).\n   - Update `teams_test.go` to verify that a host cannot move another member's team, while self `switch_team`, `balance_teams`, and `auto_balance` continue to work.\n2. Web Shell (`gateway/web/play/index.html`, `gateway/web/play/shell.js`, `gateway/web/play/shell.css`, `gateway/web/play_shell_test.js`, `scratch/lobby_team_layout.mjs`):\n   - Remove per-row `Move` and `Switch` buttons from `.lb-team li` (member rows now show only the player name, plus the host's compact `X` kick text button for other pilots).\n   - Place a self-switch button at the **bottom of each team box** (inside `.lb-team-blue` and `.lb-team-red`, below the scrollable `<ul>`):\n     - When the local player is on Red Team, show `Switch to Blue Team` at the bottom of the Blue Team box (and hide the Red box's switch button).\n     - When the local player is on Blue Team, show `Switch to Red Team` at the bottom of the Red Team box (and hide the Blue box's switch button).\n     - Clicking it sends `switch_team`; disable it during countdown/launch and show inline rejections just as before.\n     - Keep the button compact and cleanly styled so team lists scroll above it without overflowing on desktop or phone.\n   - Update `gateway/web/play_shell_test.js` and `scratch/lobby_team_layout.mjs` (verify no per-row Move/Switch buttons exist, the bottom switch button appears only in the opposite team's box, clicking it sends `switch_team`, and re-capture `scratch/t02-lobby-desktop.png` and `scratch/t02-lobby-phone.png`).\nLoopback 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-06"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/teams.go",
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/teams_test.go",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play/shell.css",
+        "gateway/web/play_shell_test.js",
+        "scratch/lobby_team_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Hosts cannot swap/move another member's team via either the lobby UI or the gateway API (rejected cleanly); self switch_team, host Balance Teams, and host Auto-balance still work.",
+        "Per-row Switch and Move buttons are removed; instead, a Switch button sits at the bottom of the opposite team's box ('Switch to Blue Team' at the bottom of the Blue box when on Red; 'Switch to Red Team' at the bottom of the Red box when on Blue).",
+        "Go tests (-race), gofmt, Node shell tests, and headless Chrome desktop/phone layout checks all pass."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+        "cd gateway && test -z \"$(gofmt -l .)\"",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js",
+        "node scratch/verify_lobby_layout.mjs",
+        "node scratch/verify_mobile_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused gateway team-action restriction + lobby UI button relocation with clear tests and layout checks."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "T-11",
+      "phase": "Teams: lobby team picker",
+      "title": "Gateway & Web Shell: 'Team Damage' Option in Create/Edit Game, Lobby Rules, and Server Config",
+      "description": "User request (2026-12-14): 'can we have an option for team damage: if team damage is off team members cannot directly damage other team members.'\nT-09 adds `team_damage` (boolean, default `true`, maps `!team_damage` to `Netgame.NoFriendlyFire = 1`) to the dedicated server config JSON. This task wires `team_damage` through the gateway and web shell (mirroring `allow_join_in_progress`):\n1. Gateway (`gateway/internal/rooms/rooms.go`, `gateway/internal/rooms/lobby.go`, `gateway/internal/rooms/rooms_test.go`, `gateway/internal/rooms/lobby_test.go`):\n   - Add `TeamDamage *bool` (`json:\"team_damage,omitempty\"`) to `CreateRequest` and `lobbyPatch`, and `TeamDamage bool` (`json:\"team_damage\"`) to `CreateResponse`, `lobbyState`, and the dedicated server config JSON written on launch.\n   - Default `team_damage` to `true` when omitted (`nil`), and preserve it across lobby edits and post-game rounds.\n   - Add tests verifying `team_damage` create, PATCH edit, default `true`, and propagation into the launched dedicated server config JSON.\n2. Web Shell (`gateway/web/play/index.html`, `gateway/web/play/shell.js`, `gateway/web/play_shell_test.js`):\n   - Add `<label class=\"cg-check\" id=\"cg-teamdamage-row\"><input id=\"cg-teamdamage\" type=\"checkbox\" checked> Team damage</label>` in the Create/Edit Game modal.\n   - Show `#cg-teamdamage-row` only when a team mode (`team_anarchy` or `capture_flag`) is selected (hide it for non-team modes in `updateModes()` / mode change).\n   - Wire into Create Game (`req.team_damage = $('cg-teamdamage').checked`), Edit Game (`$('cg-teamdamage').checked = st.team_damage !== false` on open, `body.team_damage = $('cg-teamdamage').checked` on save), and the lobby `#lb-rules` text (when in a team mode, include `, team damage on` / `, team damage off`).\n   - Add Node shell tests in `gateway/web/play_shell_test.js` covering `#cg-teamdamage-row` visibility by mode, Create/Edit payload propagation, and `#lb-rules` text.\nLoopback 127.0.0.1 only (AGENTS.md). Do not commit.",
+      "depends_on": [
+        "T-09",
+        "T-10"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/rooms.go",
+        "gateway/internal/rooms/lobby.go",
+        "gateway/internal/rooms/rooms_test.go",
+        "gateway/internal/rooms/lobby_test.go",
+        "gateway/web/play/index.html",
+        "gateway/web/play/shell.js",
+        "gateway/web/play_shell_test.js"
+      ],
+      "acceptance_criteria": [
+        "Gateway accepts optional boolean team_damage (default true) on room create and lobby PATCH, exposes it in lobby state, and writes team_damage into the dedicated server config JSON.",
+        "Create/Edit Game modal shows a 'Team damage' checkbox (default checked) when Team Anarchy or Capture the Flag is selected (hidden for non-team modes) and preserves its value in Edit Game.",
+        "Lobby rules summary shows 'team damage on/off' for team modes.",
+        "Go tests (-race), gofmt, and Node shell tests all pass."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/registry/ ./internal/webshell/",
+        "cd gateway && test -z \"$(gofmt -l .)\"",
+        "node gateway/web/play_shell_test.js && node gateway/web/play_join_test.js && node gateway/web/play_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Standard boolean room option mirroring allow_join_in_progress across gateway and web shell."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
     }
   ]
 }

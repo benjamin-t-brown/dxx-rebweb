@@ -47,6 +47,7 @@ COPYRIGHT 1993-1999 PARALLAX SOFTWARE CORPORATION.  ALL RIGHTS RESERVED.
 #include "powerup.h"
 #include "sounds.h"
 #include "multi.h"
+#include "multi_team.h"
 #include "net_smooth.h"
 #include "endlevel.h"
 #include "controls.h"
@@ -3567,28 +3568,38 @@ static void hud_show_kill_list(fvcobjptr &vcobjptr, grs_canvas &canvas, const ga
 		row.color = BM_XRGB(color.r, color.g, color.b);
 
 		if (team_list)
-			row.name = Netgame.team_name[(team_number{i})];
-		else if (+(Game_mode & GM_BOUNTY) && player_num == Bounty_target && (GameTime64 & 0x10000))
-			row.name = "[TARGET]";
-		else
-			row.name = p.callsign;
-		row.name.buffer()[10] = 0;
-
-		const auto &info = vcobjptr(p.objnum)->ctype.player_info;
-		if (Show_kill_list == show_kill_list_mode::efficiency)
 		{
-			const int total = info.net_killed_total + info.net_kills_total;
-			const int efficiency = total <= 0 ? 0 : static_cast<int>(static_cast<float>(info.net_kills_total) / total * 100.0);
-			snprintf(row.score.data(), row.score.size(), "%d%%", std::max(0, efficiency));
+			const team_number team{i};
+			const bool local_team = !multi_spectator_active() && multi_get_team_from_player(Netgame, Player_num) == team;
+			row.name = multi_hud_team_name(Netgame.team_name[team], local_team);
 		}
-		else if (team_list)
-			snprintf(row.score.data(), row.score.size(), "%d", team_kills[(team_number{i})]);
-		else if (cooperative)
-			snprintf(row.score.data(), row.score.size(), "%d", info.mission.score);
-		else if (match_limits)
-			snprintf(row.score.data(), row.score.size(), "%d(%d)", info.net_kills_total, info.KillGoalCount);
 		else
-			snprintf(row.score.data(), row.score.size(), "%d", info.net_kills_total);
+		{
+			if (+(Game_mode & GM_BOUNTY) && player_num == Bounty_target && (GameTime64 & 0x10000))
+				row.name = "[TARGET]";
+			else
+				row.name = p.callsign;
+			row.name.buffer()[10] = 0;
+		}
+
+		if (team_list)
+			snprintf(row.score.data(), row.score.size(), "%d", team_kills[(team_number{i})]);
+		else
+		{
+			const auto &info = vcobjptr(p.objnum)->ctype.player_info;
+			if (Show_kill_list == show_kill_list_mode::efficiency)
+			{
+				const int total = info.net_killed_total + info.net_kills_total;
+				const int efficiency = total <= 0 ? 0 : static_cast<int>(static_cast<float>(info.net_kills_total) / total * 100.0);
+				snprintf(row.score.data(), row.score.size(), "%d%%", std::max(0, efficiency));
+			}
+			else if (cooperative)
+				snprintf(row.score.data(), row.score.size(), "%d", info.mission.score);
+			else if (match_limits)
+				snprintf(row.score.data(), row.score.size(), "%d(%d)", info.net_kills_total, info.KillGoalCount);
+			else
+				snprintf(row.score.data(), row.score.size(), "%d", info.net_kills_total);
+		}
 
 		auto &widths = columns[i >= n_left];
 		widths.name = std::max(widths.name, text_width(row.name));

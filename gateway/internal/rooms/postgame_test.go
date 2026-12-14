@@ -1,11 +1,14 @@
 package rooms
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -556,7 +559,7 @@ func TestPostGameSummaryChatLines(t *testing.T) {
 			[]string{"Game on Athena complete! Winner: Ace", "- Ace | k/d 7/2"}},
 		{"winner-level-3", "Total Anarchy", 3, 10, []matchScore{{Name: "Zed", Kills: 5, Deaths: 0}},
 			[]string{"Game on Total Anarchy level 3 complete! Winner: Zed", "- Zed | k/d 5/0"}},
-		{"tie", "Misery", 1, 1, []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}, {Name: "Low", Kills: 1, Deaths: 0}},
+		{"tie", "Misery", 1, 1, []matchScore{{Name: "Zed", Slot: 7, Kills: 4, Deaths: 1}, {Name: "Amy", Slot: 8, Kills: 4, Deaths: 1}, {Name: "Low", Kills: 1, Deaths: 0}},
 			[]string{"Game on Misery complete! Tie: Amy, Zed", "- Amy | k/d 4/1", "- Zed | k/d 4/1", "- Low | k/d 1/0"}},
 		{"tie-level", "Total Anarchy", 2, 10, []matchScore{{Name: "Zed", Kills: 4, Deaths: 1}, {Name: "Amy", Kills: 4, Deaths: 1}},
 			[]string{"Game on Total Anarchy level 2 complete! Tie: Amy, Zed", "- Amy | k/d 4/1", "- Zed | k/d 4/1"}},
@@ -584,6 +587,122 @@ func TestPostGameSummaryChatLines(t *testing.T) {
 				if l.Text != c.want[i] || l.Cue != "summary" || l.From != "" || l.Badge != "" {
 					t.Fatalf("line %d = %+v, want %q", i, l, c.want[i])
 				}
+			}
+			if c.name == "tie" {
+				want := []chatSpan{{T: "Amy", Hl: true, Color: "ship-0"}, {T: "Zed", Hl: true, Color: "ship-7"}}
+				var names []chatSpan
+				for _, span := range hist[0].Spans {
+					if span.Color != "" {
+						names = append(names, span)
+					}
+				}
+				if !slices.Equal(names, want) {
+					t.Fatalf("tie headline name spans = %+v, want %+v", names, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPostGameTeamSummary(t *testing.T) {
+	cases := []struct {
+		name       string
+		game, mode string
+		teamJSON   string
+		scores     *teamScorePair
+		winner     string
+		outcome    string
+		highlights []string
+	}{
+		{"fallback sums kills by normalized team", "d1", "team_anarchy", "",
+			&teamScorePair{Blue: 7, Red: 8}, "Red Team", "Winner: Red Team", []string{"Red Team"}},
+		{"CTF score overrides kills", "d2", "capture_flag", `,"team_scores":{"blue":2,"red":1}`,
+			&teamScorePair{Blue: 2, Red: 1}, "Blue Team", "Winner: Blue Team", []string{"Blue Team"}},
+		{"team tie", "d1", "team_anarchy", `,"team_scores":{"blue":4,"red":4}`,
+			&teamScorePair{Blue: 4, Red: 4}, "Tie", "Tie: Blue Team, Red Team", []string{"Blue Team", "Red Team"}},
+		{"zero scores override kills", "d1", "team_anarchy", `,"team_scores":{"blue":0,"red":0}`,
+			&teamScorePair{}, "", "No winner", nil},
+		{"negative scores", "d1", "team_anarchy", `,"team_scores":{"blue":-2,"red":-1}`,
+			&teamScorePair{Blue: -2, Red: -1}, "Red Team", "Winner: Red Team", []string{"Red Team"}},
+		{"individual winner", "d1", "anarchy", `,"team_scores":{"blue":0,"red":3}`,
+			nil, "Ace", "Winner: Ace", []string{"Ace"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, Config{D1Retail: true, D2Retail: true}, nil)
+			req := sampleRequest()
+			req.Game, req.Mode = c.game, c.mode
+			title, level, levelLabel := "Holesky", 1, ""
+			req.Mission = "holesky1"
+			if c.game == "d2" {
+				req.Mission, title, level, levelLabel = "adak", "Adak", 2, " level 2"
+			}
+			resp, err := h.m.Create(t.Context(), lobbyIP, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			final := fmt.Sprintf(`{"reason":"finished","mission":%q,"title":%q,"level":%d,"players":[
+				{"name":"Bolt","slot":1,"kills":3,"deaths":5,"team":"red"},
+				{"name":"Ace","slot":8,"kills":7,"deaths":2,"team":" BLUE "},
+				{"name":"Cy","kills":5,"deaths":1,"team":"Red"}]%s}`, req.Mission, title, level, c.teamJSON)
+			endFakeSession(t, h, resp.ID, final)
+			h.m.reapOnce(time.Now())
+
+			h.m.mu.Lock()
+			r := h.m.rooms[resp.ID]
+			if r == nil || r.lobby == nil || r.lobby.summary == nil {
+				h.m.mu.Unlock()
+				t.Fatal("no post-game summary")
+			}
+			summary := r.lobby.summary
+			hist := r.chatHistory.snapshot()
+			h.m.mu.Unlock()
+
+			if summary.Winner != c.winner || !reflect.DeepEqual(summary.TeamScores, c.scores) {
+				t.Fatalf("summary winner and team scores = %q, %+v, want %q, %+v", summary.Winner, summary.TeamScores, c.winner, c.scores)
+			}
+			if rows := summary.Players; len(rows) != 3 || rows[0].Slot != 1 || rows[1].Slot != 8 || rows[2].Slot != 0 {
+				t.Fatalf("scoreboard slots missing or incorrect: %+v", rows)
+			}
+			want := []string{"Game on " + title + levelLabel + " complete! " + c.outcome,
+				"- Ace | k/d 7/2", "- Cy | k/d 5/1", "- Bolt | k/d 3/5"}
+			if len(hist) != len(want) {
+				t.Fatalf("history = %+v, want %v", hist, want)
+			}
+			for i, line := range hist {
+				if line.Text != want[i] || line.Cue != "summary" {
+					t.Fatalf("line %d = %+v, want %q", i, line, want[i])
+				}
+			}
+			colors := map[string]string{"Blue Team": "team-blue", "Red Team": "team-red",
+				"Ace": "team-blue", "Cy": "team-red", "Bolt": "team-red"}
+			if c.mode == "anarchy" {
+				colors = map[string]string{"Ace": "ship-0", "Bolt": "ship-1"}
+			}
+			for _, line := range hist {
+				for _, span := range line.Spans {
+					if span.Color != colors[span.T] || span.Color != "" && !span.Hl {
+						t.Errorf("span = %+v, want color %q on highlighted names", span, colors[span.T])
+					}
+				}
+			}
+			for i, name := range []string{"Ace", "Cy", "Bolt"} {
+				wantName := chatSpan{T: name, Hl: true, Color: colors[name]}
+				spans := hist[i+1].Spans
+				if len(spans) != 3 || spans[1] != wantName {
+					t.Errorf("row spans = %+v, want name span %+v", spans, wantName)
+				}
+			}
+			var highlighted []string
+			var headline strings.Builder
+			for _, span := range hist[0].Spans {
+				headline.WriteString(span.T)
+				if span.Hl {
+					highlighted = append(highlighted, span.T)
+				}
+			}
+			if wantHighlights := append([]string{title}, c.highlights...); headline.String() != want[0] || !slices.Equal(highlighted, wantHighlights) {
+				t.Fatalf("headline spans = %+v, want %q highlighting %v", hist[0].Spans, want[0], wantHighlights)
 			}
 		})
 	}

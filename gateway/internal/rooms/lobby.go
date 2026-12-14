@@ -103,17 +103,24 @@ var countdownLines = [...]string{"3", "2", "1", "Prepare for Descent!"}
 // matchSummary is the post-game banner: the map that was played and the final
 // scoreboard.  It never carries a password or an address.
 type matchSummary struct {
-	Mission      string       `json:"mission"`
-	MissionTitle string       `json:"mission_title"`
-	Level        int          `json:"level"`
-	LevelCount   int          `json:"-"` // levels in the played mission; names the level in the chat line only when above 1
-	Winner       string       `json:"winner,omitempty"`
-	Players      []matchScore `json:"players"`
+	Mission      string         `json:"mission"`
+	MissionTitle string         `json:"mission_title"`
+	Level        int            `json:"level"`
+	LevelCount   int            `json:"-"` // levels in the played mission; names the level in the chat line only when above 1
+	Winner       string         `json:"winner,omitempty"`
+	Players      []matchScore   `json:"players"`
+	TeamScores   *teamScorePair `json:"team_scores,omitempty"`
+}
+
+type teamScorePair struct {
+	Blue int `json:"blue"`
+	Red  int `json:"red"`
 }
 
 // matchScore is one final scoreboard row.
 type matchScore struct {
 	Name   string `json:"name"`
+	Slot   int    `json:"slot,omitempty"`
 	Team   string `json:"team,omitempty"`
 	Kills  int    `json:"kills"`
 	Deaths int    `json:"deaths"`
@@ -791,8 +798,9 @@ type chatLine struct {
 }
 
 type chatSpan struct {
-	T  string `json:"t"`
-	Hl bool   `json:"hl,omitempty"`
+	T     string `json:"t"`
+	Hl    bool   `json:"hl,omitempty"`
+	Color string `json:"color,omitempty"`
 }
 
 // rosterName maps a name the engine reported back to the typed callsign of the
