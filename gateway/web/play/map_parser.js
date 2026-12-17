@@ -180,6 +180,12 @@
 		u32(what) { this.need(4, what); const v = this.data.getUint32(this.pos, true); this.pos += 4; return v; }
 		i32(what) { this.need(4, what); const v = this.data.getInt32(this.pos, true); this.pos += 4; return v; }
 		skip(n, what) { this.need(n, what); this.pos += n; }
+		raw(n, what) {
+			this.need(n, what);
+			const result = Array.from(this.bytes.subarray(this.pos, this.pos + n));
+			this.pos += n;
+			return result;
+		}
 		remaining() { return this.end - this.pos; }
 		seek(pos, what) {
 			if (pos < 0 || pos > this.end)
@@ -189,6 +195,20 @@
 	}
 
 	function fix(v) { return v / FIX; }
+
+	function vector(r, label) {
+		return {x: fix(r.i32(label)), y: fix(r.i32(label)), z: fix(r.i32(label))};
+	}
+
+	function line(r, label) {
+		const start = r.pos;
+		while (r.remaining()) {
+			const byte = r.u8(label);
+			if (!byte || byte === 10)
+				return decodeText(r.bytes.subarray(start, r.pos - 1)).replace(/\r$/, '');
+		}
+		throw fail('unterminated ' + label);
+	}
 
 	// ---- HOG container ----
 	function parseHog(bytes) {
@@ -309,7 +329,6 @@
 	// ---- level geometry ----
 	function parseLevel(bytes, options) {
 		const opts = options || {};
-		const game = opts.game === 'd1' ? 'd1' : 'd2';
 		const name = String(opts.name || '');
 		if (!bytes || !bytes.length)
 			throw fail('level is empty');
@@ -323,6 +342,7 @@
 		const version = r.i32('header version');
 		if (version < 1 || version > 8)
 			throw fail('unsupported level version ' + version);
+		const game = opts.game === 'd1' || opts.game === 'd2' ? opts.game : (version <= 1 ? 'd1' : 'd2');
 		const mineOffset = r.i32('geometry offset');
 		const gameOffset = r.i32('game data offset');
 		if (mineOffset < 16 || mineOffset >= bytes.length)
@@ -339,6 +359,7 @@
 			vertices: [],
 			segments: [],
 			walls: [],
+			triggers: [],
 			objects: [],
 			playerStarts: [],
 			powerups: [],
@@ -350,9 +371,12 @@
 		};
 
 		readGeometry(level, bytes, mineOffset, gameOffset, version, !/\.sdl$/i.test(name));
-		const table = readGameData(level, bytes, gameOffset, version);
-		readObjects(level, bytes, table, version);
+		const table = readGameData(level, bytes, gameOffset);
+		readObjects(level, bytes, table);
 		readWalls(level, bytes, table);
+		readGameTables(level, bytes, table);
+		if (version > 1 && mineOffset > 20)
+			readLevelSettings(level, bytes, mineOffset);
 		finalizeLevel(level);
 		return level;
 	}
@@ -426,7 +450,7 @@
 			}
 			let staticLight = 0;
 			if (version <= 5)
-				staticLight = r.i16('segment light') << 4;
+				staticLight = r.u16('segment light') << 4;
 			const wallMask = newFormat ? r.u8('segment walls') : 0x3f;
 			const sideWalls = [WALL_NONE, WALL_NONE, WALL_NONE, WALL_NONE, WALL_NONE, WALL_NONE];
 			for (let side = 0; side < 6; side++) {
@@ -441,14 +465,18 @@
 			for (let side = 0; side < 6; side++) {
 				let tmap = 0xffff;
 				let tmap2 = 0xffff;
+				const uvls = [];
 				if (children[side] === SEGMENT_NONE || sideWalls[side] !== WALL_NONE) {
 					const raw = r.u16('texture');
 					tmap = raw & 0x7fff;
 					if (newFormat && (raw & 0x8000) || !newFormat)
 						tmap2 = r.u16('texture 2');
-					r.skip(24, 'side uv coordinates');
+					for (let v = 0; v < 4; v++) {
+						uvls.push({u: fix(r.i16('side U') << 5), v: fix(r.i16('side V') << 5),
+							l: fix(r.u16('side light') << 1)});
+					}
 				}
-				sides[side] = {tmap: tmap, tmap2: tmap2, wall: sideWalls[side], portal: children[side] !== SEGMENT_NONE};
+				sides[side] = {tmap: tmap, tmap2: tmap2, uvls: uvls, wall: sideWalls[side], portal: children[side] !== SEGMENT_NONE};
 			}
 			segments[s] = {index: s, verts: verts, children: children, sides: sides,
 				special: special, matcen: matcen, station: station, staticLight: staticLight};
@@ -463,7 +491,7 @@
 				seg.special = r.u8('segment special');
 				seg.matcen = r.u8('segment matcen');
 				seg.station = r.u8('segment station');
-				r.u8('segment flags 2');
+				seg.flags = r.u8('segment flags 2');
 				seg.staticLight = r.i32('segment static light');
 			}
 		}
@@ -471,100 +499,94 @@
 		level.segments = segments;
 	}
 
-	function readGameData(level, bytes, gameOffset, version) {
-		const r = new Reader(bytes, gameOffset);
-		const signature = r.u16('game signature');
-		if (signature !== 0x6705)
-			throw fail('level game data is missing');
-		const topVersion = r.u16('game version');
-		r.skip(31, 'game header');
-		const objectOffset = r.i32('object offset');
-		const numObjects = r.i32('object count');
-		r.skip(8, 'game header');
-		const numWalls = r.i32('wall count');
-		r.skip(20, 'game header');
-		const numTriggers = r.i32('trigger count');
-		r.skip(24, 'game header');
-		const triggerSize = r.i32('trigger size');
-		r.skip(4, 'game header');
-		const robotCenters = r.i32('robot center count');
-		if (numObjects < 0 || numObjects > LIMITS.objects)
-			throw fail('level object count is out of range');
-		if (numWalls < 0 || numWalls > LIMITS.walls)
-			throw fail('level wall count is out of range');
-		if (numObjects > 0 && (objectOffset <= 0 || objectOffset >= bytes.length))
-			throw fail('level object table offset is outside the file');
-		return {
-			topVersion: topVersion,
-			objectOffset: objectOffset,
-			numObjects: numObjects,
-			numWalls: numWalls,
-			numTriggers: numTriggers,
-			triggerSize: triggerSize,
-			robotCenters: robotCenters,
-		};
+	function readLevelSettings(level, bytes, mineOffset) {
+		const r = new Reader(bytes, level.version >= 8 ? 23 : 16, mineOffset);
+		if (level.version < 5)
+			r.skip(4, 'hostage text offset');
+		level.palette = line(r, 'level palette');
+		level.reactorTime = level.version >= 3 ? r.i32('reactor time') : 30;
+		level.reactorStrength = level.version >= 4 ? r.i32('reactor strength') : -1;
+		level.flickeringLights = [];
+		if (level.version >= 7) {
+			const count = r.i32('flickering light count');
+			if (count < 0 || count > Math.floor(r.remaining() / 16))
+				throw fail('invalid flickering light count');
+			for (let i = 0; i < count; i++) {
+				level.flickeringLights.push({segnum: r.u16('flickering light segment'),
+					sidenum: r.u16('flickering light side'), mask: r.u32('flickering light mask'),
+					timer: r.i32('flickering light timer'), delay: r.i32('flickering light delay')});
+			}
+		}
+		if (level.version >= 6) {
+			level.secretReturn = {segnum: r.i32('secret return segment'), rvec: vector(r, 'secret right'),
+				fvec: vector(r, 'secret forward'), uvec: vector(r, 'secret up')};
+		}
 	}
 
-	// ---- objects (similar/main/gamesave.cpp read_object) ----
-	function readObjects(level, bytes, table, version) {
-		const r = new Reader(bytes, table.objectOffset);
-		for (let i = 0; i < table.numObjects; i++) {
+	function readGameData(level, bytes, gameOffset) {
+		const r = new Reader(bytes, gameOffset);
+		if (r.u16('game signature') !== 0x6705)
+			throw fail('level game data is missing');
+		const topVersion = r.u16('game version');
+		level.gameVersion = topVersion;
+		r.skip(31, 'game header');
+		const entry = function (label) {
+			return {offset: r.i32(label + ' offset'), count: r.i32(label + ' count'), size: r.i32(label + ' size')};
+		};
+		const objects = entry('objects');
+		const walls = entry('walls');
+		r.skip(12, 'active doors');
+		const triggers = entry('triggers');
+		r.skip(12, 'obsolete links');
+		const reactorLinks = entry('reactor links');
+		const matcens = entry('robot centers');
+		const hasMetadata = objects.offset > r.pos;
+		const lightIndices = hasMetadata && level.game === 'd2' && topVersion >= 29 ? entry('light indices') : {count: 0};
+		const deltaLights = hasMetadata && level.game === 'd2' && topVersion >= 29 ? entry('delta lights') : {count: 0};
+		if (objects.count < 0 || objects.count > LIMITS.objects)
+			throw fail('level object count is out of range');
+		if (walls.count < 0 || walls.count > LIMITS.walls)
+			throw fail('level wall count is out of range');
+		if (objects.count > 0 && (objects.offset <= 0 || objects.offset >= bytes.length))
+			throw fail('level object table offset is outside the file');
+		if (r.pos < objects.offset && topVersion >= 14) {
+			const metadata = new Reader(bytes, r.pos, objects.offset);
+			level.levelName = line(metadata, 'level name');
+			if (topVersion >= 19 && metadata.remaining() >= 2) {
+				const nameCount = metadata.u16('model name count');
+				// Some legacy editors put a marker here instead of a model list.
+				if (nameCount * 13 <= metadata.remaining())
+					level.pofNames = metadata.raw(nameCount * 13, 'model names');
+			}
+		}
+		return {topVersion, objects, walls, triggers, reactorLinks, matcens, lightIndices, deltaLights};
+	}
+
+	// Variable-length movement, control and render records are kept separately
+	// so the editor can rewrite common object fields without losing custom data.
+	function readObjects(level, bytes, table) {
+		const r = new Reader(bytes, Math.max(0, table.objects.offset));
+		for (let i = 0; i < table.objects.count; i++) {
 			const type = r.u8('object type');
 			const id = r.u8('object id');
 			const control = r.u8('object control');
 			const movement = r.u8('object movement');
 			const render = r.u8('object render');
-			r.u8('object flags');
+			const flags = r.u8('object flags');
 			const segnum = r.u16('object segment');
-			const pos = {x: fix(r.i32('object position')), y: fix(r.i32('object position')), z: fix(r.i32('object position'))};
-			// orient: 3 vectors, then size, shields, last position and contains.
-			r.skip(36, 'object orientation');
-			r.skip(4, 'object size');
-			r.skip(4, 'object shields');
-			r.skip(12, 'object last position');
-			r.u8('object contains type');
-			r.u8('object contains id');
-			r.u8('object contains count');
-			if (movement === 1)	// physics
-				r.skip(64, 'object physics');
-			else if (movement === 3)	// spinning
-				r.skip(12, 'object spin');
-			switch (control) {
-				case 1:	// ai
-					r.u8('object ai behavior');
-					r.skip(11, 'object ai flags');
-					r.skip(8, 'object ai path');
-					if (table.topVersion <= 25)
-						r.skip(4, 'object ai follow path');
-					break;
-				case 2:	// explosion
-					r.skip(10, 'object explosion');
-					break;
-				case 9:	// weapon
-					r.skip(8, 'object weapon');
-					break;
-				case 14:	// light
-					r.skip(4, 'object light');
-					break;
-				case 13:	// powerup blob
-					if (table.topVersion >= 25)
-						r.skip(4, 'object powerup count');
-					break;
-				default:
-					break;
-			}
-			if (render === 1 || render === 6) {	// polyobj / morph
-				r.skip(4, 'object model');
-				r.skip(60, 'object anim angles');
-				r.skip(4, 'object submodel flags');
-				r.skip(4, 'object texture override');
-			} else if (render === 2 || render === 4 || render === 5 || render === 7) {
-				r.skip(9, 'object vclip');
-			} else if (render !== 0 && render !== 3) {
-				warn(level, 'object ' + i + ' has unknown render type ' + render);
-			}
-			const obj = {index: i, type: type, id: id, control: control, movement: movement,
-				render: render, segnum: segnum, pos: pos,
+			const pos = vector(r, 'object position');
+			const orient = {rvec: vector(r, 'object right'), uvec: vector(r, 'object up'),
+				fvec: vector(r, 'object forward')};
+			const size = fix(r.i32('object size'));
+			const shields = fix(r.i32('object shields'));
+			const lastPos = vector(r, 'object last position');
+			const contains = {type: r.u8('contained type'), id: r.u8('contained id'), count: r.u8('contained count')};
+			const movementData = r.raw(({1: 64, 3: 12})[movement] || 0, 'object movement data');
+			const controlData = r.raw(({1: table.topVersion <= 25 ? 24 : 20, 2: 10, 9: 8,
+				13: table.topVersion >= 25 ? 4 : 0, 14: 4})[control] || 0, 'object control data');
+			const renderData = r.raw(({1: 72, 2: 9, 4: 9, 5: 9, 6: 72, 7: 9})[render] || 0, 'object render data');
+			const obj = {index: i, type, id, control, movement, render, flags, segnum, pos, orient,
+				size, shields, lastPos, contains, movementData, controlData, renderData,
 				typeName: OBJECT_TYPE_NAMES[type] || 'object ' + type};
 			level.objects.push(obj);
 			if (type === OBJ_PLAYER) {
@@ -577,8 +599,7 @@
 				level.reactor = {id: id, segnum: segnum, pos: pos, label: 'Reactor'};
 			}
 		}
-		if (table.numObjects > 0)
-			table.objectEnd = r.pos;
+		table.objectEnd = table.objects.offset >= 0 ? r.pos : table.walls.offset;
 	}
 
 	// ---- walls ----
@@ -589,47 +610,142 @@
 	// type at offset 5, and older levels are 9 bytes with no segment.
 	function wallLayout(topVersion) {
 		if (topVersion >= 20)
-			return {size: 24, type: 16};
+			return {size: 24};
 		if (topVersion >= 17)
-			return {size: 21, type: 5};
-		return {size: 9, type: 0};
+			return {size: 21};
+		return {size: 9};
 	}
 
 	function readWalls(level, bytes, table) {
 		const start = table.objectEnd;
-		if (!table.numWalls || start === undefined || start < 0 || start >= bytes.length)
-			return;
 		const layout = wallLayout(table.topVersion);
-		if (start + layout.size * table.numWalls > bytes.length) {
+		if (!table.walls.count)
+			return;
+		if (start < 0 || start + layout.size * table.walls.count > bytes.length) {
 			warn(level, 'wall table is truncated');
 			return;
 		}
-		for (let i = 0; i < table.numWalls; i++) {
-			const base = start + i * layout.size;
-			try {
-				const rr = new Reader(bytes, base, base + layout.size);
-				let segnum = -1;
-				let sidenum = -1;
-				if (layout.size === 24) {
-					// v20+: the segment is sign-extended to a 32-bit int.
-					segnum = rr.i32('wall segment');
-					sidenum = rr.u8('wall side');
-				} else if (layout.size === 21) {
-					// v17..v19: a 16-bit segment, two padding bytes, then the side.
-					segnum = rr.u16('wall segment');
-					rr.skip(2, 'wall padding');
-					sidenum = rr.u8('wall side');
+		const r = new Reader(bytes, start);
+		for (let i = 0; i < table.walls.count; i++) {
+			let segnum = -1, sidenum = -1, linkedWall = 0xffff, state = 0;
+			let hps, type, flags;
+			if (layout.size === 24) {
+				segnum = r.i32('wall segment');
+				sidenum = r.u8('wall side');
+				r.skip(3, 'wall padding');
+				hps = r.i32('wall hit points');
+				linkedWall = r.u16('linked wall');
+				r.skip(2, 'wall padding');
+				type = r.u8('wall type');
+				flags = r.u8('wall flags');
+				state = r.u8('wall state');
+			} else {
+				if (layout.size === 21) {
+					segnum = r.u16('wall segment');
+					r.skip(2, 'wall padding');
+					sidenum = r.u8('wall side');
 				}
-				rr.skip(layout.type - (rr.pos - base), 'wall header');
-				const type = rr.u8('wall type');
-				const valid = segnum >= 0 && segnum < level.segments.length && sidenum >= 0 && sidenum < 6;
-				level.walls.push({index: i, segnum: valid ? segnum : -1, sidenum: valid ? sidenum : -1,
-					type: type, door: type === WALL_DOOR});
-			} catch (e) {
-				warn(level, 'wall ' + i + ' is unreadable');
-				break;
+				type = r.u8('wall type');
+				flags = r.u8('wall flags');
+				hps = r.i32('wall hit points');
 			}
+			const trigger = r.u8('wall trigger');
+			const clip = r.u8('wall clip');
+			const keys = r.u8('wall keys');
+			let controllingTrigger = 0xff, cloak = 0;
+			if (layout.size === 24) {
+				controllingTrigger = r.u8('wall controlling trigger');
+				cloak = r.u8('wall cloak');
+			} else if (layout.size === 21) {
+				linkedWall = r.u16('linked wall');
+				r.skip(2, 'wall padding');
+			}
+			const valid = segnum >= 0 && segnum < level.segments.length && sidenum >= 0 && sidenum < 6;
+			level.walls.push({index: i, segnum: valid ? segnum : -1, sidenum: valid ? sidenum : -1,
+				type, door: type === WALL_DOOR, flags, hps, linkedWall, state, trigger, clip, keys,
+				controllingTrigger, cloak});
 		}
+	}
+
+	function readLinks(r, count) {
+		const segments = Array.from({length: 10}, () => r.u16('link segment'));
+		const sides = Array.from({length: 10}, () => r.u16('link side'));
+		return segments.slice(0, Math.min(count, 10)).map((segnum, i) => ({segnum, sidenum: sides[i]}));
+	}
+
+	function readGameTables(level, bytes, table) {
+		const d1 = level.game === 'd1';
+		const version = table.topVersion;
+		const oldTrigger = d1 ? version <= 25 : version < 30;
+		const d1Actions = [1, 0, 64, 8, 256, 128, 512];
+		const legacyActions = [[1, 0], [8, 3], [64, 2], [128, 5], [256, 4], [512, 6],
+			[1024, 7], [2048, 9], [4096, 10], [8192, 11]];
+		const triggerSize = oldTrigger ? 54 : 52;
+		const wallSize = wallLayout(version).size;
+		const start = table.objectEnd + table.walls.count * wallSize;
+		const r = new Reader(bytes, Math.max(0, Math.min(start, bytes.length)));
+		function records(count, size, label, read) {
+			if (count < 0 || count > Math.floor(r.remaining() / size)) {
+				warn(level, label + ' table is truncated');
+				r.pos = r.end;
+				return [];
+			}
+			return Array.from({length: count}, read);
+		}
+		level.triggers = records(table.triggers.count, triggerSize, 'trigger', () => {
+			let type = 0, flags, count, value, time;
+			if (oldTrigger) {
+				type = r.u8('trigger type');
+				flags = r.u16('trigger flags');
+				value = r.i32('trigger value');
+				time = r.i32('trigger time');
+				r.skip(1, 'trigger link number');
+				count = r.u16('trigger link count');
+			} else {
+				if (d1 || version >= 31) {
+					type = r.u8('trigger type');
+					flags = r.u8('trigger flags');
+				} else {
+					flags = r.u16('trigger flags');
+				}
+				count = d1 ? r.u16('trigger link count') : r.u8('trigger link count');
+				if (!d1)
+					r.skip(1, 'trigger padding');
+				value = r.i32('trigger value');
+				time = r.i32('trigger time');
+			}
+			if (d1 && !oldTrigger)
+				flags = (d1Actions[type] || 0) | (flags & 2 ? 32 : 0);
+			if (!d1 && version < 31) {
+				const action = legacyActions.find(([bit]) => flags & bit);
+				type = action ? action[1] : 0;
+				flags = flags & 32 ? 2 : 0;
+			}
+			return {type, flags, value, time, links: readLinks(r, count)};
+		});
+		level.reactorLinks = records(table.reactorLinks.count, 42, 'reactor link',
+			() => readLinks(r, r.u16('reactor link count')))[0] || [];
+		const wideMatcen = d1 ? version > 25 : version >= 27;
+		level.matcens = records(table.matcens.count, wideMatcen ? 20 : 16, 'robot center', () => {
+			const robots = [r.u32('robot flags')];
+			if (wideMatcen)
+				robots.push(r.u32('high robot flags'));
+			r.skip(8, 'robot center padding');
+			const segnum = r.u16('robot center segment');
+			const station = r.u8('robot center station');
+			r.skip(1, 'robot center padding');
+			return {robots, segnum, station};
+		});
+		level.lightIndices = records(table.lightIndices.count, 6, 'light index', () => ({
+			segnum: r.u16('light index segment'), sidenum: r.u8('light index side'),
+			count: r.u8('light index count'), index: r.u16('light index start'),
+		}));
+		level.deltaLights = records(table.deltaLights.count, 8, 'delta light', () => {
+			const segnum = r.u16('delta light segment');
+			const sidenum = r.u8('delta light side');
+			r.skip(1, 'delta light padding');
+			return {segnum, sidenum, light: r.raw(4, 'delta light values')};
+		});
 	}
 
 	function finalizeLevel(level) {

@@ -1516,11 +1516,9 @@ bool read_web_pilot_plx()
 	new_player_config();
 	std::array<char, sizeof(PLAYER_DIRECTORY_TEXT ".plx") + CALLSIGN_LEN> filename;
 	const auto length{std::snprintf(filename.data(), filename.size(), PLAYER_DIRECTORY_STRING("%.*s.plx"), CALLSIGN_LEN, static_cast<const char *>(InterfaceUniqueState.PilotName))};
-	if (length < 0 || std::cmp_greater_equal(length, filename.size()))
-		return true;
-	if (!PHYSFS_exists(filename.data()))
-		return true;
-	const auto loaded{read_player_dxx(filename.data())};
+	bool loaded = true;
+	if (length >= 0 && std::cmp_less(length, filename.size()) && PHYSFS_exists(filename.data()))
+		loaded = read_player_dxx(filename.data());
 	apply_web_player_settings();
 	kc_set_controls();
 	return loaded;

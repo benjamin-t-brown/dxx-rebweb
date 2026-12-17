@@ -3476,6 +3476,9 @@ namespace udp {
 /* Send an updated endlevel status to everyone (if we are host) or host (if we are client)  */
 void dispatch_table::send_endlevel_packet() const
 {
+	if (!UDP_Transport.active())
+		return;
+
 	auto &LevelUniqueControlCenterState = LevelUniqueObjectState.ControlCenterState;
 	auto &Objects = LevelUniqueObjectState.Objects;
 	auto &vcobjptr = Objects.vcptr;
@@ -6671,11 +6674,45 @@ menu:
 }
 
 namespace dsx {
+#ifdef __EMSCRIPTEN__
+namespace {
+bool solo_anarchy = false;
+}
+
+window_event_result net_udp_start_solo_anarchy()
+{
+	net_udp_init(); // Calls multi_new_game(), which resets objects and initializes player stats.
+	InitPlayerObject();
+	solo_anarchy = true;
+	Netgame.gamemode = network_game_type::anarchy;
+	Netgame.MouselookFlags = MouselookMode::MPAnarchy;
+	Netgame.PitchLockFlags = MouselookMode::MPAnarchy;
+	Netgame.difficulty = PlayerCfg.DefaultDifficulty;
+	Netgame.AllowedItems = Netgame.MaskAllKnownAllowedItems;
+	Netgame.levelnum = 1;
+	Netgame.max_numplayers = MAX_PLAYABLE_PLAYERS;
+	Netgame.numplayers = N_players = 1;
+	Netgame.game_status = Network_status = network_state::playing;
+	Netgame.players[0].callsign = get_local_player().callsign = InterfaceUniqueState.PilotName;
+	Netgame.players[0].connected = get_local_player().connected = player_connection_status::playing;
+	GameUniqueState.Difficulty_level = Netgame.difficulty;
+	net_udp_set_game_mode(Netgame.gamemode);
+	return StartNewLevel(1);
+}
+#endif
 namespace multi {
 namespace udp {
 /* Do required syncing after each level, before starting new one */
 window_event_result dispatch_table::level_sync() const
 {
+#ifdef __EMSCRIPTEN__
+	if (solo_anarchy)
+	{
+		Network_assigned_start = 0;
+		Network_rejoined = 1; // StartLevel(1) applies the assigned initial spawn.
+		return window_event_result::handled;
+	}
+#endif
 #if DXX_DEDICATED
 	dedicated_level_ready();
 	return window_event_result::handled;
@@ -6960,6 +6997,10 @@ namespace udp {
 
 void dispatch_table::send_data(const std::span<const uint8_t> buf, const multiplayer_data_priority priority) const
 {
+#ifdef __EMSCRIPTEN__
+	if (solo_anarchy)
+		return;
+#endif
 	assert(Game_mode & GM_MULTI);
 	const auto len = buf.size();
 #if DXX_HAVE_POISON_VALGRIND

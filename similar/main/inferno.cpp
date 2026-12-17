@@ -87,6 +87,7 @@ char copyright[] = "DESCENT II  COPYRIGHT (C) 1994-1996 PARALLAX SOFTWARE CORPOR
 #include "config.h"
 #include "multi.h"
 #include "gameseq.h"
+#include "mission.h"
 #include "movie.h"
 #if DXX_BUILD_DESCENT == 2
 #include "gamepal.h"
@@ -834,6 +835,22 @@ static int main(int argc, char *argv[])
 #endif
 	{
 		Game_mode = {};
+#if defined(__EMSCRIPTEN__) && DXX_USE_UDP
+		if (EM_ASM_INT({ return Module.dxxEditorPlaytest ? 1 : 0; }))
+		{
+			const auto error = load_mission_by_name(
+				mission_entry_predicate{"editorpt"
+#if DXX_BUILD_DESCENT == 2
+					, true, Mission::descent_version_type::descent2
+#endif
+				}, mission_name_type::basename);
+			if (error)
+				EM_ASM({ Module.dxxOnDataError?.(UTF8ToString($0)); }, error);
+			else
+				net_udp_start_solo_anarchy();
+		}
+		else
+#endif
 		DoMenu();
 	}
 

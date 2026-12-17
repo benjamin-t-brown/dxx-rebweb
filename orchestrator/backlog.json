@@ -100,6 +100,325 @@
       "blocked_reason": null,
       "attempts": 0,
       "history": []
+    },
+    {
+      "id": "ED-05",
+      "phase": "Editor Phase 2: Textures, UVs & Baked Lighting",
+      "title": "Level Editor: Decode .pig/.ham Game Textures & Textured WebGL2 Viewport",
+      "description": "Browser Level Editor Phase 2 (user plan, 2026-12-14). Decode D1/D2 `.pig` and `.ham` texture bitmaps and palettes directly from the user's loaded browser game data (shareware or retail in IndexedDB) into WebGL2 textures/atlases. Add Textured / Lit / Wireframe viewport render modes so mines look like real Descent while editing. Refine targets & verification when promoting.",
+      "depends_on": [
+        "ED-04"
+      ],
+      "target_files": [
+        "rebweb-editor/web/pig_reader.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/sprite_icons.js",
+        "rebweb-editor/web/pig_reader_test.js"
+      ],
+      "acceptance_criteria": [
+        "Loads D1 and D2 textures from browser game data and renders textured faces in the WebGL2 viewport with Textured/Lit/Wireframe toggle."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Binary .pig/.ham/.256 palette decoding and WebGL2 texture atlas binding."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16 (user override), not via the Implementor/Reviewer loop. pig_reader.js decodes wall textures and powerup sprites from local game data served by the editor; the viewport has Textured and Lit modes. Verified with rebweb-editor/web/pig_reader_test.js and headless screenshots. Needs -d1-retail-dir / -d2-retail-dir (or shareware data) on the editor server."
+    },
+    {
+      "id": "ED-06",
+      "phase": "Editor Phase 2: Textures, UVs & Baked Lighting",
+      "title": "Level Editor: Visual Texture Palette, Primary/Secondary Painting & UV Auto-Align",
+      "description": "Browser Level Editor Phase 2 (user plan, 2026-12-14). Add a searchable/categorized texture browser (walls, lights, grates, doors, signs, animated), primary + secondary overlay painting, eyedropper, UV rotate/flip/shift/scale, and DLE-style Auto-Align across connected faces. Refine when promoting.",
+      "depends_on": [
+        "ED-05"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css"
+      ],
+      "acceptance_criteria": [
+        "Users can pick and paint primary/secondary textures, sample with eyedropper, adjust UVs, and auto-align UVs across connected faces."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "UV projection/alignment math and responsive texture browser UI."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16 (user override), not via the Implementor/Reviewer loop. pig_reader.js now exposes texture names, frames, tmap flags, transparency and animation metadata from PIG/HAM; map_model.js adds primary/secondary texture painting (preserving secondary rotation bits), eyedropper-friendly side data, UV rotate/flip/shift/scale and coplanar connected-face Auto-Align; editor.js/index.html/editor.css add the Texture & UV controls inside a pinned 256x480 bottom-right texture editor modal (launched from the right inspector's Edit Textures button) with its own WebGL2 renderer/canvas and orbit camera showing only the selected cube with No Seams + Inside, clicking sides selects them in the main editor, plus the searchable/categorized texture browser, paint/eyedropper tools and UV controls. Verified with node rebweb-editor/web/map_model_test.js, editor_camera_pick_test.js, pig_reader_test.js and headless Chrome texture UI + pinned modal smoke checks against the local D2 retail data."
+    },
+    {
+      "id": "ED-07",
+      "phase": "Editor Phase 2: Textures, UVs & Baked Lighting",
+      "title": "Level Editor: Baked Illumination Calculator, Manual Corner Lighting & D2 Delta Lights",
+      "description": "Browser Level Editor Phase 2 (user plan, 2026-12-14). Implement DLE-style light baking from light-emitting primary & secondary textures onto segment corners (distance falloff + line-of-sight/portal attenuation + ambient floor), manual corner light painting, and D2 destructible/flickering light links (delta_lights). Refine when promoting.",
+      "depends_on": [
+        "ED-06"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_light.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor.js"
+      ],
+      "acceptance_criteria": [
+        "Light baking computes realistic corner illumination exported to .rdl/.rl2 and previewed in the Lit viewport, including D2 delta_lights."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "3D portal light propagation and D2 delta_light binary format."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16/17 (user override), not via the Implementor/Reviewer loop. Added map_light.js (RebwebLight.bakeLighting) with light-emitting primary/secondary texture sampling, inverse-square distance falloff, portal attenuation and line-of-sight blocking through walls, ambient floor, D2 delta_lights/light_indices generation and manual setDeltaLight; pig_reader.js exposes real PIG/HAM tmap lighting; map_model.js adds setCornerLight/setFlickeringLight with undo/redo; map_writer.js validates and serializes lighting tables; editor.js/index.html/editor.css add the Lighting inspector (Bake Lighting, ambient floor, four corner-light fields, D2 flicker toggle) and Lit preview refresh. Verified with node rebweb-editor/web/map_model_test.js (D1/D2 bake, portal attenuation, wall blocking, manual corner lighting, delta-light/flickering round-trip and writer validation), editor_camera_pick_test.js, pig_reader_test.js and a headless Chrome editor UI smoke check."
+    },
+    {
+      "id": "ED-08",
+      "phase": "Editor Phase 3: Walls, Doors, Switches & Triggers",
+      "title": "Level Editor: Walls, Doors, Grates, Blastable Walls & D2 Forcefields",
+      "description": "Browser Level Editor Phase 3 (user plan, 2026-12-14). Add placement and editing of Normal/Locked Doors (Blue/Red/Gold), Blastable Walls, Illusion Walls, Grates/Transparent Walls, and D2 Forcefields on connected faces with automatic two-sided wall pairing and binary serialization in map_writer.js.",
+      "depends_on": [
+        "ED-07"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor.js"
+      ],
+      "acceptance_criteria": [
+        "Users can place, configure, and remove paired doors/grates/blastable/illusion/forcefield walls that work in-game in D1 and D2."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Engine wall table invariants and two-sided portal pairing in D1/D2."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16 (user override), not via the Implementor/Reviewer loop. map_model.js adds paired two-sided wall placement/update/removal for doors (blue/red/gold keys, auto-close and locked flags), blastable walls, illusion walls, grates/transparent walls and D2 forcefields on connected faces, with undo/redo and trigger-link cleanup; map_writer.js validates wall records; editor.js/index.html/editor.css add the Wall inspector; editor_gl.js colors wall types. Verified with node rebweb-editor/web/map_model_test.js (D1/D2 wall creation, updates, undo/redo, deletion cleanup and mission binary round-trip), editor_camera_pick_test.js, pig_reader_test.js and a headless Chrome wall UI smoke check."
+    },
+    {
+      "id": "ED-09",
+      "phase": "Editor Phase 3: Walls, Doors, Switches & Triggers",
+      "title": "Level Editor: Triggers, Switches, Exit Tunnels & 3D Target Link Arrows",
+      "description": "Browser Level Editor Phase 3 (user plan, 2026-12-14). Visual click-to-link trigger authoring with 3D target arrows in the viewport: door/wall/forcefield switches, Matcen triggers, Exit / Secret Exit triggers, and D2 reactor/control-center triggers.",
+      "depends_on": [
+        "ED-08"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor.js"
+      ],
+      "acceptance_criteria": [
+        "Triggers link cleanly to walls/segments with 3D arrows in the viewport and serialize accurately for D1 and D2."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "D1 v25 vs D2 v31 trigger binary layouts and reactor trigger tables."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16/17 (user override), not via the Implementor/Reviewer loop. map_model.js adds D1/D2 trigger authoring (15 trigger kinds mapping to D1 flags or D2 type enum), trigger options (one-shot), trigger target links (max 10), wall-switch binding with removal remapping, exit-side toggling to SEGMENT_EXIT, matcen auto-creation and D2 reactor links; editor.js/index.html/editor.css add the Triggers & Exits inspector with click-to-link target picking, wall switch binding, exit/reactor toggles and trigger list management; editor_gl.js renders 3D link arrows from switch/target sides; map_writer.js serializes D1/D2 trigger layouts, links, exits, matcens, reactor links and validates lighting tables. Verified with node rebweb-editor/web/map_model_test.js (trigger/exit/matcen/reactor D1 and D2 mission round-trip), editor_camera_pick_test.js, pig_reader_test.js and a headless Chrome UI smoke check covering click-to-link, switch binding disable state, reactor links and exit toggling."
+    },
+    {
+      "id": "ED-10",
+      "phase": "Editor Phase 4: Power-User Tools & Multiplayer Integration",
+      "title": "Level Editor: Block Multi-Select, Copy/Paste, Room Mirroring & Starter Prefabs",
+      "description": "Browser Level Editor Phase 4 (swapped ahead of singleplayer per user decision, 2026-12-14). Multi-cube selection (box-select, flood-fill, shift-click), Copy/Paste/Rotate/Mirror entire rooms (for symmetrical Team Anarchy & CTF arenas, auto-flipping winding and Blue/Red tags), plus starter prefabs (arena, energy room, CTF base).",
+      "depends_on": [
+        "ED-09"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/editor_gl.js"
+      ],
+      "acceptance_criteria": [
+        "Users can multi-select, copy/paste, rotate, and mirror multi-cube rooms cleanly without inverted winding."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Mirroring cube topology requires careful vertex winding reversal and internal/external portal remapping."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": [],
+      "facilitator_note": "Implemented directly in the facilitator session on 2026-12-16/17 (user override), not via the Implementor/Reviewer loop. map_model.js adds extractSegments/pasteTemplate, rotateSegments around room center, mirrorSegments with cube-slot remapping that preserves winding/convexity and swaps Blue/Red goal tags (5<->6), and createPrefab (Arena, Energy Room, Blue/Red CTF Base with D2 gating); editor.js/index.html/editor.css add shift-click multi-select, drag box-select overlay, flood-fill selection, copy/paste/rotate/mirror buttons and prefab insertion; editor_gl.js highlights the multi-selection. Verified with node rebweb-editor/web/map_model_test.js (extract/paste remapping, convexity, rotate/mirror undo and validation, Blue/Red mirror swap, D1/D2 prefab round-trip), editor_camera_pick_test.js, pig_reader_test.js and a headless Chrome UI smoke check covering shift/box/flood selection, copy/paste/rotate/mirror and Arena prefab insertion."
+    },
+    {
+      "id": "ED-11",
+      "phase": "Editor Phase 4: Power-User Tools & Multiplayer Integration",
+      "title": "Level Editor: Full DLE-Style Diagnostics & Auto-Fixer",
+      "description": "Browser Level Editor Phase 4 (user plan, 2026-12-14). Comprehensive level validator checking concave/degenerate cubes, unlinked overlapping faces, missing player starts/reactor, orphan walls/triggers, engine segment/object/wall limits, and one-click jump-to-issue + safe auto-fixes.",
+      "depends_on": [
+        "ED-10"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/index.html"
+      ],
+      "acceptance_criteria": [
+        "Diagnostics panel lists geometry, object, wall, and trigger issues with jump-to-selection and safe auto-fix actions."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Geometry/topology validation rules and clear UX."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "ED-12",
+      "phase": "Editor Phase 4: Power-User Tools & Multiplayer Integration",
+      "title": "Level Editor: Host Custom Map Directly in a Private Test Lobby",
+      "description": "Browser Level Editor Phase 4 (user plan, 2026-12-14). Allow uploading/hosting an exported custom `.hog` + `.msn`/`.mn2` directly into a private/unlisted gateway test lobby (with size/safety validation and automatic cleanup on room exit) so friends can playtest custom maps together immediately.",
+      "depends_on": [
+        "ED-11"
+      ],
+      "target_files": [
+        "gateway/internal/rooms/rooms.go",
+        "rebweb-editor/web/editor.js"
+      ],
+      "acceptance_criteria": [
+        "Editor users can launch a private test lobby running their custom map and invite friends via link, with safe size/format validation and cleanup."
+      ],
+      "verification_commands": [
+        "cd gateway && go test -race -count=1 ./internal/rooms/ ./internal/webshell/"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Untrusted binary mission upload requires strict sandboxing, size/format validation, and resource limits."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "ED-13",
+      "phase": "Editor Phase 5: Singleplayer, Coop & Mission Packs",
+      "title": "Level Editor: Robots, Hostages, Matcens & Coop Starts",
+      "description": "Browser Level Editor Phase 5 (user plan, 2026-12-14). Add Robot placement (type, AI behavior, contained weapon/powerup drops), Hostages, Coop Starts (1-4), and Matcen robot-type bitmask configuration for singleplayer and cooperative missions.",
+      "depends_on": [
+        "ED-09"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor.js"
+      ],
+      "acceptance_criteria": [
+        "Users can place robots, hostages, coop starts, and configure matcens that serialize and play properly in D1/D2."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Robot/AI/matcen object fields across D1 and D2."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "ED-14",
+      "phase": "Editor Phase 5: Singleplayer, Coop & Mission Packs",
+      "title": "Level Editor: Multi-Level Mission & HOG Manager",
+      "description": "Browser Level Editor Phase 5 (user plan, 2026-12-14). Manage multi-level `.hog` + `.msn`/`.mn2` packs: add/remove/reorder levels, configure secret levels, edit mission flags (`anarchy`, `normal`, `hoard`) and metadata, and import/export loose `.rdl`/`.rl2` files.",
+      "depends_on": [
+        "ED-13"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/index.html"
+      ],
+      "acceptance_criteria": [
+        "Users can author, reorder, and export multi-level D1/D2 missions with secret levels and valid .msn/.mn2 descriptors."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "HOG archive and mission descriptor management UI."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "pending",
+      "blocked_reason": null,
+      "attempts": 0,
+      "history": []
     }
   ]
 }

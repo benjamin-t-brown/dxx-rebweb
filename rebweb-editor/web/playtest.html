@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Solo-anarchy Playtest</title>
+ <style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #080b10; color: #e1e7ef; overflow: hidden; font: 16px system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  [hidden] { display: none; }
+  #playtest-status, #capture-hint {
+   position: absolute; left: 50%; transform: translateX(-50%); margin: 0; text-align: center;
+   background: #080b10df; padding: .5rem .8rem; pointer-events: none;
+  }
+  #playtest-status { top: 50%; transform: translate(-50%, -50%); }
+  #capture-hint { bottom: 1rem; font-size: .85rem; }
+ </style>
+ <script defer src="/play/settings.js"></script>
+ <script defer src="/playtest.js"></script>
+</head>
+<body>
+ <canvas id="canvas" tabindex="0" aria-label="Descent gameplay"></canvas>
+ <p id="playtest-status" role="status">Loading playtest…</p>
+ <p id="capture-hint" hidden>Click to capture mouse (Alt+Enter for Fullscreen)</p>
+</body>
+</html>

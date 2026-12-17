@@ -12107,6 +12107,1521 @@
         }
       ],
       "total_duration_sec": 420.97
+    },
+    {
+      "id": "ED-01",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor Core: Mutable Mine Model, Undo/Redo Stack, and D1/D2 Binary Writer (.rdl / .rl2 / .hog / .msn / .mn2)",
+      "description": "Foundation for the standalone local-only `rebweb-editor/` project in this repo (user design, 2026-12-14). Completely separate from `gateway/` (not embedded in `dxx-gateway.exe`). Zero bundler / zero external npm or CDN deps; pure JS modules under `rebweb-editor/web/` (CommonJS + browser-global UMD pattern matching `gateway/web/play/map_parser.js`) so every operation is unit-testable in Node.\nBuild two pure-JS modules (plus a shared/compatible parser import or copy of `map_parser.js` under `rebweb-editor/web/`):\n1. `rebweb-editor/web/map_model.js`: mutable in-memory Descent mine graph + undo/redo command stack:\n   - Holds `game` (`'d1'` or `'d2'`), `name`, `anarchyOnly` (bool), `vertices` (`[{x,y,z}]`), `segments` (`[{verts[8], children[6], sides[6], special, matcen, value, staticLight}]` using the engine's exact `Side_to_verts` winding from `common/main/cglobal.cpp` / `gateway/web/play/map_preview.js`), `objects` (`[{type, id, segnum, pos, orient, ...}]` supporting player starts 0..7, powerups, and control center/reactor), and `walls` / `triggers` pass-through so opening an existing `.hog`/`.rdl`/`.rl2` preserves data on round-trip.\n   - Factory `createStarterMine(game)` creating a valid 1-cube starter arena (20x20x20 units, default textured/lit faces, Player 0 start + Reactor ready to expand).\n   - Import from `map_parser.js` output (`fromParsedLevel(parsed, game)`), preserving geometry, connections, UVs/textures/lights, objects, and special segments.\n   - Undo/Redo stack (`pushSnapshot` / `undo` / `redo`, capped e.g. 100 steps) + dirty flag.\n   - Basic topology ops for ED-01 (expanded in ED-03): `extrudeSide(segIdx, sideIdx, length)` (creates a new connected cube extruded along the outward face normal, wires reciprocal `children` links, copies sensible default textures/UVs/light), `deleteSegment(segIdx)` (unlinks neighbors, prunes unreferenced vertices, remaps segment indices on remaining segments/objects), and `checkConvexity(segIdx)` (verifies all 6 faces have consistent outward normals / positive signed volume).\n2. `rebweb-editor/web/map_writer.js`: binary serializer matching `similar/main/gamemine.cpp` and `similar/main/gamesave.cpp`:\n   - Writes valid D1 `.rdl` (level version 1, `GAME_VERSION` 25) and D2 `.rl2` (level version 7 or 8, `GAME_VERSION` 32) binary buffers with `LVLP` signature, mine data (bitmasked children/special/textures/UVLs in 16.16 fixed point), and game-data section (header, objects with valid orientation matrices and `player_info`/`controlcen`/`powerup` type fields, walls/triggers/matcens/delta_lights counts).\n   - Writes valid `DHF` `.hog` container (`writeHog([{name, data}])`) and companion `.msn` (D1) / `.mn2` (D2) mission descriptor (`name = ...`, `type = anarchy` or `normal`, `num_levels = 1`, level filename).\n   - Must round-trip cleanly through `gateway/web/play/map_parser.js` (same segment count, vertex positions within fixed-point precision, connections, special flags, objects, and level version).\n3. Tests (`rebweb-editor/web/map_model_test.js`): comprehensive Node unit tests covering `createStarterMine` (D1 & D2), `extrudeSide`, `deleteSegment`, undo/redo, convexity check, and binary `.rdl`/`.rl2`/`.hog` round-trip through `gateway/web/play/map_parser.js`. Do not commit.",
+      "depends_on": [],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/map_model_test.js"
+      ],
+      "acceptance_criteria": [
+        "rebweb-editor/web/map_model.js supports creating starter D1/D2 mines, importing from map_parser.js, extruding cubes, deleting cubes with clean neighbor/vertex/object remapping, convexity checks, and undo/redo.",
+        "rebweb-editor/web/map_writer.js writes valid D1 (.rdl v1 + .msn) and D2 (.rl2 v7/v8 + .mn2) levels inside DHF .hog archives that round-trip cleanly through gateway/web/play/map_parser.js with matching geometry, connections, special segments, and objects.",
+        "Node tests in rebweb-editor/web/map_model_test.js pass."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Exact binary compatibility with Descent 1 (.rdl) and Descent 2 (.rl2) compiled mine/game-data formats in gamemine.cpp and gamesave.cpp."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T20:05:14Z",
+          "finished_at": "2026-12-14T20:16:54Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-01\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 623.93,
+            "status": "DONE",
+            "summary": "Implemented the mutable mine model, topology edits, convexity checks, undo and redo, and D1/D2 level and mission exports. The editor imports the shared gateway parser as a static script. All 60 retail levels round-tripped with matching geometry, objects, walls, triggers, and lighting tables. Verification used Node without launching the native engine.",
+            "files_changed": [
+              "rebweb-editor/web/map_model.js",
+              "rebweb-editor/web/map_writer.js",
+              "rebweb-editor/web/map_parser.js",
+              "rebweb-editor/web/map_model_test.js",
+              "gateway/web/play/map_parser.js"
+            ],
+            "checks_run": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js",
+                "passed": true,
+                "notes": "Covered both starter mines, all six extrusion directions, deletion and remapping, history, convexity, and D1 v1 and D2 v7/v8 mission round-trips."
+              },
+              {
+                "command": "node --test --test-timeout=30000 gateway/web/play_shell_test.js",
+                "passed": true,
+                "notes": "Existing gateway parser, shell, and join tests passed."
+              },
+              {
+                "command": "git -c core.safecrlf=false diff --check -- gateway/web/play/map_parser.js",
+                "passed": true,
+                "notes": "No whitespace errors in the tracked parser diff."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 75.47,
+            "verdict": "APPROVE",
+            "summary": "ED-01 is cleanly implemented and meets all acceptance criteria. The standalone pure-JS modules under rebweb-editor/web/ implement the mutable D1/D2 mine model, Side_to_verts-consistent extrusion, segment deletion with full neighbor/vertex/object/wall/trigger/light remapping, convexity validation, 100-step undo/redo history, and binary LVLP/DHF/MSN/MN2 writers matching similar/main/gamemine.cpp and similar/main/gamesave.cpp. Additive parser enhancements in gateway/web/play/map_parser.js enable full round-trip fidelity while preserving existing gateway behavior, and all unit tests pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "rebweb-editor/web/map_model.js supports creating starter D1/D2 mines, importing from map_parser.js, extruding cubes, deleting cubes with clean neighbor/vertex/object remapping, convexity checks, and undo/redo.",
+                "evidence": "Verified in rebweb-editor/web/map_model.js: createStarterMine('d1'|'d2') builds a 20x20x20 textured/lit cube with Player 0 and Reactor; fromParsedLevel imports geometry, UVLs, objects, walls, triggers, and metadata; SIDE_VERTS and OPPOSITE match common/main/cglobal.cpp; extrudeSide computes outward face normals and links reciprocal portals; deleteSegment unlinks neighbors, prunes unused vertices, and remaps segments, vertices, objects (including AI hide_segment), walls, triggers, matcens, reactorLinks, flickeringLights, and deltaLights; checkConvexity checks triangulation support and positive signed volume; pushSnapshot/undo/redo enforces a 100-step cap and tracks dirty state. Verified by passing tests in rebweb-editor/web/map_model_test.js.",
+                "passed": true
+              },
+              {
+                "criterion": "rebweb-editor/web/map_writer.js writes valid D1 (.rdl v1 + .msn) and D2 (.rl2 v7/v8 + .mn2) levels inside DHF .hog archives that round-trip cleanly through gateway/web/play/map_parser.js with matching geometry, connections, special segments, and objects.",
+                "evidence": "Verified rebweb-editor/web/map_writer.js against similar/main/gamemine.cpp and similar/main/gamesave.cpp: LVLP headers (D1 v1 with hostage offset; D2 v7/v8 with palette, reactor settings, flickering lights, and rvec/fvec/uvec secretReturn), bitmasked mine geometry and D2 segment2 tables, 0x6705 game-data headers (GAME_VERSION 25/32), 42-byte control_center_triggers, objects/walls/triggers/matcens/delta lights, DHF .hog archives with filename/size validation, and .msn/.mn2 descriptors. Round-trip tests for D1 v1, D2 v7, and D2 v8 in rebweb-editor/web/map_model_test.js pass with matching geometry, connections, special flags, objects, and byte-identical re-serialization.",
+                "passed": true
+              },
+              {
+                "criterion": "Node tests in rebweb-editor/web/map_model_test.js pass.",
+                "evidence": "Orchestrator verification passed `node rebweb-editor/web/map_model_test.js` (0.1s), covering D1/D2 starter mines, all 6 extrusion directions, deletion/remapping, undo/redo history cap, convexity cases, D1 v1 and D2 v7/v8 binary/HOG/descriptor round-trips, objectless levels, and browser-global UMD loading.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 0.11,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-01\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.11,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 700.03
+    },
+    {
+      "id": "ED-02",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor Local Go Server, WebGL2 Viewport, Dual Cameras (Orbit + Blender Axis Gizmo & 6DOF Ship Camera) and Map Save/Load API",
+      "description": "Build the standalone local-only Go server and WebGL2 editor UI under `rebweb-editor/` (user design, 2026-12-14; strictly separate from `gateway/`):\n1. Standalone local-only Go server (`rebweb-editor/go.mod`, `rebweb-editor/cmd/rebweb-editor/main.go`, `rebweb-editor/internal/server/server.go`, `rebweb-editor/internal/server/server_test.go`):\n   - Binds strictly to loopback (`127.0.0.1:8081` by default; reject non-loopback listen addresses or default safely to `127.0.0.1` so Windows Firewall never prompts, per AGENTS.md!).\n   - Serves `rebweb-editor/web/` at `/` (plus serves `gateway/web/play/map_parser.js`, `shareware.js`, `zip.js`, and fonts/assets from a configurable `-assets-dir` or embedded/local path, and `/game/` from `-wasm-dir` and `/shareware/` from `-shareware-dir` for Playtest).\n   - Local map storage REST API (operating on `-maps-dir`, default `./maps`, plus `-missions-dir`, default `../data/missions` for publishing to `dxx-gateway`):\n     - `GET /api/maps`: lists saved map slugs with game (`d1`/`d2`), title, modified time, and whether published to `missions-dir`.\n     - `GET /api/maps/{slug}`: returns saved `.hog` + `.msn`/`.mn2` (or JSON metadata + binary `.hog` download).\n     - `PUT /api/maps/{slug}`: validates slug (strict `[a-z0-9_-]{1,32}`, no path traversal!) and atomically writes `<slug>.hog` + `<slug>.msn`/`.mn2` into `maps-dir`.\n     - `DELETE /api/maps/{slug}`: deletes saved map from `maps-dir`.\n     - `POST /api/maps/{slug}/publish`: atomically copies `<slug>.hog` + `<slug>.msn`/`.mn2` into `missions-dir` (e.g. `data/missions/`) so `dxx-gateway` / dedicated servers can immediately host the map!\n   - Go tests (`go test -race`, loopback `127.0.0.1:0` / `httptest`) covering all API endpoints, slug traversal rejection, atomic save, and publish to `missions-dir`.\n2. Editor page & styling (`rebweb-editor/web/index.html`, `rebweb-editor/web/editor.css`): full-viewport dark Descent-themed workspace:\n   - Top bar: `New D1` / `New D2`, `Maps` (server drawer/picker to Open/Save/Delete/Publish to `data/missions`), `Import Local` (`.hog`/`.rdl`/`.rl2`), `Save` (`Ctrl+S` → `PUT /api/maps/{slug}`), `Publish to Gateway`, `Undo` / `Redo`, Camera mode toggle (`Orbit` / `Ship Fly`), `Grid Snap` (`Off/1/2/5/10/20`), `Shaded / Wireframe`, `Playtest` button (wired in ED-04).\n   - Left tool rail: Selection modes (`1` Cube, `2` Side, `3` Edge, `4` Vertex, `5` Object), Transform modes (`Q` Select, `W` Move, `E` Rotate, `R` Scale), quick buttons (`Extrude`, `Delete`).\n   - Center WebGL2 3D viewport (`rebweb-editor/web/editor_gl.js`) + status bar (`Cubes: N/900 · Verts: N · Starts: N/8 · Camera: Orbit/Ship`).\n   - Right contextual Inspector panel (cube/side/mission info + checklist).\n3. Pure-JS raycasting & dual camera math (`rebweb-editor/web/editor_camera.js`, `rebweb-editor/web/editor_pick.js`):\n   - **Mode 1 — Orbit / Isometric Camera (default):** Orbits around a pivot point in the level (similar to `map_preview.js`: drag to orbit, shift/middle-drag to pan, wheel to zoom, double-click or `Home` to frame selection). Includes a **Blender-style 3D orientation gizmo widget** in the top-right corner of the viewport showing the camera's X/Y/Z axes (`+X/-X/+Y/-Y/+Z/-Z` clickable bubbles) that snaps the camera cleanly to any axis when clicked.\n   - **Mode 2 — First-Person Descent-Ship Camera:** Toggleable via toolbar button or hotkey (`F` / `Tab`), used exclusively for flying and positioning the camera inside the mine like a Descent ship (6DOF: `W/S` forward/back, `A/D` slide left/right, `Space/Ctrl` slide up/down, `Q/E` roll/bank, drag/arrow look for pitch & yaw — no OS pointer-lock hijack). Switching back to Orbit places the orbit pivot right in front of the camera so you can seamlessly edit what you flew to.\n4. WebGL2 Renderer (`rebweb-editor/web/editor_gl.js`) & Editor Controller (`rebweb-editor/web/editor.js`): depth-buffered flat-shaded faces + wireframe edges + highlighted selected cube/side/edge/vertex + outward normal arrow, click-to-select, Extrude (`Insert`), Delete, Undo/Redo, and server Save/Open/Publish.\n5. Tests: Go tests (`cd rebweb-editor && go test -race -count=1 ./...`), Node tests (`rebweb-editor/web/editor_camera_pick_test.js`), and headless Chrome smoke check (`scratch/verify_editor_layout.mjs`, loopback 127.0.0.1, stubbed pointer-lock/fullscreen, muted, clean exit) capturing `scratch/ed02-editor.png`. Do not commit.",
+      "depends_on": [
+        "ED-01"
+      ],
+      "target_files": [
+        "rebweb-editor/go.mod",
+        "rebweb-editor/cmd/rebweb-editor/main.go",
+        "rebweb-editor/internal/server/server.go",
+        "rebweb-editor/internal/server/server_test.go",
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/editor_camera.js",
+        "rebweb-editor/web/editor_pick.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/editor_camera_pick_test.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Standalone local-only Go server under rebweb-editor/ binds to 127.0.0.1, serves the editor UI, and implements list/load/save/delete/publish REST endpoints writing standard .hog + .msn/.mn2 files compatible with dxx-gateway's missions_dir.",
+        "WebGL2 viewport renders shaded + wireframe mine geometry with click-to-select (Cube/Side/Edge/Vertex/Object), Extrude, Delete, Undo/Redo, server Open/Save/Publish, and local file import.",
+        "Orbit camera includes a clickable Blender-style axis orientation widget that snaps to +/-X, +/-Y, +/-Z; First-Person Descent-Ship camera mode flies in 6DOF (move, slide, pitch, yaw, roll) and hands off cleanly back to Orbit.",
+        "Go tests (-race), gofmt, Node camera/pick/model tests, and headless Chrome editor layout check all pass."
+      ],
+      "verification_commands": [
+        "cd rebweb-editor && go test -race -count=1 ./...",
+        "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Standalone Go editor server, WebGL2 renderer, Blender-style axis widget, 6DOF ship camera math, and ray picking."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T20:16:54Z",
+          "finished_at": "2026-12-14T20:32:24Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-02\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 858.51,
+            "status": "DONE",
+            "summary": "Implemented the loopback-only D1/D2 mine editor with a WebGL2 viewport, five selection modes, geometry editing and history, local import, an orbit camera with six axis snaps, and a 6DOF ship camera. The REST API saves, loads, deletes, and publishes standard mission pairs. Saves stage both files and serialize editor API access. The gateway scans missions at startup, so a running gateway needs a restart to discover newly published maps. Playtest remains disabled for ED-04.",
+            "files_changed": [
+              "rebweb-editor/go.mod",
+              "rebweb-editor/cmd/rebweb-editor/main.go",
+              "rebweb-editor/internal/server/server.go",
+              "rebweb-editor/internal/server/server_test.go",
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor_camera.js",
+              "rebweb-editor/web/editor_pick.js",
+              "rebweb-editor/web/editor_gl.js",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/editor_camera_pick_test.js",
+              "scratch/verify_editor_layout.mjs",
+              "scratch/ed02-editor.png"
+            ],
+            "checks_run": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Passed with a temporary Go build cache after the default cache returned access denied. Covered API lifecycle, traversal rejection, concurrent saves and reads, and preservation of existing files on a failed save."
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "All Go files are formatted."
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "D1/D2 mission round trips, all six axis snaps, ship movement and camera handoff, and picking passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Muted headless Chrome verified layout, viewport interactions, and D1/D2 save, publish, import, open, and delete workflows over loopback. Captured and inspected scratch/ed02-editor.png."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 62.59,
+            "verdict": "APPROVE",
+            "summary": "Independent review of ED-02 approves the standalone loopback-only Go editor server, WebGL2 mine viewport, dual Orbit/6DOF Ship cameras with Blender-style axis gizmo, ray picking, geometry editing/history, and D1/D2 save/load/publish/import workflows. All acceptance criteria and verification checks pass with no critical or major defects.",
+            "acceptance_checks": [
+              {
+                "criterion": "Standalone local-only Go server under rebweb-editor/ binds to 127.0.0.1, serves the editor UI, and implements list/load/save/delete/publish REST endpoints writing standard .hog + .msn/.mn2 files compatible with dxx-gateway's missions_dir.",
+                "evidence": "Inspected rebweb-editor/cmd/rebweb-editor/main.go and rebweb-editor/internal/server/server.go: LoopbackAddress enforces loopback IP + numeric port (default 127.0.0.1:8081), Host/Origin checks prevent DNS rebinding and cross-origin access, static routes serve web/, /play/{map_parser,shareware,zip}.js, /assets/, /game/, and /shareware/, and /api/maps implements GET/PUT/DELETE/POST publish with strict slug validation, DHF/LVLP/descriptor validation, atomic staging with rollback, and gateway-compatible publish slug rules. Verified by go test -race -count=1 ./... (PASS, 3.05s) and verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "WebGL2 viewport renders shaded + wireframe mine geometry with click-to-select (Cube/Side/Edge/Vertex/Object), Extrude, Delete, Undo/Redo, server Open/Save/Publish, and local file import.",
+                "evidence": "Inspected rebweb-editor/web/{index.html,editor.css,editor_gl.js,editor_pick.js,editor.js} and scratch/ed02-editor.png: WebGL2 renderer draws depth-buffered shaded faces, wireframe edges, selection highlights, outward normal arrow, and object markers; UI provides all toolbar/rail/inspector/status-bar controls, click picking in all 5 modes, Extrude/Delete/Undo/Redo, server Maps drawer (Open/Save/Delete/Publish), and .hog/.rdl/.rl2 local import. Verified end-to-end for both D1 and D2 by scratch/verify_editor_layout.mjs (PASS, 4.95s).",
+                "passed": true
+              },
+              {
+                "criterion": "Orbit camera includes a clickable Blender-style axis orientation widget that snaps to +/-X, +/-Y, +/-Z; First-Person Descent-Ship camera mode flies in 6DOF (move, slide, pitch, yaw, roll) and hands off cleanly back to Orbit.",
+                "evidence": "Inspected rebweb-editor/web/editor_camera.js and editor.js: Orbit camera supports drag orbit, shift/middle-drag pan, wheel zoom, dblclick/Home frame, and a 6-button clickable top-right axis gizmo (+/-X, +/-Y, +/-Z); Ship Fly mode (toggled via button or F/Tab) implements 6DOF WASD/Space/Ctrl/Q/E/arrow-and-drag look without OS pointer lock and hands off back to Orbit by placing the pivot in front of the eye. Verified by rebweb-editor/web/editor_camera_pick_test.js (PASS) and scratch/verify_editor_layout.mjs (PASS).",
+                "passed": true
+              },
+              {
+                "criterion": "Go tests (-race), gofmt, Node camera/pick/model tests, and headless Chrome editor layout check all pass.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/ED-02/attempt_1/verify.log) confirms all four checks passed: go test -race -count=1 ./... (exit 0), gofmt -l . empty (exit 0), map_model_test.js && editor_camera_pick_test.js (exit 0), and scratch/verify_editor_layout.mjs (exit 0) with clean screenshot scratch/ed02-editor.png.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 8.21,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-02\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.05,
+                "tail": "?   \tgithub.com/dxx-rebirth/rebweb-editor/cmd/rebweb-editor\t[no test files]\nok  \tgithub.com/dxx-rebirth/rebweb-editor/internal/server\t1.463s"
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.06,
+                "tail": ""
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.15,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 4.95,
+                "tail": "Editor layout, axis snap, selection, history and D1/D2 map workflows passed. Captured scratch/ed02-editor.png."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 930.0
+    },
+    {
+      "id": "ED-03",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor Geometry Sculpting: 3D Transform Gizmos (Move/Rotate/Scale + Grid Snap), Join Sides/Points, Split Cube & Live Convexity Warnings",
+      "description": "Add DLE's essential geometry sculpting tools to `rebweb-editor` so users can shape real arenas, ramps, shafts, and closed corridor loops:\n1. Pure-JS geometry operations in `rebweb-editor/web/map_model.js` (all undoable):\n   - `transformSelection(mode, kind, target, delta, snap)`: Move, Rotate (around selection centroid), and Scale (around selection centroid) for Cube, Side, Edge, or Vertex selections with optional grid snapping (`snap > 0`).\n   - `joinSides(segA, sideA, segB, sideB)`: welds the 4 matching vertices of two open faces (aligning best cyclic/reversed vertex correspondence to avoid twisting) and links `children` reciprocally so corridor loops close cleanly.\n   - `joinPoints(vertA, vertB)`: merges two vertices across all referencing segments (rejecting degenerate collapses within the same segment).\n   - `splitSegment(segIdx, axis)`: splits a cube into 2 connected cubes along X/Y/Z, preserving neighbor links and interpolating UVs/lights cleanly.\n   - `disconnectSide(segIdx, sideIdx)`: breaks a portal connection back into solid walls.\n   - `validateGeometry()`: returns list of non-convex / inverted / zero-volume segments so the viewport highlights them live in red tint and the inspector checklist shows `0 Inverted Cubes`.\n2. Interactive 3D Transform Gizmo in `rebweb-editor/web/editor_gl.js`, `editor_pick.js`, and `editor.js`:\n   - Draw a crisp 3D X (red) / Y (green) / Z (blue) axis gizmo at the selection centroid when Move (`W`), Rotate (`E`), or Scale (`R`) is active.\n   - Ray-pick gizmo handles so dragging an axis constrains movement/rotation/scaling to that axis (with grid snap applied), plus numeric X/Y/Z nudge inputs in the Inspector.\n   - Add `Join Sides` (`J` — click first open face, click second open face to weld/link), `Split Cube`, and `Disconnect Side` controls in the tool rail & contextual Inspector.\n   - Highlight any invalid/concave cubes with a translucent red warning tint in the WebGL2 viewport.\n3. Tests: expand `rebweb-editor/web/map_model_test.js` (Move/Rotate/Scale + grid snap, Join Sides loop-closing & round-trip export, Join Points, Split Cube, convexity detection) and `rebweb-editor/web/editor_camera_pick_test.js` (gizmo axis picking + constrained drag math), plus `scratch/verify_editor_layout.mjs`. Do not commit.",
+      "depends_on": [
+        "ED-02"
+      ],
+      "target_files": [
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor_pick.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/map_model_test.js",
+        "rebweb-editor/web/editor_camera_pick_test.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Users can Move, Rotate, and Scale Cubes, Sides, Edges, and Vertices using interactive 3D X/Y/Z axis gizmos (with Grid Snap) or Inspector inputs, with full Undo/Redo.",
+        "Join Sides cleanly welds two open faces into a connected loop without twisting, Split Cube divides a cube while maintaining neighbor links, and Join Points merges vertices safely.",
+        "Inverted/concave cubes are detected live, tinted red in the 3D viewport, and counted in the Mission checklist.",
+        "All Node unit tests and headless Chrome layout checks pass."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "3D gizmo ray-plane projection, cyclic vertex alignment in Join Sides, and topology-preserving cube splitting."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T20:32:25Z",
+          "finished_at": "2026-12-14T20:41:44Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-03\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 483.64,
+            "status": "DONE",
+            "summary": "Implemented undoable X/Y/Z transform gizmos and Inspector nudges with grid snapping, side and point welding, cube splitting, portal disconnection, and live red geometry warnings for D1 and D2. Splits preserve portal links and interpolate UVs and vertex lighting. Cuts through exits, attached walls, or dynamically lit faces are rejected before editing. A single vertex stays fixed when rotated or scaled around its own centroid. Both required checks passed.",
+            "files_changed": [
+              "rebweb-editor/web/map_model.js",
+              "rebweb-editor/web/editor_gl.js",
+              "rebweb-editor/web/editor_pick.js",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/map_model_test.js",
+              "rebweb-editor/web/editor_camera_pick_test.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "Ran through Bash. Verified D1/D2 geometry, Undo/Redo, mission round trips, gizmo picking, and constrained drag math."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Silent headless Chrome verified layout, snapped dragging and cancellation, live warnings, split and disconnect/rejoin controls, and D1/D2 map workflows."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 70.52,
+            "verdict": "APPROVE",
+            "summary": "Independent review of ED-03 confirms all geometry sculpting operations (Move/Rotate/Scale with Grid Snap, Join Sides, Join Points, Split Cube with lateral portal propagation and UV/light interpolation, Disconnect Side, and live convexity validation), interactive 3D X/Y/Z transform gizmos, Inspector nudge/topology controls, and red viewport warnings are cleanly implemented with full Undo/Redo and D1/D2 parity. All unit tests and silent headless Chrome verification checks pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "Users can Move, Rotate, and Scale Cubes, Sides, Edges, and Vertices using interactive 3D X/Y/Z axis gizmos (with Grid Snap) or Inspector inputs, with full Undo/Redo.",
+                "evidence": "Verified in rebweb-editor/web/map_model.js (transformSelection, transformedVertices with move/rotate/scale, centroid pivot, grid snap, 16.16 bounds check, and undo snapshots), rebweb-editor/web/editor_pick.js (transformGizmo, pickGizmo, gizmoDelta with axis/ring picking and edge-on tangent fallback), rebweb-editor/web/editor_gl.js (X red / Y green / Z blue gizmo handles, arrowheads, scale tips, rotation rings), and rebweb-editor/web/editor.js (W/E/R modes, live drag preview, pointercancel/Escape revert, Inspector X/Y/Z nudge form, Undo/Redo). Covered by map_model_test.js, editor_camera_pick_test.js, and verify_editor_layout.mjs (all passed).",
+                "passed": true
+              },
+              {
+                "criterion": "Join Sides cleanly welds two open faces into a connected loop without twisting, Split Cube divides a cube while maintaining neighbor links, and Join Points merges vertices safely.",
+                "evidence": "Verified in rebweb-editor/web/map_model.js: joinSides finds minimum-distance opposite-winding alignment and welds/links reciprocally; joinPoints merges vertices across segments while rejecting intra-cube collapses; splitSegment propagates cuts across lateral portals, interpolates midpoints and UVLs, preserves neighbor/object/trigger/wall links, and validates convexity/limits; disconnectSide breaks portal links cleanly. Exposed in tool rail & Inspector (including J shortcut) in index.html and editor.js. Verified for both D1 and D2 with writeLevel/parseLevel round-trips in map_model_test.js and UI flow in verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "Inverted/concave cubes are detected live, tinted red in the 3D viewport, and counted in the Mission checklist.",
+                "evidence": "Verified in rebweb-editor/web/map_model.js (checkConvexity, validateGeometry), rebweb-editor/web/editor_gl.js (blended translucent red 'warning' batch rendered for invalid segment faces), and rebweb-editor/web/editor.js (refresh computes validateGeometry() on preview or mine, updates renderer warning set and checklist 'N Inverted Cubes' item). Verified in map_model_test.js and headless Chrome verify_editor_layout.mjs (negative scale triggers '1 Inverted Cubes' and 36 warning vertices; undo restores '0 Inverted Cubes' and 0 warning vertices).",
+                "passed": true
+              },
+              {
+                "criterion": "All Node unit tests and headless Chrome layout checks pass.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/ED-03/attempt_1/verify.log) confirms exit 0 for both 'node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js' (0.18s) and 'node scratch/verify_editor_layout.mjs' (4.61s) with zero console/runtime errors.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 4.78,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-03\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.18,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 4.61,
+                "tail": "Editor layout, snapped gizmo drag, geometry warnings, topology controls, history and D1/D2 map workflows passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 559.62
+    },
+    {
+      "id": "ED-04",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor Objects, Special Segments & Full-Screen Solo-Anarchy WASM Playtest",
+      "description": "Complete Phase 1 of `rebweb-editor/` so a user can populate a D1/D2 multiplayer map and click Playtest to fly it immediately in full-screen solo anarchy right inside the editor page (user design, 2026-12-14):\n1. Objects & Special Segments (`rebweb-editor/web/map_model.js`, `editor_gl.js`, `editor.js`, `index.html`):\n   - **Special Segment tagging** in the Cube Inspector: `None`, `Energy Center (Fuelcen)`, `Repair Center`, `Reactor (Controlcen)`, and (for D2) `Goal Blue` & `Goal Red` — color-coded in the 3D viewport.\n   - **Object placement & editing** (Object mode `5` or 'Add Object in Selected Cube' button): place, move (via 3D gizmo, auto-updating containing `segnum`), rotate (yaw/pitch/roll + 'Face Open Space' helper), and delete:\n     - **Player Starts** (Player 0..7 — auto-assigns next unused slot, shows numbered cyan/green ship marker + forward arrow).\n     - **Reactor / Control Center** (red marker).\n     - **Powerups** (grouped dropdown using `map_parser.js` D1/D2 tables: Primary weapons, Secondary weapons, Shields/Energy/Ammo, Cloak/Invuln/Specials, and D2 Blue/Red Flags).\n   - Live **Mission Checklist** in Inspector: Player Starts count (`N/8`), Reactor present (`1`), Inverted Cubes (`0`), and Mission Name + `Anarchy-only` toggle.\n2. **Full-Screen Solo-Anarchy WASM Playtest** (`rebweb-editor/web/editor.js`, `index.html`, `editor.css`, `rebweb-editor/internal/server/server.go`):\n   - Clicking **Playtest** validates the level (must have at least 1 Player Start; warns if 0 starts or inverted cubes), builds the `.hog` + `.msn`/`.mn2` in memory via `map_writer.js`, and **replaces the entire editor screen** with a full-screen WASM game canvas (NOT a separate tab/window!).\n   - Loads D1 or D2 game data from `rebweb-editor`'s local `/game/` (WASM from `build-wasm/`) and `/shareware/` (or configured local retail data dir), mounts the unsaved playtest `.hog` + `.msn`/`.mn2` into Emscripten `/missions/`, and launches D1X or D2X directly into solo anarchy on that map using its player spawns.\n   - Provides a clean **Back to Editor** exit path (when quitting the game or clicking a subtle top-right 'Back to Editor' button) that tears down the WASM instance cleanly and restores the exact editor view and unsaved level state untouched.\n3. Verification:\n   - Go tests (`cd rebweb-editor && go test -race -count=1 ./...`) and Node tests (`rebweb-editor/web/map_model_test.js` + `editor_camera_pick_test.js`) covering object placement/move/orient/delete, special segments, mission checklist, and `.hog` export with 8 starts + reactor + powerups.\n   - Headless Chrome check (`scratch/verify_editor_layout.mjs`, loopback 127.0.0.1, muted, pointer-lock/fullscreen stubbed) verifying the editor UI + full-screen Playtest overlay mount/unmount cleanly. Do not commit.",
+      "depends_on": [
+        "ED-03"
+      ],
+      "target_files": [
+        "rebweb-editor/internal/server/server.go",
+        "rebweb-editor/internal/server/server_test.go",
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/map_writer.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/map_model_test.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Users can tag special segments (Fuelcen, Repaircen, Controlcen, D2 Goal Blue/Red) and place/move/rotate/delete Player Starts (1-8), Reactor, and D1/D2 Powerups with clear 3D viewport markers and a live Mission checklist.",
+        "Clicking Playtest builds the level in memory and replaces the full screen with a solo-anarchy WASM session on the user's map (not a separate window/tab), and exiting returns cleanly to the intact editor state.",
+        "Exported D1 and D2 .hog + .msn/.mn2 missions with 8 starts, reactor, and powerups round-trip cleanly and are publishable to dxx-gateway's missions_dir.",
+        "Go tests (-race), gofmt, Node unit tests, and headless Chrome layout checks all pass."
+      ],
+      "verification_commands": [
+        "cd rebweb-editor && go test -race -count=1 ./...",
+        "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Integrates rebweb-editor level export with full-screen WASM Emscripten boot/teardown and local server asset serving."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T20:41:44Z",
+          "finished_at": "2026-12-14T20:57:51Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 884.58,
+            "status": "DONE",
+            "summary": "Implemented special-segment tagging, object placement and editing, a live mission checklist, and full-page solo-anarchy playtests for D1 and D2. Headless Chrome verified that Back to Editor and in-game quit restore the unsaved editor state. Eight-start missions with reactors and powerups round-tripped and published successfully. Playtest uses local shareware by default and accepts retail directories through -d1-retail-dir and -d2-retail-dir.",
+            "files_changed": [
+              "common/main/net_udp.h",
+              "similar/main/inferno.cpp",
+              "similar/main/net_udp.cpp",
+              "rebweb-editor/cmd/rebweb-editor/main.go",
+              "rebweb-editor/internal/server/server.go",
+              "rebweb-editor/internal/server/server_test.go",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/editor_camera_pick_test.js",
+              "rebweb-editor/web/editor_gl.js",
+              "rebweb-editor/web/editor_pick.js",
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/map_model.js",
+              "rebweb-editor/web/map_model_test.js",
+              "rebweb-editor/web/map_writer.js",
+              "rebweb-editor/web/playtest.html",
+              "rebweb-editor/web/playtest.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Passed the race suite, including playtest asset routing and retail fallback."
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "All Go files are formatted."
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "Passed object editing, gizmo picking, special-segment, checklist, and eight-start mission round-trip checks."
+              },
+              {
+                "command": "scons -Q -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 adlmidi=static builddir=build-wasm",
+                "passed": true,
+                "notes": "Rebuilt both WASM engines without compiler warnings."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Passed with shareware and again with both configured retail datasets. Muted headless Chrome on loopback verified full-page gameplay, both exit paths, and restoration of unsaved edits with pointer lock and fullscreen stubbed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 71.4,
+            "verdict": "APPROVE",
+            "summary": "ED-04 cleanly implements special-segment tagging, full object placement/editing with 3D viewport markers and live mission checklist, D1/D2 8-start mission round-tripping/publishing, and an isolated full-screen solo-anarchy WASM playtest overlay with clean teardown and state preservation. Go server asset routing properly enforces loopback, same-origin, and regular-file allowlists, C++ solo-anarchy hooks are scoped strictly to __EMSCRIPTEN__ playtest mode, and all verification suites pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "Users can tag special segments (Fuelcen, Repaircen, Controlcen, D2 Goal Blue/Red) and place/move/rotate/delete Player Starts (1-8), Reactor, and D1/D2 Powerups with clear 3D viewport markers and a live Mission checklist.",
+                "evidence": "Verified in rebweb-editor/web/map_model.js (SPECIALS, setSegmentSpecial, addObject, moveObject, orientObject, faceOpenSpace, deleteObject, checklist), rebweb-editor/web/editor_gl.js (color-coded special segments, cyan/green ship+arrow markers for player starts, red reactor marker, powerup markers), rebweb-editor/web/editor.js (grouped D1/D2 powerup dropdown via map_parser.js, #object-labels numbering, live #checklist, 3D gizmo move/rotate + yaw/pitch/roll form), and unit/browser tests in map_model_test.js, editor_camera_pick_test.js, and scratch/verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "Clicking Playtest builds the level in memory and replaces the full screen with a solo-anarchy WASM session on the user's map (not a separate window/tab), and exiting returns cleanly to the intact editor state.",
+                "evidence": "Verified in rebweb-editor/web/editor.js (startPlaytest/endPlaytest with fixed full-viewport #playtest-overlay iframe and inert editor surfaces), rebweb-editor/web/playtest.js (in-memory /missions/editorpt.hog + .msn/.mn2 mount and clean iframe teardown), rebweb-editor/internal/server/server.go (/api/playtest/{game} with /retail/ allowlist and /shareware/ fallback), similar/main/inferno.cpp & similar/main/net_udp.cpp (Module.dxxEditorPlaytest -> net_udp_start_solo_anarchy), and scratch/verify_editor_layout.mjs confirming both D1 and D2 enter gameplay and restore unsaved editor state via Back to Editor and in-game Abort Game.",
+                "passed": true
+              },
+              {
+                "criterion": "Exported D1 and D2 .hog + .msn/.mn2 missions with 8 starts, reactor, and powerups round-trip cleanly and are publishable to dxx-gateway's missions_dir.",
+                "evidence": "Verified in rebweb-editor/web/map_writer.js (writeMission sorting numbered player starts 0..7 in file order), rebweb-editor/web/map_model_test.js (D1 and D2 round-trip with 8 starts, reactor, special segments, and powerups with zero parser warnings), and scratch/verify_editor_layout.mjs (saving and publishing 8-start D1 and D2 maps to missionsDir and verifying byte-identical .hog + .msn/.mn2).",
+                "passed": true
+              },
+              {
+                "criterion": "Go tests (-race), gofmt, Node unit tests, and headless Chrome layout checks all pass.",
+                "evidence": "All four orchestrator verification commands exited 0 in orchestrator/runs/ED-04/attempt_1/verify.log: go test -race -count=1 ./... (2.8s), gofmt -l . (empty), map_model_test.js + editor_camera_pick_test.js (0.18s), and scratch/verify_editor_layout.mjs (7.14s).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "In map_model.js faceOpenSpace(), if an object is positioned at the exact center of the sole open portal face, sub(portalCenter, pos) is the zero vector and unit() would produce NaN components.",
+                "file": "rebweb-editor/web/map_model.js",
+                "required_fix": "Guard against a zero-length target vector in faceOpenSpace() (e.g., fall back to the face normal or skip zero-length candidates).",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 10.17,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 2.8,
+                "tail": "?   \tgithub.com/dxx-rebirth/rebweb-editor/cmd/rebweb-editor\t[no test files]\nok  \tgithub.com/dxx-rebirth/rebweb-editor/internal/server\t1.490s"
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.06,
+                "tail": ""
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.18,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 7.14,
+                "tail": "Editor layout, geometry, object editing, D1/D2 map publication and full-screen WASM playtests passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 966.84
+    },
+    {
+      "id": "ED-04b",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor Polish: Fix Playtest Keyboard Focus, Always-On Ctrl+S Save Modal, and Square DescentSmall Buttons",
+      "description": "Three smoke-test fixes (user, 2026-12-14):\n1. Playtest keyboard events not working:\n   - `rebweb-editor/web/editor.js` (~847) explicitly calls `$('back-to-editor').focus({preventScroll: true})` when opening `#playtest-overlay`, keeping keyboard focus trapped on the parent document's Back button instead of the playtest `<iframe>`.\n   - `contrib/emscripten/pre.js` (~1173) and Emscripten SDL2 require keyboard events to target `Module.canvas` (`event.target === canvas`) inside the iframe. `rebweb-editor/web/playtest.js` never calls `window.focus()` when focusing `canvas`, never focuses on `onRuntimeInitialized`, never sets `keyboardListeningElement: canvas`, and has no `pointerdown`/`mousedown`/`click` listener on `canvas` to call `window.focus(); canvas.focus({preventScroll: true})` when the player clicks into the game.\n   - Fix: in `editor.js`, focus the iframe (`frame.focus({preventScroll: true})` and `frame.contentWindow?.focus()`) on launch and `frame.onload` instead of `$('back-to-editor')`. In `playtest.js`, add `focusCanvas()` (`window.focus(); canvas.focus({preventScroll: true});`), set `keyboardListeningElement: canvas` on `window.Module`, and call `focusCanvas()` on startup, in `onRuntimeInitialized`, when `dxxGameplayActive` becomes true, on `window` `focus`, and on `pointerdown`/`mousedown`/`click` on `canvas`.\n2. `Ctrl+S` save shortcut:\n   - In `rebweb-editor/web/editor.js` (~591): `Ctrl+S` was skipped when `camera.mode === 'ship' && target === canvas && ctrlKey`, letting the browser intercept `Ctrl+S` instead of saving the map. Always intercept `(ctrlKey || metaKey) && code === 'KeyS'` (with `event.preventDefault()`) in both Orbit and Ship Fly modes.\n   - When `slug` is unknown and `Ctrl+S` (or Save) opens the Maps/Save dialog (`showMaps()`), focus `$('slug')` immediately (and select its contents) so the user can type a name and hit Enter right away.\n3. Square `DescentSmall` buttons (`rebweb-editor/web/editor.css`):\n   - Declare `@font-face { font-family: 'DescentSmall'; src: url('/assets/fonts/DescentSmall.ttf') format('truetype'); font-display: swap; }` (already served at `/assets/fonts/DescentSmall.ttf` by `rebweb-editor/internal/server/server.go`).\n   - Style all UI buttons (`button`) with `font-family: 'DescentSmall', Noto, system-ui, sans-serif;` and `border-radius: 0;` (square corners, no rounded corners; also remove `border-radius` on `kbd` badges inside buttons so they look crisp and square; keep `#gizmo button` axis handles clean — or square `border-radius: 0` if consistent across every `<button>`). Ensure button labels still fit cleanly without clipping or wrapping awkwardly.\n4. Verification: update `scratch/verify_editor_layout.mjs` (headless Chrome, loopback 127.0.0.1, muted, pointer-lock/fullscreen stubbed) to verify (a) Playtest focuses `#game-canvas` inside the iframe and receives `keydown` events (and regains focus on click after blurring to `#back-to-editor`), (b) `Ctrl+S` opens the Save modal with `#slug` focused when unsaved (even in Ship Fly mode) and saves directly once a slug is set, and (c) buttons use `DescentSmall` and `border-radius: 0px`, re-capturing `scratch/ed02-editor.png` for visual verification. Do not commit.",
+      "depends_on": [
+        "ED-04"
+      ],
+      "target_files": [
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/playtest.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Launching Playtest automatically focuses the playtest iframe and #game-canvas (not #back-to-editor), and clicking #game-canvas reclaims focus so keyboard controls always reach SDL2/Emscripten.",
+        "Ctrl+S (and Cmd+S) always saves the map in both Orbit and Ship Fly modes; if the map has no slug yet, it opens the Save/Maps modal with #slug focused.",
+        "All buttons in rebweb-editor use the DescentSmall font and square corners (border-radius: 0) with clean layout and no text clipping.",
+        "scratch/verify_editor_layout.mjs verifies Playtest keyboard focus, Ctrl+S behavior, and button styling, and passes cleanly."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused iframe/canvas focus fix in two JS files plus headless Chrome regression assertion."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T21:25:03Z",
+          "finished_at": "2026-12-14T21:31:18Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04b\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 325.9,
+            "status": "DONE",
+            "summary": "D1 and D2 playtests now focus the game canvas at launch and reclaim keyboard focus on click. Ctrl+S and Cmd+S save in Orbit and Ship Fly modes. The first save opens Maps with the slug field focused and selected. All editor buttons use square DescentSmall styling, and the refreshed screenshot was visually inspected.",
+            "files_changed": [
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/playtest.js",
+              "scratch/verify_editor_layout.mjs",
+              "scratch/ed02-editor.png"
+            ],
+            "checks_run": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "D1 and D2 mission round-trip, camera, and picking checks passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Muted, loopback-only headless Chrome verified both WASM playtests, keyboard focus recovery, save shortcuts, and button layout at three viewport widths. The run required elevated access to read the existing WASM files."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 41.11,
+            "verdict": "APPROVE",
+            "summary": "All ED-04b fixes are cleanly implemented and verified: playtest launches focus the iframe and #game-canvas with click/focus recovery and keyboardListeningElement set, Ctrl+S/Cmd+S saves in both Orbit and Ship Fly modes (opening Maps with #slug focused and selected when unsaved), and all editor buttons use DescentSmall with square corners and clean layout across viewports.",
+            "acceptance_checks": [
+              {
+                "criterion": "Launching Playtest automatically focuses the playtest iframe and #game-canvas (not #back-to-editor), and clicking #game-canvas reclaims focus so keyboard controls always reach SDL2/Emscripten.",
+                "evidence": "rebweb-editor/web/editor.js (startPlaytest, lines 829-858) focuses the iframe and its contentWindow on launch and onload instead of #back-to-editor. rebweb-editor/web/playtest.js (lines 8-15, 39-40, 76-77) sets Module.keyboardListeningElement = canvas, defines focusCanvas() calling window.focus() and canvas.focus({preventScroll: true}), and invokes it on startup, onRuntimeInitialized, dxxGameplayActive activation, window focus, and canvas pointerdown/mousedown/click. scratch/verify_editor_layout.mjs (lines 479-519) verified both D1 and D2 WASM playtests receive KeyW on launch and reclaim focus to receive KeyA after blurring to #back-to-editor and clicking #game-canvas (verify.log exit 0).",
+                "passed": true
+              },
+              {
+                "criterion": "Ctrl+S (and Cmd+S) always saves the map in both Orbit and Ship Fly modes; if the map has no slug yet, it opens the Save/Maps modal with #slug focused.",
+                "evidence": "rebweb-editor/web/editor.js (lines 591-599) intercepts (ctrlKey || metaKey) && code === 'KeyS' before camera-mode and input checks, prevents default browser save, blurs #title if active, and triggers #save. showMaps() (lines 714-723) focuses and selects #slug immediately when opening the modal. scratch/verify_editor_layout.mjs (lines 373-399, 422-426) verified Ctrl+S/Cmd+S in both Orbit (D1) and Ship Fly (D2) modes, modal #slug focus/selection when unsaved, and direct save once a slug is set (verify.log exit 0).",
+                "passed": true
+              },
+              {
+                "criterion": "All buttons in rebweb-editor use the DescentSmall font and square corners (border-radius: 0) with clean layout and no text clipping.",
+                "evidence": "rebweb-editor/web/editor.css declares @font-face 'DescentSmall' at /assets/fonts/DescentSmall.ttf (line 2), applies font-family: 'DescentSmall', Noto, system-ui, sans-serif and border-radius: 0 to button (line 20), and keeps kbd and #gizmo button square. Visual inspection of scratch/ed02-editor.png confirms crisp DescentSmall labels, square corners, and no clipping; scratch/verify_editor_layout.mjs checkButtons() verified font loading, 0px border-radius, and no scrollWidth/scrollHeight overflow at 1360x850, inside the Maps dialog, 840x560, and 640x560.",
+                "passed": true
+              },
+              {
+                "criterion": "scratch/verify_editor_layout.mjs verifies Playtest keyboard focus, Ctrl+S behavior, and button styling, and passes cleanly.",
+                "evidence": "scratch/verify_editor_layout.mjs uses muted headless Chrome on loopback 127.0.0.1 with pointer-lock/fullscreen stubbed and asserts playtest iframe/canvas focus and key delivery, Ctrl+S/Cmd+S behavior, and button font/border-radius/overflow checks. Orchestrator verify.log confirms both verification commands passed (unit tests 0.17s, verify_editor_layout.mjs 7.28s, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 7.46,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04b\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.17,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 7.28,
+                "tail": "Editor layout and button styling, keyboard saves, geometry, D1/D2 map publication and WASM playtest focus passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 375.21
+    },
+    {
+      "id": "ED-04c",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor: Top-Level Playtest Tab (No Iframe) and Persistent Session State Across Refresh/Reopen",
+      "description": "Two usability improvements from smoke testing (user, 2026-12-14):\n1. Launch Solo-Anarchy Playtest in a Dedicated Top-Level Browser Tab (No Iframe):\n   - Replace the in-page `#playtest-overlay` iframe with a top-level browser tab backed by an in-memory staging endpoint on `rebweb-editor`'s local Go server:\n   - Go server (`rebweb-editor/internal/server/server.go`, `server_test.go`): add mutex-protected bounded in-memory playtest staging (e.g. last 8 entries, size-capped): `POST /api/playtest/stage` accepts JSON `{game, hogName, descriptorName, descriptor, hog (base64)}` (validated for `d1`/`d2` and safe filenames), stores under a random hex ID, returns `{\"id\": \"...\"}`. `GET /api/playtest/staged/{id}` returns the staged bundle JSON (or 404). Add Go tests.\n   - Editor (`rebweb-editor/web/editor.js`, `index.html`, `editor.css`): remove `#playtest-overlay` iframe DOM/CSS. In `startPlaytest()`, validate the mine, open/reuse a named tab synchronously inside the click gesture (`const tab = window.open('about:blank', 'rebweb-playtest');`), `POST /api/playtest/stage`, and navigate `tab.location.href = '/playtest.html?id=' + encodeURIComponent(id)` (closing `tab` on error).\n   - Top-level Playtest tab (`rebweb-editor/web/playtest.html`, `rebweb-editor/web/playtest.js`): read `?id=` from `location.search`, fetch `/api/playtest/staged/{id}` and `/api/playtest/{game}`, boot the WASM engine directly in the top-level document with native keyboard/mouse/pointer-lock handling, show a loading status while booting, a subtle `'Click to capture mouse (Alt+Enter for Fullscreen)'` hint when unlocked during gameplay (`dxxOnFocusChange` / `dxxOnPointerLockChange`), and a clean ended message on exit.\n2. Persist Editor Session State Across Refresh / Reopen (`rebweb-editor/web/editor.js`, `editor_camera.js`):\n   - Persist the editor session to `localStorage` (e.g. key `rebweb-editor.session.v1`, debounced on edits/camera moves + flushed on `pagehide`/`beforeunload`): current `slug`, serialized `mine` state (including unsaved edits and `dirty` flag), camera state (Orbit vs Ship Fly mode, orbit target/yaw/pitch/distance, ship position/orientation), view settings (`Shaded` vs `Wireframe`, `Grid Snap`), active selection mode (`mode`), active transform tool (`transform`), and current selection.\n   - On page load, restore the persisted session cleanly (clamping/validating selection indices, falling back safely to `createStarterMine('d2')` if storage is empty, corrupt, or quota-exceeded).\n   - Keep `New D1` / `New D2` / `Open` updating persisted state immediately.\n3. Verification: update `scratch/verify_editor_layout.mjs` (headless Chrome, loopback 127.0.0.1, muted, pointer-lock/fullscreen stubbed) to verify (a) Playtest staging + opening `/playtest.html?id=...` as a top-level page with `#game-canvas` focused and receiving keyboard input (and no `#playtest-overlay` iframe in the editor), and (b) modifying the mine, switching to Wireframe + Grid Snap + moving the camera, reloading `/`, and confirming the same map, camera position/orientation, wireframe setting, and grid snap are restored. Do not commit.",
+      "depends_on": [
+        "ED-04b"
+      ],
+      "target_files": [
+        "rebweb-editor/internal/server/server.go",
+        "rebweb-editor/internal/server/server_test.go",
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/editor_camera.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/playtest.html",
+        "rebweb-editor/web/playtest.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Clicking Playtest stages the current unsaved mine via POST /api/playtest/stage and opens /playtest.html?id=... in a dedicated top-level browser tab (no iframe in the editor).",
+        "The top-level playtest tab boots the D1/D2 WASM engine directly with native top-level keyboard focus, mouse capture/pointer lock, and a clear 'Click to capture mouse' hint when unlocked.",
+        "Refreshing or reopening the editor restores the exact previous state: loaded map (including unsaved edits and slug), camera mode/position/orientation, Shaded vs Wireframe view, Grid Snap, and selection/tool mode.",
+        "Go tests (-race), gofmt, Node tests, and headless Chrome verification all pass cleanly."
+      ],
+      "verification_commands": [
+        "cd rebweb-editor && go test -race -count=1 ./...",
+        "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Small in-memory Go staging endpoint + converting playtest.html from iframe to top-level tab."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T21:42:23Z",
+          "finished_at": "2026-12-14T21:53:12Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04c\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 580.73,
+            "status": "DONE",
+            "summary": "D1 and D2 playtests now stage the current unsaved mine in a bounded in-memory cache and launch directly in a reusable top-level tab. The editor restores the map, slug, unsaved edits, camera, view settings, selection, and active tool after reload. No commit was created.",
+            "files_changed": [
+              "rebweb-editor/internal/server/server.go",
+              "rebweb-editor/internal/server/server_test.go",
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor_camera.js",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/map_model.js",
+              "rebweb-editor/web/playtest.html",
+              "rebweb-editor/web/playtest.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Passed with a temporary Go cache because the default cache was inaccessible."
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "No formatting changes required."
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "D1 and D2 model, mission round-trip, camera, and picking tests passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Muted loopback Chrome booted both WASM builds and verified tab reuse, canvas keyboard input, stubbed pointer lock, the end message, and reload persistence in Orbit and Ship Fly modes."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 55.91,
+            "verdict": "APPROVE",
+            "summary": "All acceptance criteria for ED-04c are met for both D1 and D2. The Go server adds mutex-protected, bounded, validated playtest staging endpoints; the editor removes the iframe overlay and launches playtests in a reusable top-level tab; playtest.html/playtest.js boot WASM directly with canvas focus, pointer-lock capture hints, and clean exit handling; and editor session persistence cleanly saves, validates, and restores full map, camera, view, and tool state across reloads. All Go, Node, and headless Chrome checks passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "Clicking Playtest stages the current unsaved mine via POST /api/playtest/stage and opens /playtest.html?id=... in a dedicated top-level browser tab (no iframe in the editor).",
+                "evidence": "rebweb-editor/internal/server/server.go implements mutex-protected bounded POST /api/playtest/stage and GET /api/playtest/staged/{id} with game/filename/HOG validation and random 32-hex IDs; rebweb-editor/web/editor.js startPlaytest() validates the mine, opens/reuses named tab 'rebweb-playtest' synchronously in the click gesture, stages via POST /api/playtest/stage, navigates to /playtest.html?id=..., and closes the tab on error; #playtest-overlay and iframe are removed from index.html, editor.css, and editor.js. Verified by TestPlaytestStaging and scratch/verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "The top-level playtest tab boots the D1/D2 WASM engine directly with native top-level keyboard focus, mouse capture/pointer lock, and a clear 'Click to capture mouse' hint when unlocked.",
+                "evidence": "rebweb-editor/web/playtest.html and playtest.js fetch /api/playtest/staged/{id} and /api/playtest/{game}, boot the WASM engine in the top-level document with #game-canvas focused (on load, focus, pointer/click, runtime init, and gameplay start), wire dxxOnFocusChange and dxxOnPointerLockChange to toggle '#capture-hint' ('Click to capture mouse (Alt+Enter for Fullscreen)'), and show a clean ended status on exit. Verified for both D1 and D2 in scratch/verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "Refreshing or reopening the editor restores the exact previous state: loaded map (including unsaved edits and slug), camera mode/position/orientation, Shaded vs Wireframe view, Grid Snap, and selection/tool mode.",
+                "evidence": "rebweb-editor/web/editor.js persists slug, Mine.sessionState() (including unsaved edits and dirty flag), Camera.sessionState() (Orbit and Ship Fly), display, grid, viewLabel, mode, transform, and selection under localStorage key 'rebweb-editor.session.v1' (debounced on edits/camera moves, flushed on pagehide/beforeunload and on New D1/New D2/Open/Save/Delete), with strict validation and safe fallback to createStarterMine('d2') in Mine.fromSession, Camera.fromSession, and restoreSelection. Verified across Page.reload for both Orbit (D1) and Ship Fly (D2) in scratch/verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "Go tests (-race), gofmt, Node tests, and headless Chrome verification all pass cleanly.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/ED-04c/attempt_1/verify.log) confirms PASS on all four commands: go test -race -count=1 ./... (3.01s), gofmt -l . (0.06s), map_model_test.js && editor_camera_pick_test.js (0.16s), and muted loopback headless Chrome verify_editor_layout.mjs with pointer-lock/fullscreen stubbed (8.4s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 11.63,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04c\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.01,
+                "tail": "?   \tgithub.com/dxx-rebirth/rebweb-editor/cmd/rebweb-editor\t[no test files]\nok  \tgithub.com/dxx-rebirth/rebweb-editor/internal/server\t1.465s"
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.06,
+                "tail": ""
+              },
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.16,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 8.4,
+                "tail": "Editor layout and button styling, keyboard saves, geometry, D1/D2 map publication, session restore and top-level WASM playtest focus passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 648.96
+    },
+    {
+      "id": "ED-04d",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor: Fix Playtest Ship Controls (WASD+Mouse + Solo-Anarchy Init) and Hide Cursor While Rotating in Ship Fly Mode",
+      "description": "Two smoke-test fixes (user, 2026-12-14):\n1. Playtest ship controls not working (only Escape works):\n   - `similar/main/playsave.cpp` (~1514-1527, `read_web_pilot_plx()`): when `-pilot Playtest` has no `.plx` file yet (`!PHYSFS_exists(filename.data())`), `read_web_pilot_plx()` returned early *before* calling `apply_web_player_settings()` and `kc_set_controls()`. As a result, `Module.dxxSettings` (WASD + mouse controls) was never applied on fresh pilots!\n   - `rebweb-editor/web/playtest.js` never loaded `gateway/web/play/settings.js` and never set `Module.dxxSettings = DxxSettings.toEngine(DxxSettings.defaults(game), game)` on `window.Module`, leaving Playtest with 1995 keyboard-only non-WASD defaults (no W/S/D, no mouse control).\n   - `similar/main/net_udp.cpp` (`net_udp_start_solo_anarchy()`, ~6682): bypassed `DoMenu()` / `StartNewGame()` without calling `InitPlayerObject()`, `multi_new_game()`, or `init_player_stats_game(0)`, and left `Netgame.MouselookFlags` at 0 — verify `ConsoleObject->control_source == object::control_type::flying`, `Player_dead_state == player_dead_state::no`, `PlayerCfg.ControlType` has `CONTROL_USING_MOUSE`, and ship physics/controls actually respond to WASD + mouse + fire in solo anarchy!\n   - Fix:\n     - In `similar/main/playsave.cpp` (`read_web_pilot_plx()`): always call `apply_web_player_settings()` and `kc_set_controls()` after `new_player_config()` even when no `.plx` file exists on disk (and if `.plx` exists, read it first then apply web settings and `kc_set_controls()`).\n     - In `similar/main/net_udp.cpp` (`net_udp_start_solo_anarchy()`): properly initialize the player object & solo anarchy state (`InitPlayerObject()`, `multi_new_game()`, `init_player_stats_game(0)`, `Netgame.MouselookFlags` / `PitchLockFlags` as appropriate) so the ship spawns alive, flyable, and responsive to all keyboard & mouse controls in both D1 and D2.\n     - In `rebweb-editor/internal/server/server.go`: expose `/play/settings.js` alongside `map_parser.js`, `shareware.js`, `zip.js`.\n     - In `rebweb-editor/web/playtest.html` & `playtest.js`: load `/play/settings.js`, take `DxxSettings.defaults(game)` with `graphics.cockpit = 2` (Status Bar / statusline mode) and `audio.musicVolume = 0` (`audio.musicType = 0`, plus `-nomusic` in `arguments`), and pass `dxxSettings: window.DxxSettings.toEngine(settings, game)` on `window.Module` so Playtest always starts in Status Bar mode with music off and modern WASD + mouse controls.\n2. Hide mouse cursor while rotating camera in Ship Fly mode (`rebweb-editor/web/editor.js`, `rebweb-editor/web/editor.css`):\n   - While `camera.mode === 'ship'` and the user holds the mouse button on `#viewport` to rotate the camera, add a `.ship-looking` class (e.g. on `document.body` / `#viewport`) with `cursor: none !important;` so the cursor hides cleanly during rotation (without triggering intrusive browser pointer-lock toast banners) and restores immediately on `pointerup`, `pointercancel`, `blur`, or switching camera modes.\n3. Verification: rebuild both D1 and D2 WASM engines (`build-wasm`) and update `scratch/verify_editor_layout.mjs` (headless Chrome, loopback 127.0.0.1, muted, pointer-lock/fullscreen stubbed) to verify (a) in `/playtest.html?id=...` the engine enters gameplay AND actually responds to flight controls (e.g. holding `KeyW` moves the ship), and (b) holding mouse down on `#viewport` in Ship Fly mode hides the cursor (`cursor: none`) and releasing restores it. Do not commit.",
+      "depends_on": [
+        "ED-04c"
+      ],
+      "target_files": [
+        "similar/main/playsave.cpp",
+        "similar/main/net_udp.cpp",
+        "rebweb-editor/internal/server/server.go",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/playtest.html",
+        "rebweb-editor/web/playtest.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "read_web_pilot_plx() applies Module.dxxSettings and calls kc_set_controls() even when no .plx file exists yet for a fresh pilot.",
+        "net_udp_start_solo_anarchy() initializes the player object and solo-anarchy game state cleanly so the ship is alive and controllable in both D1 and D2.",
+        "playtest.html/playtest.js load /play/settings.js and pass modern WASD + mouse defaults with Status Bar cockpit (cockpit=2) and music off (musicVolume=0 / -nomusic) via Module.dxxSettings.",
+        "Holding mouse to rotate the camera in Ship Fly mode hides the cursor (cursor: none) and restores it immediately on release/blur.",
+        "D1 and D2 WASM builds, rebweb-editor Go tests (-race), gofmt, Node tests, and headless Chrome Playtest verification all pass."
+      ],
+      "verification_commands": [
+        "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+        "cd rebweb-editor && go test -race -count=1 ./...",
+        "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "smart",
+        "reviewer": "smart",
+        "rationale": "Fixes WASM pilot control initialization in playsave.cpp and solo-anarchy startup in net_udp.cpp, plus WASM rebuild and headless gameplay verification."
+      },
+      "review": "full",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T22:10:04Z",
+          "finished_at": "2026-12-14T22:21:22Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 678.1,
+            "status": "BLOCKED",
+            "summary": "Implemented ED-04d for D1 and D2. Fresh Playtest pilots load WASD and mouse defaults, solo anarchy initializes a flyable ship, and Ship Fly hides the cursor during rotation and restores it when the drag ends. Both WASM builds and all required verification passed. Muted headless Chrome confirmed forward thrust, mouse steering, and primary fire with both shareware and retail data.",
+            "files_changed": [
+              "similar/main/playsave.cpp",
+              "similar/main/net_udp.cpp",
+              "rebweb-editor/internal/server/server.go",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/playtest.html",
+              "rebweb-editor/web/playtest.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Rebuilt both WASM engines outside the sandbox after the sandbox denied access to the existing build outputs."
+              },
+              {
+                "command": "go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "Passed from rebweb-editor with a temporary Go cache."
+              },
+              {
+                "command": "test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "Passed from rebweb-editor."
+              },
+              {
+                "command": "timeout 60s node --test rebweb-editor/web/*_test.js gateway/web/*_test.js contrib/emscripten/test_net_transport.js",
+                "passed": true,
+                "notes": "All 11 test files passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Passed in muted, loopback-only Chrome with pointer lock and fullscreen stubbed. Passed again with local retail assets for both games."
+              },
+              {
+                "command": "taskkill.exe /PID 51056 /T /F",
+                "passed": false,
+                "notes": "Windows denied termination of the first build attempt and its child processes. Stop-Process also returned access denied."
+              }
+            ],
+            "blocked_reason": "Only process cleanup remains. Windows denied termination of the stalled first build attempt, and SCons PID 51056 and child PIDs 4340, 13840, and 18792 were still present at the final check.",
+            "error": null
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-14T22:21:49Z",
+          "note": "Stalled SCons PIDs 51056/4340/13840/18792 already exited",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T22:33:36Z",
+          "finished_at": "2026-12-14T22:36:13Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 157.14,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-14T22:36:13Z",
+          "finished_at": "2026-12-14T22:36:20Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_2",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 6.47,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "attempt": 3,
+          "started_at": "2026-12-14T22:36:20Z",
+          "finished_at": "2026-12-14T22:36:23Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_3",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 3.21,
+            "status": "ERROR",
+            "summary": "",
+            "files_changed": [],
+            "checks_run": [],
+            "blocked_reason": null,
+            "error": "codex exited with code 1 and no valid JSON result."
+          },
+          "reviewer": null
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-14T22:36:54Z",
+          "note": "Codex hit usage limit until 3:42 PM",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T23:24:44Z",
+          "finished_at": "2026-12-14T23:30:16Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 233.63,
+            "status": "DONE",
+            "summary": "Fresh D1 and D2 Playtest pilots now enter solo anarchy with WASD and mouse controls, the Status Bar cockpit, and music off. Ship Fly hides the cursor while dragging to rotate and restores it on release, cancel, blur, or camera-mode change. I retained the existing ED-04d implementation and strengthened the smoke test to check the engine settings and forward binding. No commit was created.",
+            "files_changed": [
+              "similar/main/playsave.cpp",
+              "similar/main/net_udp.cpp",
+              "rebweb-editor/internal/server/server.go",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/playtest.html",
+              "rebweb-editor/web/playtest.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "notes": "Rebuilt both WASM engines with approved access to the installed SDK after sandboxed toolchain probes stalled."
+              },
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "notes": "All editor Go tests passed with race detection."
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "notes": "All Go files passed the formatting check."
+              },
+              {
+                "command": "node --test rebweb-editor/web/map_model_test.js rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "Both editor test suites passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Muted headless Chrome verified gameplay startup, KeyW thrust, mouse steering, primary fire, and cursor restoration against both rebuilt engines. The check passed with shareware and retail data using approved access to the WASM assets."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 54.37,
+            "verdict": "APPROVE",
+            "summary": "Independent review of ED-04d confirms all acceptance criteria are met cleanly across D1 and D2. read_web_pilot_plx() now applies web settings and controls even without an existing .plx file, net_udp_start_solo_anarchy() initializes player and solo-anarchy state cleanly, playtest loads /play/settings.js with Status Bar cockpit and music off, Ship Fly hides and restores the cursor cleanly across all termination paths, and all orchestrator verification checks pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "read_web_pilot_plx() applies Module.dxxSettings and calls kc_set_controls() even when no .plx file exists yet for a fresh pilot.",
+                "evidence": "similar/main/playsave.cpp:1514-1525 initializes defaults with new_player_config(), conditionally reads the .plx only when snprintf succeeds within bounds and PHYSFS_exists(filename.data()) is true, and unconditionally calls apply_web_player_settings() and kc_set_controls() before returning.",
+                "passed": true
+              },
+              {
+                "criterion": "net_udp_start_solo_anarchy() initializes the player object and solo-anarchy game state cleanly so the ship is alive and controllable in both D1 and D2.",
+                "evidence": "similar/main/net_udp.cpp:6682-6701 calls net_udp_init() (which invokes multi_new_game()) and InitPlayerObject(), configures solo_anarchy, MouselookFlags/PitchLockFlags = MouselookMode::MPAnarchy, player roster/callsign/difficulty, net_udp_set_game_mode(), and StartNewLevel(1); level_sync(), send_data(), and send_endlevel_packet() guard solo/inactive transport. Verified in both D1 and D2 WASM engines by verify_editor_layout.mjs (idle stability, KeyW forward thrust, mouse steering, and primary fire).",
+                "passed": true
+              },
+              {
+                "criterion": "playtest.html/playtest.js load /play/settings.js and pass modern WASD + mouse defaults with Status Bar cockpit (cockpit=2) and music off (musicVolume=0 / -nomusic) via Module.dxxSettings.",
+                "evidence": "rebweb-editor/internal/server/server.go:112 serves /play/settings.js; rebweb-editor/web/playtest.html:18 loads /play/settings.js before /playtest.js; rebweb-editor/web/playtest.js:67-78,92 builds DxxSettings.defaults(game) with cockpit=2, musicVolume=0, musicType=0, sets Module.dxxSettings and Module.dxxWebSettings via DxxSettings.toEngine(), and passes -nomusic in Module.arguments. Verified for both D1 and D2 in verify_editor_layout.mjs:693-697.",
+                "passed": true
+              },
+              {
+                "criterion": "Holding mouse to rotate the camera in Ship Fly mode hides the cursor (cursor: none) and restores it immediately on release/blur.",
+                "evidence": "rebweb-editor/web/editor.css:70 defines #viewport.ship-looking { cursor: none !important; }; rebweb-editor/web/editor.js toggles ship-looking on pointerdown when camera.mode === 'ship' (line 588) and removes it on pointerup (line 636), pointercancel/lostpointercapture/window blur via cancelDrag() (lines 654, 662-663, 735), and camera mode switch/cancel via cancelInteraction() (lines 400, 486). Verified in verify_editor_layout.mjs:312-328 across pointerup, pointercancel, blur, and camera toggle.",
+                "passed": true
+              },
+              {
+                "criterion": "D1 and D2 WASM builds, rebweb-editor Go tests (-race), gofmt, Node tests, and headless Chrome Playtest verification all pass.",
+                "evidence": "Orchestrator verify.log confirms exit 0 for scons Emscripten D1+D2 build (30.63s), go test -race -count=1 ./... (3.12s), gofmt check (0.06s), and silent headless Chrome loopback verification node scratch/verify_editor_layout.mjs (9.05s) covering both D1 and D2 WASM flight controls and Ship Fly cursor behavior.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 42.87,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04d\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "scons -j8 host_platform=emscripten sdl2=1 opengles=1 use_udp=1 lto=0 builddir=build-wasm",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 30.63,
+                "tail": "D2X-Rebirth.2: CXX: 'C:/progs/emsdk/upstream/emscripten/em++.bat'\nD2X-Rebirth.2: CPPDEFINES: deque([('PHYSFS_DEPRECATED', ''), ('DXX_USE_SHAREPATH', 0), ('DXX_DEDICATED', 0), ('NDEBUG',), ('RELEASE',), ('DXX_BUILD_DESCENT', 2), ('__STDC_FORMAT_MACROS',)])\nD2X-Rebirth.2: CPPPATH: ['C:/progs/dxx-rebirth-dedicated/build-wasm/adlmidi-install/include', 'C:/progs/dxx-rebirth-dedicated/build-wasm/physfs-install/include', 'common/include', 'common/main', '.', 'build-wasm/', 'd2x-rebirth/main']\nD2X-Rebirth.2: CPPFLAGS: []\nD2X-Rebirth.2: CXXFLAGS: ['-g', '-O2', '-ftabstop=4', '-Wall', '-Wformat=2', '-Wextra', '-Wmissing-braces', '-Wmissing-include-dirs', '-Wuninitialized', '-Wundef', '-Wpointer-arith', '-Wcast-qual', '-Wmissing-declarations', '-Wvla', '-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-include', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h', '-funsigned-char', '-fno-lto', '-std=gnu++23', '-Werror=unused', '-Wno-unused-lambda-capture', '-Wno-gnu-string-literal-operator-template', '-Wno-braced-scalar-init', '-fvisibility=hidden', '-Wsuggest-override', '-Wold-style-cast', '-Wredundant-decls']\nD2X-Rebirth.2: LIBS: ['ADLMIDI', 'png', 'physfs', 'SDL2', 'm']\nD2X-Rebirth.2: LINKFLAGS: ['-sUSE_SDL=2', '-sUSE_SDL_MIXER=2', '-sUSE_LIBPNG=1', '-sUSE_ZLIB=1', '-sUSE_SDL_IMAGE=2', '-sSDL2_IMAGE_FORMATS=pcx', '-fexceptions', '-sDISABLE_EXCEPTION_CATCHING=0', '-Wno-limited-postlink-optimizations', '-sMIN_WEBGL_VERSION=1', '-sMAX_WEBGL_VERSION=1', '-sALLOW_MEMORY_GROWTH=1', '-sASYNCIFY', '-sASYNCIFY_STACK_SIZE=262144', '-sSTACK_SIZE=1048576', '-lidbfs.js', '-sFORCE_FILESYSTEM=1', '-sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap', '--pre-js', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js', '--js-library', 'C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js']\nD2X-Rebirth.2: $CCACHE_PREFIX: None\nD2X-Rebirth.2: $DISTCC_HOSTS: None\nscons: done reading SConscript files.\nscons: Building targets ...\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/endlevel.cpp -o build-wasm/similar/main/d1x-rebirth.endlevel.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/game.cpp -o build-wasm/similar/main/d1x-rebirth.game.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/gameseq.cpp -o build-wasm/similar/main/d1x-rebirth.gameseq.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/kmatrix.cpp -o build-wasm/similar/main/d1x-rebirth.kmatrix.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/menu.cpp -o build-wasm/similar/main/d1x-rebirth.menu.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/switch.cpp -o build-wasm/similar/main/d1x-rebirth.switch.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/misc/args.cpp -o build-wasm/similar/misc/d1x-rebirth.args.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -DDXX_git_commit -DDXX_git_describe -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/inferno.cpp -o build-wasm/similar/main/d1x-rebirth.inferno.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/playsave.cpp -o build-wasm/similar/main/d1x-rebirth.playsave.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/multi.cpp -o build-wasm/similar/main/d1x-rebirth.multi.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/multibot.cpp -o build-wasm/similar/main/d1x-rebirth.multibot.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/net_anticheat.cpp -o build-wasm/similar/main/d1x-rebirth.net_anticheat.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=1 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id1x-rebirth/main similar/main/net_udp.cpp -o build-wasm/similar/main/d1x-rebirth.net_udp.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/endlevel.cpp -o build-wasm/similar/main/d2x-rebirth.endlevel.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/game.cpp -o build-wasm/similar/main/d2x-rebirth.game.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/gameseq.cpp -o build-wasm/similar/main/d2x-rebirth.gameseq.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/kmatrix.cpp -o build-wasm/similar/main/d2x-rebirth.kmatrix.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/menu.cpp -o build-wasm/similar/main/d2x-rebirth.menu.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/switch.cpp -o build-wasm/similar/main/d2x-rebirth.switch.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/misc/args.cpp -o build-wasm/similar/misc/d2x-rebirth.args.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_git_commit -DDXX_git_describe -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/inferno.cpp -o build-wasm/similar/main/d2x-rebirth.inferno.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/playsave.cpp -o build-wasm/similar/main/d2x-rebirth.playsave.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/multi.cpp -o build-wasm/similar/main/d2x-rebirth.multi.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/multibot.cpp -o build-wasm/similar/main/d2x-rebirth.multibot.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/net_anticheat.cpp -o build-wasm/similar/main/d2x-rebirth.net_anticheat.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -c -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -DPHYSFS_DEPRECATED= -DDXX_USE_SHAREPATH=0 -DDXX_DEDICATED=0 -DNDEBUG -DRELEASE -DDXX_BUILD_DESCENT=2 -D__STDC_FORMAT_MACROS -DDXX_VERSION_SEQ=0,61,0 -Ibuild-wasm/adlmidi-install/include -Ibuild-wasm/physfs-install/include -Icommon/include -Icommon/main -I. -Ibuild-wasm -Id2x-rebirth/main similar/main/net_udp.cpp -o build-wasm/similar/main/d2x-rebirth.net_udp.o\nC:/progs/emsdk/upstream/emscripten/em++.bat -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js --js-library C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d1x-rebirth.palette.o build-wasm/similar/2d/d1x-rebirth.pcx.o build-wasm/similar/3d/d1x-rebirth.interp.o build-wasm/similar/main/d1x-rebirth.ai.o build-wasm/similar/main/d1x-rebirth.aipath.o build-wasm/similar/main/d1x-rebirth.automap.o build-wasm/similar/main/d1x-rebirth.bm.o build-wasm/similar/main/d1x-rebirth.cntrlcen.o build-wasm/similar/main/d1x-rebirth.collide.o build-wasm/similar/main/d1x-rebirth.config.o build-wasm/similar/main/d1x-rebirth.console.o build-wasm/similar/main/d1x-rebirth.controls.o build-wasm/similar/main/d1x-rebirth.credits.o build-wasm/similar/main/d1x-rebirth.digiobj.o build-wasm/similar/main/d1x-rebirth.effects.o build-wasm/similar/main/d1x-rebirth.endlevel.o build-wasm/similar/main/d1x-rebirth.fireball.o build-wasm/similar/main/d1x-rebirth.fuelcen.o build-wasm/similar/main/d1x-rebirth.fvi.o build-wasm/similar/main/d1x-rebirth.game.o build-wasm/similar/main/d1x-rebirth.gamecntl.o build-wasm/common/arch/sdl/d1x-rebirth.touch_input.o build-wasm/similar/main/d1x-rebirth.gamefont.o build-wasm/similar/main/d1x-rebirth.gamemine.o build-wasm/similar/main/d1x-rebirth.gamerend.o build-wasm/similar/main/d1x-rebirth.gamesave.o build-wasm/similar/main/d1x-rebirth.gameseg.o build-wasm/similar/main/d1x-rebirth.gameseq.o build-wasm/similar/main/d1x-rebirth.gauges.o build-wasm/similar/main/d1x-rebirth.hostage.o build-wasm/similar/main/d1x-rebirth.hud.o build-wasm/similar/main/d1x-rebirth.iff.o build-wasm/similar/main/d1x-rebirth.kmatrix.o build-wasm/similar/main/d1x-rebirth.laser.o build-wasm/similar/main/d1x-rebirth.lighting.o build-wasm/similar/main/d1x-rebirth.menu.o build-wasm/similar/main/d1x-rebirth.mglobal.o build-wasm/similar/main/d1x-rebirth.mission.o build-wasm/similar/main/d1x-rebirth.morph.o build-wasm/similar/main/d1x-rebirth.net_smooth.o build-wasm/similar/main/d1x-rebirth.newdemo.o build-wasm/similar/main/d1x-rebirth.newmenu.o build-wasm/similar/main/d1x-rebirth.replay.o build-wasm/similar/main/d1x-rebirth.object.o build-wasm/similar/main/d1x-rebirth.paging.o build-wasm/similar/main/d1x-rebirth.physics.o build-wasm/similar/main/d1x-rebirth.piggy.o build-wasm/similar/main/d1x-rebirth.player.o build-wasm/similar/main/d1x-rebirth.polyobj.o build-wasm/similar/main/d1x-rebirth.powerup.o build-wasm/similar/main/d1x-rebirth.render.o build-wasm/similar/main/d1x-rebirth.robot.o build-wasm/similar/main/d1x-rebirth.scores.o build-wasm/similar/main/d1x-rebirth.segment.o build-wasm/similar/main/d1x-rebirth.slew.o build-wasm/similar/main/d1x-rebirth.songs.o build-wasm/similar/main/d1x-rebirth.state.o build-wasm/similar/main/d1x-rebirth.switch.o build-wasm/similar/main/d1x-rebirth.terrain.o build-wasm/similar/main/d1x-rebirth.texmerge.o build-wasm/similar/main/d1x-rebirth.text.o build-wasm/similar/main/d1x-rebirth.vclip.o build-wasm/similar/main/d1x-rebirth.wall.o build-wasm/similar/main/d1x-rebirth.weapon.o build-wasm/similar/misc/d1x-rebirth.args.o build-wasm/similar/main/d1x-rebirth.inferno.o build-wasm/similar/main/d1x-rebirth.kconfig.o build-wasm/similar/misc/d1x-rebirth.physfsx.o build-wasm/similar/main/d1x-rebirth.playsave.o build-wasm/similar/main/d1x-rebirth.multi.o build-wasm/similar/main/d1x-rebirth.multibot.o build-wasm/similar/main/d1x-rebirth.net_anticheat.o build-wasm/similar/main/d1x-rebirth.net_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_udp.o build-wasm/similar/main/d1x-rebirth.net_transport_ipc.o build-wasm/similar/main/d1x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d1x-rebirth.digi.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d1x-rebirth.init.o build-wasm/similar/main/d1x-rebirth.titles.o build-wasm/d1x-rebirth/main/custom.o build-wasm/d1x-rebirth/main/snddecom.o build-wasm/similar/main/d1x-rebirth.bmread.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder8.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.decoder16.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mve_audio.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mvelib.o build-wasm/d2x-rebirth/libmve/d1x-rebirth.mveplay.o build-wasm/d1x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d1x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d1x-rebirth.gr.o build-wasm/similar/arch/ogl/d1x-rebirth.ogl.o build-wasm/similar/main/d1x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d1x-rebirth/d1x-rebirth.js\nC:/progs/emsdk/upstream/emscripten/em++.bat -g -O2 -ftabstop=4 -Wall -Wformat=2 -Wextra -Wmissing-braces -Wmissing-include-dirs -Wuninitialized -Wundef -Wpointer-arith -Wcast-qual -Wmissing-declarations -Wvla -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -include C:/progs/dxx-rebirth-dedicated/contrib/emscripten/dxx-libcxx-compat.h -funsigned-char -fno-lto -std=gnu++23 -Werror=unused -Wno-unused-lambda-capture -Wno-gnu-string-literal-operator-template -Wno-braced-scalar-init -fvisibility=hidden -Wsuggest-override -Wold-style-cast -Wredundant-decls -sUSE_SDL=2 -sUSE_SDL_MIXER=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1 -sUSE_SDL_IMAGE=2 -sSDL2_IMAGE_FORMATS=pcx -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -Wno-limited-postlink-optimizations -sMIN_WEBGL_VERSION=1 -sMAX_WEBGL_VERSION=1 -sALLOW_MEMORY_GROWTH=1 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sSTACK_SIZE=1048576 -lidbfs.js -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,ccall,cwrap --pre-js C:/progs/dxx-rebirth-dedicated/contrib/emscripten/pre.js --js-library C:/progs/dxx-rebirth-dedicated/contrib/emscripten/net_transport.js build-wasm/common/2d/2dsline.o build-wasm/common/2d/bitblt.o build-wasm/common/2d/bitmap.o build-wasm/common/2d/box.o build-wasm/common/2d/canvas.o build-wasm/common/2d/circle.o build-wasm/common/2d/disc.o build-wasm/common/2d/font.o build-wasm/common/2d/gpixel.o build-wasm/common/2d/line.o build-wasm/common/2d/palette.o build-wasm/common/2d/pixel.o build-wasm/common/2d/rect.o build-wasm/common/2d/rle.o build-wasm/common/2d/scalec.o build-wasm/common/3d/draw.o build-wasm/common/3d/globvars.o build-wasm/common/3d/instance.o build-wasm/common/3d/matrix.o build-wasm/common/3d/points.o build-wasm/common/3d/rod.o build-wasm/common/3d/setup.o build-wasm/common/arch/sdl/window.o build-wasm/common/main/cglobal.o build-wasm/common/main/cli.o build-wasm/common/main/cmd.o build-wasm/common/main/cvar.o build-wasm/common/main/icasemap.o build-wasm/common/main/piggy.o build-wasm/common/maths/rand.o build-wasm/common/mem/mem.o build-wasm/common/misc/error.o build-wasm/common/misc/ignorecase.o build-wasm/common/misc/physfsx.o build-wasm/common/misc/strutil.o build-wasm/common/misc/vgrphys.o build-wasm/common/misc/vgwphys.o build-wasm/common/maths/fixc.o build-wasm/common/maths/homing.o build-wasm/common/maths/tables.o build-wasm/common/maths/vecmat.o build-wasm/common/arch/sdl/event.o build-wasm/common/arch/sdl/key.o build-wasm/common/arch/sdl/mouse.o build-wasm/common/arch/sdl/timer.o build-wasm/common/misc/hmp.o build-wasm/common/misc/physfsrwops.o build-wasm/common/arch/sdl/joy.o build-wasm/common/arch/sdl/gamecontroller.o build-wasm/common/arch/sdl/messagebox.o build-wasm/similar/2d/d2x-rebirth.palette.o build-wasm/similar/2d/d2x-rebirth.pcx.o build-wasm/similar/3d/d2x-rebirth.interp.o build-wasm/similar/main/d2x-rebirth.ai.o build-wasm/similar/main/d2x-rebirth.aipath.o build-wasm/similar/main/d2x-rebirth.automap.o build-wasm/similar/main/d2x-rebirth.bm.o build-wasm/similar/main/d2x-rebirth.cntrlcen.o build-wasm/similar/main/d2x-rebirth.collide.o build-wasm/similar/main/d2x-rebirth.config.o build-wasm/similar/main/d2x-rebirth.console.o build-wasm/similar/main/d2x-rebirth.controls.o build-wasm/similar/main/d2x-rebirth.credits.o build-wasm/similar/main/d2x-rebirth.digiobj.o build-wasm/similar/main/d2x-rebirth.effects.o build-wasm/similar/main/d2x-rebirth.endlevel.o build-wasm/similar/main/d2x-rebirth.fireball.o build-wasm/similar/main/d2x-rebirth.fuelcen.o build-wasm/similar/main/d2x-rebirth.fvi.o build-wasm/similar/main/d2x-rebirth.game.o build-wasm/similar/main/d2x-rebirth.gamecntl.o build-wasm/common/arch/sdl/d2x-rebirth.touch_input.o build-wasm/similar/main/d2x-rebirth.gamefont.o build-wasm/similar/main/d2x-rebirth.gamemine.o build-wasm/similar/main/d2x-rebirth.gamerend.o build-wasm/similar/main/d2x-rebirth.gamesave.o build-wasm/similar/main/d2x-rebirth.gameseg.o build-wasm/similar/main/d2x-rebirth.gameseq.o build-wasm/similar/main/d2x-rebirth.gauges.o build-wasm/similar/main/d2x-rebirth.hostage.o build-wasm/similar/main/d2x-rebirth.hud.o build-wasm/similar/main/d2x-rebirth.iff.o build-wasm/similar/main/d2x-rebirth.kmatrix.o build-wasm/similar/main/d2x-rebirth.laser.o build-wasm/similar/main/d2x-rebirth.lighting.o build-wasm/similar/main/d2x-rebirth.menu.o build-wasm/similar/main/d2x-rebirth.mglobal.o build-wasm/similar/main/d2x-rebirth.mission.o build-wasm/similar/main/d2x-rebirth.morph.o build-wasm/similar/main/d2x-rebirth.net_smooth.o build-wasm/similar/main/d2x-rebirth.newdemo.o build-wasm/similar/main/d2x-rebirth.newmenu.o build-wasm/similar/main/d2x-rebirth.replay.o build-wasm/similar/main/d2x-rebirth.object.o build-wasm/similar/main/d2x-rebirth.paging.o build-wasm/similar/main/d2x-rebirth.physics.o build-wasm/similar/main/d2x-rebirth.piggy.o build-wasm/similar/main/d2x-rebirth.player.o build-wasm/similar/main/d2x-rebirth.polyobj.o build-wasm/similar/main/d2x-rebirth.powerup.o build-wasm/similar/main/d2x-rebirth.render.o build-wasm/similar/main/d2x-rebirth.robot.o build-wasm/similar/main/d2x-rebirth.scores.o build-wasm/similar/main/d2x-rebirth.segment.o build-wasm/similar/main/d2x-rebirth.slew.o build-wasm/similar/main/d2x-rebirth.songs.o build-wasm/similar/main/d2x-rebirth.state.o build-wasm/similar/main/d2x-rebirth.switch.o build-wasm/similar/main/d2x-rebirth.terrain.o build-wasm/similar/main/d2x-rebirth.texmerge.o build-wasm/similar/main/d2x-rebirth.text.o build-wasm/similar/main/d2x-rebirth.vclip.o build-wasm/similar/main/d2x-rebirth.wall.o build-wasm/similar/main/d2x-rebirth.weapon.o build-wasm/similar/misc/d2x-rebirth.args.o build-wasm/similar/main/d2x-rebirth.inferno.o build-wasm/similar/main/d2x-rebirth.kconfig.o build-wasm/similar/misc/d2x-rebirth.physfsx.o build-wasm/similar/main/d2x-rebirth.playsave.o build-wasm/similar/main/d2x-rebirth.multi.o build-wasm/similar/main/d2x-rebirth.multibot.o build-wasm/similar/main/d2x-rebirth.net_anticheat.o build-wasm/similar/main/d2x-rebirth.net_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_udp.o build-wasm/similar/main/d2x-rebirth.net_transport_ipc.o build-wasm/similar/main/d2x-rebirth.net_transport_web.o build-wasm/similar/arch/sdl/d2x-rebirth.digi.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_audio.o build-wasm/similar/arch/sdl/d2x-rebirth.init.o build-wasm/similar/main/d2x-rebirth.titles.o build-wasm/d2x-rebirth/main/escort.o build-wasm/d2x-rebirth/main/gamepal.o build-wasm/d2x-rebirth/libmve/decoder8.o build-wasm/d2x-rebirth/libmve/decoder16.o build-wasm/d2x-rebirth/libmve/mve_audio.o build-wasm/d2x-rebirth/libmve/mvelib.o build-wasm/d2x-rebirth/libmve/mveplay.o build-wasm/d2x-rebirth/main/movie.o build-wasm/common/arch/sdl/digi_mixer_music.o build-wasm/common/arch/sdl/jukebox.o build-wasm/similar/arch/sdl/d2x-rebirth.digi_mixer.o build-wasm/common/arch/ogl/gles2_state.o build-wasm/common/arch/ogl/ogl_extensions.o build-wasm/common/arch/ogl/ogl_sync.o build-wasm/similar/arch/ogl/d2x-rebirth.gr.o build-wasm/similar/arch/ogl/d2x-rebirth.ogl.o build-wasm/similar/main/d2x-rebirth.vers_id.o -Lbuild-wasm/adlmidi-install/lib -Lbuild-wasm/physfs-install/lib -lADLMIDI -lpng -lphysfs -lSDL2 -lm -o build-wasm/d2x-rebirth/d2x-rebirth.js\nscons: done building targets."
+              },
+              {
+                "command": "cd rebweb-editor && go test -race -count=1 ./...",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 3.12,
+                "tail": "?   \tgithub.com/dxx-rebirth/rebweb-editor/cmd/rebweb-editor\t[no test files]\nok  \tgithub.com/dxx-rebirth/rebweb-editor/internal/server\t1.481s"
+              },
+              {
+                "command": "cd rebweb-editor && test -z \"$(gofmt -l .)\"",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.06,
+                "tail": ""
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 9.05,
+                "tail": "Editor layout, Ship Fly cursor, keyboard saves, geometry, D1/D2 map publication, session restore and WASM playtest flight passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 1177.44
+    },
+    {
+      "id": "ED-04e",
+      "phase": "Editor Phase 1: Core Mine Builder & Instant Playtest",
+      "title": "rebweb-editor: Edge-Move Angle Snap (15°/30°/45° Steps) and 4x Faster Ship Fly Camera",
+      "description": "Two editor UX improvements from smoke testing (user, 2026-12-14):\n1. Edge-Move Angle Snap (`rebweb-editor/web/map_model.js`, `editor_pick.js`, `editor.js`, `index.html`, `editor_camera_pick_test.js`, `map_model_test.js`):\n   - Add an **Angle Snap** selector (`Off`, `15°`, `30°`, `45°`) in the top toolbar right next to `Grid Snap` (persisted in `localStorage` session state alongside `grid`).\n   - When in **Edge** mode (`3`) with **Move** (`W`) and dragging an edge along an axis with Angle Snap enabled (`angleSnap > 0`):\n     - Identify the attached face of the selected cube containing the dragged edge whose opposite edge stays stationary perpendicular to the drag axis. Let `d` be the perpendicular span from that opposite edge to the dragged edge, and `h` be the current + dragged offset along the drag axis.\n     - Compute the face tilt angle `atan2(h, d)`, snap it to multiples of `angleSnap` (e.g. `90° -> 75° -> 60° -> 45° -> 30° -> 15° -> 0°`, clamping away from singular `±90°` where `tan` diverges or handling `0°`/`90°` cleanly when `d` is the drag axis vs perpendicular axis), and compute the exact snapped drag delta so the slope lands cleanly on that angle.\n     - Display the live snapped angle (e.g. `45°`) in the status bar / view label while dragging the edge.\n   - Add unit tests in `rebweb-editor/web/map_model_test.js` / `editor_camera_pick_test.js` verifying 15°/30°/45° edge-move snapping produces exact face angles.\n2. 4x faster Ship Fly camera (`rebweb-editor/web/editor_camera.js`, `editor_camera_pick_test.js`):\n   - Increase Ship Fly translation speed in `Camera.prototype.fly` (`rebweb-editor/web/editor_camera.js:119`) by 4x from `22 * seconds` to `88 * seconds` (and update any unit test asserting exact distance moved in `editor_camera_pick_test.js`).\nDo not commit.",
+      "depends_on": [
+        "ED-04d"
+      ],
+      "target_files": [
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor_camera.js",
+        "rebweb-editor/web/editor_pick.js",
+        "rebweb-editor/web/map_model.js",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/map_model_test.js",
+        "rebweb-editor/web/editor_camera_pick_test.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "Top bar has an Angle Snap dropdown (Off/15°/30°/45°) persisted in editor session state.",
+        "Dragging an edge in Edge+Move mode with Angle Snap enabled snaps the attached face's angle to exact multiples (e.g. 90°/75°/60°/45°/30°/15°/0°) and shows the live angle while dragging.",
+        "Ship Fly camera translation speed is 4x faster (88 units/sec instead of 22 units/sec).",
+        "Node unit tests and headless Chrome editor layout check pass."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused angle-snap drag math + UI dropdown + camera speed constant update."
+      },
+      "review": "light",
+      "max_attempts": 3,
+      "status": "done",
+      "blocked_reason": null,
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-14T23:30:16Z",
+          "finished_at": "2026-12-14T23:35:05Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04e\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 236.24,
+            "status": "DONE",
+            "summary": "Added a persistent Angle Snap selector with Off, 15°, 30°, and 45° options beside Grid Snap. Edge Move previews and commits the same snapped angle, displays it during the drag, and clamps near ±90° to the nearest finite step. Ship Fly now moves at 88 units per second. Both verification commands passed. No commit was created.",
+            "files_changed": [
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/editor_camera.js",
+              "rebweb-editor/web/editor_pick.js",
+              "rebweb-editor/web/map_model.js",
+              "rebweb-editor/web/editor_camera_pick_test.js",
+              "rebweb-editor/web/map_model_test.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "Verified exact face angles, grid snapping with Angle Snap off, and Ship Fly translation speed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Silent headless Chrome verified selector layout and persistence, live drag feedback, cancel and commit behavior, and D1/D2 WASM playtest flight. The successful retry ran with escalated permissions because the sandbox denied reads of the existing WASM loader scripts."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 42.63,
+            "verdict": "APPROVE",
+            "summary": "All acceptance criteria for ED-04e are met. The Angle Snap toolbar selector (Off/15°/30°/45°) is placed next to Grid Snap and persisted in session storage, edge-move angle snapping computes exact face tilt multiples with clean clamping near ±90° and live status feedback during drag, Ship Fly translation speed is increased 4x to 88 units/sec, and all Node unit tests and headless Chrome layout/E2E checks pass.",
+            "acceptance_checks": [
+              {
+                "criterion": "Top bar has an Angle Snap dropdown (Off/15°/30°/45°) persisted in editor session state.",
+                "evidence": "rebweb-editor/web/index.html:38 adds <select id=\"angleSnap\"> with Off (0), 15°, 30°, and 45° immediately after Grid Snap; rebweb-editor/web/editor.js:42,97-101,993 persist and restore angleSnap in localStorage session state; verified in scratch/verify_editor_layout.mjs:276-280,584-624 (PASS).",
+                "passed": true
+              },
+              {
+                "criterion": "Dragging an edge in Edge+Move mode with Angle Snap enabled snaps the attached face's angle to exact multiples (e.g. 90°/75°/60°/45°/30°/15°/0°) and shows the live angle while dragging.",
+                "evidence": "rebweb-editor/web/map_model.js:380-419 (snapEdgeMove) and 353-361 (exactMove), rebweb-editor/web/editor_pick.js:195-202 (gizmoEdit), and rebweb-editor/web/editor.js:269,588,606-620,643-647 compute, preview, commit, and display the live snapped angle (\"Angle Snap <angle>°\") during edge drags while clamping near ±90° to 90 - step. Verified for 15°/30°/45° in map_model_test.js:274-296, editor_camera_pick_test.js:50-66, and scratch/verify_editor_layout.mjs:418-461 (all PASS).",
+                "passed": true
+              },
+              {
+                "criterion": "Ship Fly camera translation speed is 4x faster (88 units/sec instead of 22 units/sec).",
+                "evidence": "rebweb-editor/web/editor_camera.js:119 updates Camera.prototype.fly translation speed to 88 * seconds, and editor_camera_pick_test.js:68-75 verifies 22 units moved in 0.25s (88 units/sec) for single-axis and diagonal movement (PASS).",
+                "passed": true
+              },
+              {
+                "criterion": "Node unit tests and headless Chrome editor layout check pass.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/ED-04e/attempt_1/verify.log) confirms PASS for both `node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js` (0.18s) and `node scratch/verify_editor_layout.mjs` (9.2s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "light"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 9.38,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04e\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.18,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 9.2,
+                "tail": "Editor layout, Ship Fly cursor, keyboard saves, geometry, D1/D2 map publication, session restore and WASM playtest flight passed."
+              }
+            ]
+          }
+        }
+      ],
+      "total_duration_sec": 288.98
+    },
+    {
+      "id": "ED-04f",
+      "phase": "Editor Phase 1: Core Geometry & Playtest (rebweb-editor)",
+      "title": "Shift-Hold Snapping, Cursor Readout, Save Toast, Ship-Fly Controls & Object Orientation Triad",
+      "description": "Refine ED-04e's snapping, save feedback, Ship Fly controls, and object orientation visualization:\n1. SHIFT-HOLD TO SNAP (SMOOTH WHEN RELEASED): Remove the toolbar 'Angle Snap' dropdown (#angleSnap in rebweb-editor/web/index.html and its session save/restore/listener in editor.js). Keep Grid Snap as-is for non-Shift drags (Off = smooth). Whenever Shift is held during a gizmo drag, snap to mode-appropriate increments (overriding Grid Snap while held):\n   - Edge + Move: snap attached face angle to 15° increments via existing mine.snapEdgeMove(selection, handle.key, delta[handle.key], 15). Cursor badge: e.g. '45°', '-30°', '0°'.\n   - Cube / Side / Vertex / Object + Move: snap drag distance to 20 world units (the default Descent starter cube size: -10..+10 = 20 units). Cursor badge: signed world units, e.g. '+20', '-40', '0'.\n   - Rotate (Cube / Side / Edge / Vertex / Object): snap rotation delta to 15° increments. Cursor badge: e.g. '45°', '-15°', '0°'.\n   - Scale (Cube / Side / Edge / Vertex): snap scale factor to 0.25 increments (0.25, 0.50, 0.75, 1.00, 1.25, ...; clamp at >= 0.25 when Shift-snapping so dragging inward does not collapse or invert geometry). Cursor badge: e.g. '1.25×', '0.50×', '1.00×'.\n2. DYNAMIC SHIFT HANDLING & NO PAN CONFLICT:\n   - Pressing or releasing Shift MID-DRAG immediately updates both the live preview and the floating cursor readout (listen for Shift keydown/keyup while dragging, and use the current Shift state on pointermove AND pointerup so the committed edit always matches the live preview).\n   - CRITICAL: In canvas pointerdown (editor.js), check gizmo handle picking BEFORE treating Shift+left-click as orbit pan. If the user is already holding Shift when clicking a gizmo handle in orbit mode, it must start a gizmo drag with Shift active, NOT pan the camera. Clicking empty space with Shift+left-drag still pans the orbit camera as before.\n3. FLOATING READOUT AT MOUSE CURSOR:\n   - Add a floating readout element inside .canvas-wrap (e.g., <div id=\"snap-badge\" class=\"snap-badge\" hidden></div>, pointer-events: none, styled in DescentSmall font with crisp square corners matching the editor theme).\n   - While Shift is held during any active gizmo drag, show the live snapped value right next to the mouse cursor (clamped inside .canvas-wrap bounds so it never clips off-screen).\n   - Hide the badge immediately when Shift is released, on pointerup, on cancelDrag/cancelInteraction, or on window blur.\n   - Update the bottom-left controls hint when a transform tool is active to mention 'Hold Shift to snap'.\n4. SAVE TOAST NOTIFICATION:\n   - Add a non-blocking, auto-dismissing toast notification (e.g., <div id=\"toast\" class=\"toast\" role=\"status\" aria-live=\"polite\" hidden></div> positioned visibly over the editor such as top-center or bottom-right, square corners, DescentSmall font, pointer-events: none, distinct success vs error styling via data-kind=\"ok\"|\"error\").\n   - When saving succeeds (via Save button, Ctrl+S / Cmd+S, or Maps modal Save form), show a success toast (e.g. 'Saved <slug>.') that auto-hides after ~3s.\n   - When saving fails (network error, HTTP 4xx/5xx from PUT /api/maps/{slug}, invalid slug/title, or serialization error), catch/handle it cleanly and show an error toast (e.g. 'Save failed: <reason>') that auto-hides after ~4s (while still showing inline modal error if the Maps modal is open).\n5. MATCH OBJECT ORIENTATION TO CAMERA IN SHIP FLY MODE:\n   - In the right-hand Inspector's #object-inspector (index.html), add a button (e.g. <button type=\"button\" id=\"match-camera\" hidden>Match Camera Orientation</button>).\n   - Show and enable #match-camera ONLY when selection?.mode === 'object' && camera.mode === 'ship' && transform === 'rotate' (and !busy). Note: existing code disables all controls in #orientation-form when ship === true, so ensure #match-camera stays enabled in Ship Fly mode, and also allow clicking the left-rail Rotate button while in Ship Fly mode when an object is selected so the user can enter Rotate without leaving Ship Fly.\n   - CRITICAL HANDEDNESS CHECK: Camera in editor_camera.js uses right = unit(cross(forward, up)) (left-handed screen-right), whereas Descent object orient in map_model.js (identity() and faceOpenSpace()) uses right-handed {rvec, uvec, fvec} with rvec = unit(cross(uvec, fvec)) and uvec = cross(fvec, rvec) (e.g. identity has rvec=(1,0,0), uvec=(0,1,0), fvec=(0,0,1), while camera facing +Z with +Y up has camera.right=(-1,0,0)). Therefore when matching camera orientation, set orient to {rvec: {-camera.right.x, -camera.right.y, -camera.right.z} (i.e. cross(uvec, fvec)), uvec: {...camera.up}, fvec: {...camera.forward}}, orthonormalized with det=+1, via mine.orientObject(selection.object, orient, true) (undoable, marks dirty, updates session/viewport).\n6. SHIP FLY VERTICAL CONTROLS & SHIFT+Q/E 15° SNAP ROLL (editor_camera.js, editor.js):\n   - In Ship Fly mode, pressing ControlLeft/ControlRight (as well as Space) moves the camera UP (+camera.up), and pressing AltLeft/AltRight moves the camera DOWN (-camera.up). Add AltLeft and AltRight to shipKeys and call event.preventDefault() on them in Ship Fly mode so Alt works cleanly even while dragging to look with the cursor hidden (without activating browser menus). Update the Ship Fly controls hint text accordingly (e.g. 'Ctrl / Space up · Alt down · Q / E roll (Shift 15°)').\n   - In Ship Fly mode, pressing Shift+Q or Shift+E snaps the camera's roll angle around camera.forward to the nearest 15° increment in that roll direction (if already within ~1e-3° of a 15° multiple, steps by a full 15° in that direction), using a discrete roll snap method (e.g. camera.snapRoll(dir, 15)) on keydown without also applying continuous Q/E roll while Shift is held. Measure roll relative to the projection of WORLD_UP onto the plane perpendicular to camera.forward (falling back to +Z or +X when looking nearly straight up/down).\n7. SELECTED OBJECT 3-AXIS ORIENTATION ARROWS (editor_gl.js):\n   - When any object is selected (selection?.mode === 'object' && selection.object === index) and has object.orient ({rvec, uvec, fvec}), draw three color-coded orientation arrows with arrowheads from object.pos instead of only a single heading vector: Forward (fvec, prominent cyan/blue), Up (uvec, green), and Right (rvec, red), so yaw, pitch, and roll are immediately legible for player starts and all other objects.\n8. TESTS: Update rebweb-editor/web/editor_camera_pick_test.js and scratch/verify_editor_layout.mjs to verify: no #angleSnap toolbar select; smooth drag without Shift; Shift-snapping for Edge+Move (15°), Cube/Side/Vertex/Object Move (20 units), Rotate (15°), and Scale (0.25 increments, clamped >= 0.25); Shift held before pointerdown on a gizmo handle starts a snapped drag instead of panning; mid-drag Shift toggle updates preview and commit; the floating cursor badge appears near the pointer with the exact readout while Shift is held and hides when released; saving shows the success toast on a valid save and the error toast when save fails; #match-camera is visible/enabled only with an object selected + Ship Fly mode + Rotate tool and sets a right-handed (det=+1) orient matching camera forward/up; Ship Fly Ctrl moves up and Alt moves down (including while dragging to look), Shift+Q/E snaps roll to 15° multiples; and selecting an object emits 3-axis (rvec, uvec, fvec) orientation arrow geometry.",
+      "depends_on": [
+        "ED-04e"
+      ],
+      "target_files": [
+        "rebweb-editor/web/index.html",
+        "rebweb-editor/web/editor.css",
+        "rebweb-editor/web/editor.js",
+        "rebweb-editor/web/editor_camera.js",
+        "rebweb-editor/web/editor_pick.js",
+        "rebweb-editor/web/editor_gl.js",
+        "rebweb-editor/web/editor_camera_pick_test.js",
+        "scratch/verify_editor_layout.mjs"
+      ],
+      "acceptance_criteria": [
+        "The toolbar Angle Snap dropdown is removed; gizmo drags without Shift are smooth (or follow Grid Snap), while holding Shift snaps: Edge+Move by 15°, other Move by 20 units (1 default cube), Rotate by 15°, and Scale by 0.25 increments (clamped >= 0.25).",
+        "Holding Shift before clicking a gizmo handle starts a snapped gizmo drag (not camera pan), and pressing/releasing Shift mid-drag immediately toggles snapping on both live preview and final pointerup commit.",
+        "While Shift is held during any gizmo drag, a floating readout (e.g. '30°', '+20', '1.25×') renders right at the mouse cursor inside the viewport and hides immediately when Shift is released or the drag ends/cancels.",
+        "Saving (Save button, Ctrl+S, or Maps modal) displays an auto-dismissing success toast on success and an error toast with the failure reason if the save fails.",
+        "When an object is selected in Ship Fly mode with the Rotate tool active, the Inspector shows an enabled 'Match Camera Orientation' button that sets the object's right-handed {rvec, uvec, fvec} orientation (det=+1, undoable) to match the camera's forward and up vectors.",
+        "In Ship Fly mode, Ctrl (and Space) moves up and Alt moves down (including while dragging to look with the cursor hidden), and Shift+Q / Shift+E snaps roll to 15° increments.",
+        "When an object is selected, the 3D viewport renders 3 color-coded orientation arrows (Forward, Up, Right) with arrowheads showing its full 3D orientation.",
+        "Node unit tests and headless Chrome editor layout/E2E verification pass."
+      ],
+      "verification_commands": [
+        "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+        "node scratch/verify_editor_layout.mjs"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "competent",
+        "rationale": "Focused UX polish in rebweb-editor: Shift-hold snapping across all modes, cursor badge, save toast, Ship-Fly controls/snap roll, Match Camera Orientation, and selected object 3-axis orientation arrows."
+      },
+      "max_attempts": 3,
+      "status": "done",
+      "attempts": 1,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-15T00:26:04Z",
+          "finished_at": "2026-12-15T00:34:18Z",
+          "log_dir": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04f\\attempt_1",
+          "implementor": {
+            "runner": "codex",
+            "model": "gpt-6.2-sol",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 377.26,
+            "status": "DONE",
+            "summary": "Implemented ED-04f for D1 and D2. Shift now controls gizmo snapping and the cursor readout during preview and commit. Added save toasts, Ship Fly vertical controls and 15° roll snapping, undoable right-handed camera matching, and three-axis arrows for selected objects. Edge drags parallel to the edge remain free to slide because they cannot change the attached face angle.",
+            "files_changed": [
+              "rebweb-editor/web/index.html",
+              "rebweb-editor/web/editor.css",
+              "rebweb-editor/web/editor.js",
+              "rebweb-editor/web/editor_camera.js",
+              "rebweb-editor/web/editor_pick.js",
+              "rebweb-editor/web/editor_gl.js",
+              "rebweb-editor/web/editor_camera_pick_test.js",
+              "scratch/verify_editor_layout.mjs"
+            ],
+            "checks_run": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "notes": "D1 and D2 mission round trips, gizmo snapping, and camera math passed."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "notes": "Silent, loopback-only Chrome verification passed, including both WASM playtests. The rerun used approved access to the local WASM assets after the default sandbox denied the D1 engine read."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 98.67,
+            "verdict": "APPROVE",
+            "summary": "Independent review of ED-04f confirms all 8 acceptance criteria are met cleanly across D1 and D2 with no critical, major, or minor defects. Toolbar Angle Snap is removed, Shift-hold snapping and live cursor readout work dynamically before/during/after gizmo drags without conflicting with orbit pan, save success/error toasts auto-dismiss cleanly (including over the Maps modal), Match Camera Orientation enforces right-handed det=+1 basis matching and undoability in Ship Fly + Rotate mode, Ship Fly supports Ctrl/Space up, Alt down (even while looking), and Shift+Q/E 15° roll snapping, and selected objects render 3-axis color-coded orientation arrows with arrowheads.",
+            "acceptance_checks": [
+              {
+                "criterion": "The toolbar Angle Snap dropdown is removed; gizmo drags without Shift are smooth (or follow Grid Snap), while holding Shift snaps: Edge+Move by 15°, other Move by 20 units (1 default cube), Rotate by 15°, and Scale by 0.25 increments (clamped >= 0.25).",
+                "evidence": "Verified #angleSnap is absent from rebweb-editor/web/index.html and rebweb-editor/web/editor.js session/listener code. Verified gizmoEdit() in rebweb-editor/web/editor_pick.js (lines 195-216) preserves Grid Snap when shift=false and overrides snap=0 when shift=true with 15° via mine.snapEdgeMove for Edge+Move, 20 units for other Move, 15° for Rotate, and 0.25 increments clamped >= 0.25 for Scale; covered by editor_camera_pick_test.js (lines 50-95) and verify_editor_layout.mjs.",
+                "passed": true
+              },
+              {
+                "criterion": "Holding Shift before clicking a gizmo handle starts a snapped gizmo drag (not camera pan), and pressing/releasing Shift mid-drag immediately toggles snapping on both live preview and final pointerup commit.",
+                "evidence": "Verified rebweb-editor/web/editor.js pointerdown (lines 599-617) picks gizmo handles before setting pan = !handle && (event.shiftKey || event.button === 1) and calls updateDragPreview(true) when Shift is held on handle click. Keydown/keyup listeners (lines 726-727, 794-795) and pointermove/pointerup handlers (lines 662, 690) pass live Shift state to updateDragPreview/gizmoEdit; verified in verify_editor_layout.mjs (lines 451-493).",
+                "passed": true
+              },
+              {
+                "criterion": "While Shift is held during any gizmo drag, a floating readout (e.g. '30°', '+20', '1.25×') renders right at the mouse cursor inside the viewport and hides immediately when Shift is released or the drag ends/cancels.",
+                "evidence": "Verified #snap-badge inside .canvas-wrap in index.html (line 75), styled with pointer-events: none, DescentSmall font, and square corners in editor.css (lines 75-79). updateSnapBadge() in editor.js (lines 619-628) clamps position within .canvas-wrap and hides on undefined readout; clearDrag() (line 504) hides it on pointerup, pointercancel, lostpointercapture, blur, and cancelInteraction. Controls hint includes 'Hold Shift to snap' (line 286).",
+                "passed": true
+              },
+              {
+                "criterion": "Saving (Save button, Ctrl+S, or Maps modal) displays an auto-dismissing success toast on success and an error toast with the failure reason if the save fails.",
+                "evidence": "Verified #toast in index.html (line 135) with ok/error styling in editor.css (lines 80-85). saveNotice() in editor.js (lines 119-127) renders toast in dialog when open or document.body otherwise (moving back on dialog close, lines 1100-1103) and auto-dismisses after 3s (ok) / 4s (error). Wired into saving() (line 870) and run(..., true) for #save, #map-form, and Ctrl/Cmd+S; verified for success, invalid slug, HTTP 503, and invalid mission name in verify_editor_layout.mjs (lines 675-727).",
+                "passed": true
+              },
+              {
+                "criterion": "When an object is selected in Ship Fly mode with the Rotate tool active, the Inspector shows an enabled 'Match Camera Orientation' button that sets the object's right-handed {rvec, uvec, fvec} orientation (det=+1, undoable) to match the camera's forward and up vectors.",
+                "evidence": "Verified #match-camera in index.html (line 104) outside #orientation-form, shown/enabled in editor.js syncUI() (lines 314-315) strictly when !busy && ship && transform === 'rotate' && selection?.mode === 'object', with Rotate rail button enabled in Ship Fly mode when an object is selected (line 337). Click handler (lines 1057-1066) computes fvec = unit(camera.forward), rvec = unit(cross(camera.up, fvec)), uvec = cross(fvec, rvec) (det=+1) and commits via mine.orientObject(..., true); verified in verify_editor_layout.mjs (lines 524-602).",
+                "passed": true
+              },
+              {
+                "criterion": "In Ship Fly mode, Ctrl (and Space) moves up and Alt moves down (including while dragging to look with the cursor hidden), and Shift+Q / Shift+E snaps roll to 15° increments.",
+                "evidence": "Verified ControlLeft/ControlRight/AltLeft/AltRight in shipKeys with preventDefault on keydown and Alt keyup in editor.js (lines 16-17, 758-770, 796-800), vertical movement and Shift-gated continuous roll in editor_camera.js fly() (lines 127-138), and discrete 15° snapRoll() with WORLD_UP/+Z/+X fallback (lines 110-125). Verified in editor_camera_pick_test.js (lines 105-143) and verify_editor_layout.mjs (lines 543-596).",
+                "passed": true
+              },
+              {
+                "criterion": "When an object is selected, the 3D viewport renders 3 color-coded orientation arrows (Forward, Up, Right) with arrowheads showing its full 3D orientation.",
+                "evidence": "Verified editor_gl.js (lines 63, 90, 146-176, 229-234) emits 3 overlay arrows with 4-barb arrowheads from object.pos for any selected object with orient (fvec cyan, uvec green, rvec red) and suppresses the duplicate single start heading arrow while selected. Verified in verify_editor_layout.mjs (lines 575-601).",
+                "passed": true
+              },
+              {
+                "criterion": "Node unit tests and headless Chrome editor layout/E2E verification pass.",
+                "evidence": "Orchestrator verification log (orchestrator/runs/ED-04f/attempt_1/verify.log) confirms both `node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js` (exit 0, 0.18s) and `node scratch/verify_editor_layout.mjs` (exit 0, 16.65s) passed.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null,
+            "review_mode": "full"
+          },
+          "verification": {
+            "ok": true,
+            "duration_sec": 16.83,
+            "log": "C:\\progs\\dxx-rebirth-dedicated\\orchestrator\\runs\\ED-04f\\attempt_1\\verify.log",
+            "results": [
+              {
+                "command": "node rebweb-editor/web/map_model_test.js && node rebweb-editor/web/editor_camera_pick_test.js",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 0.18,
+                "tail": "Editor model and D1/D2 mission round-trip tests passed.\nEditor camera and picking checks passed (D1 and D2)."
+              },
+              {
+                "command": "node scratch/verify_editor_layout.mjs",
+                "passed": true,
+                "exit_code": 0,
+                "duration_sec": 16.65,
+                "tail": "Editor layout, Ship Fly cursor, keyboard saves, geometry, D1/D2 map publication, session restore and WASM playtest flight passed."
+              }
+            ]
+          }
+        }
+      ],
+      "blocked_reason": null,
+      "total_duration_sec": 493.49
     }
   ]
 }

@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Rebweb Mine Editor</title>
+ <link rel="icon" href="/assets/dxx-web.ico">
+ <link rel="stylesheet" href="editor.css">
+ <script defer src="/play/map_parser.js"></script>
+ <script defer src="pig_reader.js"></script>
+ <script defer src="sprite_icons.js"></script>
+ <script defer src="map_model.js"></script>
+ <script defer src="map_writer.js"></script>
+ <script defer src="map_light.js"></script>
+ <script defer src="editor_camera.js"></script>
+ <script defer src="editor_pick.js"></script>
+ <script defer src="editor_gl.js"></script>
+ <script defer src="editor.js"></script>
+</head>
+<body>
+ <header class="masthead">
+  <div class="identity"><img src="/assets/dxx-web.png" alt=""><h1>Mine Editor</h1></div>
+  <span id="document-name"></span>
+  <button type="button" id="playtest">Playtest <span aria-hidden="true">&#9656;</span></button>
+ </header>
+ <nav class="toolbar" aria-label="Editor commands">
+  <div class="group">
+   <button id="new-d1">New D1</button><button id="new-d2">New D2</button>
+   <button id="maps">Maps</button><button id="import">Import Local</button>
+   <button id="prefabs" title="Insert a starter prefab">Prefabs</button>
+   <input id="import-file" type="file" accept=".hog,.rdl,.rl2" hidden>
+  </div>
+  <div class="group">
+   <button id="save" title="Save (Ctrl+S)">Save</button><button id="publish">Publish to Gateway</button>
+  </div>
+  <div class="group">
+   <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+  </div>
+  <div class="group view-tools">
+   <button id="camera" title="Toggle camera (F or Tab)">Orbit</button>
+   <label>Grid Snap <select id="grid"><option value="0">Off</option><option>1</option><option>2</option><option>5</option><option>10</option><option>20</option></select></label>
+   <select id="display" aria-label="Viewport shading"><option value="shaded">Shaded</option><option value="textured">Textured</option><option value="lit">Lit</option><option value="wireframe">Wireframe</option></select>
+   <label class="check" title="Draw powerups as their in-game sprites instead of wireframes (needs game data)"><input id="sprites" type="checkbox"> Sprites</label>
+   <label class="check" title="Show only the inside of the mine: hide the outer faces of cubes when viewed from outside"><input id="inside-only" type="checkbox"> Inside</label>
+   <label class="check" title="Hide wireframe edges that are only seams where cubes open into each other; keeps creases and the outlines of openings"><input id="hide-connected" type="checkbox"> No Seams</label>
+  </div>
+ </nav>
+ <main class="workspace">
+  <aside class="rail" aria-label="Editing tools">
+   <section>
+    <h2>Selection</h2>
+    <button data-mode="cube"><kbd>1</kbd> Cube</button>
+    <button data-mode="side"><kbd>2</kbd> Side</button>
+    <button data-mode="edge"><kbd>3</kbd> Edge</button>
+    <button data-mode="vertex"><kbd>4</kbd> Vertex</button>
+    <button data-mode="object"><kbd>5</kbd> Object</button>
+   </section>
+   <section>
+    <h2>Transform</h2>
+    <button data-transform="select"><kbd>Q</kbd> Select</button>
+    <button data-transform="move"><kbd>M</kbd> Move</button>
+    <button data-transform="rotate"><kbd>E</kbd> Rotate</button>
+    <button data-transform="scale"><kbd>R</kbd> Scale</button>
+   </section>
+   <section class="quick">
+    <h2>Geometry</h2>
+    <button id="extrude" title="Extrude (Insert)">Extrude</button>
+    <button id="join-sides" aria-pressed="false" title="Join Sides (J)"><kbd>J</kbd> Join Sides</button>
+    <button id="join-points" aria-pressed="false">Join Points</button>
+    <button id="join-parallel-sides" title="Select a side first; then join it and matching selected-cube faces to the nearest opposing parallel open faces">Join Parallel Sides</button>
+    <button id="split-cube">Split Cube</button>
+    <button id="disconnect-side">Disconnect Side</button>
+    <button id="delete" title="Delete (Delete)">Delete</button>
+   </section>
+  </aside>
+  <section class="view" aria-label="Mine viewport">
+   <div class="canvas-wrap">
+    <canvas id="viewport" tabindex="0" aria-label="Interactive 3D mine"></canvas>
+    <div id="object-labels" aria-hidden="true"></div>
+    <div class="view-label" id="view-label">Perspective</div>
+    <div id="gizmo" aria-label="Snap orbit camera to axis"></div>
+    <div id="controls" class="controls"></div>
+    <div id="snap-badge" class="snap-badge" hidden></div>
+    <div id="selection-box" class="selection-box" hidden></div>
+    <div id="viewport-error" role="alert" hidden></div>
+    <div id="cube-modal" class="cube-modal" role="dialog" aria-label="Edit Cube" hidden>
+     <div class="cube-modal-head">
+      <strong id="cube-modal-title">Edit Cube</strong>
+      <button type="button" id="close-cube-modal" aria-label="Close cube editor">Close</button>
+     </div>
+     <div id="cube-modal-selection" class="cube-modal-selection" role="status"></div>
+     <div class="cube-modal-view">
+      <canvas id="texture-viewport" tabindex="0" aria-label="Selected cube preview"></canvas>
+      <span class="cube-modal-hud">Drag orbit · Wheel zoom · Click a side</span>
+     </div>
+     <div class="cube-modal-tabs" role="tablist" aria-label="Cube editor tabs">
+      <button type="button" role="tab" id="cube-tab-textures" aria-controls="cube-panel-textures" aria-selected="true" data-cube-tab="textures">Textures</button>
+      <button type="button" role="tab" id="cube-tab-lighting" aria-controls="cube-panel-lighting" aria-selected="false" tabindex="-1" data-cube-tab="lighting">Lighting</button>
+      <button type="button" role="tab" id="cube-tab-triggers" aria-controls="cube-panel-triggers" aria-selected="false" tabindex="-1" data-cube-tab="triggers">Triggers</button>
+      <button type="button" role="tab" id="cube-tab-walls" aria-controls="cube-panel-walls" aria-selected="false" tabindex="-1" data-cube-tab="walls">Wall / Side</button>
+     </div>
+     <div class="cube-modal-panels">
+      <div id="cube-panel-textures" class="cube-tab-panel cube-tab-panel-textures" role="tabpanel" aria-labelledby="cube-tab-textures" data-cube-panel="textures">
+       <p id="texture-unavailable-note" class="cube-modal-note" hidden>This side is open or has no texture. Add a wall in the main editor, or choose a textured side to paint.</p>
+       <div id="cube-texture-controls" class="cube-texture-controls">
+      <p id="texture-side-hint">Select a side to paint its textures and edit its UVs.</p>
+      <div id="texture-side-swatches" hidden>
+       <div class="texture-swatch-field">
+        <button type="button" class="texture-swatch-row" id="texture-primary-swatch" title="Choose the primary texture for this side">
+         <canvas width="64" height="64" aria-hidden="true"></canvas>
+         <span><strong>Primary</strong><small id="texture-primary-name">—</small></span>
+        </button>
+        <button type="button" class="texture-remove" id="clear-primary-texture" aria-label="Remove primary texture" title="Remove primary texture">×</button>
+       </div>
+       <div class="texture-swatch-field">
+        <button type="button" class="texture-swatch-row" id="texture-secondary-swatch" title="Choose the secondary overlay texture for this side">
+         <canvas width="64" height="64" aria-hidden="true"></canvas>
+         <span><strong>Secondary</strong><small id="texture-secondary-name">None</small></span>
+        </button>
+        <button type="button" class="texture-remove" id="clear-secondary-texture" aria-label="Remove secondary texture" title="Remove secondary texture">×</button>
+       </div>
+      </div>
+      <div class="paint-slot-row">
+       <label>Paint slot <select id="paint-slot">
+        <option value="primary">Primary texture</option>
+        <option value="secondary">Secondary overlay</option>
+       </select></label>
+       <div class="paint-texture-field">
+        <span class="field-label">Texture</span>
+        <button type="button" id="browse-textures" title="Choose the texture to paint">
+         <canvas id="paint-swatch" width="64" height="64" aria-hidden="true"></canvas>
+         <span id="paint-texture-name">Texture 1</span>
+        </button>
+       </div>
+      </div>
+      <div class="paint-actions">
+       <button type="button" id="paint-apply" title="Apply the selected texture to the current side">Paint</button>
+       <button type="button" id="paint-apply-all" title="Apply the selected texture to all paintable sides of this cube">Paint All</button>
+      </div>
+      <div class="texture-icon-actions">
+       <button type="button" id="eyedropper" class="icon-button" aria-pressed="false" aria-label="Eyedropper" title="Eyedropper: click a face to sample its texture into the active paint slot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3l2 2-8 8-2-2z"/><path d="M10 11l-6 6-1 4 4-1 6-6"/><path d="M13 8l3 3"/></svg>
+       </button>
+       <button type="button" id="uv-rotate" class="icon-button" aria-label="Rotate UV 90 degrees" title="Rotate UVs 90°">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7"/><polyline points="20 4 20 11 13 11"/></svg>
+       </button>
+       <button type="button" id="uv-flip-u" class="icon-button" aria-label="Flip UV horizontally" title="Flip U (horizontal)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M4 8l5 4-5 4z"/><path d="M20 8l-5 4 5 4z"/></svg>
+       </button>
+       <button type="button" id="uv-flip-v" class="icon-button" aria-label="Flip UV vertically" title="Flip V (vertical)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><path d="M8 4l4 5 4-5z"/><path d="M8 20l4-5 4 5z"/></svg>
+       </button>
+       <button type="button" id="uv-auto-align" class="icon-button" aria-label="Auto-Align UVs" title="Auto-Align UVs across connected coplanar faces">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16"/><path d="M8 8h12l-3-3"/><path d="M8 16h12l-3 3"/><path d="M12 5v14"/></svg>
+       </button>
+      </div>
+      <form id="uv-form">
+       <div class="uv-numbers">
+        <div class="uv-field">
+         <div class="uv-steppers">
+          <button type="button" class="uv-step" data-uv-field="uv-shift-u" data-uv-step="-0.05" aria-label="Decrease Shift U by 0.05" title="Shift U -0.05">-</button>
+          <button type="button" class="uv-step" data-uv-field="uv-shift-u" data-uv-step="0.05" aria-label="Increase Shift U by 0.05" title="Shift U +0.05">+</button>
+         </div>
+         <label>Shift U <input id="uv-shift-u" type="number" step="any" placeholder="0"></label>
+        </div>
+        <div class="uv-field">
+         <div class="uv-steppers">
+          <button type="button" class="uv-step" data-uv-field="uv-shift-v" data-uv-step="-0.05" aria-label="Decrease Shift V by 0.05" title="Shift V -0.05">-</button>
+          <button type="button" class="uv-step" data-uv-field="uv-shift-v" data-uv-step="0.05" aria-label="Increase Shift V by 0.05" title="Shift V +0.05">+</button>
+         </div>
+         <label>Shift V <input id="uv-shift-v" type="number" step="any" placeholder="0"></label>
+        </div>
+        <div class="uv-field">
+         <div class="uv-steppers">
+          <button type="button" class="uv-step" data-uv-field="uv-scale-u" data-uv-step="-0.05" aria-label="Decrease Scale U by 0.05" title="Scale U -0.05">-</button>
+          <button type="button" class="uv-step" data-uv-field="uv-scale-u" data-uv-step="0.05" aria-label="Increase Scale U by 0.05" title="Scale U +0.05">+</button>
+         </div>
+         <label>Scale U <input id="uv-scale-u" type="number" step="any" placeholder="1"></label>
+        </div>
+        <div class="uv-field">
+         <div class="uv-steppers">
+          <button type="button" class="uv-step" data-uv-field="uv-scale-v" data-uv-step="-0.05" aria-label="Decrease Scale V by 0.05" title="Scale V -0.05">-</button>
+          <button type="button" class="uv-step" data-uv-field="uv-scale-v" data-uv-step="0.05" aria-label="Increase Scale V by 0.05" title="Scale V +0.05">+</button>
+         </div>
+         <label>Scale V <input id="uv-scale-v" type="number" step="any" placeholder="1"></label>
+        </div>
+       </div>
+       <button type="submit" id="apply-uv">Apply UV</button>
+      </form>
+      <p id="texture-info"></p>
+       </div>
+      </div>
+      <div id="cube-panel-lighting" class="cube-tab-panel" role="tabpanel" aria-labelledby="cube-tab-lighting" data-cube-panel="lighting" hidden>
+       <div id="lighting-inspector">
+        <button type="button" id="bake-lighting">Bake Lighting</button>
+        <label>Ambient floor <input id="light-ambient" type="number" min="0" max="1.5" step="0.05" value="0.15"></label>
+        <div id="corner-light-controls" hidden>
+         <div class="corner-lights">
+          <label>0 <input id="corner-light-0" type="number" min="0" max="2" step="0.05"></label>
+          <label>1 <input id="corner-light-1" type="number" min="0" max="2" step="0.05"></label>
+          <label>2 <input id="corner-light-2" type="number" min="0" max="2" step="0.05"></label>
+          <label>3 <input id="corner-light-3" type="number" min="0" max="2" step="0.05"></label>
+         </div>
+        </div>
+        <button type="button" id="flicker-side" hidden>Toggle Flicker (D2)</button>
+        <p id="lighting-info"></p>
+       </div>
+      </div>
+      <div id="cube-panel-triggers" class="cube-tab-panel" role="tabpanel" aria-labelledby="cube-tab-triggers" data-cube-panel="triggers" hidden>
+       <div id="trigger-inspector">
+        <label>Trigger action <select id="trigger-kind"></select></label>
+        <label class="check"><input id="trigger-one-shot" type="checkbox"> One-shot</label>
+        <button type="button" id="add-trigger">Add Trigger</button>
+        <label>Active trigger <select id="trigger-index"></select></label>
+        <button type="button" id="link-trigger" aria-pressed="false">Link Target Side</button>
+        <button type="button" id="bind-wall-trigger">Bind Selected Wall as Switch</button>
+        <ul id="trigger-links"></ul>
+        <div class="trigger-actions">
+         <button type="button" id="remove-trigger">Remove Trigger</button>
+         <button type="button" id="toggle-exit">Make Exit Side</button>
+         <button type="button" id="toggle-reactor-link" hidden>Link to Reactor</button>
+        </div>
+        <p id="trigger-info"></p>
+       </div>
+      </div>
+      <div id="cube-panel-walls" class="cube-tab-panel" role="tabpanel" aria-labelledby="cube-tab-walls" data-cube-panel="walls" hidden>
+       <p id="wall-side-empty" class="cube-tab-empty">Select a side to edit its wall or door.</p>
+       <div id="wall-inspector" hidden>
+        <label>Wall type <select id="wall-kind"></select></label>
+        <div id="wall-door-options" hidden>
+         <label>Door key <select id="wall-key">
+          <option value="none">None (Normal door)</option>
+          <option value="blue">Blue key</option>
+          <option value="red">Red key</option>
+          <option value="gold">Gold key</option>
+         </select></label>
+         <label class="check" title="Door closes again after a few seconds"><input id="wall-auto" type="checkbox" checked> Auto-close</label>
+         <label class="check" title="Door cannot be opened by touch or key until a switch unlocks it"><input id="wall-locked" type="checkbox"> Locked (needs switch)</label>
+        </div>
+        <button type="button" id="remove-wall">Remove Wall</button>
+        <p id="wall-info"></p>
+       </div>
+      </div>
+     </div>
+    </div>
+   </div>
+   <footer id="stats"><span id="stats-summary"></span><span id="stats-zoom"></span></footer>
+  </section>
+  <aside class="inspector" aria-label="Inspector">
+   <h2>Inspector</h2>
+   <section>
+    <h3>Mission</h3>
+    <label>Mission name <input id="title" maxlength="25" required></label>
+    <label class="check"><input id="anarchy" type="checkbox"> Anarchy only</label>
+   </section>
+   <section id="cube-inspector" hidden>
+    <h3>Cube</h3>
+    <label>Special segment <select id="segment-special"></select></label>
+    <label>Object to place <select id="object-type"></select></label>
+    <button id="add-object">Add Object in Selected Cube</button>
+   </section>
+   <section id="cube-editor-launcher">
+    <h3>Cube Editor</h3>
+    <button type="button" id="edit-cube" aria-expanded="false">Edit Cube</button>
+    <p id="cube-modal-hint">Select a cube or side to edit textures, lighting, triggers and walls.</p>
+   </section>
+   <section id="cube-objects" hidden>
+    <h3 id="cube-objects-title">Objects in Cube</h3>
+    <ul id="cube-object-list"></ul>
+   </section>
+   <section id="object-inspector" hidden>
+    <h3>Object orientation</h3>
+    <form id="orientation-form">
+     <div class="nudge-axes">
+      <label>Yaw <input id="yaw" type="number" step="any" placeholder="0"></label>
+      <label>Pitch <input id="pitch" type="number" step="any" placeholder="0"></label>
+      <label>Roll <input id="roll" type="number" step="any" placeholder="0"></label>
+     </div>
+     <button type="submit">Rotate (degrees)</button>
+     <button type="button" id="face-open">Face Open Space</button>
+    </form>
+    <button type="button" id="match-camera" hidden>Match Camera Orientation</button>
+   </section>
+   <section>
+    <h3>Selection</h3>
+    <p id="selection-info"></p>
+    <div class="geometry-actions">
+     <button id="inspect-join-sides" aria-pressed="false">Join Sides</button>
+     <button id="inspect-join-points" aria-pressed="false">Join Points</button>
+     <button id="inspect-join-parallel-sides">Join Parallel Sides</button>
+     <button id="inspect-disconnect-side">Disconnect Side</button>
+     <label>Split axis <select id="split-axis"><option>X</option><option>Y</option><option>Z</option></select></label>
+     <button id="inspect-split-cube">Split Cube</button>
+    </div>
+    <div class="selection-actions">
+     <button type="button" id="box-select" aria-pressed="false">Box Select</button>
+     <button type="button" id="flood-select">Flood Fill</button>
+     <button type="button" id="copy-room">Copy</button>
+     <button type="button" id="paste-room">Paste</button>
+     <button type="button" id="rotate-room">Rotate 90°</button>
+     <button type="button" id="mirror-room-x">Mirror X</button>
+     <button type="button" id="mirror-room-z">Mirror Z</button>
+    </div>
+   </section>
+   <section id="transform-inspector" hidden>
+    <h3 id="nudge-label"></h3>
+    <form id="nudge-form" aria-labelledby="nudge-label">
+     <div class="nudge-axes">
+      <label>X <input id="nudge-x" type="number" step="any" placeholder="0"></label>
+      <label>Y <input id="nudge-y" type="number" step="any" placeholder="0"></label>
+      <label>Z <input id="nudge-z" type="number" step="any" placeholder="0"></label>
+     </div>
+     <button id="apply-nudge" type="submit">Apply</button>
+    </form>
+   </section>
+   <section>
+    <h3>Mission Checklist</h3>
+    <ul id="checklist"></ul>
+   </section>
+  </aside>
+ </main>
+ <div id="message" role="status"></div>
+ <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+ <dialog id="map-dialog">
+  <div class="dialog-head"><h2>Local maps</h2><button id="close-maps" aria-label="Close maps">Close</button></div>
+  <form id="map-form" novalidate>
+   <label>Map slug <input id="slug" maxlength="32" pattern="[a-z0-9_\-]{1,32}" required autocomplete="off"></label>
+   <button id="save-map">Save current map</button>
+  </form>
+  <p id="map-error" role="status"></p>
+  <ul id="map-list"></ul>
+ </dialog>
+ <dialog id="prefab-dialog">
+  <div class="dialog-head"><h2>Insert Prefab</h2><button type="button" id="close-prefabs" aria-label="Close prefabs">Close</button></div>
+  <p class="prefab-note">Choose a starter prefab. It is inserted next to the current geometry and selected.</p>
+  <div class="prefab-actions" id="prefab-actions">
+   <button type="button" data-prefab="arena"><strong>Arena</strong><small>Four-cube open arena layout</small></button>
+   <button type="button" data-prefab="energy"><strong>Energy Room</strong><small>Single cube with an energy center</small></button>
+   <button type="button" data-prefab="ctfBlue"><strong>Blue CTF Base</strong><small>Blue goal room for Descent 2</small></button>
+   <button type="button" data-prefab="ctfRed"><strong>Red CTF Base</strong><small>Red goal room for Descent 2</small></button>
+  </div>
+ </dialog>
+ <dialog id="texture-dialog">
+  <div class="dialog-head"><h2 id="texture-dialog-title">Texture Browser</h2><button type="button" id="close-textures" aria-label="Close textures">Close</button></div>
+  <div class="texture-browser-controls">
+   <label>Search <input id="texture-search" type="search" placeholder="name or number" autocomplete="off"></label>
+   <label>Category <select id="texture-category">
+    <option value="all">All</option>
+    <option value="walls">Walls</option>
+    <option value="lights">Lights</option>
+    <option value="grates">Grates / Transparent</option>
+    <option value="doors">Doors</option>
+    <option value="signs">Signs</option>
+    <option value="animated">Animated</option>
+   </select></label>
+  </div>
+  <p id="texture-browser-status" role="status"></p>
+  <div id="texture-grid" class="texture-grid"></div>
+  <button type="button" id="texture-more" hidden>Show more textures</button>
+ </dialog>
+</body>
+</html>

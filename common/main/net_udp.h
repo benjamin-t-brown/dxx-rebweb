@@ -59,6 +59,9 @@ using udp::dispatch;
 }
 
 window_event_result net_udp_setup_game(const d_select_event &);
+#ifdef __EMSCRIPTEN__
+window_event_result net_udp_start_solo_anarchy();
+#endif
 
 /* Host to players: announce the mission and level to be played next. */
 void net_udp_send_change_mission(const udp_packet::change_mission_packet &);
