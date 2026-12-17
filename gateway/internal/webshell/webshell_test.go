@@ -70,6 +70,50 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+func TestSocialPreviews(t *testing.T) {
+	assets, err := fs.Sub(web.Play, "play")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := Register(mux, Config{Assets: assets}); err != nil {
+		t.Fatal(err)
+	}
+	d1 := "/?game=d1&datalink=https%3A%2F%2Ffiles.pixelsaver1999.com%2Ff%2F6xgg4gc2dp%2Fd1-retail.zip"
+	d2 := "/?game=d2&datalink=https%3A%2F%2Ffiles.pixelsaver1999.com%2Ff%2Fh7xwr4tzu3%2Fd2-retail.zip"
+	for _, tc := range []struct{ url, title, game string }{
+		{"/", "DXX-Rebweb", "d1"},
+		{"/?game=unknown", "DXX-Rebweb", "d1"},
+		{d1, "Play Descent in your browser", "d1"},
+		{d2, "Play Descent II in your browser", "d2"},
+	} {
+		res := gameReq(t, mux, "GET", tc.url, nil)
+		img := "/assets/" + tc.game + "-splash.png"
+		for _, tag := range []string{
+			`<meta property="og:title" content="` + tc.title + `">`,
+			`<meta property="og:image" content="https://dxx.revirtualis.com` + img + `">`,
+		} {
+			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), tag) {
+				t.Errorf("%s: status %d, expected %s", tc.url, res.Code, tag)
+			}
+		}
+		if strings.Contains(res.Body.String(), "files.pixelsaver1999.com") || strings.Contains(res.Body.String(), `property="og:url"`) {
+			t.Errorf("%s: preview should leave the shared URL as the link target", tc.url)
+		}
+		if asset := gameReq(t, mux, "GET", img, nil); asset.Code != http.StatusOK || asset.Header().Get("Content-Type") != "image/png" {
+			t.Errorf("%s: status %d, headers %v", img, asset.Code, asset.Header())
+		}
+	}
+	etag := gameReq(t, mux, "GET", d1, nil).Header().Get("ETag")
+	headers := map[string]string{"If-None-Match": etag}
+	if res := gameReq(t, mux, "GET", d1, headers); res.Code != http.StatusNotModified {
+		t.Errorf("same preview revalidation: got %d", res.Code)
+	}
+	if res := gameReq(t, mux, "GET", d2, headers); res.Code != http.StatusOK || res.Header().Get("ETag") == etag {
+		t.Errorf("different preview revalidation: got %d and ETag %s", res.Code, res.Header().Get("ETag"))
+	}
+}
+
 func TestRegisterRejectsBadURLs(t *testing.T) {
 	err := Register(http.NewServeMux(), Config{SharewareURLs: map[string][]SharewareFile{"d1": {{Name: "descent.hog", URL: "https://cdn/x", SHA256: "abc"}}}})
 	if err == nil {

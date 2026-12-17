@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"net/http"
@@ -231,15 +232,24 @@ func Register(mux *http.ServeMux, cfg Config) error {
 		if err != nil {
 			return err
 		}
+		pages := map[string]*indexPage{
+			"":   withSocialPreview(page, "DXX-Rebweb", "Play Descent and Descent II in your browser.", "d1", "Descent banner"),
+			"d1": withSocialPreview(page, "Play Descent in your browser", "Fly through the mines in Descent on DXX-Rebweb.", "d1", "Descent banner"),
+			"d2": withSocialPreview(page, "Play Descent II in your browser", "Fly through the mines in Descent II on DXX-Rebweb.", "d2", "Descent II banner"),
+		}
 		servePage := func(w http.ResponseWriter, r *http.Request) {
-			if page == nil {
+			selected := pages[r.URL.Query().Get("game")]
+			if selected == nil {
+				selected = pages[""]
+			}
+			if selected == nil {
 				files.ServeHTTP(w, r)
 				return
 			}
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("ETag", `"`+page.etag+`"`)
-			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page.body))
+			w.Header().Set("ETag", `"`+selected.etag+`"`)
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(selected.body))
 		}
 		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")
@@ -301,8 +311,28 @@ func versionedIndex(assets fs.FS, hashes map[string]string) (*indexPage, error) 
 			body = strings.ReplaceAll(body, old, attr+`="/`+name+`?v=`+h+`"`)
 		}
 	}
-	sum := sha256.Sum256([]byte(body))
-	return &indexPage{body: []byte(body), etag: hex.EncodeToString(sum[:])[:16]}, nil
+	return newIndexPage([]byte(body)), nil
+}
+
+func newIndexPage(body []byte) *indexPage {
+	sum := sha256.Sum256(body)
+	return &indexPage{body: body, etag: hex.EncodeToString(sum[:])[:16]}
+}
+
+func withSocialPreview(page *indexPage, title, description, game, imageAlt string) *indexPage {
+	const marker = "<!-- social preview -->"
+	if page == nil || !bytes.Contains(page.body, []byte(marker)) {
+		return page
+	}
+	// Keep the shared URL as the link target, including its game and data parameters.
+	tags := fmt.Sprintf(`<meta property="og:type" content="website">
+<meta property="og:site_name" content="DXX-Rebweb">
+<meta property="og:title" content="%s">
+<meta property="og:description" content="%s">
+<meta property="og:image" content="https://dxx.revirtualis.com/assets/%s-splash.png">
+<meta property="og:image:alt" content="%s">`,
+		html.EscapeString(title), html.EscapeString(description), game, html.EscapeString(imageAlt))
+	return newIndexPage(bytes.Replace(page.body, []byte(marker), []byte(tags), 1))
 }
 
 // localRetailHandler serves the retail .zip files that ScanLocalRetail lists, and nothing else.  The file is
