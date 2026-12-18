@@ -1,0 +1,34 @@
+15:11:31 D1X-Rebirth v0.58.1  Aug  3 2013 16:37:50
+15:11:31 This is a MODIFIED version of Descent, based on Registered v1.5 Jan 5, 1996.
+15:11:31 Copyright (C) 1994, 1995 Parallax Software Corporation
+DESCENT is a trademark of Interplay Productions, Inc.
+15:11:31 Copyright (C) 2005-2011 Christian Beckhaeuser
+
+15:11:31 Using SDL_mixer library
+15:11:32 sdl-joystick: found 0 joysticks
+15:11:51 4 Homing Missiles!
+15:12:02 Laser boosted to 2
+15:12:02 Laser boosted to 3
+15:12:02 Laser boosted to 4
+15:12:02 Quad Lasers!
+15:12:03 4 Concussion Missiles!
+15:12:06 Smart Missile!
+15:12:10 4 Homing Missiles!
+15:12:12 Smart Missile!
+15:12:20 Spreadfire Cannon!
+15:12:20 Quad Lasers!
+15:12:25 Vulcan Ammo!
+15:12:25 Vulcan Cannon!
+15:12:25 Vulcan Ammo!
+15:12:31 Plasma Cannon!
+15:12:31 Smart Missile!
+15:12:36 4 Homing Missiles!
+15:12:38 Laser boosted to 2
+15:12:38 You already have Quad Lasers!
+15:12:38 Energy boosted to 118
+15:12:38 Laser boosted to 3
+15:12:42 Concussion Missile!
+15:12:43 Homing Missile!
+15:12:43 Shield boosted to 118
+15:12:44 Energy boosted to 133
+15:12:45 Energy boosted to 151

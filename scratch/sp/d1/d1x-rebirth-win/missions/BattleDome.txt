@@ -1,0 +1,11 @@
+		
+			BattleDome
+		------------------------	
+I created BattleDome because I'm sick of Minerva. Don't get me wrong, 
+it's a great level, I've spent many hours playing and having a blast in it. I just wanted a different level built just for battles. I believe that BattleDome is the perfect place to annialate your friends in. The only primary weapon in BattleDome is the plasma cannon. (that seems to be everyone's weapon of choice so why bother with the rest?) Smart, homing and a few mega missles are the only secondary weapons.
+	This is a test of your dogfighting skills. A good old fasioned gladitorial contest. Are you up to it?
+-----------------------------------------------------------------------
+I built this using Devil2.1h (and if anyone knows how the heck to get producers to work in Devil, please, please e-mail me and let me know.)
+	Any comments or critisizms would be appreciated.
+Axis Experience
+exp@nucleus.com

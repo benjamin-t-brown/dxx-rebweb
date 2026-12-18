@@ -1,0 +1,32 @@
+			       Athena
+			Descent I Add-On Level
+
+This level is, as you may guess by the structure, a variation on 
+the popular Descent I level Minerva.  In that sense, the level is 
+not original at all, but the entire thing was built from scratch, 
+creating a somewhat different structure and a much different look.  
+I used a few new lighting ideas, but nothing spectacular.  
+
+Credit must go to Spaz for the original level (though I didn't 
+actually steal anything from the level).  Big thanks to Nathan 
+Taylor for taking on the task of distributing this level to so 
+many.  And he also inspired (asked actually) me to do this 
+level, so without him it would never have existed.  
+
+At the last minute I decided to not include a custom MIDI, so 
+sorry to those fans who liked PTMC Park's music.  I will have 
+custom soundtrack for my next big project however, so please be 
+patient.  
+
+Devil 1.02 was used in the original cube structure, and Devil 2.1g 
+provided textures, lighting, and many other invaluable editing 
+facilities.  You can contact me (Luke Schneider) through email at 
+last@uci.edu  
+
+All feedback and suggestions welcome.  Many other levels of mine 
+can be found at:
+  http://www.ics.uci.edu/~lschneid/descent.html
+
+DO NOT use this level as a base for any other levels unless you 
+get permission first.  Non-commercial distribution in any form is 
+welcome, provided that this .txt file is included.

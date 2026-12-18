@@ -1,0 +1,25 @@
+name = Trick-or-Treat
+type = normal
+num_levels = 1
+tot.rdl
+num_secrets = 0
+editor = Devil, DMB2
+build_time = 6 Hours
+revision = 1.0
+author = Thumb
+web_site = http://www.thumbweb.com
+email = thumb@thumbweb.com
+date = Sept. 2, 1998
+briefing = 
+custom_textures = no
+custom_robots = no
+custom_music = no
+normal = no
+anarchy = yes
+robo_anarchy = no
+coop = no
+capture_flag = no
+hoard = no
+multi_author = no
+want_feedback = no
+; 

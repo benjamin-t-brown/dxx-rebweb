@@ -1,0 +1,23 @@
+Title                   : Total Anarchy
+Date Finished           : July 20, 1995
+Author                  : Mike Goggin   
+E-mail Address          : goggin@shore.net
+WWW Homepage            : http://www.shore.net/~goggin
+Description             : Awesome Set of Anarchy Deathmatch Levels
+
+===========================================================================
+
+Level #                 : 5
+Single Player           : Yeah, but no robots
+Co-Op                   : Yeah, but again, no robots
+Anarchy                 : Yes!
+
+* Construction *
+
+Base                    : Edited and totally remastered Total Chaos
+Build Time              : 25+ Hours
+Editor(s) used          : Devil 1.01+1.02
+Known Bugs              : None
+
+Go ahead and distribute this level but please do not use it to make another
+level.

@@ -1,0 +1,25 @@
+name = Norest
+type = normal
+num_levels = 1
+Norest.rdl
+num_secrets = 0
+editor = DMB2
+build_time = 12 hours
+revision = 
+author = Scarface
+web_site = 
+email = mon-ser@mail.danbbs.dk
+date = 26 Jan 1999
+briefing = 
+custom_textures = no
+custom_robots = no
+custom_music = no
+normal = yes
+anarchy = yes
+robo_anarchy = no
+coop = no
+capture_flag = no
+hoard = no
+multi_author = no
+want_feedback = no
+; This is a good 1 on 1 level....

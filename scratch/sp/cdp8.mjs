@@ -1,0 +1,27 @@
+import {spawn} from 'node:child_process';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+const CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe';
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cdp-'));
+const port=9333;
+const ch=spawn(CHROME,['--headless=new','--mute-audio','--no-first-run','--remote-debugging-port='+port,'--remote-debugging-address=127.0.0.1','--user-data-dir='+dir,'--window-size=1400,900','about:blank'],{stdio:'ignore'});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let targets;for(let i=0;i<50;i++){try{targets=await (await fetch(`http://127.0.0.1:${port}/json`)).json();if(targets.find(t=>t.type==='page'))break;}catch{}await wait(200);}
+const page=targets.find(t=>t.type==='page');
+const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
+let id=0;const pend=new Map();ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id&&pend.has(m.id)){pend.get(m.id)(m);pend.delete(m.id);}else if(m.method==='Runtime.exceptionThrown')console.log('EXC',JSON.stringify(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text));else if(m.method==='Runtime.consoleAPICalled')console.log('LOG',m.params.args.map(a=>a.value).join(' '));};
+const send=(method,params={})=>new Promise(r=>{const i=++id;pend.set(i,r);ws.send(JSON.stringify({id:i,method,params}));});
+await send('Runtime.enable');await send('Page.enable');
+await send('Page.addScriptToEvaluateOnNewDocument',{source:'Element.prototype.requestPointerLock=()=>{};Element.prototype.requestFullscreen=()=>Promise.resolve();'});
+await send('Page.navigate',{url:'http://127.0.0.1:8081/'});await wait(2500);
+const ev=async expr=>{const r=await send('Runtime.evaluate',{expression:expr,awaitPromise:true,returnByValue:true});return r.result.result?.value??JSON.stringify(r.result.exceptionDetails?.exception?.description||r.result);};
+await ev(`(async()=>{window.confirm=()=>true;const w=ms=>new Promise(r=>setTimeout(r,ms));document.getElementById('new-d1').click();await w(600);const t=document.getElementById('object-type');t.value='7:20';document.getElementById('add-object').click();await w(1200);return 1})()`);
+const rect=async sel=>JSON.parse(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return 'null';const r=e.getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()`));
+const click=async(x,y)=>{for(const type of ['mouseMoved','mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});await wait(400);};
+let r=await rect('#cube-object-list .picker');console.log('picker at',r);
+await click(r.x,r.y);
+console.log('open:',await ev(`!!document.querySelector('.picker-list')`));
+const opts=await ev(`JSON.stringify([...document.querySelectorAll('.picker-list [role=option]')].map(o=>{const r=o.getBoundingClientRect();return [o.textContent,r.top,r.bottom,r.left]}))`);
+console.log(opts.slice(0,300));
+const target=JSON.parse(opts).find(o=>o[0]==='Missile');
+await click(target[3]+40,(target[1]+target[2])/2);
+console.log('after:',await ev(`document.querySelector('#cube-object-list .picker .label').textContent+' | open='+!!document.querySelector('.picker-list')+' | '+document.getElementById('message').textContent`));
+ws.close();ch.kill();

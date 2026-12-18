@@ -1,0 +1,13 @@
+Level Name:             Mega-Death
+
+Author:                 Bill Sechrist
+                        BScoder@moose.erie.net
+                        Erie, Pennsylvania
+
+Characteristics:        Small level designed for multiplayer mode,
+                        but can be played alone. 
+                        (Has 'bots and a reactor)
+
+Notes:  This one will learn ya how to dodge those danged mega missiles!
+        (In multiplayer mode that is...)
+
